@@ -25,6 +25,7 @@
 //   A5_ARM_C  hps_lw_bridge_a5 + lw_gp with a clk_sys link front: the release, the directed addresses, P1, P2,
 //             P2b, P2c, P3, the warm reboot
 //   A5_ARM_D  axi4_answer_all at 128 bits under random traffic
+//   A5_ARM_Q  lw_gp alone at the register bus: random stores, resets mid-transfer, an independent model
 //   A5_ARM_P  the shell's fixed point: registers woken one at a time from their initial values (or X), bus idle
 // Every arm starts its DUT's registers at X (the crossing cells' at random: the a5_scramble.vh run.sh writes),
 // applies the resets, and fails on any register still X.  A5_BR_HP_PS is the bridge clock's half period.
@@ -172,7 +173,7 @@ axi4_chk #(.DW(DW), .AW(AW), .IW(4), .BUS(BUS), .CHKDATA(1), .NAME("fw")) chk
 );
 `A5_GIVE_UP
 
-integer n_hrst = 0, n_rfreed = 0, n_wfreed = 0, n_rst = 0;
+integer n_hrst = 0, n_rfreed = 0, n_wfreed = 0, n_rst = 0, n_wrst = 0;
 always @(posedge clk) begin
 	if (lw_freed[0]) n_rfreed = n_rfreed + 1;
 	if (lw_freed[1]) n_wfreed = n_wfreed + 1;
@@ -193,7 +194,9 @@ task short_run(input integer n);
 endtask
 
 // the HPS reset: the master is reset with it (its VALIDs and READYs drop at the next edge), the fabric sees
-// hps_rst_n at a random instant; the master issues nothing until the fabric has seen the release
+// hps_rst_n at a random instant; the master issues nothing until the fabric has seen the release.  Half of them
+// are warm reboots: the shell's rst (h2f_reset in rst_shell) rises 0 to 3 cycles into the HPS reset, in the
+// middle of whatever the slave holds, and falls 1 to 10 cycles after hps_rst_n, 4 cycles or more after it rose
 reg hrst_go = 0;
 always begin : hps_resets
 	wait (hrst_go);
@@ -203,10 +206,16 @@ always begin : hps_resets
 		mrst = 1;
 		hps_rst_n = 0;
 		n_hrst = n_hrst + 1;
+		if (rnd(2)) fork begin : warm
+			cycles(rnd(4)); @(negedge clk) rst = 1; n_wrst = n_wrst + 1;
+			cycles(4); wait (hps_rst_n); cycles(1 + rnd(10)); @(negedge clk) rst = 0;
+		end join_none
 		if (rnd(5) == 0) #(0.3 + rnd(3000) / 1000.0);
 		else cycles(1 + rnd(300));
 		hps_rst_n = 1;
 		cycles(8);
+		wait (!rst);
+		cycles(2);
 		@(negedge clk) mrst = 0;
 	end
 end
@@ -241,7 +250,24 @@ initial begin : main
 			short_run(20);
 		end
 
-	// the torture run: random traffic, HPS resets at random instants
+	// the unused state code (3) of each machine without rst, the bus idle: idle in one cycle, silent meanwhile
+	for (s = 0; s < 3; s = s + 1) begin
+		@(negedge clk);
+		mrst = 1;
+		if (s != 1) `A5_FW.rstate = 2'd3;
+		if (s != 0) `A5_FW.wstate = 2'd3;
+		#0.1 check((s == 1 || (!arready && !rvalid)) && (s == 0 || (!awready && !wready && !bvalid)),
+		           "a READY or VALID in the unused state code");
+		@(posedge clk); #0.1;
+		check(`A5_FW.rstate == 0 && `A5_FW.wstate == 0, "the unused state code not idle one cycle later, rst low");
+		check(!lw_write && !lw_wburst, "a register-bus store from the unused state code");
+		cycles(2);
+		check(idle === 1'b1, "idle not 1 after the unused state code");
+		@(negedge clk) mrst = 0;
+		short_run(20);
+	end
+
+	// the torture run: random traffic, HPS resets at random instants (half of them warm reboots)
 	hrst_go = 1;
 	n_target = `A5_TXNS;
 	ren = 1;
@@ -260,14 +286,14 @@ initial begin : main
 	chk.final_check(0);
 
 	check(wr_done + rd_done >= 2 * `A5_TXNS, "torture run incomplete");
-	check(n_hrst >= 5, "too few HPS resets");
+	check(n_hrst >= 5 && n_wrst >= 2, "too few HPS resets or warm reboots");
 	check(n_rfreed > 0 && n_wfreed > 0, "no orphan freed on one of the machines");
 	check(chk.n_wfirst > 0, "no W before its AW");
 	check(chk.n_cross > 0 && chk.n_oversize > 0 && chk.n_narrow > 0, "no 4K-crossing, oversize or narrow read");
 	check(chk.n_fixed > 0 && chk.n_wrap > 0 && chk.n_rsvd > 0 && chk.n_long > 0, "a burst kind never ran");
 	check(chk.n_high > 0 && chk.n_single > 0, "no high or no single-beat store");
-	$display("%0d HPS resets, %0d read and %0d write machines freed, %0d transactions abandoned",
-	         n_hrst, n_rfreed, n_wfreed, aband);
+	$display("%0d HPS resets (%0d with the shell's rst, mid-traffic), %0d read and %0d write machines freed, %0d transactions abandoned",
+	         n_hrst, n_wrst, n_rfreed, n_wfreed, aband);
 	fails = fails + chk.fails;
 	checks = checks + chk.checks;
 	$display("%s: %0d checks, %0d failures", fails ? "FAILED" : "PASSED", checks, fails);
@@ -454,9 +480,11 @@ wire [3:0] lw_be;
 integer wr_done, rd_done, aband;
 wire busy;
 
-axi4_m #(.DW(32), .AW(29), .IW(4), .MODE(0), .MAXOUT(1)) m
+reg        ren = 0;
+reg [31:0] n_target = 0;
+axi4_m #(.DW(32), .AW(29), .IW(4), .MODE(0), .MAXOUT(1), .HOT_ADDR(29'h1_0100), .HOT_PAGE(29'h1_0000)) m
 (
-	.clk(clk), .rst(mrst), .random_en(1'b0), .n_wr(32'd0), .n_rd(32'd0), .fast_ready(fast),
+	.clk(clk), .rst(mrst), .random_en(ren), .n_wr(n_target), .n_rd(n_target), .fast_ready(fast),
 	.awid(awid), .awaddr(awaddr), .awlen(awlen), .awsize(awsize), .awburst(awburst), .awvalid(awvalid),
 	.awready(awready), .wdata(wdata), .wstrb(wstrb), .wlast(wlast), .wvalid(wvalid), .wready(wready),
 	.bid(bid), .bresp(bresp), .bvalid(bvalid), .bready(bready),
@@ -614,6 +642,71 @@ always @(posedge clk_sys) if (mon) begin
 	else run = run + 1;
 end
 
+// an independent model of the shell's stored state, from the register bus alone: RELEASE, RUN and GPO as the
+// contract defines them (a shell word takes only a single full store in the page), checked every cycle
+reg        m_rel = 0, m_run = 0, m_hq = 1, m_on = 0;
+reg [31:0] m_gpo = 0;
+integer    n_mdl = 0, n_shst = 0, n_alias = 0, n_part = 0;
+always @(posedge clk) begin : shell_model
+	reg pg, full, hr;
+	if (!rst) m_on = 1;                                   // from the first reset's end: the scramble is over
+	checks = checks + m_on;
+	if (m_on && (gp.rel_q !== m_rel || ddr_run !== m_run || gp_out !== m_gpo)) begin
+		fails = fails + 1;
+		if (n_mdl < 10) $display("FAIL the shell's state left the model at %0t: RELEASE %b/%b RUN %b/%b GPO %h/%h", $time,
+		                         gp.rel_q, m_rel, ddr_run, m_run, gp_out, m_gpo);
+		n_mdl = n_mdl + 1;
+		m_rel = gp.rel_q; m_run = ddr_run; m_gpo = gp_out;
+	end
+	pg = lw_waddr[20:12] == 9'h010;
+	full = lw_write && pg && lw_be == 4'hF;
+	hr = lw_hrst && !m_hq;
+	if (lw_write && pg) begin if (lw_be == 4'hF) n_shst = n_shst + 1; else n_part = n_part + 1; end
+	if (lw_write && !pg && (lw_waddr[11:0] == 12'h014 || lw_waddr[11:0] == 12'h010 || lw_waddr[11:0] == 12'h100 ||
+	                         lw_waddr[11:0] == 12'h114)) n_alias = n_alias + 1;
+	if (rst) begin m_rel = 0; m_run = 0; m_gpo = 0; end
+	else begin
+		if (full && lw_waddr[11:2] == 10'h005 && lw_wdata[0]) m_rel = 1;
+		if (lw_hrst) m_run = 0;
+		else if (full && lw_waddr[11:2] == 10'h004) m_run = lw_wdata[0];
+		if (hr) m_gpo = 0;
+		else if (full && lw_waddr[11:2] == 10'h040 && !lw_hrst && !gp.full) m_gpo = lw_wdata;
+	end
+	m_hq = rst || lw_hrst;
+end
+
+// F2's stores: the shell words' offsets in other pages, and partial or burst stores to the shell words; nothing
+// the shell holds may change (the model above checks the same every cycle)
+task noalias(input [8*24-1:0] when);
+	integer i;
+	reg [31:0] f0, d0, g0, p0, r, d;
+	reg [28:0] a;
+	begin
+		rd(A_FAB, f0); rd(A_DDR, d0); rd(A_GPO, g0); rd(A_PSTAT, p0);
+		for (i = 0; i < 14; i = i + 1) begin
+			case (i % 7)
+				0: a = 29'h0_0014; 1: a = 29'h4_0014; 2: a = 29'h1_1014; 3: a = 29'h0_0100;
+				4: a = 29'h4_0100; 5: a = 29'h1_1100; default: a = 29'h1F_F014;
+			endcase
+			d = (i < 7) ? 32'hFFFF_FFFF : 32'd0;
+			wr(a, d); wr(a - 29'h4, d); wr(a + 29'h14, d);       // offsets 0x010 / 0x0FC, and 0x028 / 0x114
+		end
+		for (i = 0; i < 8; i = i + 1) begin
+			case (i % 4) 0: a = A_FAB; 1: a = A_DDR; 2: a = A_GPO; default: a = A_PSTAT; endcase
+			wrp(a, (i < 4) ? 32'hFFFF_FFFF : 32'd0, 4'h1);
+			wrp(a, (i < 4) ? 32'hFFFF_FFFF : 32'd0, 4'hE);
+			wrp(a, (i < 4) ? 32'hFFFF_FFFF : 32'd0, 4'h7);
+		end
+		m.wrb(SH, 8'd15, 32'hFFFF_FFFF); m.wrb(SH + 29'h100, 8'd15, 32'hFFFF_FFFF); m.wrb(SH, 8'd15, 32'd0);
+		rd(A_FAB, r);   check(r == f0, "F2: FABRIC_CTRL moved by a store outside the page, partial or burst");
+		rd(A_DDR, r);   check(r == d0, "F2: DDR_CTRL moved by a store outside the page, partial or burst");
+		rd(A_GPO, r);   check(r == g0, "F2: GPO moved by a store outside the page, partial or burst");
+		rd(A_PSTAT, r); check(r == p0, "F2: PAIR_STAT (ovf, count, level) moved by a store outside the page");
+		$display("-- F2, %0s: shell offsets in 7 other pages, partial and burst stores to the shell words: no change",
+		         when);
+	end
+endtask
+
 task wr(input [28:0] a, input [31:0] d);
 	m.wr(a, d, 4'hF);
 endtask
@@ -715,6 +808,7 @@ initial begin : main
 	rd(29'h4_0000, r);  check(r == 32'hDEADBEEF, "before the release: the window reads 0xDEADBEEF");
 	wr(29'h4_0010, 32'h1234_5678); check(n_winw == 0, "before the release: a window store is dropped");
 	directed("before the release");
+	noalias("before the release");
 	wr(A_FAB, 0);       rd(A_FAB, r); check(r == 0, "a store of 0 does not set RELEASE");
 	check(n_sys_edges == t, "clk_sys moved before the release");
 	wr(A_FAB, 1);       rd(A_FAB, r); check(r == 1 && fabric_release, "RELEASE set by a store of 1");
@@ -737,6 +831,9 @@ initial begin : main
 `endif
 
 	$display("-- C0: the shell page");
+	wr(A_DDR, 1); gpo(32'h0000_5A5A); quiet("F2 quiet");
+	noalias("after, RUN and GPO set");
+	wr(A_DDR, 0); gpo(32'd0); quiet("F2 quiet after");
 	rd(SH, r);          check(r == 32'h41355348, "SHELL_MAGIC");
 	rd(SH + 4, r);      check(r == 32'h00010001, "SHELL_GEN");
 	rd(SH + 8, r);      check(r == 32'h0000000F, "SHELL_CAPS");
@@ -763,6 +860,22 @@ initial begin : main
 	rd(A_GPI, r);       check(r[31] == 0 && r[25] && r[24], "GPI: bit 31 is 0, present and idle_w are 1");
 	rd(A_PSTS, r);      check(r[31:1] == 1, "STATUS: ~gp_in[31] is 1");
 	quiet("C0 quiet");
+
+	// random traffic through lw_gp: every burst kind and size, partial strobes, the shell words in their page and
+	// at their offsets in other pages; the shell model checks every cycle
+	$display("-- C-R: random AXI4 traffic through lw_gp");
+	resp_chk = 0;
+	n_target = wr_done + `A5_TXNS / 4; ren = 1;
+	t = 0;
+	while ((wr_done < n_target || rd_done < n_target) && t < 2000000) begin @(posedge clk); t = t + 1; end
+	check(t < 2000000, "C-R: the random traffic did not complete");
+	ren = 0;
+	cycles(20);
+	$display("C-R: %0d transactions; single stores to the shell page %0d full, %0d partial; %0d at its offsets elsewhere",
+	         wr_done + rd_done, n_shst, n_part, n_alias);
+	check(n_shst > 20 && n_part > 5 && n_alias > 5, "C-R: the random traffic missed the shell words");
+	wr(A_PSTAT, 1); wr(A_DDR, 0); gpo(IOV); resp_chk = 1;
+	quiet("C-R quiet");
 
 	$display("-- P3: GPI samples are snapshots of one clk_sys edge");
 	@(negedge clk_sys) begin lwbits = 0; p3_mode = 1; end
@@ -830,7 +943,7 @@ initial begin : main
 		wait (!clk_sys);
 		cycles(4);
 		for (j = 0; j < DEPTH + 7; j = j + 1) begin
-			v = {1'b1, j[7:0], 23'h1234 + k};
+			v = {1'b1, k[0], j[7:0], 22'h1234};                  // distinct for every j and k
 			if (j == DEPTH - 1) last = v;
 			gpo(v);
 		end
@@ -839,6 +952,7 @@ initial begin : main
 		check(r[0] == 1, "P2: the overflow is not flagged");
 		check(r[31:16] == ((k == 0) ? base_ovf + 7 : 16'hFFFF), "P2: ovf_count wrong (or not saturating)");
 		rd(A_GPO, r);   check(r == last, "P2: GPO is not the last accepted word");
+		if (k == 0) noalias("P2, ovf set, queue full");
 		check(gp_out == last, "P2: gp_out is not the last accepted word");
 		sys_run = 1;
 		quiet("P2: the queued words never applied");
@@ -1022,7 +1136,7 @@ wire [511:0] outs = {
 	bus_rdata, gp_out, gp_out_sys, win_write, win_wburst, fabric_release, ddr_run };
 reg  [511:0] idle_ref = 0;
 reg          mon = 0, xm = 0, hrst_fell = 0;
-integer      n_moves = 0, n_xcyc = 0, n_cyc = 0;
+integer      n_moves = 0, n_xcyc = 0, n_cyc = 0, n_xrel = 0, n_xdrain = 0;
 
 // the HPS presents no request: the payloads move, no VALID rises
 always @(negedge clk) begin
@@ -1100,11 +1214,254 @@ initial begin : main
 		#0.1;
 		checks = checks + 1;
 		if (outs !== idle_ref) begin fails = fails + 1; $display("FAIL order %0d: not idle once every register woke: %b", o, outs ^ idle_ref); end
+		// after an X order the release: clk_sys starts with the queue's two reset words still to cross (the case
+		// they exist for); every output stays idle each cycle, gp_out_sys 0 among them, and the queue drains
+		if (xm) begin : after_x
+			integer t2;
+			xm = 0; sys_run = 1; n_xrel = n_xrel + 1;
+			t2 = 0;
+			while ((gp.level != 0 || gp.busy) && t2 < 2000) begin @(posedge clk); t2 = t2 + 1; end
+			cycles(20);
+			#0.1;
+			checks = checks + 1;
+			if (gp.level != 0 || gp_out_sys !== 32'd0 || outs !== idle_ref) begin
+				fails = fails + 1; $display("FAIL order %0d: after the release gp_out_sys %h level %0d", o, gp_out_sys, gp.level);
+			end
+			if (t2 > 0) n_xdrain = n_xdrain + 1;
+			mon = 0; sys_run = 0; wait (!clk_sys); cycles(4);
+		end
 		mon = 0;
 	end
 	check(n_moves == 0, "an output moved");
+	check(n_xrel == `A5_ORDERS / 4 && n_xdrain > 0, "no X order released into a running clk_sys with words to cross");
+	$display("P: %0d X orders then released, %0d of them with the reset words still to cross; gp_out_sys stayed 0",
+	         n_xrel, n_xdrain);
 	$display("P: %0d orders of %0d registers, %0d cycles checked (%0d with an X while held), %0d moves", `A5_ORDERS,
 	         FX_N, n_cyc, n_xcyc, n_moves);
+	$display("%s: %0d checks, %0d failures", fails ? "FAILED" : "PASSED", checks, fails);
+	$finish;
+end
+`endif
+
+//////////////////////////////////////////////////////////////////////////////
+// arm Q: lw_gp alone at the register bus, adversarial (the lw_cdc delay models on).  Each bridge cycle one of:
+// a GPO store of the next unique word (some partial), a PAIR_STAT W1C, a store to RELEASE or DDR_CTRL, a partial
+// or burst-beat store to a shell word, a store at a shell word's offset in another page, the shell's rst
+// (1-12 cycles, in the middle of transfers), lw_hrst (1-40 cycles; some rise with a W1C in the same cycle, F8),
+// clk_sys started or stopped, `released` toggled, or a gap.  An independent model checks every cycle RELEASE,
+// RUN, GPO, ovf and ovf_count, TICKS, the read mux (random lw_raddr) and win_write / win_wburst.  On clk_sys,
+// every word presented must be 0 (once per reset) or an accepted store, in store order, never skipping one
+// accepted since the last reset, held 3 cycles or more; after a reset at most the one word in flight is old (F7).
+// A drop is legal only with DEPTH words unpresented (within the reset words' slack).  At the end the queue drains
+// to the last accepted word.
+//////////////////////////////////////////////////////////////////////////////
+`ifdef A5_ARM_Q
+`ifndef A5_QOPS
+`define A5_QOPS 200000
+`endif
+localparam DEPTH = 16;
+localparam QN = 1 << 19;
+
+reg clk_sys = 0, sys_run = 0;
+real sys_hp;
+initial begin
+	sys_hp = `A5_SYS_HP_PS * 1.00005 / 1000.0;
+	#(rnd(1000) / 100.0);
+	forever begin #(sys_hp); if (sys_run || clk_sys) clk_sys = ~clk_sys; end
+end
+
+reg         rst = 1, hrst = 0, lw_write = 0, lw_wburst = 0, released = 0;
+reg  [20:0] lw_waddr = 0, lw_raddr = 0;
+reg  [31:0] lw_wdata = 0, win_rdata = 0;
+reg   [3:0] lw_be = 4'hF;
+wire [31:0] gp_out, gp_out_sys, bus_rdata;
+wire        win_write, win_wburst, fabric_release, ddr_run;
+
+lw_gp #(.CAPS(32'h1), .DEPTH(DEPTH), .MIN_HOLD(2)) gp
+(
+	.clk(clk), .rst(rst), .lw_hrst(hrst), .lw_raddr(lw_raddr), .bus_rdata(bus_rdata), .win_rdata(win_rdata),
+	.lw_waddr(lw_waddr), .lw_write(lw_write), .lw_wburst(lw_wburst), .lw_wdata(lw_wdata), .lw_be(lw_be),
+	.win_write(win_write), .win_wburst(win_wburst), .released(released), .fabric_release(fabric_release),
+	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(1'b0), .gp_out_sys(gp_out_sys), .gp_in(32'h0123_4567),
+	.gp_in_lw(32'd0), .core_magic(32'h5CA6_23A4), .ddr_run(ddr_run), .ddr_idle(1'b1)
+);
+
+// the model, on clk: compared first (the DUT's state after the last edge), then stepped from this cycle's inputs
+reg  [31:0] seq = 1, m_gpo = 0, m_ticks = 0, last_acc = 0;
+integer     acc_ep [0:QN-1];
+integer     epoch = 0, unp = 0, n_acc = 0, n_drop = 0, n_rst = 0, n_midrst = 0, n_hrst = 0, n_coinc = 0;
+integer     n_w1c = 0, n_alias = 0, n_part = 0, n_burst = 0, n_rel = 0, n_mdl = 0;
+reg         m_rel = 0, m_run = 0, m_ovf = 0, m_hq = 1, m_rq = 1, by_rst = 0;
+reg  [31:0] rst_inflight = 0;
+reg  [15:0] m_cnt = 0;
+integer     ii;
+initial for (ii = 0; ii < QN; ii = ii + 1) acc_ep[ii] = -1;
+
+task qfail(input [8*72-1:0] what);
+	begin
+		fails = fails + 1;
+		if (n_mdl < 20) $display("FAIL %0s at %0t", what, $time);
+		n_mdl = n_mdl + 1;
+	end
+endtask
+
+function [31:0] m_word(input [20:0] a);
+	if (a[20:12] != 9'h010) m_word = released ? win_rdata : 32'hDEADBEEF;
+	else case ({a[11:2], 2'b00})
+		12'h000: m_word = 32'h4135_5348;
+		12'h00C: m_word = {29'd0, released, 1'b1, 1'b0};
+		12'h010: m_word = {31'd0, m_run};
+		12'h014: m_word = {31'd0, m_rel};
+		12'h018: m_word = m_ticks;
+		12'h100: m_word = m_gpo;
+		12'h114: m_word = {m_cnt, 3'd0, gp.level[4:0], 7'd0, m_ovf};
+		12'h11C: m_word = 32'h5CA6_23A4;
+		12'h10C, 12'h110, 12'h118: m_word = 0;
+		default: m_word = (a[11:2] > 10'h047) ? 32'd0 : bus_rdata;    // the words the model does not hold
+	endcase
+endfunction
+
+always @(posedge clk) begin : model
+	reg pg, full, hr;
+	pg = lw_waddr[20:12] == 9'h010;
+	full = lw_write && pg && lw_be == 4'hF;
+	hr = hrst && !m_hq;
+	if (!rst) begin
+		checks = checks + 1;
+		if (gp.rel_q !== m_rel || fabric_release !== m_rel) qfail("RELEASE differs from the model");
+		if (ddr_run !== m_run) qfail("RUN differs from the model");
+		if (gp_out !== m_gpo) qfail("GPO (gp_out) differs from the model");
+		if (gp.ovf_q !== m_ovf || gp.ovf_n !== m_cnt) qfail("ovf or ovf_count differs from the model");
+		if (gp.ticks !== m_ticks) qfail("TICKS differs from the model");
+		if (gp.level > DEPTH) qfail("level above DEPTH");
+		if (bus_rdata !== m_word(lw_raddr)) qfail("a shell read differs from the model");
+	end
+	checks = checks + 1;
+	if (win_write !== (lw_write && !pg && released) || win_wburst !== (lw_wburst && !pg && released))
+		qfail("win_write or win_wburst wrong");
+	if (rst && !m_rq) begin                               // F7: only the word already in flight may still cross
+		rst_inflight = gp.busy ? gp.gpo_x.lwsrc_d : 32'd0; by_rst = 1;
+	end
+	m_rq = rst;
+	if (rst) begin
+		m_rel = 0; m_run = 0; m_gpo = 0; m_ovf = 0; m_cnt = 0; m_ticks = 0; unp = 0;
+		if (gp.busy) n_midrst = n_midrst + 1;
+		epoch = epoch + 1;
+	end
+	else begin
+		m_ticks = m_ticks + 1;
+		if (hr) begin m_gpo = 0; epoch = epoch + 1; unp = 0; by_rst = 0; end
+		if (full && lw_waddr[11:2] == 10'h040 && !hrst) begin
+			if (gp.full) begin
+				n_drop = n_drop + 1;
+				if (unp + 3 < DEPTH) begin qfail("a store dropped while the queue had room"); $display("   unpresented %0d", unp); end
+				m_ovf = 1; if (m_cnt != 16'hFFFF) m_cnt = m_cnt + 1;
+			end
+			else begin acc_ep[lw_wdata] = epoch; unp = unp + 1; n_acc = n_acc + 1; last_acc = lw_wdata; m_gpo = lw_wdata; end
+		end
+		if (full && lw_waddr[11:2] == 10'h045 && lw_wdata[0]) begin
+			if (hr && m_ovf) n_coinc = n_coinc + 1;
+			m_ovf = 0;
+		end
+		if (full && lw_waddr[11:2] == 10'h005 && lw_wdata[0]) m_rel = 1;
+		if (hrst) m_run = 0;
+		else if (full && lw_waddr[11:2] == 10'h004) m_run = lw_wdata[0];
+	end
+	m_hq = rst || hrst;
+end
+
+// the clk_sys monitor
+integer run = 100, min_run = 1000000, n_pres = 0, n_zero = 0, zero_ep = -1, seen_ep = 0, n_old = 0, max_old = 0;
+integer n_old1 = 0, last_idx = 0, jj;
+reg [31:0] last_seen = 0;
+always @(posedge clk_sys) begin #0.001;
+	if (gp_out_sys !== last_seen) begin
+		checks = checks + 1;
+		n_pres = n_pres + 1;
+		if (run < 3) begin qfail("a word held fewer than three clk_sys cycles"); end
+		if (run < min_run) min_run = run;
+		if (seen_ep != epoch) begin seen_ep = epoch; n_old = 0; end
+		if (^gp_out_sys === 1'bx) qfail("an unknown word presented");
+		else if (gp_out_sys == 0) begin
+			n_zero = n_zero + 1;
+			if (epoch == zero_ep) qfail("a 0 presented with no reset since the last 0");
+			zero_ep = epoch;
+		end
+		else if (gp_out_sys >= seq || acc_ep[gp_out_sys] < 0) qfail("a word presented that no accepted store made");
+		else if (gp_out_sys <= last_idx) qfail("a word presented out of order or twice");
+		else begin
+			for (jj = last_idx + 1; jj < gp_out_sys; jj = jj + 1)
+				if (acc_ep[jj] == epoch) qfail("an accepted store skipped with no reset after it");
+			if (acc_ep[gp_out_sys] == epoch) unp = unp - 1;
+			else begin
+				n_old = n_old + 1; if (n_old > max_old) max_old = n_old;
+				if (n_old == 1) n_old1 = n_old1 + 1;
+				if (n_old > 1) qfail("after a reset, a word presented that was not the one in flight");
+				if (by_rst && gp_out_sys !== rst_inflight) qfail("after rst, an old word presented that was not in flight at it");
+			end
+			last_idx = gp_out_sys;
+		end
+		last_seen = gp_out_sys;
+		run = 1;
+	end
+	else run = run + 1;
+end
+
+task shell_store(input [11:0] o, input [31:0] d);
+	begin lw_write = 1; lw_waddr = {9'h010, o}; lw_wdata = d; lw_be = 4'hF; end
+endtask
+
+initial begin : stim
+	integer op, k, g;
+	reg [11:0] o;
+	cycles(6);
+	@(negedge clk) rst = 0;
+	for (op = 0; op < `A5_QOPS; op = op + 1) begin
+		@(negedge clk);
+		lw_write = 0; lw_wburst = 0; lw_be = 4'hF;
+		g = rnd(80) * 4;
+		lw_raddr = rnd(4) ? {9'h010, g[11:0]} : $random(seed);
+		win_rdata = $random(seed);
+		k = rnd(1000);
+		case (rnd(4)) 0: o = 12'h014; 1: o = 12'h010; 2: o = 12'h100; default: o = 12'h114; endcase
+		if (k < 3) begin rst = 1; n_rst = n_rst + 1; cycles(rnd(12)); @(negedge clk) rst = 0; end
+		else if (k < 6) begin hrst = 1; n_hrst = n_hrst + 1; cycles(rnd(40)); @(negedge clk) hrst = 0; end
+		else if (k < 9) begin                                    // lw_hrst rises with a W1C in the same cycle
+			hrst = 1; n_hrst = n_hrst + 1; shell_store(12'h114, 1);
+			@(negedge clk) lw_write = 0; cycles(rnd(20)); @(negedge clk) hrst = 0;
+		end
+		else if (k < 14) sys_run = !sys_run;
+		else if (k < 16) released = !released;
+		else if (k < 30) begin shell_store(12'h114, rnd(4) != 0); n_w1c = n_w1c + 1; end
+		else if (k < 33) begin shell_store(12'h014, $random(seed)); n_rel = n_rel + 1; end
+		else if (k < 36) shell_store(12'h010, $random(seed));
+		else if (k < 44) begin shell_store(o, $random(seed)); lw_be = rnd(15); n_part = n_part + 1; end
+		else if (k < 50) begin lw_wburst = 1; lw_waddr = {9'h010, o}; lw_wdata = $random(seed); n_burst = n_burst + 1; end
+		else if (k < 58) begin
+			lw_write = rnd(2); lw_wburst = !lw_write; lw_wdata = $random(seed); n_alias = n_alias + 1;
+			g = rnd(512); if (g == 9'h010) g = 9'h011;
+			lw_waddr = {g[8:0], o};
+		end
+		else if (k < 70) begin shell_store(12'h100, seq); lw_be = 1 + rnd(14); seq = seq + 1; n_part = n_part + 1; end
+		else if (k < 700) begin shell_store(12'h100, seq); seq = seq + 1; end
+		else begin g = rnd(100); cycles((g < 90) ? rnd(4) : rnd(200)); end
+		if (seq >= QN - 2) op = `A5_QOPS;
+	end
+	@(negedge clk) begin lw_write = 0; lw_wburst = 0; sys_run = 1; end
+	cycles(20000 + 20 * `A5_SYS_HP_PS / `A5_BR_HP_PS * DEPTH);
+	check(gp.level == 0, "the queue did not drain");
+	check(acc_ep[last_acc] != epoch || gp_out_sys == last_acc, "the last accepted store was not presented");
+`ifdef LW_TB_CDC
+	check(gp.gpo_x.cap.m_n == 0, "a capture took a bit still in flight");
+`endif
+	check(n_drop > 0 && n_coinc > 0 && n_midrst > 0 && n_old1 > 0 && n_rel > 0 && n_alias > 0,
+	      "coverage: no drop, no W1C at an lw_hrst rise with ovf set, no mid-transfer rst, or no old word after one");
+	$display("Q: stores %0d accepted %0d dropped %0d; W1C %0d (%0d at an lw_hrst rise with ovf set); partial %0d, burst %0d,",
+	         seq - 1, n_acc, n_drop, n_w1c, n_coinc, n_part, n_burst);
+	$display("Q: aliased %0d; rst %0d (%0d rst cycles with the crossing busy), lw_hrst %0d; presented %0d (zeros %0d), the one word",
+	         n_alias, n_rst, n_midrst, n_hrst, n_pres, n_zero);
+	$display("Q: in flight presented after a reset %0d times, never more than %0d; shortest hold %0d", n_old1, max_old,
+	         min_run);
 	$display("%s: %0d checks, %0d failures", fails ? "FAILED" : "PASSED", checks, fails);
 	$finish;
 end

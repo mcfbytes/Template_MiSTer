@@ -62,12 +62,12 @@
 `define DE25_CAP_HDMI           2
 `define DE25_CAP_AUDIO          3
 
-// SHELL_STAT bits: {29'd0, released, ddr_idle, 1'b0}; released is the stage-2 gate enable as it stands.
+// SHELL_STAT bits: {29'd0, released, ddr_idle, 1'b0}; released is RELEASE as stage 2 sees it, never the gate enable.
 `define DE25_ST_DDR_IDLE        1
 `define DE25_ST_RELEASED        2
 
-// FABRIC_CTRL bits: RELEASE, set by a store of 1, sticky until reconfiguration (a store of 0 is ignored).
-// TICKS counts bridge-clock cycles from the shell's reset: two reads a known time apart measure the clock.
+// FABRIC_CTRL bits: RELEASE, set by a store of 1, sticky until the shell's reset (reconfiguration or h2f_reset;
+// a store of 0 and lw_hrst alone leave it).  TICKS counts bridge-clock cycles, 0 again at every shell reset.
 `define DE25_FC_RELEASE         0
 
 // PAIR_STAT: {ovf_count[31:16], 3'd0, level[12:8], 7'd0, ovf[0]}; ovf is write-1-to-clear, ovf_count only counts.
