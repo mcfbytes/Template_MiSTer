@@ -1,0 +1,14 @@
+# tb/de25/run.sh arm F: name|arm|file under sys/|sed script.  Each mutant is built into a scratch copy of sys/
+# and its arm must FAIL; a mutation that does not change its file fails arm F too.
+fw_orphan_kept|A100|de25/hps_lw_bridge_a5.sv|s@^wire w_free = hrst_fall & wmark & ~w_hs;@wire w_free = 1'b0;@
+fw_bid_zero|A100|de25/hps_lw_bridge_a5.sv|s@^assign bid       = bid_q;@assign bid       = {IW{1'b0}};@
+fw_rlast_early|D100|de25/hps_lw_bridge_a5.sv|s@^assign rlast    = (rbeat == rlen_q);@assign rlast    = (rbeat + 8'd1 == rlen_q);@
+fw_w_before_aw|A100|de25/hps_lw_bridge_a5.sv|s@^assign wready    = !rst && (wstate == W_DATA);@assign wready    = !rst \&\& (wstate != W_RESP);@
+fw_ready_in_rst|A100|de25/hps_lw_bridge_a5.sv|s@^assign arready  = !rst && (rstate == R_IDLE);@assign arready  = (rstate == R_IDLE);@
+fw_high_aliases|A100|de25/hps_lw_bridge_a5.sv|s@^assign lw_write  = w_beat &  wsingle_q & ~whigh_q;@assign lw_write  = w_beat \&  wsingle_q;@
+fw_reg_not_reset|A100|de25/hps_lw_bridge_a5.sv|/^\t\trlen_q   <= 8'd0;$/d
+fw_wrap_as_incr|A100|de25/hps_lw_bridge_a5.sv|s@^\t\t\t2'b10:   step_addr = (a & ~mask) | ((a + inc) & mask);@\t\t\t2'b10:   step_addr = a + inc;@
+cdc_one_stage|C200_100|lw_cdc.sv|s@^assign q = lws1_q;@assign q = lws0_q;@
+gp_gpi_per_bit|C33_100|de25/lw_gp.sv|s@^wire \[31:0\] gpi_x;@wire [31:0] gpi_x, gpi_p;\nlw_sync #(.W(32)) gpi_ps(.clk(clk), .d(gp_in), .q(gpi_p));@;s@{1'b0, gpi_x\[30:0\] | gp_in_lw@{1'b0, gpi_p[30:0] | gp_in_lw@
+gp_never_full|C33_100|de25/lw_gp.sv|s@^wire         full  = level >= DEPTH_L;@wire         full  = 1'b0;@
+gp_partial_taken|C33_100|de25/lw_gp.sv|s@ && (lw_be == 4'hF);@;@

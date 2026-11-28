@@ -1,0 +1,80 @@
+//============================================================================
+//  de25_map.vh -- part of the DE25-Nano framework (sys/de25)
+//
+//  This program is free software; you can redistribute it and/or modify it
+//  under the terms of the GNU General Public License as published by the Free
+//  Software Foundation; either version 3 of the License, or (at your option)
+//  any later version.
+//
+//  This program is distributed in the hope that it will be useful, but WITHOUT
+//  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+//  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+//  more details.
+//
+//  You should have received a copy of the GNU General Public License along
+//  with this program.  If not, see <https://www.gnu.org/licenses/>.
+//============================================================================
+
+// The constants of LwMapGeneration 1 for the DE25-Nano shell, in one place. A host built for this map relies on
+// every value here; changing one is a new map generation (DE25_LW_MAP_GENERATION), never an edit in place.
+// Only DE25_* names are defined. LW addresses are byte offsets into the lightweight HPS-to-FPGA bridge.
+`ifndef DE25_MAP_VH
+`define DE25_MAP_VH
+
+// LwMapGeneration (this map; not the BuildGeneration of a manifest) and the shell's own version:
+// SHELL_GEN = {LwMapGeneration, version}.
+`define DE25_LW_MAP_GENERATION  16'd1
+`define DE25_SHELL_VERSION      16'd1
+
+// The bridge: 29 address bits (512 MiB) answered; the register bus behind the firewall decodes the low 2 MiB,
+// the span of the Linux node that maps it. At or above it a read returns DE25_LW_DEFAULT and a store is dropped.
+`define DE25_LW_ADDR_W          29
+`define DE25_LW_REG_BITS        21
+`define DE25_LW_DEFAULT         32'hDEADBEEF
+
+// The shell page: LW 0x1_0000, 4 KiB, outside the window. DE25_SHELL_PAGE is lw address [20:12].
+`define DE25_SHELL_BASE         21'h01_0000
+`define DE25_SHELL_PAGE         9'h010
+
+// Word offsets inside the shell page (byte offset [11:0]).
+`define DE25_SH_MAGIC           12'h000
+`define DE25_SH_GEN             12'h004
+`define DE25_SH_CAPS            12'h008
+`define DE25_SH_STAT            12'h00C
+`define DE25_SH_DDR_CTRL        12'h010
+// The pair page, LW 0x1_0100: F's words where F defines one. +0x0C and +0x10 read 0 and ignore stores.
+`define DE25_SH_GPO             12'h100
+`define DE25_SH_GPI             12'h104
+`define DE25_SH_PAIR_STATUS     12'h108
+`define DE25_SH_PAIR_STAT       12'h114
+`define DE25_SH_PAIR_MAGIC      12'h11C
+
+// SHELL_MAGIC "A5SH"; the pair's magic is the core magic, {DE25_PAIR_MAGIC_HI, core_type}.
+`define DE25_SHELL_MAGIC        32'h41355348
+`define DE25_PAIR_MAGIC_HI      24'h5CA623
+
+// SHELL_CAPS bits.
+`define DE25_CAP_PAIR           0
+`define DE25_CAP_DDR            1
+`define DE25_CAP_HDMI           2
+`define DE25_CAP_AUDIO          3
+
+// SHELL_STAT bits: {30'd0, ddr_idle, 1'b0}.
+`define DE25_ST_DDR_IDLE        1
+
+// PAIR_STAT: {ovf_count[31:16], 3'd0, level[12:8], 7'd0, ovf[0]}; ovf is write-1-to-clear, ovf_count only counts.
+`define DE25_PS_OVF             0
+
+// The GPO queue: words queued and not yet presented on clk_sys (at most 31: PAIR_STAT's level field), and the
+// clk_sys cycles each word is presented before the next replaces it.
+`define DE25_GPO_DEPTH          16
+`define DE25_GPO_MIN_HOLD       2
+
+// DDR_CTRL bits.
+`define DE25_DDR_RUN            0
+
+// The window the directory sits in: CONF_STR token AXI:40000:80000:LW.
+`define DE25_WIN_BASE           21'h04_0000
+`define DE25_WIN_SIZE           21'h08_0000
+
+`endif

@@ -1,0 +1,806 @@
+//============================================================================
+//  lw_a5_tb.sv -- part of the DE25-Nano framework's benches (tb/de25)
+//
+//  This program is free software; you can redistribute it and/or modify it
+//  under the terms of the GNU General Public License as published by the Free
+//  Software Foundation; either version 3 of the License, or (at your option)
+//  any later version.
+//
+//  This program is distributed in the hope that it will be useful, but WITHOUT
+//  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+//  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+//  more details.
+//
+//  You should have received a copy of the GNU General Public License along
+//  with this program.  If not, see <https://www.gnu.org/licenses/>.
+//============================================================================
+
+`timescale 1ns/1ps
+`default_nettype none
+
+// The bench of sys/de25's firewall, answering stub and shell page; tb/de25/run.sh names the arms.
+//   A5_ARM_A  hps_lw_bridge_a5 under random AXI4 traffic (tb/de25/axi4_m.sv), HPS resets mid-transaction
+//   A5_ARM_B  hps_lw_bridge_a5 and the AXI3 hps_lw_bridge driven alike, compared cycle by cycle
+//   A5_ARM_C  hps_lw_bridge_a5 + lw_gp with a clk_sys link front: P1, P2, P2b, P2c, P3
+//   A5_ARM_D  axi4_answer_all at 128 bits under random traffic
+// Every arm starts its DUT's registers at X (the crossing cells' at random: the a5_scramble.vh run.sh writes),
+// applies the resets, and fails on any register still X.  A5_BR_HP_PS is the bridge clock's half period.
+
+`ifndef A5_BR_HP_PS
+`define A5_BR_HP_PS 5000
+`endif
+`ifndef A5_SYS_HP_PS
+`define A5_SYS_HP_PS 14762
+`endif
+`ifndef A5_WORDS
+`define A5_WORDS 10000
+`endif
+`ifndef A5_TXNS
+`define A5_TXNS 60000
+`endif
+
+module tb;
+
+`ifndef A5_TIMEOUT_NS
+`define A5_TIMEOUT_NS 64'd4000000000
+`endif
+initial begin #(`A5_TIMEOUT_NS); $display("FAILED: timeout"); $finish; end
+
+integer fails = 0, checks = 0, seed = 1, i, j, k;
+reg clk = 0;
+always #(`A5_BR_HP_PS / 1000.0) clk = ~clk;
+
+task check(input ok, input [8*80-1:0] what);
+	begin
+		checks = checks + 1;
+		if (!ok) begin
+			fails = fails + 1;
+			if (fails <= 30) $display("FAIL %0s at %0t", what, $time);
+		end
+	end
+endtask
+
+task cycles(input integer n);
+	repeat (n) @(posedge clk);
+endtask
+
+// a bench that has failed this often has shown what it can: stop instead of running into the timeout
+`define A5_GIVE_UP always @(posedge clk) if (fails + chk.fails > 40) begin \
+	$display("FAILED: %0d checks, %0d failures (stopped early)", checks + chk.checks, fails + chk.fails); $finish; end
+
+`include "a5_scramble.vh"
+
+initial if (!$value$plusargs("lw_seed=%d", seed)) seed = 1;
+
+function integer rnd(input integer n);
+	rnd = (n <= 1) ? 0 : ($unsigned($random(seed)) % n);
+endfunction
+
+//////////////////////////////////////////////////////////////////////////////
+// arms A and D: random traffic, HPS resets, every state encoding forced
+//////////////////////////////////////////////////////////////////////////////
+`ifdef A5_ARM_A
+`define A5_RANDOM
+localparam DW = 32, AW = 29, MODE = 0, BUS = 1;
+`define A5_DUT fw
+`define A5_FW  fw.fw
+`endif
+`ifdef A5_ARM_D
+`define A5_RANDOM
+localparam DW = 128, AW = 38, MODE = 1, BUS = 0;
+`define A5_DUT aa
+`define A5_FW  aa.fw
+`endif
+
+`ifdef A5_RANDOM
+reg rst = 1, hps_rst_n = 1, mrst = 1, ren = 0, fast = 0;
+reg [31:0] n_target = 0;
+wire [3:0] awid, bid, arid, rid;
+wire [AW-1:0] awaddr, araddr;
+wire [7:0] awlen, arlen;
+wire [2:0] awsize, arsize;
+wire [1:0] awburst, arburst, bresp, rresp;
+wire awvalid, awready, wlast, wvalid, wready, bvalid, bready, arvalid, arready, rlast, rvalid, rready;
+wire [DW-1:0] wdata, rdata;
+wire [DW/8-1:0] wstrb;
+wire [20:0] lw_raddr, lw_waddr;
+wire lw_write, lw_wburst, lw_hrst, present, idle, idle_w;
+wire [1:0] lw_freed;
+wire [DW-1:0] lw_wdata;
+wire [DW/8-1:0] lw_be;
+integer wr_done, rd_done, aband;
+wire busy;
+
+axi4_m #(.DW(DW), .AW(AW), .IW(4), .MODE(MODE), .MAXOUT(4), .HOT_ADDR(29'h1_0100)) m
+(
+	.clk(clk), .rst(mrst), .random_en(ren), .n_wr(n_target), .n_rd(n_target), .fast_ready(fast),
+	.awid(awid), .awaddr(awaddr), .awlen(awlen), .awsize(awsize), .awburst(awburst), .awvalid(awvalid),
+	.awready(awready), .wdata(wdata), .wstrb(wstrb), .wlast(wlast), .wvalid(wvalid), .wready(wready),
+	.bid(bid), .bresp(bresp), .bvalid(bvalid), .bready(bready),
+	.arid(arid), .araddr(araddr), .arlen(arlen), .arsize(arsize), .arburst(arburst), .arvalid(arvalid),
+	.arready(arready), .rid(rid), .rdata(rdata), .rresp(rresp), .rlast(rlast), .rvalid(rvalid), .rready(rready),
+	.wr_done(wr_done), .rd_done(rd_done), .aband(aband), .busy(busy)
+);
+
+`ifdef A5_ARM_A
+hps_lw_bridge_a5 fw
+(
+	.clk(clk), .rst(rst), .hps_rst_n(hps_rst_n), .lw_hrst(lw_hrst), .lw_freed(lw_freed), .present(present),
+	.idle(idle), .idle_w(idle_w),
+	.awid(awid), .awaddr(awaddr), .awlen(awlen), .awsize(awsize), .awburst(awburst), .awlock(1'b0),
+	.awcache(4'd0), .awprot(3'd0), .awvalid(awvalid), .awready(awready),
+	.wdata(wdata), .wstrb(wstrb), .wlast(wlast), .wvalid(wvalid), .wready(wready),
+	.bid(bid), .bresp(bresp), .bvalid(bvalid), .bready(bready),
+	.arid(arid), .araddr(araddr), .arlen(arlen), .arsize(arsize), .arburst(arburst), .arlock(1'b0),
+	.arcache(4'd0), .arprot(3'd0), .arvalid(arvalid), .arready(arready),
+	.rid(rid), .rdata(rdata), .rresp(rresp), .rlast(rlast), .rvalid(rvalid), .rready(rready),
+	.lw_raddr(lw_raddr), .lw_rdata(`A5_MODEL(lw_raddr)), .lw_waddr(lw_waddr), .lw_write(lw_write),
+	.lw_wdata(lw_wdata), .lw_be(lw_be), .lw_wburst(lw_wburst)
+);
+`else
+assign lw_raddr = 0; assign lw_waddr = 0; assign lw_write = 0; assign lw_wburst = 0;
+assign lw_wdata = 0; assign lw_be = 0; assign present = 1; assign idle_w = 1;
+assign lw_hrst = aa.hrst; assign lw_freed = aa.fw.freed;
+axi4_answer_all #(.DW(128), .AW(38), .IW(4)) aa
+(
+	.clk(clk), .rst(rst), .hps_rst_n(hps_rst_n), .idle(idle),
+	.awid(awid), .awaddr(awaddr), .awlen(awlen), .awsize(awsize), .awburst(awburst), .awlock(1'b0),
+	.awcache(4'd0), .awprot(3'd0), .awvalid(awvalid), .awready(awready),
+	.wdata(wdata), .wstrb(wstrb), .wlast(wlast), .wvalid(wvalid), .wready(wready),
+	.bid(bid), .bresp(bresp), .bvalid(bvalid), .bready(bready),
+	.arid(arid), .araddr(araddr), .arlen(arlen), .arsize(arsize), .arburst(arburst), .arlock(1'b0),
+	.arcache(4'd0), .arprot(3'd0), .arvalid(arvalid), .arready(arready),
+	.rid(rid), .rdata(rdata), .rresp(rresp), .rlast(rlast), .rvalid(rvalid), .rready(rready)
+);
+`endif
+
+axi4_chk #(.DW(DW), .AW(AW), .IW(4), .BUS(BUS), .CHKDATA(1), .NAME("fw")) chk
+(
+	.clk(clk), .mrst(mrst),
+	.awid(awid), .awaddr(awaddr), .awlen(awlen), .awsize(awsize), .awburst(awburst), .awvalid(awvalid),
+	.awready(awready), .wdata(wdata), .wstrb(wstrb), .wlast(wlast), .wvalid(wvalid), .wready(wready),
+	.bid(bid), .bresp(bresp), .bvalid(bvalid), .bready(bready),
+	.arid(arid), .araddr(araddr), .arlen(arlen), .arsize(arsize), .arburst(arburst), .arvalid(arvalid),
+	.arready(arready), .rid(rid), .rdata(rdata), .rresp(rresp), .rlast(rlast), .rvalid(rvalid), .rready(rready),
+	.lw_write(lw_write), .lw_wburst(lw_wburst), .lw_waddr(lw_waddr), .lw_wdata(lw_wdata), .lw_be(lw_be)
+);
+`A5_GIVE_UP
+
+integer n_hrst = 0, n_rfreed = 0, n_wfreed = 0, n_rst = 0;
+always @(posedge clk) begin
+	if (lw_freed[0]) n_rfreed = n_rfreed + 1;
+	if (lw_freed[1]) n_wfreed = n_wfreed + 1;
+	// while rst is high the slave is silent
+	if (rst) check(!awready && !wready && !arready && !bvalid && !rvalid, "a READY or VALID while rst is high");
+end
+
+// a few directed transactions through the random machine: a short run from the current state
+task short_run(input integer n);
+	integer t0;
+	begin
+		n_target = wr_done + n; ren = 1;
+		t0 = 0;
+		while ((wr_done < n_target || rd_done < n_target) && t0 < 200000) begin @(posedge clk); t0 = t0 + 1; end
+		check(t0 < 200000, "short run did not complete");
+		ren = 0;
+	end
+endtask
+
+// the HPS reset: the master is reset with it (its VALIDs and READYs drop at the next edge), the fabric sees
+// hps_rst_n at a random instant; the master issues nothing until the fabric has seen the release
+reg hrst_go = 0;
+always begin : hps_resets
+	wait (hrst_go);
+	cycles(2000 + rnd(20000));
+	if (hrst_go) begin
+		#(rnd(9000) / 1000.0);
+		mrst = 1;
+		hps_rst_n = 0;
+		n_hrst = n_hrst + 1;
+		if (rnd(5) == 0) #(0.3 + rnd(3000) / 1000.0);
+		else cycles(1 + rnd(300));
+		hps_rst_n = 1;
+		cycles(8);
+		@(negedge clk) mrst = 0;
+	end
+end
+
+initial begin : main
+	integer s, w, t0, pg;
+	// every DUT register X (the cells' random), then the reset
+	#0.1;
+	scramble(0);
+	cycles(4 + rnd(5));
+	@(negedge clk) rst = 0;
+	@(posedge clk);
+	xcheck(0);
+	@(negedge clk) mrst = 0;
+	cycles(4);
+
+	// every encoding of both machines, the reset from each, then a short run
+	for (s = 0; s < 4; s = s + 1)
+		for (w = 0; w < 4; w = w + 1) begin
+			@(negedge clk);
+			mrst = 1; rst = 1;
+			scramble(0);
+			`A5_FW.rstate = s; `A5_FW.wstate = w;
+			cycles(4 + rnd(3));
+			@(negedge clk) rst = 0;
+			@(posedge clk);
+			xcheck(0);
+			check(`A5_FW.rstate == 0 && `A5_FW.wstate == 0, "a machine not idle after rst");
+			@(negedge clk) mrst = 0;
+			cycles(2);
+			check(idle === 1'b1, "idle not 1 after rst");
+			short_run(20);
+		end
+
+	// the torture run: random traffic, HPS resets at random instants
+	hrst_go = 1;
+	n_target = `A5_TXNS;
+	ren = 1;
+	t0 = 0;
+	pg = 0;
+	while ((wr_done < n_target || rd_done < n_target) && t0 < 200000) begin
+		@(posedge clk);
+		t0 = (wr_done + rd_done != pg) ? 0 : t0 + 1;     // cycles since the last completion
+		pg = wr_done + rd_done;
+	end
+	check(t0 < 200000, "no transaction completed for 200000 cycles");
+	hrst_go = 0;
+	ren = 0;
+	wait (!mrst);
+	cycles(2000);
+	chk.final_check(0);
+
+	check(wr_done + rd_done >= 2 * `A5_TXNS, "torture run incomplete");
+	check(n_hrst >= 5, "too few HPS resets");
+	check(n_rfreed > 0 && n_wfreed > 0, "no orphan freed on one of the machines");
+	check(chk.n_wfirst > 0, "no W before its AW");
+	check(chk.n_cross > 0 && chk.n_oversize > 0 && chk.n_narrow > 0, "no 4K-crossing, oversize or narrow read");
+	check(chk.n_fixed > 0 && chk.n_wrap > 0 && chk.n_rsvd > 0 && chk.n_long > 0, "a burst kind never ran");
+	check(chk.n_high > 0 && chk.n_single > 0, "no high or no single-beat store");
+	$display("%0d HPS resets, %0d read and %0d write machines freed, %0d transactions abandoned",
+	         n_hrst, n_rfreed, n_wfreed, aband);
+	fails = fails + chk.fails;
+	checks = checks + chk.checks;
+	$display("%s: %0d checks, %0d failures", fails ? "FAILED" : "PASSED", checks, fails);
+	$finish;
+end
+`endif
+
+//////////////////////////////////////////////////////////////////////////////
+// arm B: the AXI4 firewall equals the AXI3 one on what both serve
+//////////////////////////////////////////////////////////////////////////////
+`ifdef A5_ARM_B
+reg rst = 1, hps_rst_n = 1, mrst = 1, ren = 0, fast = 0;
+reg [31:0] n_target = 0;
+wire [3:0] m_awid, bid4, m_arid, rid4;
+wire [28:0] m_awaddr, m_araddr;
+wire [7:0] m_awlen, m_arlen;
+wire [2:0] m_awsize, m_arsize;
+wire [1:0] m_awburst, m_arburst, bresp4, rresp4;
+wire m_awvalid, awready4, m_wlast, m_wvalid, wready4, bvalid4, m_bready, m_arvalid, arready4, rlast4, rvalid4, m_rready;
+wire [31:0] m_wdata, rdata4;
+wire [3:0] m_wstrb;
+integer wr_done, rd_done, aband;
+wire busy;
+
+// the names tb/lw_stub_atom.sv reads
+wire [11:0] awid = {8'd0, m_awid}, arid = {8'd0, m_arid};
+wire [20:0] awaddr = m_awaddr[20:0], araddr = m_araddr[20:0];
+wire  [3:0] awlen = m_awlen[3:0], arlen = m_arlen[3:0];
+wire  [2:0] awsize = m_awsize, arsize = m_arsize;
+wire  [1:0] awburst = m_awburst, arburst = m_arburst;
+wire        awvalid = m_awvalid, arvalid = m_arvalid, wvalid = m_wvalid, wlast = m_wlast;
+wire [31:0] wdata = m_wdata;
+wire  [3:0] wstrb = m_wstrb;
+wire        bready = m_bready, rready = m_rready;
+
+axi4_m #(.DW(32), .AW(29), .IW(4), .MODE(2), .MAXOUT(4)) m
+(
+	.clk(clk), .rst(mrst), .random_en(ren), .n_wr(n_target), .n_rd(n_target), .fast_ready(fast),
+	.awid(m_awid), .awaddr(m_awaddr), .awlen(m_awlen), .awsize(m_awsize), .awburst(m_awburst),
+	.awvalid(m_awvalid), .awready(awready4), .wdata(m_wdata), .wstrb(m_wstrb), .wlast(m_wlast),
+	.wvalid(m_wvalid), .wready(wready4), .bid(bid4), .bresp(bresp4), .bvalid(bvalid4), .bready(m_bready),
+	.arid(m_arid), .araddr(m_araddr), .arlen(m_arlen), .arsize(m_arsize), .arburst(m_arburst),
+	.arvalid(m_arvalid), .arready(arready4), .rid(rid4), .rdata(rdata4), .rresp(rresp4), .rlast(rlast4),
+	.rvalid(rvalid4), .rready(m_rready), .wr_done(wr_done), .rd_done(rd_done), .aband(aband), .busy(busy)
+);
+
+wire [20:0] raddr4, waddr4, raddr3, waddr3;
+wire        write4, wburst4, hrst4, idle4, write3, wburst3, hrst3, idle3, present3, present4, idlew4;
+wire [31:0] wdata4, wdata3;
+wire  [3:0] be4, be3;
+wire  [1:0] freed4, freed3;
+
+hps_lw_bridge_a5 fw
+(
+	.clk(clk), .rst(rst), .hps_rst_n(hps_rst_n), .lw_hrst(hrst4), .lw_freed(freed4), .present(present4),
+	.idle(idle4), .idle_w(idlew4),
+	.awid(m_awid), .awaddr(m_awaddr), .awlen(m_awlen), .awsize(m_awsize), .awburst(m_awburst), .awlock(1'b0),
+	.awcache(4'd0), .awprot(3'd0), .awvalid(m_awvalid), .awready(awready4),
+	.wdata(m_wdata), .wstrb(m_wstrb), .wlast(m_wlast), .wvalid(m_wvalid), .wready(wready4),
+	.bid(bid4), .bresp(bresp4), .bvalid(bvalid4), .bready(m_bready),
+	.arid(m_arid), .araddr(m_araddr), .arlen(m_arlen), .arsize(m_arsize), .arburst(m_arburst), .arlock(1'b0),
+	.arcache(4'd0), .arprot(3'd0), .arvalid(m_arvalid), .arready(arready4),
+	.rid(rid4), .rdata(rdata4), .rresp(rresp4), .rlast(rlast4), .rvalid(rvalid4), .rready(m_rready),
+	.lw_raddr(raddr4), .lw_rdata(`A5_MODEL(raddr4)), .lw_waddr(waddr4), .lw_write(write4),
+	.lw_wdata(wdata4), .lw_be(be4), .lw_wburst(wburst4)
+);
+
+hps_lw_bridge a3
+(
+	.clk(clk), .hps_rst_n(hps_rst_n), .lw_hrst(hrst3), .lw_freed(freed3), .present(present3), .idle(idle3),
+	.lw_raddr(raddr3), .lw_rdata(`A5_MODEL(raddr3)), .lw_waddr(waddr3), .lw_write(write3), .lw_wdata(wdata3),
+	.lw_be(be3), .lw_wburst(wburst3)
+);
+
+axi4_chk #(.DW(32), .AW(29), .IW(4), .BUS(1), .CHKDATA(1), .NAME("fw")) chk
+(
+	.clk(clk), .mrst(mrst),
+	.awid(m_awid), .awaddr(m_awaddr), .awlen(m_awlen), .awsize(m_awsize), .awburst(m_awburst),
+	.awvalid(m_awvalid), .awready(awready4), .wdata(m_wdata), .wstrb(m_wstrb), .wlast(m_wlast),
+	.wvalid(m_wvalid), .wready(wready4), .bid(bid4), .bresp(bresp4), .bvalid(bvalid4), .bready(m_bready),
+	.arid(m_arid), .araddr(m_araddr), .arlen(m_arlen), .arsize(m_arsize), .arburst(m_arburst),
+	.arvalid(m_arvalid), .arready(arready4), .rid(rid4), .rdata(rdata4), .rresp(rresp4), .rlast(rlast4),
+	.rvalid(rvalid4), .rready(m_rready),
+	.lw_write(write4), .lw_wburst(wburst4), .lw_waddr(waddr4), .lw_wdata(wdata4), .lw_be(be4)
+);
+`A5_GIVE_UP
+
+integer n_cmp = 0, n_hrst = 0, n_freed = 0, n_wr3 = 0, n_rd3 = 0;
+reg cmp_on = 0;
+always @(posedge clk) if (cmp_on) begin
+	n_cmp = n_cmp + 1;
+	check(a3.awready === awready4 && a3.wready === wready4 && a3.arready === arready4, "B: a READY differs");
+	check(a3.bvalid === bvalid4 && a3.rvalid === rvalid4, "B: a VALID differs");
+	check(!bvalid4 || a3.bid === {8'd0, bid4}, "B: BID differs");
+	check(!rvalid4 || (a3.rid === {8'd0, rid4} && a3.rdata === rdata4 && a3.rlast === rlast4),
+	      "B: R payload differs");
+	check(raddr3 === raddr4 && waddr3 === waddr4, "B: a register-bus address differs");
+	check(write3 === write4 && wburst3 === wburst4, "B: lw_write or lw_wburst differs");
+	check(!write4 || (wdata3 === wdata4 && be3 === be4), "B: store data or strobes differ");
+	check(hrst3 === hrst4 && freed3 === freed4 && idle3 === idle4 && present3 === present4,
+	      "B: lw_hrst, lw_freed, idle or present differs");
+	if (write3) n_wr3 = n_wr3 + 1;
+	if (a3.rvalid && a3.rready) n_rd3 = n_rd3 + 1;
+	if (|freed3) n_freed = n_freed + 1;
+end
+
+reg hrst_go = 0;
+always begin : hps_resets
+	wait (hrst_go);
+	cycles(2000 + rnd(20000));
+	if (hrst_go) begin
+		@(negedge clk);           // both firewalls' cells resolve alike without the delay models
+		mrst = 1;
+		hps_rst_n = 0;
+		n_hrst = n_hrst + 1;
+		cycles(1 + rnd(300));
+		@(negedge clk) hps_rst_n = 1;
+		cycles(8);
+		@(negedge clk) mrst = 0;
+	end
+end
+
+initial begin : main
+	integer t0;
+	cycles(4);
+	@(negedge clk) rst = 0;
+	cycles(4);
+	@(negedge clk) begin mrst = 0; cmp_on = 1; end
+	hrst_go = 1;
+	n_target = `A5_TXNS / 2;
+	ren = 1;
+	t0 = 0;
+	while ((wr_done < n_target || rd_done < n_target) && t0 < 200000000) begin @(posedge clk); t0 = t0 + 1; end
+	hrst_go = 0; ren = 0;
+	wait (!mrst);
+	cycles(1000);
+	chk.final_check(0);
+	check(wr_done + rd_done >= `A5_TXNS, "compare run incomplete");
+	check(n_hrst > 0 && n_freed > 0, "no HPS reset freed a machine");
+	$display("%0d cycles compared, %0d register-bus stores, %0d read beats, %0d HPS resets, %0d frees",
+	         n_cmp, n_wr3, n_rd3, n_hrst, n_freed);
+	fails = fails + chk.fails;
+	checks = checks + chk.checks;
+	$display("%s: %0d checks, %0d failures", fails ? "FAILED" : "PASSED", checks, fails);
+	$finish;
+end
+`endif
+
+//////////////////////////////////////////////////////////////////////////////
+// arm C: the pair's contract against a clk_sys link front
+//////////////////////////////////////////////////////////////////////////////
+`ifdef A5_ARM_C
+localparam [28:0] SH = 29'h1_0000;
+localparam [28:0] A_GPO = SH + 29'h100, A_GPI = SH + 29'h104, A_PSTS = SH + 29'h108, A_PSTAT = SH + 29'h114;
+localparam [28:0] A_PMAG = SH + 29'h11C, A_STAT = SH + 29'h00C, A_DDR = SH + 29'h010;
+localparam [31:0] MAGIC = 32'h5CA623A4;
+localparam        DEPTH = 16, MIN_HOLD = 2;
+localparam [31:0] IOV = 32'h8000_0000, STB = 32'h0002_0000;
+
+reg clk_sys = 0, sys_run = 1;
+real sys_hp;
+initial begin
+	sys_hp = `A5_SYS_HP_PS * 1.00005 / 1000.0;
+	forever begin #(sys_hp); if (sys_run || clk_sys) clk_sys = ~clk_sys; end
+end
+
+reg rst = 1, rst_sys = 1, hps_rst_n = 1, mrst = 1, fast = 0;
+wire [3:0] awid, bid, arid, rid;
+wire [28:0] awaddr, araddr;
+wire [7:0] awlen, arlen;
+wire [2:0] awsize, arsize;
+wire [1:0] awburst, arburst, bresp, rresp;
+wire awvalid, awready, wlast, wvalid, wready, bvalid, bready, arvalid, arready, rlast, rvalid, rready;
+wire [31:0] wdata, rdata;
+wire [3:0] wstrb;
+wire [20:0] lw_raddr, lw_waddr;
+wire lw_write, lw_wburst, lw_hrst, present, idle, idle_w;
+wire [1:0] lw_freed;
+wire [31:0] lw_wdata, lw_rdata;
+wire [3:0] lw_be;
+integer wr_done, rd_done, aband;
+wire busy;
+
+axi4_m #(.DW(32), .AW(29), .IW(4), .MODE(0), .MAXOUT(1)) m
+(
+	.clk(clk), .rst(mrst), .random_en(1'b0), .n_wr(32'd0), .n_rd(32'd0), .fast_ready(fast),
+	.awid(awid), .awaddr(awaddr), .awlen(awlen), .awsize(awsize), .awburst(awburst), .awvalid(awvalid),
+	.awready(awready), .wdata(wdata), .wstrb(wstrb), .wlast(wlast), .wvalid(wvalid), .wready(wready),
+	.bid(bid), .bresp(bresp), .bvalid(bvalid), .bready(bready),
+	.arid(arid), .araddr(araddr), .arlen(arlen), .arsize(arsize), .arburst(arburst), .arvalid(arvalid),
+	.arready(arready), .rid(rid), .rdata(rdata), .rresp(rresp), .rlast(rlast), .rvalid(rvalid), .rready(rready),
+	.wr_done(wr_done), .rd_done(rd_done), .aband(aband), .busy(busy)
+);
+
+hps_lw_bridge_a5 fw
+(
+	.clk(clk), .rst(rst), .hps_rst_n(hps_rst_n), .lw_hrst(lw_hrst), .lw_freed(lw_freed), .present(present),
+	.idle(idle), .idle_w(idle_w),
+	.awid(awid), .awaddr(awaddr), .awlen(awlen), .awsize(awsize), .awburst(awburst), .awlock(1'b0),
+	.awcache(4'd0), .awprot(3'd0), .awvalid(awvalid), .awready(awready),
+	.wdata(wdata), .wstrb(wstrb), .wlast(wlast), .wvalid(wvalid), .wready(wready),
+	.bid(bid), .bresp(bresp), .bvalid(bvalid), .bready(bready),
+	.arid(arid), .araddr(araddr), .arlen(arlen), .arsize(arsize), .arburst(arburst), .arlock(1'b0),
+	.arcache(4'd0), .arprot(3'd0), .arvalid(arvalid), .arready(arready),
+	.rid(rid), .rdata(rdata), .rresp(rresp), .rlast(rlast), .rvalid(rvalid), .rready(rready),
+	.lw_raddr(lw_raddr), .lw_rdata(lw_rdata), .lw_waddr(lw_waddr), .lw_write(lw_write),
+	.lw_wdata(lw_wdata), .lw_be(lw_be), .lw_wburst(lw_wburst)
+);
+
+axi4_chk #(.DW(32), .AW(29), .IW(4), .BUS(1), .CHKDATA(0), .NAME("fw")) chk
+(
+	.clk(clk), .mrst(mrst),
+	.awid(awid), .awaddr(awaddr), .awlen(awlen), .awsize(awsize), .awburst(awburst), .awvalid(awvalid),
+	.awready(awready), .wdata(wdata), .wstrb(wstrb), .wlast(wlast), .wvalid(wvalid), .wready(wready),
+	.bid(bid), .bresp(bresp), .bvalid(bvalid), .bready(bready),
+	.arid(arid), .araddr(araddr), .arlen(arlen), .arsize(arsize), .arburst(arburst), .arvalid(arvalid),
+	.arready(arready), .rid(rid), .rdata(rdata), .rresp(rresp), .rlast(rlast), .rvalid(rvalid), .rready(rready),
+	.lw_write(lw_write), .lw_wburst(lw_wburst), .lw_waddr(lw_waddr), .lw_wdata(lw_wdata), .lw_be(lw_be)
+);
+`A5_GIVE_UP
+
+// the core side: the word sys_top composes, a link front copied in behaviour from sys_top.v's
+wire [31:0] gp_out, gp_out_sys, gp_rdata;
+wire        gp_sel, ddr_run;
+reg         p3_mode = 0, lwbits = 1, io_wait = 0, stalls = 0, resp_chk = 1;
+reg  [31:0] p3_word = 0;
+reg  [13:0] p3_n = 0;
+wire        io_clk = gp_out_sys[17];
+wire [15:0] io_din = gp_out_sys[15:0];
+reg         rack = 0, io_ack = 0;
+reg  [15:0] io_dout = 0, io_word = 0;
+wire        io_strobe = ~rack & io_clk;
+wire [31:0] link_word = {14'd0, io_ack, 1'b0, io_dout};
+wire [31:0] gp_in = p3_mode ? p3_word : link_word;
+wire [31:0] gp_in_lw = lwbits ? {6'd0, present, idle_w, 1'b0, 1'b0, 22'd0} : 32'd0;
+
+assign lw_rdata = gp_sel ? gp_rdata : `A5_MODEL(lw_raddr);
+
+lw_gp #(.CAPS(32'hF), .DEPTH(DEPTH), .MIN_HOLD(MIN_HOLD)) gp
+(
+	.clk(clk), .rst(rst), .lw_hrst(lw_hrst),
+	.lw_raddr(lw_raddr), .sel(gp_sel), .rdata(gp_rdata), .lw_waddr(lw_waddr), .lw_write(lw_write),
+	.lw_wdata(lw_wdata), .lw_be(lw_be),
+	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(rst_sys), .gp_out_sys(gp_out_sys), .gp_in(gp_in),
+	.gp_in_lw(gp_in_lw), .core_magic(MAGIC), .ddr_run(ddr_run), .ddr_idle(1'b1)
+);
+
+function [15:0] f_up(input [15:0] w);  f_up = {w[7:0], w[15:8]} ^ 16'h5A3C; endfunction
+function [15:0] f_dn(input [15:0] w);  f_dn = ~w ^ 16'h0F0F;               endfunction
+function [15:0] h16(input [13:0] n);   h16 = (n * 16'd40503) ^ {n[5:0], n[13:4]} ^ 16'hC3A5; endfunction
+
+// the words the host strobes, in order, and the link front's check of each (zero loss, zero repeat)
+reg  [15:0] sq [0:4095];
+integer     sq_w = 0, sq_r = 0, n_link = 0, link_bad = 0;
+
+always @(posedge clk_sys) begin
+	// the link front of sys_top.v: rack follows the strobe unless io_wait, io_ack follows rack
+	if (~io_wait | io_strobe) begin
+		rack   <= io_clk;
+		io_ack <= rack;
+		if (rack != io_ack) io_dout <= rack ? f_up(io_word) : f_dn(io_word);   // reply moves with the ack edge
+	end
+	if (io_strobe) begin
+		io_word <= io_din;
+		n_link = n_link + 1;
+		if (resp_chk) begin
+			if (sq_r == sq_w || sq[sq_r % 4096] !== io_din) link_bad = link_bad + 1;
+			if (sq_r != sq_w) sq_r = sq_r + 1;
+		end
+	end
+	io_wait <= stalls ? (io_wait ? (rnd(4) != 0) : (rnd(8) == 0)) : 1'b0;
+	// P3's word: a count that moves every other cycle at random, each sample self-describing
+	if (p3_mode) begin
+		if (rnd(2)) p3_n = p3_n + 1;
+		p3_word <= {1'b1, p3_n[13:1], p3_n[0], 1'b0, h16(p3_n)};
+	end
+end
+
+// the P1 monitor: every word clk_sys presents is the next accepted store, held MIN_HOLD samples or more
+reg  [31:0] eq [0:4095];
+integer     eq_w = 0, eq_r = 0, run = 0, min_run = 1000000, n_pres = 0, n_drop = 0, max_level = 0;
+reg  [31:0] last_push = 0, last_seen = 0;
+reg         mon = 0;
+
+always @(posedge clk) if (!rst) begin
+	if (gp.hrst_rise) begin
+		if (last_push != 0) begin eq[eq_w % 4096] = 0; eq_w = eq_w + 1; last_push = 0; end
+	end
+	else if (gp.st_gpo) begin
+		if (gp.full) n_drop = n_drop + 1;
+		else if (lw_wdata != last_push) begin eq[eq_w % 4096] = lw_wdata; eq_w = eq_w + 1; last_push = lw_wdata; end
+	end
+	if (gp.level > max_level) max_level = gp.level;
+end
+
+always @(posedge clk_sys) if (mon) begin
+	if (gp_out_sys !== last_seen) begin
+		n_pres = n_pres + 1;
+		if (run < min_run) min_run = run;
+		check(run >= MIN_HOLD, "P1: a word presented for fewer than MIN_HOLD clk_sys cycles");
+		check(eq_r != eq_w, "P1: a word presented that no accepted store made");
+		check(eq_r == eq_w || eq[eq_r % 4096] === gp_out_sys, "P1: words presented out of order or wrong");
+		if (eq_r != eq_w) eq_r = eq_r + 1;
+		last_seen = gp_out_sys;
+		run = 1;
+	end
+	else run = run + 1;
+end
+
+task wr(input [28:0] a, input [31:0] d);
+	m.wr(a, d, 4'hF);
+endtask
+
+task wrp(input [28:0] a, input [31:0] d, input [3:0] s);
+	m.wr(a, d, s);
+endtask
+
+task rd(input [28:0] a, output [31:0] d);
+	m.rd(a, d);
+endtask
+
+task gpo(input [31:0] v);
+	begin
+		if (v[17] && resp_chk) begin sq[sq_w % 4096] = v[15:0]; sq_w = sq_w + 1; end
+		wr(A_GPO, v);
+	end
+endtask
+
+// every stored word presented, the handshake idle, the monitor caught up
+task quiet(input [8*40-1:0] where);
+	integer t;
+	begin
+		t = 0;
+		while ((gp.level != 0 || eq_r != eq_w) && t < 400000) begin
+			@(posedge clk); t = t + 1;
+		end
+		cycles(8 * `A5_SYS_HP_PS / `A5_BR_HP_PS + 8);
+		check(t < 400000, where);
+	end
+endtask
+
+initial begin : main
+	reg [31:0] v, r, last;
+	reg [13:0] n, pn;
+	integer t, w, polls, base_ovf, drops0, mn_gpo, mn_gpi;
+	reg [15:0] word;
+
+	#0.1;
+	scramble(0);
+	cycles(4 + rnd(4));
+	@(negedge clk) rst = 0;
+	@(negedge clk_sys) rst_sys = 0;
+	@(posedge clk); @(posedge clk_sys); #0.1;
+	xcheck(0);
+	@(negedge clk) mrst = 0;
+	// the reset word reaches clk_sys from whatever the cells woke with
+	t = 0;
+	while ((gp_out_sys !== 32'd0 || gp.level != 0) && t < 100000) begin
+		@(posedge clk); t = t + 1;
+	end
+	check(t < 100000, "the reset word never reached clk_sys");
+	cycles(8 * `A5_SYS_HP_PS / `A5_BR_HP_PS + 8);
+	last_seen = gp_out_sys; mon = 1;
+`ifdef LW_TB_CDC
+	// the scramble moved the cells' hold registers at time 0: those captures are not a handshake's
+	mn_gpo = gp.gpo_x.cap.m_n; mn_gpi = gp.gpi_c.cap.m_n;
+`endif
+
+	$display("-- C0: the shell page");
+	rd(SH, r);          check(r == 32'h41355348, "SHELL_MAGIC");
+	rd(SH + 4, r);      check(r == 32'h00010001, "SHELL_GEN");
+	rd(SH + 8, r);      check(r == 32'h0000000F, "SHELL_CAPS");
+	rd(A_STAT, r);      check(r == 32'h00000002, "SHELL_STAT");
+	rd(A_DDR, r);       check(r == 0 && !ddr_run, "DDR_CTRL starts 0");
+	wr(A_DDR, 1);       rd(A_DDR, r); check(r == 1 && ddr_run, "DDR_CTRL.RUN set");
+	wrp(A_DDR, 0, 4'h3); rd(A_DDR, r); check(r == 1, "a partial store to DDR_CTRL is dropped");
+	wr(A_DDR, 0);       rd(A_DDR, r); check(r == 0 && !ddr_run, "DDR_CTRL.RUN cleared");
+	rd(A_GPI, r);       check(r == MAGIC, "GPI in the ID view is the core magic");
+	rd(A_PMAG, r);      check(r == MAGIC, "PAIR_MAGIC");
+	rd(A_PSTAT, r);     check(r == 0, "PAIR_STAT starts 0");
+	wrp(A_GPO, 32'hFFFF_FFFF, 4'h7); rd(A_GPO, r); check(r == 0 && gp.level == 0, "a partial GPO store is dropped");
+	wr(SH + 29'h10C, 32'hFFFF_FFFF); wr(SH + 29'h110, 32'hFFFF_FFFF);
+	rd(SH + 29'h10C, r); check(r == 0, "+0x0C reads 0");
+	rd(SH + 29'h110, r); check(r == 0, "+0x10 reads 0");
+	rd(SH + 29'h118, r); check(r == 0, "+0x18 reads 0");
+	rd(SH + 29'h200, r); check(r == 0, "an unassigned offset reads 0");
+	rd(A_PSTAT, r);     check(r == 0 && !ddr_run, "stores to dead words alias nothing");
+	rd(29'h1000_0100, r); check(r == 32'hDEADBEEF, "an address above 2 MiB reads 0xDEADBEEF");
+	wr(29'h1001_0100, 32'h8000_1234); rd(A_GPO, r); check(r == 0, "a store above 2 MiB aliases nothing");
+	rd(29'h4_0000, r);  check(r == `A5_MODEL(21'h4_0000), "the window's word beside the page");
+	gpo(IOV);
+	rd(A_GPO, r);       check(r == IOV, "GPO reads back the last stored word");
+	rd(A_GPI, r);       check(r[31] == 0 && r[25] && r[24], "GPI: bit 31 is 0, present and idle_w are 1");
+	rd(A_PSTS, r);      check(r[31:1] == 1, "STATUS: ~gp_in[31] is 1");
+	quiet("C0 quiet");
+
+	$display("-- P3: GPI samples are snapshots of one clk_sys edge");
+	@(negedge clk_sys) begin lwbits = 0; p3_mode = 1; end
+	cycles(8 * `A5_SYS_HP_PS / `A5_BR_HP_PS + 8);
+	pn = 0; t = 0;
+	for (w = 0; w < `A5_WORDS; w = w + 1) begin
+		rd(A_GPI, r);
+		n = {r[30:18], r[17]};
+		check(r[31] == 0, "P3: GPI bit 31 reads 0");
+		check(r[15:0] == h16(n), "P3: a torn GPI sample");
+		check(n - pn < 14'h2000, "P3: a GPI sample older than the one before it");
+		if (n != pn) t = t + 1;
+		pn = n;
+		if (w % 1000 == 0) begin rd(A_PSTS, r); check(r[1] == 0, "STATUS: ~gp_in[31] is 0"); end
+		cycles(rnd(30));
+	end
+	check(t > `A5_WORDS / 50, "P3: the samples rarely moved");
+	$display("P3: %0d samples, %0d distinct", `A5_WORDS, t);
+	@(negedge clk_sys) begin p3_mode = 0; lwbits = 1; end
+	cycles(8 * `A5_SYS_HP_PS / `A5_BR_HP_PS + 8);   // a GPI sample is up to one round trip old
+
+	$display("-- P2b: the stock acked four-phase handshake");
+	stalls = 1; resp_chk = 1; max_level = 0; n_link = 0; link_bad = 0; sq_r = sq_w;   // from here on
+	rd(A_PSTAT, r); base_ovf = r[31:16];
+	for (w = 0; w < `A5_WORDS; w = w + 1) begin
+		word = $random(seed);
+		v = IOV | word;
+		gpo(v);
+		gpo(v | STB);
+		polls = 0;
+		do begin rd(A_GPI, r); polls = polls + 1; end while (!r[17] && polls < 100000);
+		check(r[17], "P2b: the ack never rose");
+		check(r[15:0] == f_up(word), "P2b: the sample with the ack's rise is not its reply");
+		check(r[25] && r[24] && !r[31], "P2b: GPI's present/idle_w/bit 31");
+		gpo(v);
+		polls = 0;
+		do begin rd(A_GPI, r); polls = polls + 1; end while (r[17] && polls < 100000);
+		check(!r[17], "P2b: the ack never fell");
+		check(r[15:0] == f_dn(word), "P2b: the sample with the ack's fall is not its reply");
+	end
+	stalls = 0;
+	quiet("P2b quiet");
+	rd(A_PSTAT, r);
+	check(r[0] == 0 && r[31:16] == base_ovf, "P2b: the acked handshake overflowed");
+	check(max_level <= 2, "P2b: level rose above 2");
+	check(link_bad == 0 && sq_r == sq_w, "P2b: the link front lost or repeated a word");
+	$display("P2b: %0d words, link front saw %0d strobes, max level %0d, %0d bad", `A5_WORDS, n_link, max_level,
+	         link_bad);
+
+	$display("-- P1: bursts of up to DEPTH stores, back to back");
+	fast = 1; resp_chk = 0;
+	for (w = 0; w < 200; w = w + 1) begin
+		k = 1 + rnd(DEPTH);
+		for (j = 0; j < k; j = j + 1) begin v = $random(seed); gpo(v); end
+		quiet("P1 burst quiet");
+	end
+	rd(A_PSTAT, r); check(r[0] == 0 && r[31:16] == base_ovf, "P1: a burst of DEPTH or fewer overflowed");
+	rd(A_GPO, r);   check(r == v, "P1: GPO reads the last stored word");
+
+	$display("-- P2: clk_sys stopped");
+	for (k = 0; k < 2; k = k + 1) begin
+		if (k == 1) begin @(negedge clk) gp.ovf_n = 16'hFFFD; base_ovf = 16'hFFFD; end
+		else begin rd(A_PSTAT, r); base_ovf = r[31:16]; end
+		sys_run = 0;
+		wait (!clk_sys);
+		cycles(4);
+		for (j = 0; j < DEPTH + 7; j = j + 1) begin
+			v = {1'b1, j[7:0], 23'h1234 + k};
+			if (j == DEPTH - 1) last = v;
+			gpo(v);
+		end
+		rd(A_PSTAT, r);
+		check(r[12:8] == DEPTH, "P2: level is not DEPTH with clk_sys stopped");
+		check(r[0] == 1, "P2: the overflow is not flagged");
+		check(r[31:16] == ((k == 0) ? base_ovf + 7 : 16'hFFFF), "P2: ovf_count wrong (or not saturating)");
+		rd(A_GPO, r);   check(r == last, "P2: GPO is not the last accepted word");
+		check(gp_out == last, "P2: gp_out is not the last accepted word");
+		sys_run = 1;
+		quiet("P2: the queued words never applied");
+		check(gp_out_sys == last, "P2: clk_sys does not end on the last accepted word");
+		wr(A_PSTAT, 1);
+		rd(A_PSTAT, r); check(r[0] == 0 && r[12:8] == 0, "P2: ovf not cleared by W1C, or level not 0");
+	end
+	rd(A_PSTAT, r); check(r[31:16] == 16'hFFFF, "P2: W1C cleared the count");
+
+	$display("-- P2c: the unacked fast discipline");
+	resp_chk = 1; sq_r = sq_w; link_bad = 0; drops0 = n_drop; t = n_link;
+	rd(A_PSTAT, r); base_ovf = r[31:16];
+	@(negedge clk) gp.ovf_n = 0;
+	for (w = 0; w < `A5_WORDS; w = w + 1) begin
+		word = $random(seed);
+		v = IOV | word;
+		gpo(v);
+		gpo(v | STB);
+		gpo(v);
+		if (n_drop != drops0) resp_chk = 0;
+	end
+	quiet("P2c quiet");
+	rd(A_PSTAT, r);
+	if (n_drop != drops0) begin
+		check(r[0] == 1, "P2c: drops not flagged");
+		check(r[31:16] == ((n_drop - drops0 > 16'hFFFF) ? 16'hFFFF : n_drop - drops0), "P2c: ovf_count != drops");
+	end
+	else check(link_bad == 0 && n_link - t == `A5_WORDS && r[0] == 0, "P2c: no overflow, yet a word was lost");
+`ifdef A5_SLOW
+	check(n_drop != drops0, "P2c: the fast discipline did not overflow at a slow clk_sys");
+`endif
+	$display("P2c: %0d words, %0d stores dropped, link front saw %0d strobes", `A5_WORDS, n_drop - drops0,
+	         n_link - t);
+	wr(A_PSTAT, 1);
+	fast = 0;
+
+	$display("-- the HPS reset returns GPO to 0");
+	wr(A_DDR, 1);
+	gpo(32'hC000_5555);
+	quiet("pre-reset quiet");
+	@(negedge clk) begin mrst = 1; hps_rst_n = 0; end
+	cycles(50);
+	@(negedge clk) hps_rst_n = 1;
+	cycles(8);
+	@(negedge clk) mrst = 0;
+	quiet("post-reset quiet");
+	rd(A_GPO, r); check(r == 0 && gp_out == 0, "GPO not 0 after the HPS reset");
+	check(gp_out_sys == 0, "gp_out_sys not 0 after the HPS reset");
+	rd(A_DDR, r); check(r == 0, "RUN not cleared by the HPS reset");
+	rd(A_GPI, r); check(r == MAGIC, "GPI not the ID view after the HPS reset");
+
+	mon = 0;
+	chk.final_check(0);
+	check(eq_r == eq_w, "a stored word never presented");
+`ifdef LW_TB_CDC
+	check(gp.gpo_x.cap.m_n == mn_gpo && gp.gpi_c.cap.m_n == mn_gpi, "a capture took a bit still in flight");
+	$display("delay models: GPO captures in flight %0d, GPI %0d (after the reset); edges moved %0d, %0d",
+	         gp.gpo_x.cap.m_n - mn_gpo, gp.gpi_c.cap.m_n - mn_gpi, gp.gpo_x.sync_r.m_n, gp.gpi_c.sync_r.m_n);
+`endif
+	check(min_run >= 3, "P1: a word held fewer than the three cycles the handshake promises");
+	$display("%0d words presented, shortest hold %0d clk_sys cycles", n_pres, min_run);
+	fails = fails + chk.fails;
+	checks = checks + chk.checks;
+	$display("%s: %0d checks, %0d failures", fails ? "FAILED" : "PASSED", checks, fails);
+	$finish;
+end
+`endif
+
+endmodule
+
+`default_nettype wire
