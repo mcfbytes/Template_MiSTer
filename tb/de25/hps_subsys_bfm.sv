@@ -1,0 +1,435 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//============================================================================
+//  hps_subsys_bfm.sv -- a bench stand-in for Altera's hps_subsys (tb/de25/top.sh)
+//
+//  This program is free software; you can redistribute it and/or modify it
+//  under the terms of the GNU General Public License as published by the Free
+//  Software Foundation; either version 3 of the License, or (at your option)
+//  any later version.
+//
+//  This program is distributed in the hope that it will be useful, but WITHOUT
+//  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+//  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+//  more details.
+//
+//  You should have received a copy of the GNU General Public License along
+//  with this program.  If not, see <https://www.gnu.org/licenses/>.
+//============================================================================
+
+`timescale 1ns/1ps
+`default_nettype none
+
+// BENCH ONLY. Module hps_subsys with the port list of the generated subsystem (gen/vds/hps_subsys/hps_subsys_bb.v of
+// the baseline at 8d88fc5, an interface fact), so de25_top elaborates unchanged. The LW bridge is an AXI4 master
+// driven by the tasks below (single-beat INCR, size 4 bytes, the host's accesses); every other master port is
+// idle, every slave port ready and silent, every pin output 0. h2f_reset_reset is `hrst`, which the bench drives.
+// Each LW task fails the bench if its response takes more than MAX_CYC bridge cycles: no access may wait on the
+// core's clock, so every response comes in a few fixed cycles (lat_max records the worst seen).
+
+module hps_subsys
+(
+	output wire [0:0]     emif_hps_emif_mem_0_mem_cs,
+	output wire [5:0]     emif_hps_emif_mem_0_mem_ca,
+	output wire [0:0]     emif_hps_emif_mem_0_mem_cke,
+	inout  wire [31:0]    emif_hps_emif_mem_0_mem_dq,
+	inout  wire [3:0]     emif_hps_emif_mem_0_mem_dqs_t,
+	inout  wire [3:0]     emif_hps_emif_mem_0_mem_dqs_c,
+	inout  wire [3:0]     emif_hps_emif_mem_0_mem_dmi,
+	output wire [0:0]     emif_hps_emif_mem_ck_0_mem_ck_t,
+	output wire [0:0]     emif_hps_emif_mem_ck_0_mem_ck_c,
+	output wire           emif_hps_emif_mem_reset_n_mem_reset_n,
+	input  wire           emif_hps_emif_oct_0_oct_rzqin,
+	input  wire           emif_hps_emif_ref_clk_0_clk,
+	input  wire [31:0]    f2h_irq0_in_irq,
+	input  wire [31:0]    f2h_irq1_in_irq,
+	input  wire [39:0]    f2sdram_araddr,
+	input  wire [1:0]     f2sdram_arburst,
+	input  wire [3:0]     f2sdram_arcache,
+	input  wire [4:0]     f2sdram_arid,
+	input  wire [7:0]     f2sdram_arlen,
+	input  wire           f2sdram_arlock,
+	input  wire [2:0]     f2sdram_arprot,
+	input  wire [3:0]     f2sdram_arqos,
+	output wire           f2sdram_arready,
+	input  wire [2:0]     f2sdram_arsize,
+	input  wire           f2sdram_arvalid,
+	input  wire [39:0]    f2sdram_awaddr,
+	input  wire [1:0]     f2sdram_awburst,
+	input  wire [3:0]     f2sdram_awcache,
+	input  wire [4:0]     f2sdram_awid,
+	input  wire [7:0]     f2sdram_awlen,
+	input  wire           f2sdram_awlock,
+	input  wire [2:0]     f2sdram_awprot,
+	input  wire [3:0]     f2sdram_awqos,
+	output wire           f2sdram_awready,
+	input  wire [2:0]     f2sdram_awsize,
+	input  wire           f2sdram_awvalid,
+	output wire [4:0]     f2sdram_bid,
+	input  wire           f2sdram_bready,
+	output wire [1:0]     f2sdram_bresp,
+	output wire           f2sdram_bvalid,
+	output wire [255:0]   f2sdram_rdata,
+	output wire [4:0]     f2sdram_rid,
+	output wire           f2sdram_rlast,
+	input  wire           f2sdram_rready,
+	output wire [1:0]     f2sdram_rresp,
+	output wire           f2sdram_rvalid,
+	input  wire [255:0]   f2sdram_wdata,
+	input  wire           f2sdram_wlast,
+	output wire           f2sdram_wready,
+	input  wire [31:0]    f2sdram_wstrb,
+	input  wire           f2sdram_wvalid,
+	input  wire [7:0]     f2sdram_aruser,
+	input  wire [7:0]     f2sdram_awuser,
+	input  wire [7:0]     f2sdram_wuser,
+	output wire [7:0]     f2sdram_buser,
+	input  wire [3:0]     f2sdram_arregion,
+	output wire [7:0]     f2sdram_ruser,
+	input  wire [3:0]     f2sdram_awregion,
+	input  wire           f2sdram_clk_clk,
+	input  wire           f2sdram_rst_reset,
+	input  wire [4:0]     fpga2hps_awid,
+	input  wire [37:0]    fpga2hps_awaddr,
+	input  wire [1:0]     fpga2hps_awdomain,
+	input  wire [3:0]     fpga2hps_awsnoop,
+	input  wire [7:0]     fpga2hps_awlen,
+	input  wire [2:0]     fpga2hps_awsize,
+	input  wire [2:0]     fpga2hps_arsize,
+	input  wire [1:0]     fpga2hps_awburst,
+	input  wire           fpga2hps_awlock,
+	input  wire [3:0]     fpga2hps_awcache,
+	input  wire [2:0]     fpga2hps_awprot,
+	input  wire [3:0]     fpga2hps_awqos,
+	input  wire           fpga2hps_awvalid,
+	output wire           fpga2hps_awready,
+	input  wire [255:0]   fpga2hps_wdata,
+	input  wire [31:0]    fpga2hps_wstrb,
+	input  wire           fpga2hps_wlast,
+	input  wire           fpga2hps_wvalid,
+	output wire           fpga2hps_wready,
+	input  wire [10:0]    fpga2hps_awstashnid,
+	input  wire           fpga2hps_awstashniden,
+	input  wire [4:0]     fpga2hps_awstashlpid,
+	input  wire           fpga2hps_awstashlpiden,
+	input  wire [5:0]     fpga2hps_awatop,
+	output wire [4:0]     fpga2hps_bid,
+	output wire [1:0]     fpga2hps_bresp,
+	output wire           fpga2hps_bvalid,
+	input  wire           fpga2hps_bready,
+	input  wire [4:0]     fpga2hps_arid,
+	input  wire [37:0]    fpga2hps_araddr,
+	input  wire [1:0]     fpga2hps_ardomain,
+	input  wire [3:0]     fpga2hps_arsnoop,
+	input  wire [7:0]     fpga2hps_arlen,
+	input  wire [1:0]     fpga2hps_arburst,
+	input  wire           fpga2hps_arlock,
+	input  wire [3:0]     fpga2hps_arcache,
+	input  wire [2:0]     fpga2hps_arprot,
+	input  wire [3:0]     fpga2hps_arqos,
+	input  wire           fpga2hps_arvalid,
+	output wire           fpga2hps_arready,
+	output wire [4:0]     fpga2hps_rid,
+	output wire [255:0]   fpga2hps_rdata,
+	output wire [1:0]     fpga2hps_rresp,
+	output wire           fpga2hps_rlast,
+	output wire           fpga2hps_rvalid,
+	input  wire           fpga2hps_rready,
+	input  wire [7:0]     fpga2hps_aruser,
+	input  wire [7:0]     fpga2hps_awuser,
+	input  wire [3:0]     fpga2hps_arregion,
+	input  wire [3:0]     fpga2hps_awregion,
+	input  wire [7:0]     fpga2hps_wuser,
+	output wire [7:0]     fpga2hps_buser,
+	output wire [7:0]     fpga2hps_ruser,
+	input  wire           fpga2hps_clk_clk,
+	input  wire           fpga2hps_rst_reset,
+	output wire           h2f_reset_reset,
+	output wire           h2f_warm_reset_handshake_reset_req,
+	input  wire           h2f_warm_reset_handshake_reset_ack,
+	output wire [3:0]     hps2fpga_awid,
+	output wire [37:0]    hps2fpga_awaddr,
+	output wire [7:0]     hps2fpga_awlen,
+	output wire [2:0]     hps2fpga_awsize,
+	output wire [1:0]     hps2fpga_awburst,
+	output wire           hps2fpga_awlock,
+	output wire [3:0]     hps2fpga_awcache,
+	output wire [2:0]     hps2fpga_awprot,
+	output wire           hps2fpga_awvalid,
+	input  wire           hps2fpga_awready,
+	output wire [127:0]   hps2fpga_wdata,
+	output wire [15:0]    hps2fpga_wstrb,
+	output wire           hps2fpga_wlast,
+	output wire           hps2fpga_wvalid,
+	input  wire           hps2fpga_wready,
+	input  wire [3:0]     hps2fpga_bid,
+	input  wire [1:0]     hps2fpga_bresp,
+	input  wire           hps2fpga_bvalid,
+	output wire           hps2fpga_bready,
+	output wire [3:0]     hps2fpga_arid,
+	output wire [37:0]    hps2fpga_araddr,
+	output wire [7:0]     hps2fpga_arlen,
+	output wire [2:0]     hps2fpga_arsize,
+	output wire [1:0]     hps2fpga_arburst,
+	output wire           hps2fpga_arlock,
+	output wire [3:0]     hps2fpga_arcache,
+	output wire [2:0]     hps2fpga_arprot,
+	output wire           hps2fpga_arvalid,
+	input  wire           hps2fpga_arready,
+	input  wire [3:0]     hps2fpga_rid,
+	input  wire [127:0]   hps2fpga_rdata,
+	input  wire [1:0]     hps2fpga_rresp,
+	input  wire           hps2fpga_rlast,
+	input  wire           hps2fpga_rvalid,
+	output wire           hps2fpga_rready,
+	input  wire           hps2fpga_clk_clk,
+	input  wire           hps2fpga_rst_reset,
+	input  wire           hps_io_hps_osc_clk,
+	inout  wire           hps_io_sdmmc_data0,
+	inout  wire           hps_io_sdmmc_data1,
+	output wire           hps_io_sdmmc_cclk,
+	inout  wire           hps_io_sdmmc_data2,
+	inout  wire           hps_io_sdmmc_data3,
+	inout  wire           hps_io_sdmmc_cmd,
+	input  wire           hps_io_usb0_clk,
+	output wire           hps_io_usb0_stp,
+	input  wire           hps_io_usb0_dir,
+	inout  wire           hps_io_usb0_data0,
+	inout  wire           hps_io_usb0_data1,
+	input  wire           hps_io_usb0_nxt,
+	inout  wire           hps_io_usb0_data2,
+	inout  wire           hps_io_usb0_data3,
+	inout  wire           hps_io_usb0_data4,
+	inout  wire           hps_io_usb0_data5,
+	inout  wire           hps_io_usb0_data6,
+	inout  wire           hps_io_usb0_data7,
+	output wire           hps_io_emac0_tx_clk,
+	output wire           hps_io_emac0_tx_ctl,
+	input  wire           hps_io_emac0_rx_clk,
+	input  wire           hps_io_emac0_rx_ctl,
+	output wire           hps_io_emac0_txd0,
+	output wire           hps_io_emac0_txd1,
+	input  wire           hps_io_emac0_rxd0,
+	input  wire           hps_io_emac0_rxd1,
+	output wire           hps_io_emac0_txd2,
+	output wire           hps_io_emac0_txd3,
+	input  wire           hps_io_emac0_rxd2,
+	input  wire           hps_io_emac0_rxd3,
+	inout  wire           hps_io_mdio0_mdio,
+	output wire           hps_io_mdio0_mdc,
+	output wire           hps_io_uart1_tx,
+	input  wire           hps_io_uart1_rx,
+	inout  wire           hps_io_i2c1_sda,
+	inout  wire           hps_io_i2c1_scl,
+	inout  wire           hps_io_gpio28,
+	inout  wire           hps_io_gpio34,
+	inout  wire           hps_io_gpio40,
+	inout  wire           hps_io_gpio41,
+	output reg  [3:0]     lwhps2fpga_awid,
+	output reg  [28:0]    lwhps2fpga_awaddr,
+	output reg  [7:0]     lwhps2fpga_awlen,
+	output reg  [2:0]     lwhps2fpga_awsize,
+	output reg  [1:0]     lwhps2fpga_awburst,
+	output reg            lwhps2fpga_awlock,
+	output reg  [3:0]     lwhps2fpga_awcache,
+	output reg  [2:0]     lwhps2fpga_awprot,
+	output reg            lwhps2fpga_awvalid,
+	input  wire           lwhps2fpga_awready,
+	output reg  [31:0]    lwhps2fpga_wdata,
+	output reg  [3:0]     lwhps2fpga_wstrb,
+	output reg            lwhps2fpga_wlast,
+	output reg            lwhps2fpga_wvalid,
+	input  wire           lwhps2fpga_wready,
+	input  wire [3:0]     lwhps2fpga_bid,
+	input  wire [1:0]     lwhps2fpga_bresp,
+	input  wire           lwhps2fpga_bvalid,
+	output reg            lwhps2fpga_bready,
+	output reg  [3:0]     lwhps2fpga_arid,
+	output reg  [28:0]    lwhps2fpga_araddr,
+	output reg  [7:0]     lwhps2fpga_arlen,
+	output reg  [2:0]     lwhps2fpga_arsize,
+	output reg  [1:0]     lwhps2fpga_arburst,
+	output reg            lwhps2fpga_arlock,
+	output reg  [3:0]     lwhps2fpga_arcache,
+	output reg  [2:0]     lwhps2fpga_arprot,
+	output reg            lwhps2fpga_arvalid,
+	input  wire           lwhps2fpga_arready,
+	input  wire [3:0]     lwhps2fpga_rid,
+	input  wire [31:0]    lwhps2fpga_rdata,
+	input  wire [1:0]     lwhps2fpga_rresp,
+	input  wire           lwhps2fpga_rlast,
+	input  wire           lwhps2fpga_rvalid,
+	output reg            lwhps2fpga_rready,
+	input  wire           lwhps2fpga_clk_clk,
+	input  wire           lwhps2fpga_rst_reset
+);
+
+localparam integer MAX_CYC = 64;
+
+reg     hrst = 1'b1;
+assign  h2f_reset_reset = hrst;
+assign  h2f_warm_reset_handshake_reset_req = 1'b0;
+
+assign emif_hps_emif_mem_0_mem_cs = '0;
+assign emif_hps_emif_mem_0_mem_ca = '0;
+assign emif_hps_emif_mem_0_mem_cke = '0;
+assign emif_hps_emif_mem_ck_0_mem_ck_t = '0;
+assign emif_hps_emif_mem_ck_0_mem_ck_c = '0;
+assign emif_hps_emif_mem_reset_n_mem_reset_n = '0;
+assign f2sdram_arready = '1;
+assign f2sdram_awready = '1;
+assign f2sdram_bid = '0;
+assign f2sdram_bresp = '0;
+assign f2sdram_bvalid = '0;
+assign f2sdram_rdata = '0;
+assign f2sdram_rid = '0;
+assign f2sdram_rlast = '0;
+assign f2sdram_rresp = '0;
+assign f2sdram_rvalid = '0;
+assign f2sdram_wready = '1;
+assign f2sdram_buser = '0;
+assign f2sdram_ruser = '0;
+assign fpga2hps_awready = '1;
+assign fpga2hps_wready = '1;
+assign fpga2hps_bid = '0;
+assign fpga2hps_bresp = '0;
+assign fpga2hps_bvalid = '0;
+assign fpga2hps_arready = '1;
+assign fpga2hps_rid = '0;
+assign fpga2hps_rdata = '0;
+assign fpga2hps_rresp = '0;
+assign fpga2hps_rlast = '0;
+assign fpga2hps_rvalid = '0;
+assign fpga2hps_buser = '0;
+assign fpga2hps_ruser = '0;
+assign h2f_warm_reset_handshake_reset_req = '0;
+assign hps2fpga_awid = '0;
+assign hps2fpga_awaddr = '0;
+assign hps2fpga_awlen = '0;
+assign hps2fpga_awsize = '0;
+assign hps2fpga_awburst = '0;
+assign hps2fpga_awlock = '0;
+assign hps2fpga_awcache = '0;
+assign hps2fpga_awprot = '0;
+assign hps2fpga_awvalid = '0;
+assign hps2fpga_wdata = '0;
+assign hps2fpga_wstrb = '0;
+assign hps2fpga_wlast = '0;
+assign hps2fpga_wvalid = '0;
+assign hps2fpga_bready = '1;
+assign hps2fpga_arid = '0;
+assign hps2fpga_araddr = '0;
+assign hps2fpga_arlen = '0;
+assign hps2fpga_arsize = '0;
+assign hps2fpga_arburst = '0;
+assign hps2fpga_arlock = '0;
+assign hps2fpga_arcache = '0;
+assign hps2fpga_arprot = '0;
+assign hps2fpga_arvalid = '0;
+assign hps2fpga_rready = '1;
+assign hps_io_sdmmc_cclk = '0;
+assign hps_io_usb0_stp = '0;
+assign hps_io_emac0_tx_clk = '0;
+assign hps_io_emac0_tx_ctl = '0;
+assign hps_io_emac0_txd0 = '0;
+assign hps_io_emac0_txd1 = '0;
+assign hps_io_emac0_txd2 = '0;
+assign hps_io_emac0_txd3 = '0;
+assign hps_io_mdio0_mdc = '0;
+assign hps_io_uart1_tx = '0;
+
+wire    clk = lwhps2fpga_clk_clk;
+integer lat_max = 0;
+integer n_rd = 0, n_wr = 0;
+reg [3:0] tid = 0;
+
+initial begin
+	{lwhps2fpga_awid, lwhps2fpga_awaddr, lwhps2fpga_awlen, lwhps2fpga_awsize, lwhps2fpga_awburst} = 0;
+	{lwhps2fpga_awlock, lwhps2fpga_awcache, lwhps2fpga_awprot, lwhps2fpga_awvalid} = 0;
+	{lwhps2fpga_wdata, lwhps2fpga_wstrb, lwhps2fpga_wlast, lwhps2fpga_wvalid} = 0;
+	{lwhps2fpga_arid, lwhps2fpga_araddr, lwhps2fpga_arlen, lwhps2fpga_arsize, lwhps2fpga_arburst} = 0;
+	{lwhps2fpga_arlock, lwhps2fpga_arcache, lwhps2fpga_arprot, lwhps2fpga_arvalid} = 0;
+	lwhps2fpga_bready = 1'b0;
+	lwhps2fpga_rready = 1'b0;
+end
+
+`ifndef VERILATOR   // the tasks are the bench host's; the lint run of tb/de25/top.sh reads the ports only
+task automatic lat(input integer c, input [28:0] a, input string what);
+	if (c > lat_max) lat_max = c;
+	if (c > MAX_CYC) begin
+		$display("FAIL hps_subsys BFM: %s at 0x%07h took %0d bridge cycles (more than %0d)", what, a, c, MAX_CYC);
+		$finish(1);
+	end
+endtask
+
+// Signals are sampled 0.1 ns after a rising edge, so a valid/ready pair seen high there transfers at the next edge.
+task automatic lw_write(input [28:0] a, input [31:0] d, input [3:0] s = 4'hF);
+	integer c;
+	reg aw_done, w_done, aw_hs, w_hs;
+	begin
+		@(posedge clk); #0.1;
+		tid = tid + 1'd1;
+		lwhps2fpga_awid = tid; lwhps2fpga_awaddr = a; lwhps2fpga_awlen = 0; lwhps2fpga_awsize = 3'd2;
+		lwhps2fpga_awburst = 2'd1; lwhps2fpga_awvalid = 1'b1;
+		lwhps2fpga_wdata = d; lwhps2fpga_wstrb = s; lwhps2fpga_wlast = 1'b1; lwhps2fpga_wvalid = 1'b1;
+		lwhps2fpga_bready = 1'b1;
+		aw_done = 0; w_done = 0; c = 0;
+		while (!(aw_done && w_done)) begin
+			aw_hs = lwhps2fpga_awvalid && lwhps2fpga_awready;
+			w_hs  = lwhps2fpga_wvalid && lwhps2fpga_wready;
+			@(posedge clk); #0.1; c = c + 1;
+			if (aw_hs) begin aw_done = 1; lwhps2fpga_awvalid = 1'b0; end
+			if (w_hs)  begin w_done = 1;  lwhps2fpga_wvalid = 1'b0; end
+			lat(c, a, "write address/data");
+		end
+		while (lwhps2fpga_bvalid !== 1'b1) begin
+			@(posedge clk); #0.1; c = c + 1;
+			lat(c, a, "write response");
+		end
+		if (lwhps2fpga_bid !== tid || lwhps2fpga_bresp !== 2'b00) begin
+			$display("FAIL hps_subsys BFM: write 0x%07h answered BID %h BRESP %b (expected %h OKAY)", a,
+			         lwhps2fpga_bid, lwhps2fpga_bresp, tid);
+			$finish(1);
+		end
+		@(posedge clk); #0.1;
+		lwhps2fpga_bready = 1'b0;
+		n_wr = n_wr + 1;
+	end
+endtask
+
+task automatic lw_read(input [28:0] a, output [31:0] d);
+	integer c;
+	reg ar_hs;
+	begin
+		@(posedge clk); #0.1;
+		tid = tid + 1'd1;
+		lwhps2fpga_arid = tid; lwhps2fpga_araddr = a; lwhps2fpga_arlen = 0; lwhps2fpga_arsize = 3'd2;
+		lwhps2fpga_arburst = 2'd1; lwhps2fpga_arvalid = 1'b1;
+		lwhps2fpga_rready = 1'b1;
+		c = 0; ar_hs = 0;
+		while (!ar_hs) begin
+			ar_hs = lwhps2fpga_arready === 1'b1;
+			@(posedge clk); #0.1; c = c + 1;
+			lat(c, a, "read address");
+		end
+		lwhps2fpga_arvalid = 1'b0;
+		while (lwhps2fpga_rvalid !== 1'b1) begin
+			@(posedge clk); #0.1; c = c + 1;
+			lat(c, a, "read data");
+		end
+		d = lwhps2fpga_rdata;
+		if (lwhps2fpga_rid !== tid || lwhps2fpga_rresp !== 2'b00 || lwhps2fpga_rlast !== 1'b1) begin
+			$display("FAIL hps_subsys BFM: read 0x%07h answered RID %h RRESP %b RLAST %b", a,
+			         lwhps2fpga_rid, lwhps2fpga_rresp, lwhps2fpga_rlast);
+			$finish(1);
+		end
+		@(posedge clk); #0.1;
+		lwhps2fpga_rready = 1'b0;
+		n_rd = n_rd + 1;
+	end
+endtask
+
+`endif
+
+endmodule
+
+`default_nettype wire
