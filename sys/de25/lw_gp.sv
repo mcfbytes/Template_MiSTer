@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //============================================================================
 //  lw_gp.sv -- part of the DE25-Nano framework (sys/de25)
 //
@@ -19,16 +20,26 @@
 `include "de25_map.vh"
 
 //============================================================================
-//  lw_gp  --  the shell page at LW 0x1_0000: the shell ID words, DDR_CTRL, and the link register pair (GPO, GPI)
-//             that the Agilex 5 lacks, built in fabric behind hps_lw_bridge_a5
+//  lw_gp  --  the shell page at LW 0x1_0000: the shell ID words, DDR_CTRL, the fabric release, and the link
+//             register pair (GPO, GPI) that the Agilex 5 lacks, built in fabric behind hps_lw_bridge_a5; and the
+//             register bus's read mux, which keeps the window out until the fabric is released
 //
-//  CONTRACT.
+//  CONTRACT.  lw_gp's bridge side is part of the SHELL (stage 1: alive once rst falls); the window and the core
+//  are stage 2, clocked only once `released`.
 //   * The page (byte offsets; names in sys/de25/de25_map.vh): 0x000 SHELL_MAGIC "A5SH", 0x004 SHELL_GEN
-//     {LwMapGeneration, version}, 0x008 SHELL_CAPS (CAPS), 0x00C SHELL_STAT {30'd0, ddr_idle, 1'b0}, 0x010
-//     DDR_CTRL {31'd0, RUN}; the pair, F's words where F defines one: 0x100 GPO, 0x104 GPI, 0x108 STATUS
-//     {30'd0, ~gp_in[31], gp_in[17]}, 0x114 PAIR_STAT {ovf_count[31:16], 3'd0, level[12:8], 7'd0, ovf}, 0x11C
-//     PAIR_MAGIC (the core magic).  Every other offset, 0x10C and 0x110 among them, reads 0 and ignores stores.
-//     sel is high while lw_raddr is in the page; rdata is 0 outside it.
+//     {LwMapGeneration, version}, 0x008 SHELL_CAPS (CAPS), 0x00C SHELL_STAT {29'd0, released, ddr_idle, 1'b0},
+//     0x010 DDR_CTRL {31'd0, RUN}, 0x014 FABRIC_CTRL {31'd0, RELEASE}, 0x018 TICKS; the pair, F's words where F
+//     defines one: 0x100 GPO, 0x104 GPI, 0x108 STATUS {30'd0, ~gp_in[31], gp_in[17]}, 0x114 PAIR_STAT
+//     {ovf_count[31:16], 3'd0, level[12:8], 7'd0, ovf}, 0x11C PAIR_MAGIC (the core magic).  Every other offset,
+//     0x10C and 0x110 among them, reads 0 and ignores stores.
+//   * The bus: bus_rdata is the page's word for an address in the page; outside it, the window's word (win_rdata)
+//     while `released`, else 0xDEADBEEF, so the unclocked window is never consulted.  win_write and win_wburst are
+//     the firewall's lw_write and lw_wburst for addresses outside the page while `released`, else 0: a store to
+//     the window before the release is dropped.  `released` is the top's stage-2 gate enable, a clk level.
+//   * RELEASE (fabric_release) is set by a full-word store with bit 0 = 1 and stays set until rst (a
+//     reconfiguration): a store of 0 and the HPS reset leave it.  The top gates the stage-2 clocks with it.
+//   * TICKS counts clk cycles from rst, one per cycle, wrapping at 2^32: two reads a known time apart measure the
+//     bridge clock, whose frequency nothing here assumes.
 //   * Stores take effect only as single full-word stores (lw_be 4'hF); a partial store anywhere in the page is
 //     dropped.  Nothing here is gated by the LW host enable: this page is the bootstrap.  Reads change nothing.
 //     Nothing here delays a bus access: every store and read is answered by the firewall in its fixed cycles.
@@ -52,11 +63,13 @@
 //     transition carries the reply word of that transition, never a torn one.  gp_in_lw carries the bits that are
 //     clk registers already (the firewall's present and idle_w, the host enable); its other bits must be 0, as must
 //     gp_in's at those positions.  A sample is at most one handshake round trip old.
-//   * rst (clk, synchronous) resets every state register; the queue then holds the word 0 twice: a handshake cell
-//     that woke inconsistent may lose the first launch, never the second, so gp_out_sys reaches 0 from any
-//     power-up state.  No register is on clk_sys: rst_sys is accepted for the top's uniformity and unused.  The
-//     queue's storage is data, read only where level says it holds a word.  No constant here depends on the
-//     frequency of either clock.
+//   * rst (clk, synchronous; the top's ninit_done | h2f_reset, so it comes again at every warm reboot, RELEASE
+//     cleared with the rest) resets every state register to its initial value, which is idle: with the bus idle,
+//     no output moves whatever order the registers wake in.  The queue then holds the word 0 twice (level reads 2
+//     until clk_sys first runs): a handshake cell whose clk_sys half woke inconsistent may lose the first launch,
+//     never the second, so gp_out_sys reaches 0 from any power-up state.  No register is on clk_sys: rst_sys is
+//     accepted for the top's uniformity and unused.  The queue's storage is data, read only where level says it
+//     holds a word.  No constant here depends on the frequency of either clock.
 //  Every crossing is an lw_cdc.sv cell.  ddr_idle and ddr_run are clk levels (the top crosses them to the DDR
 //  master's clock).
 //============================================================================
@@ -71,14 +84,21 @@ module lw_gp #(
 	input wire         rst,          // synchronous to clk
 	input wire         lw_hrst,      // the HPS reset as a clk level (the firewall's)
 
-	// the register bus (hps_lw_bridge_a5)
+	// the register bus (hps_lw_bridge_a5), and the window behind it
 	input wire  [20:0] lw_raddr,
-	output wire        sel,          // lw_raddr is in the shell page: the top muxes rdata over the window's word
-	output wire [31:0] rdata,
+	output wire [31:0] bus_rdata,    // to the firewall's lw_rdata
+	input wire  [31:0] win_rdata,    // the window's word for lw_raddr (lw_sys_window), stage 2
 	input wire  [20:0] lw_waddr,
 	input wire         lw_write,
+	input wire         lw_wburst,
 	input wire  [31:0] lw_wdata,
 	input wire   [3:0] lw_be,
+	output wire        win_write,    // lw_write for the window: outside the page, released
+	output wire        win_wburst,   // lw_wburst for the window, likewise
+
+	// the two-stage release
+	input wire         released,     // clk: the stage-2 gate enable as it stands
+	output wire        fabric_release, // clk: FABRIC_CTRL.RELEASE
 
 	output wire [31:0] gp_out,       // clk: GPO as last stored
 	input wire         clk_sys,
@@ -115,6 +135,8 @@ wire [11:0] wo       = {lw_waddr[11:2], 2'b00};
 wire        st_gpo   = wfull && wo == `DE25_SH_GPO && !lw_hrst;
 wire        st_pstat = wfull && wo == `DE25_SH_PAIR_STAT;
 wire        st_ddr   = wfull && wo == `DE25_SH_DDR_CTRL;
+wire        st_fab   = wfull && wo == `DE25_SH_FABRIC_CTRL;
+wire        wsel     = (lw_waddr[20:12] == `DE25_SHELL_PAGE);
 
 /////////////////////////////// GPO queue ////////////////////////////////
 
@@ -126,6 +148,8 @@ reg         hrst_q = 1'b1;
 reg         ovf_q  = 1'b0;
 reg  [15:0] ovf_n  = 16'd0;
 reg         run_q  = 1'b0;
+reg         rel_q  = 1'b0;
+reg  [31:0] ticks  = 32'd0;
 
 initial begin mem[0] = 32'd0; mem[1] = 32'd0; end
 
@@ -156,8 +180,13 @@ always @(posedge clk) begin
 		ovf_q  <= 1'b0;
 		ovf_n  <= 16'd0;
 		run_q  <= 1'b0;
+		rel_q  <= 1'b0;
+		ticks  <= 32'd0;
 	end
 	else begin
+		ticks <= ticks + 32'd1;
+		if (st_fab && lw_wdata[`DE25_FC_RELEASE]) rel_q <= 1'b1;
+
 		if (go) rp <= rp_n;
 		if (hrst_rise) begin
 			gpo_q              <= 32'd0;
@@ -184,6 +213,9 @@ end
 
 assign gp_out     = gpo_q;
 assign ddr_run    = run_q;
+assign fabric_release = rel_q;
+assign win_write  = lw_write && !wsel && released;
+assign win_wburst = lw_wburst && !wsel && released;
 
 
 /////////////////////////////////// GPI //////////////////////////////////
@@ -216,8 +248,10 @@ always @(*) begin
 		`DE25_SH_MAGIC:       word = `DE25_SHELL_MAGIC;
 		`DE25_SH_GEN:         word = {`DE25_LW_MAP_GENERATION, `DE25_SHELL_VERSION};
 		`DE25_SH_CAPS:        word = CAPS;
-		`DE25_SH_STAT:        word = {30'd0, ddr_idle, 1'b0};
+		`DE25_SH_STAT:        word = {29'd0, released, ddr_idle, 1'b0};
 		`DE25_SH_DDR_CTRL:    word = {31'd0, run_q};
+		`DE25_SH_FABRIC_CTRL: word = {31'd0, rel_q};
+		`DE25_SH_TICKS:       word = ticks;
 		`DE25_SH_GPO:         word = gpo_q;
 		`DE25_SH_GPI:         word = gpi;
 		`DE25_SH_PAIR_STATUS: word = {30'd0, ~gpi_x[31], gpi_x[17]};
@@ -227,8 +261,7 @@ always @(*) begin
 	endcase
 end
 
-assign sel   = rsel;
-assign rdata = rsel ? word : 32'd0;
+assign bus_rdata = rsel ? word : released ? win_rdata : `DE25_LW_DEFAULT;
 
 endmodule
 

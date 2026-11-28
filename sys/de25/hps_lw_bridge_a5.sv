@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //============================================================================
 //  hps_lw_bridge_a5.sv -- part of the DE25-Nano framework (sys/de25)
 //
@@ -38,9 +39,11 @@
 //     on lw_write in the cycle its data beat is accepted.  The beats of a burst store are accepted, answered and
 //     dropped, each pulsing lw_wburst.  A read samples lw_rdata in the cycle after its address (or previous beat)
 //     is accepted; a read burst steps on the address's low 12 bits, so one that would cross 4 KB wraps inside it.
-//   * rst (synchronous, clk) resets every register and holds the slave silent (no READY, no VALID): the host and
-//     BL31 issue nothing before the fabric is released.  Correctness rests on rst, never on a power-up value.
-//     rst lasts four clk cycles or more, so the HPS reset's chain (lw_arst, no reset by design) has flushed
+//   * rst (synchronous, clk; the top's ninit_done | h2f_reset, so it comes again at every warm reboot) resets
+//     every register and holds the slave silent (no READY, no VALID): the HPS issues nothing while it is high.
+//     Each register's initial value is its reset value, the idle state, and idle is a fixed point while no VALID
+//     is presented, so a register that wakes late from configuration stays idle.  rst lasts four clk cycles or
+//     more, so the HPS reset's chain (lw_arst, no reset by design) has flushed
 //     whatever it woke with before the machines may be marked.
 //   * An HPS reset (hps_rst_n) frees only an orphaned transaction, as hps_lw_bridge.sv does: one whose master made
 //     no handshake on its channel from the reset's rise (as lw_hrst) to its fall.

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # DE25 framework benches (tb/de25/lw_a5_tb.sv, tb/de25/axi4_m.sv), one run per arm; run from the repository root.
 #   A    hps_lw_bridge_a5 under random AXI4 traffic: AW and W in either order with random gaps, every burst type,
 #        LEN to 256, every size (and oversize), random IDs, random BREADY/RREADY stall modes, the 4 KB wrap, all
@@ -10,19 +11,26 @@
 #        with what both serve (LEN <= 15, below 2 MiB, HPS resets): every READY, VALID, payload and register-bus
 #        signal equal in every cycle
 #   C    hps_lw_bridge_a5 + lw_gp with a clk_sys link front, the crossing cells' delay models (LW_TB_CDC) and
-#        seeds LW_TB_SEEDS: the shell page, P3 (GPI snapshots never torn), P2b (the acked four-phase handshake
+#        seeds LW_TB_SEEDS: stage 1 alone (clk_sys without an edge: the IDs, TICKS one per bridge cycle, the
+#        masked window, the directed addresses of C10 as single, single-store and 16-beat accesses, each OKAY
+#        in its fixed cycles, before and after RELEASE; RELEASE sticky, SHELL_STAT.released), the shell page, P3 (GPI snapshots never torn), P2b (the acked four-phase handshake
 #        with io_wait stalls: zero loss, level <= 2), P1 (bursts of up to DEPTH stores: in order, each held >=
 #        MIN_HOLD), P2 (clk_sys stopped: fixed answers, DEPTH queued, the rest dropped and counted, saturating,
 #        applied in order on restart), P2c (the unacked fast discipline: overflow flagged and counted, required
 #        at 2 MHz), the HPS reset.  C<f>_<b>: clk_sys f = 2, 12, 21, 33, 53, 100, 150, 200 MHz (2, 12, 21.477,
-#        33.8688, 53.69, 100, 150, 200, plus 50 ppm), bridge clock b = 50 or 100 MHz
+#        33.8688, 53.69, 100, 150, 200, plus 50 ppm), bridge clock b = 50 or 100 MHz; last, a warm reboot (rst
+#        again, clk_sys running): RELEASE, released, GPO and the queue back to idle, then a second release
 #   D    axi4_answer_all at 128 bits, 38-bit addresses: arm A's torture with no bus behind it.  D50, D100
+#   P    the shell's fixed point (C9): firewall, answering stub and lw_gp with the bus idle (payloads random, no
+#        VALID), clk_sys stopped then running; every register held at its initial value, then woken one at a
+#        time in random order (or held X until it wakes), A5_ORDERS orders: no output ever leaves its idle value,
+#        and each of our registers' reset value is its initial value.  P50, P100
 #   V    verilator --lint-only -Wall on the three modules at their defaults and every lw_gp depth: silent
 #   F    fault injection: each mutant of tb/de25/faults.txt is built into a scratch copy and its arm must FAIL
-# Groups: A = A50 A100, C = every C arm, D = D50 D100; default: V A B C D.  A5_QUICK=1 shortens the runs.
+# Groups: A = A50 A100, C = every C arm, D = D50 D100, P = P50 P100; default: V A B C D P.  A5_QUICK=1 shortens the runs.
 # Outside the container: LW_TB_IMAGE names the image (iverilog >= 12); A5_TB_OUT the output directory.
 set -u
-ARMS=${A5_TB_ARMS:-${*:-V A B C D}}
+ARMS=${*:-${A5_TB_ARMS:-V A B C D P}}
 O=${A5_TB_OUT:-tb/de25/out}
 SRC=${A5_SRC:-sys}
 JOBS=${A5_JOBS:-8}
@@ -40,7 +48,7 @@ if [ -z "${A5_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]
 fi
 
 mkdir -p "$O"
-Q=""; [ -n "${A5_QUICK:-}" ] && Q="-DA5_TXNS=4000 -DA5_WORDS=600"
+Q=""; [ -n "${A5_QUICK:-}" ] && Q="-DA5_TXNS=4000 -DA5_WORDS=600 -DA5_ORDERS=40"
 RTL="$SRC/lw_cdc.sv $SRC/de25/hps_lw_bridge_a5.sv $SRC/de25/axi4_answer_all.sv $SRC/de25/lw_gp.sv"
 TB="tb/de25/axi4_m.sv tb/de25/lw_a5_tb.sv"
 
@@ -99,6 +107,45 @@ scramble() {
   grep -c "= 'bx" "$F" > "$O/$1/scrambled.n"
 }
 
+# fixpt ARM: a5_fixpt.vh, the hold / wake tasks of arm P over every register of the shell, lw_cdc.sv's cells
+# included; our registers (not the cells') also get the reset-equals-initial check
+fixpt() {
+  F="$O/$1/a5_fixpt.vh"; L1="$O/$1/fx.list"; mkdir -p "$O/$1"; : > "$L1"
+  for e in fw.fw:hps_lw_bridge_a5.sv:lw_axi4_regbus aa.fw:hps_lw_bridge_a5.sv:lw_axi4_regbus gp:lw_gp.sv:lw_gp; do
+    p=${e%%:*}; r=${e#*:}; f=${r%%:*}; m=${r#*:}
+    regs "$SRC/de25/$f" "$m" | while read -r nm ar; do [ "$ar" = 1 ] || echo "$p.$nm 1" >> "$L1"; done
+  done
+  for p in fw.hrst_c aa.hrst_c; do for r in lwa0_q lwa1_q sync.lws0_q sync.lws1_q; do echo "$p.$r 0"; done; done >> "$L1"
+  for p in gp.gpo_x gp.gpi_c; do
+    for r in lwsrc_d lwtg_r lwtg_a d_v cap.lwq_d sync_r.lws0_q sync_r.lws1_q sync_a.lws0_q sync_a.lws1_q; do
+      echo "$p.$r 0"; done; done >> "$L1"
+  awk '{ n[NR - 1] = $1; o[NR - 1] = $2 }
+    END {
+      N = NR
+      print "// written by tb/de25/run.sh for arm P: " N " registers"
+      print "localparam integer FX_N = " N ";"
+      m = 0; for (k = 0; k < N; k++) m += o[k]; print "localparam integer FX_OURS = " m ";"
+      for (k = 0; k < N; k++) print "reg [255:0] fx_s" k " = 0;"
+      print "task fx_snap(input dummy); begin"
+      for (k = 0; k < N; k++) print "  fx_s" k " = tb." n[k] ";"
+      print "end endtask"
+      print "task fx_hold(input integer k, input xm); begin case (k)"
+      for (k = 0; k < N; k++) print "  " k ": if (xm) force tb." n[k] " = \x27bx; else force tb." n[k] " = fx_s" k ";"
+      print "endcase end endtask"
+      print "task fx_wake(input integer k); begin case (k)"
+      for (k = 0; k < N; k++) print "  " k ": begin release tb." n[k] "; tb." n[k] " = fx_s" k "; end"
+      print "endcase end endtask"
+      print "task fx_init(input dummy); begin"
+      for (k = 0; k < N; k++)
+        print "  checks = checks + 1; if (^fx_s" k " === 1\x27bx) begin fails = fails + 1; $display(\"FAIL no initial value: " n[k] "\"); end"
+      print "end endtask"
+      print "task fx_rst(input dummy); begin"
+      for (k = 0; k < N; k++) if (o[k] == 1)
+        print "  checks = checks + 1; if (tb." n[k] " !== fx_s" k ") begin fails = fails + 1; $display(\"FAIL reset value is not the initial value: " n[k] "\"); end"
+      print "end endtask"
+    }' "$L1" > "$F"
+}
+
 # the arm's macros
 defs() {
   case $1 in
@@ -107,6 +154,8 @@ defs() {
     B) echo "-DA5_ARM_B -DA5_BR_HP_PS=5000";;
     D50) echo "-DA5_ARM_D -DA5_BR_HP_PS=10000";;
     D100) echo "-DA5_ARM_D -DA5_BR_HP_PS=5000";;
+    P50) echo "-DA5_ARM_P -DA5_BR_HP_PS=10000";;
+    P100) echo "-DA5_ARM_P -DA5_BR_HP_PS=5000";;
     C*_*) f=${1#C}; b=${f#*_}; f=${f%_*}
           case $f in 2) h=250000;; 12) h=41667;; 21) h=23281;; 33) h=14762;; 53) h=9313;; 100) h=5000;;
                      150) h=3333;; 200) h=2500;; *) return 1;; esac
@@ -121,6 +170,7 @@ defs() {
 run() {
   g=$1; d=$(defs "$g") || { echo "arm $g: FAILED (unknown arm)" > "$O/$g.verdict"; return; }
   scramble "$g"
+  case $g in P*) fixpt "$g";; esac
   X=""; [ "$g" = B ] && X="tb/lw_stub_atom.sv sys/hps_lw_bridge.sv"
   if ! iverilog -g2012 -DMISTER_LW $d $Q -I "$O/$g" -I "$SRC/de25" -I "$SRC" -s tb -o "$O/$g/tb.vvp" \
        $TB $RTL $X > "$O/$g/compile.log" 2>&1; then
@@ -161,7 +211,9 @@ faults() {
     cp sys/lw_cdc.sv "$M/"; cp sys/de25/*.sv sys/de25/*.vh "$M/de25/"
     cp "$M/$f" "$M/$f.orig"; sed -e "$sub" "$M/$f.orig" > "$M/$f"
     if cmp -s "$M/$f" "$M/$f.orig"; then echo "fault $nm: MUTATION DID NOT APPLY" >> "$O/F.log"; st=1; continue; fi
-    r=$(A5_SRC="$M" A5_TB_OUT="$O/F_$nm" A5_INNER=1 A5_QUICK=1 LW_TB_SEEDS=1 sh tb/de25/run.sh $arm | grep '^arm')
+    case $arm in F|V|"") echo "fault $nm: arm $arm cannot carry a mutant" >> "$O/F.log"; st=1; continue;; esac
+    r=$(A5_TB_ARMS="" A5_SRC="$M" A5_TB_OUT="$O/F_$nm" A5_INNER=1 A5_QUICK=1 LW_TB_SEEDS=1 sh tb/de25/run.sh "$arm" |
+        grep '^arm')
     case $r in *FAILED*) echo "fault $nm: CAUGHT by arm $arm: $(grep -h '^FAIL' "$O"/F_$nm/*/seed*.log | sort | uniq -c | sort -rn | head -3 | tr -s ' ' | tr '\n' ';')" >> "$O/F.log";;
                *) echo "fault $nm: MISSED by arm $arm ($r)" >> "$O/F.log"; st=1;; esac
   done < tb/de25/faults.txt
@@ -173,6 +225,7 @@ for g in $ARMS; do
   case $g in
     A) L="$L A50 A100";;
     D) L="$L D50 D100";;
+    P) L="$L P50 P100";;
     C) for f in 2 12 21 33 53 100 150 200; do for b in 50 100; do L="$L C${f}_$b"; done; done;;
     *) L="$L $g";;
   esac

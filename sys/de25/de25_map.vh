@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //============================================================================
 //  de25_map.vh -- part of the DE25-Nano framework (sys/de25)
 //
@@ -42,6 +43,8 @@
 `define DE25_SH_CAPS            12'h008
 `define DE25_SH_STAT            12'h00C
 `define DE25_SH_DDR_CTRL        12'h010
+`define DE25_SH_FABRIC_CTRL     12'h014
+`define DE25_SH_TICKS           12'h018
 // The pair page, LW 0x1_0100: F's words where F defines one. +0x0C and +0x10 read 0 and ignore stores.
 `define DE25_SH_GPO             12'h100
 `define DE25_SH_GPI             12'h104
@@ -59,8 +62,13 @@
 `define DE25_CAP_HDMI           2
 `define DE25_CAP_AUDIO          3
 
-// SHELL_STAT bits: {30'd0, ddr_idle, 1'b0}.
+// SHELL_STAT bits: {29'd0, released, ddr_idle, 1'b0}; released is the stage-2 gate enable as it stands.
 `define DE25_ST_DDR_IDLE        1
+`define DE25_ST_RELEASED        2
+
+// FABRIC_CTRL bits: RELEASE, set by a store of 1, sticky until reconfiguration (a store of 0 is ignored).
+// TICKS counts bridge-clock cycles from the shell's reset: two reads a known time apart measure the clock.
+`define DE25_FC_RELEASE         0
 
 // PAIR_STAT: {ovf_count[31:16], 3'd0, level[12:8], 7'd0, ovf[0]}; ovf is write-1-to-clear, ovf_count only counts.
 `define DE25_PS_OVF             0

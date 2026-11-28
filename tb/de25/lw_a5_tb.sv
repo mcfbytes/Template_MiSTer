@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //============================================================================
 //  lw_a5_tb.sv -- part of the DE25-Nano framework's benches (tb/de25)
 //
@@ -21,8 +22,10 @@
 // The bench of sys/de25's firewall, answering stub and shell page; tb/de25/run.sh names the arms.
 //   A5_ARM_A  hps_lw_bridge_a5 under random AXI4 traffic (tb/de25/axi4_m.sv), HPS resets mid-transaction
 //   A5_ARM_B  hps_lw_bridge_a5 and the AXI3 hps_lw_bridge driven alike, compared cycle by cycle
-//   A5_ARM_C  hps_lw_bridge_a5 + lw_gp with a clk_sys link front: P1, P2, P2b, P2c, P3
+//   A5_ARM_C  hps_lw_bridge_a5 + lw_gp with a clk_sys link front: the release, the directed addresses, P1, P2,
+//             P2b, P2c, P3, the warm reboot
 //   A5_ARM_D  axi4_answer_all at 128 bits under random traffic
+//   A5_ARM_P  the shell's fixed point: registers woken one at a time from their initial values (or X), bus idle
 // Every arm starts its DUT's registers at X (the crossing cells' at random: the a5_scramble.vh run.sh writes),
 // applies the resets, and fails on any register still X.  A5_BR_HP_PS is the bridge clock's half period.
 
@@ -34,6 +37,9 @@
 `endif
 `ifndef A5_WORDS
 `define A5_WORDS 10000
+`endif
+`ifndef A5_ORDERS
+`define A5_ORDERS 400
 `endif
 `ifndef A5_TXNS
 `define A5_TXNS 60000
@@ -417,11 +423,14 @@ end
 localparam [28:0] SH = 29'h1_0000;
 localparam [28:0] A_GPO = SH + 29'h100, A_GPI = SH + 29'h104, A_PSTS = SH + 29'h108, A_PSTAT = SH + 29'h114;
 localparam [28:0] A_PMAG = SH + 29'h11C, A_STAT = SH + 29'h00C, A_DDR = SH + 29'h010;
+localparam [28:0] A_FAB = SH + 29'h014, A_TICK = SH + 29'h018;
 localparam [31:0] MAGIC = 32'h5CA623A4;
 localparam        DEPTH = 16, MIN_HOLD = 2;
 localparam [31:0] IOV = 32'h8000_0000, STB = 32'h0002_0000;
 
-reg clk_sys = 0, sys_run = 1;
+reg clk_sys = 0, sys_run = 0;     // stage 2: no clk_sys until the release
+integer n_sys_edges = 0;
+always @(posedge clk_sys) n_sys_edges = n_sys_edges + 1;
 real sys_hp;
 initial begin
 	sys_hp = `A5_SYS_HP_PS * 1.00005 / 1000.0;
@@ -484,8 +493,9 @@ axi4_chk #(.DW(32), .AW(29), .IW(4), .BUS(1), .CHKDATA(0), .NAME("fw")) chk
 `A5_GIVE_UP
 
 // the core side: the word sys_top composes, a link front copied in behaviour from sys_top.v's
-wire [31:0] gp_out, gp_out_sys, gp_rdata;
-wire        gp_sel, ddr_run;
+wire [31:0] gp_out, gp_out_sys;
+wire        ddr_run, fabric_release, win_write, win_wburst;
+reg         released = 0;
 reg         p3_mode = 0, lwbits = 1, io_wait = 0, stalls = 0, resp_chk = 1;
 reg  [31:0] p3_word = 0;
 reg  [13:0] p3_n = 0;
@@ -498,13 +508,43 @@ wire [31:0] link_word = {14'd0, io_ack, 1'b0, io_dout};
 wire [31:0] gp_in = p3_mode ? p3_word : link_word;
 wire [31:0] gp_in_lw = lwbits ? {6'd0, present, idle_w, 1'b0, 1'b0, 22'd0} : 32'd0;
 
-assign lw_rdata = gp_sel ? gp_rdata : `A5_MODEL(lw_raddr);
+// the top's stage-2 gate as the bench stands it in: RELEASE as the stage-2 logic sees it, a cycle later
+always @(posedge clk) released <= !rst && fabric_release;
+
+integer n_winw = 0, n_winb = 0, cyc = 0, ar_cyc = 0, r_cyc = 0, w_cyc = 0, b_cyc = 0, d_beat = 0;
+reg     d_on = 0;
+reg [28:0] d_start = 0;
+reg  [31:0] tk_prev = 0;
+reg         tk_on = 0;
+always @(posedge clk) begin
+	cyc = cyc + 1;
+	if (win_write) n_winw = n_winw + 1;
+	if (win_wburst) n_winb = n_winb + 1;
+	check(released || !(win_write || win_wburst), "a store reached the window before the release");
+	if (arvalid && arready) begin ar_cyc = cyc; d_beat = 0; end
+	if (rvalid && rready) begin
+		r_cyc = cyc;
+		if (d_on) check(rdata == d_expect(d_start + 4 * d_beat), "directed: a read beat's word");
+		d_beat = d_beat + 1;
+	end
+	if (wvalid && wready) w_cyc = cyc;
+	if (bvalid && bready) b_cyc = cyc;
+	// TICKS: one per bridge-clock cycle from the shell's reset
+	if (tk_on && !rst) check(gp.ticks == tk_prev + 1, "TICKS did not advance by one");
+	tk_prev = gp.ticks; tk_on = !rst;
+end
+
+// what a directed read beat returns: the shell page's words are not among the directed addresses
+function [31:0] d_expect(input [28:0] a);
+	d_expect = (a >= 29'h20_0000 || !released) ? 32'hDEADBEEF : `A5_MODEL(a[20:0]);
+endfunction
 
 lw_gp #(.CAPS(32'hF), .DEPTH(DEPTH), .MIN_HOLD(MIN_HOLD)) gp
 (
 	.clk(clk), .rst(rst), .lw_hrst(lw_hrst),
-	.lw_raddr(lw_raddr), .sel(gp_sel), .rdata(gp_rdata), .lw_waddr(lw_waddr), .lw_write(lw_write),
-	.lw_wdata(lw_wdata), .lw_be(lw_be),
+	.lw_raddr(lw_raddr), .bus_rdata(lw_rdata), .win_rdata(`A5_MODEL(lw_raddr)), .lw_waddr(lw_waddr),
+	.lw_write(lw_write), .lw_wburst(lw_wburst), .lw_wdata(lw_wdata), .lw_be(lw_be), .win_write(win_write),
+	.win_wburst(win_wburst), .released(released), .fabric_release(fabric_release),
 	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(rst_sys), .gp_out_sys(gp_out_sys), .gp_in(gp_in),
 	.gp_in_lw(gp_in_lw), .core_magic(MAGIC), .ddr_run(ddr_run), .ddr_idle(1'b1)
 );
@@ -546,7 +586,10 @@ integer     eq_w = 0, eq_r = 0, run = 0, min_run = 1000000, n_pres = 0, n_drop =
 reg  [31:0] last_push = 0, last_seen = 0;
 reg         mon = 0;
 
-always @(posedge clk) if (!rst) begin
+always @(posedge clk) if (rst) begin
+	if (last_push != 0) begin eq[eq_w % 4096] = 0; eq_w = eq_w + 1; last_push = 0; end
+end
+else begin
 	if (gp.hrst_rise) begin
 		if (last_push != 0) begin eq[eq_w % 4096] = 0; eq_w = eq_w + 1; last_push = 0; end
 	end
@@ -603,6 +646,47 @@ task quiet(input [8*40-1:0] where);
 	end
 endtask
 
+// the directed cases: each address as a single read, a single store, and a 16-beat INCR read and store (one that
+// ends on the address where 16 beats from it would cross 4 KB), each answered OKAY in its fixed cycles
+reg [28:0] d_list [0:9];
+initial begin
+	d_list[0] = 29'h0000_0000; d_list[1] = 29'h0000_0004; d_list[2] = 29'h0000_FFFC; d_list[3] = 29'h0001_1000;
+	d_list[4] = 29'h0003_FFFC; d_list[5] = 29'h0007_FFFC; d_list[6] = 29'h0008_0000; d_list[7] = 29'h001F_FFFC;
+	d_list[8] = 29'h0020_0000; d_list[9] = 29'h1FFF_FFFC;
+end
+
+task directed(input [8*24-1:0] when);
+	integer i, w0, b0;
+	reg [28:0] a, bs;
+	reg [31:0] r;
+	reg low;
+	begin
+		fast = 1;
+		for (i = 0; i < 10; i = i + 1) begin
+			a = d_list[i];
+			bs = ((a % 4096) + 64 > 4096) ? a - 60 : a;
+			low = released && a < 29'h20_0000;
+			d_on = 1; d_start = a;
+			rd(a, r);
+			check(r_cyc - ar_cyc == 2, "directed: a single read not answered in its fixed cycles");
+			d_start = bs;
+			m.rdb(bs, 8'd15);
+			check(r_cyc - ar_cyc == 32, "directed: a 16-beat read not answered in its fixed cycles");
+			d_on = 0;
+			w0 = n_winw; b0 = n_winb;
+			wr(a, 32'hA5A5_0000 | i);
+			check(b_cyc - w_cyc == 1, "directed: a single store not answered in its fixed cycles");
+			check(n_winw - w0 == low, "directed: a single store reached the window wrongly");
+			m.wrb(bs, 8'd15, 32'h5A5A_0000 | i);
+			check(b_cyc - w_cyc == 1, "directed: a 16-beat store not answered in its fixed cycles");
+			check(n_winb - b0 == (low ? 16 : 0) && n_winw - w0 == low, "directed: a burst reached the window wrongly");
+			$display("-- directed, %0s: LW 0x%08h single read, single store, 16-beat read and store at 0x%08h: OKAY, fixed cycles",
+			         when, a, bs);
+		end
+		fast = 0;
+	end
+endtask
+
 initial begin : main
 	reg [31:0] v, r, last;
 	reg [13:0] n, pn;
@@ -613,10 +697,32 @@ initial begin : main
 	scramble(0);
 	cycles(4 + rnd(4));
 	@(negedge clk) rst = 0;
-	@(negedge clk_sys) rst_sys = 0;
-	@(posedge clk); @(posedge clk_sys); #0.1;
+	@(posedge clk); #0.1;
 	xcheck(0);
 	@(negedge clk) mrst = 0;
+
+	$display("-- C9: stage 1 alone, before the release (clk_sys has no edge)");
+	t = n_sys_edges;
+	rd(SH, r);          check(r == 32'h41355348, "before the release: SHELL_MAGIC");
+	rd(SH + 4, r);      check(r == 32'h00010001, "before the release: SHELL_GEN");
+	rd(A_PMAG, r);      check(r == MAGIC, "before the release: PAIR_MAGIC");
+	rd(A_GPI, r);       check(r == MAGIC, "before the release: GPI's ID view");
+	rd(A_STAT, r);      check(r == 32'h00000002, "before the release: SHELL_STAT.released is 0");
+	rd(A_FAB, r);       check(r == 0 && !fabric_release, "FABRIC_CTRL starts 0");
+	rd(A_TICK, v); w = ar_cyc; cycles(1000 + rnd(1000)); rd(A_TICK, r);
+	check(r - v == ar_cyc - w, "TICKS: two reads differ by the bridge cycles between their addresses");
+	$display("TICKS: %0d ticks in %0d bridge cycles of %0d ps", r - v, ar_cyc - w, 2 * `A5_BR_HP_PS);
+	rd(29'h4_0000, r);  check(r == 32'hDEADBEEF, "before the release: the window reads 0xDEADBEEF");
+	wr(29'h4_0010, 32'h1234_5678); check(n_winw == 0, "before the release: a window store is dropped");
+	directed("before the release");
+	wr(A_FAB, 0);       rd(A_FAB, r); check(r == 0, "a store of 0 does not set RELEASE");
+	check(n_sys_edges == t, "clk_sys moved before the release");
+	wr(A_FAB, 1);       rd(A_FAB, r); check(r == 1 && fabric_release, "RELEASE set by a store of 1");
+	rd(A_STAT, r);      check(r == 32'h00000006, "SHELL_STAT.released follows the gate");
+	wr(A_FAB, 0);       rd(A_FAB, r); check(r == 1, "RELEASE is sticky: a store of 0 is ignored");
+	@(negedge clk) begin sys_run = 1; rst_sys = 0; end
+	directed("after the release");
+
 	// the reset word reaches clk_sys from whatever the cells woke with
 	t = 0;
 	while ((gp_out_sys !== 32'd0 || gp.level != 0) && t < 100000) begin
@@ -634,7 +740,7 @@ initial begin : main
 	rd(SH, r);          check(r == 32'h41355348, "SHELL_MAGIC");
 	rd(SH + 4, r);      check(r == 32'h00010001, "SHELL_GEN");
 	rd(SH + 8, r);      check(r == 32'h0000000F, "SHELL_CAPS");
-	rd(A_STAT, r);      check(r == 32'h00000002, "SHELL_STAT");
+	rd(A_STAT, r);      check(r == 32'h00000006, "SHELL_STAT");
 	rd(A_DDR, r);       check(r == 0 && !ddr_run, "DDR_CTRL starts 0");
 	wr(A_DDR, 1);       rd(A_DDR, r); check(r == 1 && ddr_run, "DDR_CTRL.RUN set");
 	wrp(A_DDR, 0, 4'h3); rd(A_DDR, r); check(r == 1, "a partial store to DDR_CTRL is dropped");
@@ -646,7 +752,7 @@ initial begin : main
 	wr(SH + 29'h10C, 32'hFFFF_FFFF); wr(SH + 29'h110, 32'hFFFF_FFFF);
 	rd(SH + 29'h10C, r); check(r == 0, "+0x0C reads 0");
 	rd(SH + 29'h110, r); check(r == 0, "+0x10 reads 0");
-	rd(SH + 29'h118, r); check(r == 0, "+0x18 reads 0");
+	rd(SH + 29'h118, r); check(r == 0, "pair +0x18 reads 0");
 	rd(SH + 29'h200, r); check(r == 0, "an unassigned offset reads 0");
 	rd(A_PSTAT, r);     check(r == 0 && !ddr_run, "stores to dead words alias nothing");
 	rd(29'h1000_0100, r); check(r == 32'hDEADBEEF, "an address above 2 MiB reads 0xDEADBEEF");
@@ -783,6 +889,27 @@ initial begin : main
 	check(gp_out_sys == 0, "gp_out_sys not 0 after the HPS reset");
 	rd(A_DDR, r); check(r == 0, "RUN not cleared by the HPS reset");
 	rd(A_GPI, r); check(r == MAGIC, "GPI not the ID view after the HPS reset");
+	rd(A_FAB, r); check(r == 1, "the HPS reset alone cleared RELEASE");
+
+	$display("-- C10: a warm reboot resets the shell (h2f_reset in rst), the clocks stay open");
+	gpo(IOV | 32'h0000_0123);
+	quiet("pre-reboot quiet");
+	@(negedge clk) begin mrst = 1; hps_rst_n = 0; rst = 1; end
+	cycles(4 + rnd(20));
+	@(negedge clk) begin rst = 0; hps_rst_n = 1; end
+	cycles(8);
+	@(negedge clk) mrst = 0;
+	rd(A_FAB, r);  check(r == 0 && !fabric_release, "RELEASE not 0 after the shell's reset");
+	rd(A_STAT, r); check(r == 32'h00000002, "SHELL_STAT.released not 0 after the shell's reset");
+	rd(29'h4_0000, r); check(r == 32'hDEADBEEF, "the window not masked after the shell's reset");
+	rd(A_GPO, r);  check(r == 0, "GPO not 0 after the shell's reset");
+	quiet("post-reboot quiet");
+	check(gp_out_sys == 0, "gp_out_sys not 0 after the shell's reset");
+	rd(A_PSTAT, r); check(r == 0, "PAIR_STAT not 0 after the shell's reset");
+	wr(A_FAB, 1); rd(A_STAT, r); check(r == 32'h00000006, "the second release");
+	rd(29'h4_0000, r); check(r == `A5_MODEL(21'h4_0000), "the window after the second release");
+	gpo(IOV); quiet("after the second release");
+	check(gp_out_sys == IOV, "a GPO store after the second release");
 
 	mon = 0;
 	chk.final_check(0);
@@ -796,6 +923,185 @@ initial begin : main
 	$display("%0d words presented, shortest hold %0d clk_sys cycles", n_pres, min_run);
 	fails = fails + chk.fails;
 	checks = checks + chk.checks;
+	$display("%s: %0d checks, %0d failures", fails ? "FAILED" : "PASSED", checks, fails);
+	$finish;
+end
+`endif
+
+//////////////////////////////////////////////////////////////////////////////
+// arm P: the shell's fixed point (C9).  The three shell modules with the HPS presenting no request: every VALID
+// low, every payload random each cycle, hps_rst_n high, rst low, released low.  Each order: every register (ours
+// and lw_cdc.sv's cells: a5_fixpt.vh, written by run.sh) is held, at its initial value (or X, xm), then woken one
+// at a time in a random order with random gaps; every output port of the three modules is checked each cycle
+// against its idle value (the value a full reset leaves): equal (or X while a register is still held X) and,
+// once every register is awake, equal with no X.  lw_hrst alone may fall once per order: lw_arst's initial value
+// is "in reset", and with hps_rst_n high it flushes.  lw_wdata and lw_be are the W payload passed through and are
+// left out (lw_write and lw_wburst qualify them).  Before the orders: each of our registers' reset value equals
+// its initial value.  The first half of the orders runs with clk_sys stopped (stage 1 before the release), the
+// rest with it running and gp_in random.
+//////////////////////////////////////////////////////////////////////////////
+`ifdef A5_ARM_P
+`include "a5_fixpt.vh"
+
+reg clk_sys = 0, sys_run = 0;
+always #7.3 if (sys_run) clk_sys = ~clk_sys; else clk_sys = 0;
+
+reg         rst = 0, hps_rst_n = 1;
+reg  [3:0]  awid = 0, arid = 0;
+reg  [28:0] awaddr = 0, araddr = 0;
+reg  [7:0]  awlen = 0, arlen = 0;
+reg  [2:0]  awsize = 0, arsize = 0, awprot = 0, arprot = 0;
+reg  [1:0]  awburst = 0, arburst = 0;
+reg         awlock = 0, arlock = 0, wlast = 0, bready = 1, rready = 1;
+reg  [3:0]  awcache = 0, arcache = 0, wstrb = 0;
+reg  [31:0] wdata = 0, gp_in = 0, win_rdata = 32'h1234_5678;
+reg  [127:0] wdata4 = 0;
+reg  [15:0] wstrb4 = 0;
+reg  [37:0] awaddr4 = 0, araddr4 = 0;
+wire        awvalid = 1'b0, wvalid = 1'b0, arvalid = 1'b0;
+
+wire        awready, wready, bvalid, arready, rvalid, rlast, lw_hrst, present, idle, idle_w;
+wire [3:0]  bid, rid;
+wire [1:0]  bresp, rresp, lw_freed;
+wire [31:0] rdata, lw_wdata;
+wire [20:0] lw_raddr, lw_waddr;
+wire        lw_write, lw_wburst;
+wire [3:0]  lw_be;
+
+hps_lw_bridge_a5 fw
+(
+	.clk(clk), .rst(rst), .hps_rst_n(hps_rst_n), .lw_hrst(lw_hrst), .lw_freed(lw_freed), .present(present),
+	.idle(idle), .idle_w(idle_w),
+	.awid(awid), .awaddr(awaddr), .awlen(awlen), .awsize(awsize), .awburst(awburst), .awlock(awlock),
+	.awcache(awcache), .awprot(awprot), .awvalid(awvalid), .awready(awready),
+	.wdata(wdata), .wstrb(wstrb), .wlast(wlast), .wvalid(wvalid), .wready(wready),
+	.bid(bid), .bresp(bresp), .bvalid(bvalid), .bready(bready),
+	.arid(arid), .araddr(araddr), .arlen(arlen), .arsize(arsize), .arburst(arburst), .arlock(arlock),
+	.arcache(arcache), .arprot(arprot), .arvalid(arvalid), .arready(arready),
+	.rid(rid), .rdata(rdata), .rresp(rresp), .rlast(rlast), .rvalid(rvalid), .rready(rready),
+	.lw_raddr(lw_raddr), .lw_rdata(bus_rdata), .lw_waddr(lw_waddr), .lw_write(lw_write), .lw_wdata(lw_wdata),
+	.lw_be(lw_be), .lw_wburst(lw_wburst)
+);
+
+wire         awready4, wready4, bvalid4, arready4, rvalid4, rlast4, idle4;
+wire [3:0]   bid4, rid4;
+wire [1:0]   bresp4, rresp4;
+wire [127:0] rdata4;
+
+axi4_answer_all #(.DW(128), .AW(38), .IW(4)) aa
+(
+	.clk(clk), .rst(rst), .hps_rst_n(hps_rst_n), .idle(idle4),
+	.awid(awid), .awaddr(awaddr4), .awlen(awlen), .awsize(awsize), .awburst(awburst), .awlock(awlock),
+	.awcache(awcache), .awprot(awprot), .awvalid(awvalid), .awready(awready4),
+	.wdata(wdata4), .wstrb(wstrb4), .wlast(wlast), .wvalid(wvalid), .wready(wready4),
+	.bid(bid4), .bresp(bresp4), .bvalid(bvalid4), .bready(bready),
+	.arid(arid), .araddr(araddr4), .arlen(arlen), .arsize(arsize), .arburst(arburst), .arlock(arlock),
+	.arcache(arcache), .arprot(arprot), .arvalid(arvalid), .arready(arready4),
+	.rid(rid4), .rdata(rdata4), .rresp(rresp4), .rlast(rlast4), .rvalid(rvalid4), .rready(rready)
+);
+
+wire [31:0] bus_rdata, gp_out, gp_out_sys;
+wire        win_write, win_wburst, fabric_release, ddr_run;
+
+lw_gp gp
+(
+	.clk(clk), .rst(rst), .lw_hrst(lw_hrst),
+	.lw_raddr(lw_raddr), .bus_rdata(bus_rdata), .win_rdata(win_rdata), .lw_waddr(lw_waddr), .lw_write(lw_write),
+	.lw_wburst(lw_wburst), .lw_wdata(lw_wdata), .lw_be(lw_be), .win_write(win_write), .win_wburst(win_wburst),
+	.released(1'b0), .fabric_release(fabric_release),
+	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(1'b0), .gp_out_sys(gp_out_sys), .gp_in(gp_in),
+	.gp_in_lw(32'd0), .core_magic(32'h5CA6_2301), .ddr_run(ddr_run), .ddr_idle(1'b1)
+);
+
+// every output port of the shell but lw_hrst (and the W payload passed through)
+wire [511:0] outs = {
+	awready, wready, bid, bresp, bvalid, arready, rid, rdata, rresp, rlast, rvalid, lw_freed, present, idle, idle_w,
+	lw_raddr, lw_waddr, lw_write, lw_wburst,
+	awready4, wready4, bid4, bresp4, bvalid4, arready4, rid4, rdata4, rresp4, rlast4, rvalid4, idle4,
+	bus_rdata, gp_out, gp_out_sys, win_write, win_wburst, fabric_release, ddr_run };
+reg  [511:0] idle_ref = 0;
+reg          mon = 0, xm = 0, hrst_fell = 0;
+integer      n_moves = 0, n_xcyc = 0, n_cyc = 0;
+
+// the HPS presents no request: the payloads move, no VALID rises
+always @(negedge clk) begin
+	awid <= $random(seed); arid <= $random(seed); awaddr <= $random(seed); araddr <= $random(seed);
+	awlen <= $random(seed); arlen <= $random(seed); awsize <= $random(seed); arsize <= $random(seed);
+	awburst <= $random(seed); arburst <= $random(seed); awlock <= $random(seed); arlock <= $random(seed);
+	awcache <= $random(seed); arcache <= $random(seed); awprot <= $random(seed); arprot <= $random(seed);
+	wdata <= $random(seed); wstrb <= $random(seed); wlast <= $random(seed);
+	bready <= $random(seed); rready <= $random(seed);
+	wdata4 <= {$random(seed), $random(seed), $random(seed), $random(seed)}; wstrb4 <= $random(seed);
+	awaddr4 <= {$random(seed), $random(seed)}; araddr4 <= {$random(seed), $random(seed)};
+end
+always @(negedge clk_sys) gp_in <= $random(seed);
+
+task outcheck;
+	integer b;
+	reg bad, xs;
+	begin
+		bad = 0; xs = 0;
+		for (b = 0; b < 512; b = b + 1) begin
+			if (outs[b] === 1'bx || outs[b] === 1'bz) xs = 1;
+			else if (outs[b] !== idle_ref[b]) bad = 1;
+		end
+		n_cyc = n_cyc + 1;
+		if (xs) n_xcyc = n_xcyc + 1;
+		checks = checks + 1;
+		if (bad || (xs && !xm)) begin
+			n_moves = n_moves + 1; fails = fails + 1;
+			if (n_moves < 10) $display("FAIL an output left its idle value at %0t (xm %0d): %h vs %h", $time, xm, outs, idle_ref);
+		end
+		checks = checks + 1;
+		if (lw_hrst === 1'b0) hrst_fell = 1;
+		else if (hrst_fell || (lw_hrst !== 1'b1 && !xm)) begin
+			fails = fails + 1; $display("FAIL lw_hrst rose or was unknown at %0t", $time);
+		end
+	end
+endtask
+
+always @(posedge clk) if (mon) begin #0.1; outcheck; end
+
+initial begin : main
+	integer o, k, t, n, perm [0:FX_N-1];
+	#1;
+	fx_snap(0);
+	fx_init(0);
+	$display("-- P: reset value equals initial value, %0d registers (%0d of ours)", FX_N, FX_OURS);
+	@(negedge clk) rst = 1;
+	cycles(6);
+	#0.1 fx_rst(0);
+	@(negedge clk) rst = 0;
+	cycles(40);
+	#0.1 idle_ref = outs;
+	check(^idle_ref !== 1'bx, "the idle outputs after a reset are not all known");
+	check(lw_hrst === 1'b0, "lw_hrst high with hps_rst_n high after the reset");
+	check(awready && arready && !bvalid && !rvalid && idle && idle_w && awready4 && arready4 && idle4,
+	      "the idle state is not ready and idle");
+	check(bus_rdata == 32'hDEADBEEF && !fabric_release && !win_write && !win_wburst && gp_out == 0, "the shell's idle");
+	for (o = 0; o < `A5_ORDERS; o = o + 1) begin
+		if (o == `A5_ORDERS / 2) begin sys_run = 1; $display("-- P: clk_sys running from order %0d", o); end
+		xm = o % 2;
+		for (k = 0; k < FX_N; k = k + 1) perm[k] = k;
+		for (k = FX_N - 1; k > 0; k = k - 1) begin t = rnd(k + 1); n = perm[k]; perm[k] = perm[t]; perm[t] = n; end
+		@(negedge clk);
+		for (k = 0; k < FX_N; k = k + 1) fx_hold(k, xm);
+		hrst_fell = 0; mon = 1;
+		cycles(rnd(4));
+		for (k = 0; k < FX_N; k = k + 1) begin
+			@(negedge clk);
+			fx_wake(perm[k]);
+			n = rnd(8); if (n) cycles(n - 1);
+		end
+		cycles(40);
+		#0.1;
+		checks = checks + 1;
+		if (outs !== idle_ref) begin fails = fails + 1; $display("FAIL order %0d: not idle once every register woke", o); end
+		mon = 0;
+	end
+	check(n_moves == 0, "an output moved");
+	$display("P: %0d orders of %0d registers, %0d cycles checked (%0d with an X while held), %0d moves", `A5_ORDERS,
+	         FX_N, n_cyc, n_xcyc, n_moves);
 	$display("%s: %0d checks, %0d failures", fails ? "FAILED" : "PASSED", checks, fails);
 	$finish;
 end

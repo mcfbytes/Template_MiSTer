@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //============================================================================
 //  axi4_m.sv -- part of the DE25-Nano framework's benches (tb/de25)
 //
@@ -190,6 +191,32 @@ task automatic wr(input [AW-1:0] a, input [DW-1:0] d, input [DW/8-1:0] s);
 		k = w_head;
 		w_head = w_head + 1;
 		while (b_p <= k && w_head > k) @(negedge clk);
+	end
+endtask
+
+// directed INCR bursts of len + 1 beats, full size (the bench checks each beat as it passes)
+task automatic wrb(input [AW-1:0] a, input [7:0] len, input [DW-1:0] d);
+	integer k;
+	begin
+		@(negedge clk);
+		k = w_head % Q;
+		t_wid[k] = rnd(1 << IW); t_waddr[k] = a; t_wlen[k] = len; t_wsize[k] = SMAX; t_wburst[k] = 2'b01;
+		t_wdir[k] = 1; t_wd[k] = d; t_ws[k] = {(DW/8){1'b1}};
+		k = w_head;
+		w_head = w_head + 1;
+		while (b_p <= k && w_head > k) @(negedge clk);
+	end
+endtask
+
+task automatic rdb(input [AW-1:0] a, input [7:0] len);
+	integer k;
+	begin
+		@(negedge clk);
+		k = r_head % Q;
+		t_rid[k] = rnd(1 << IW); t_raddr[k] = a; t_rlen[k] = len; t_rsize[k] = SMAX; t_rburst[k] = 2'b01;
+		k = r_head;
+		r_head = r_head + 1;
+		while (r_p <= k && r_head > k) @(negedge clk);
 	end
 endtask
 

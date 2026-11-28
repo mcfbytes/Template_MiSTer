@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //============================================================================
 //  axi4_answer_all.sv -- part of the DE25-Nano framework (sys/de25)
 //
