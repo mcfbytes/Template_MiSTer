@@ -25,8 +25,10 @@
 # build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ, then quartus_ipgenerate. compile: quartus_sh
 # --flow compile (the qsf disables the assembler); then output_files/<rev>.powerup.txt, every register whose
 # initial or power-up value synthesis reports ignored, don't-care or not implemented (Warning 16754 and its
-# relatives), and output_files/<rev>.clocks.txt, the PLLs and clock IP the design adds (a hash risk: the baseline
-# has its own two PLLs; ours are listed by source and as the fitter placed them). asm: quartus_asm. pfg: the
+# relatives), output_files/<rev>.clocks.txt, the PLLs and clock IP the design adds (a hash risk: the baseline has
+# its own two PLLs; ours are listed by source and as the fitter placed them), and lint-a5.sh's post-fit run
+# (output_files/<rev>.lint.txt: every PLL's site and bank; a PLL of ours in an HPS I/O bank without CLOCK_SPINE
+# fails the build). asm: quartus_asm. pfg: the
 # HPS-first core image; the file quartus_pfg actually wrote (x.core.rbf, or x.core.core.rbf where the token doubles)
 # is the one the loader is given, and output_files/<rev>.rbf-name records it. info: quartus_pfg -i on it. hash: the
 # HPS IO hash from every source that prints one (the assembler report, the pfg log's Info (19848), the info);
@@ -142,6 +144,10 @@ if want compile; then
 	step compile "the power-up report and the clock IP"
 	python3 -I de25/tools/powerup.py "$out/$rev.powerup.txt" "$out/$rev.syn.rpt" "$out/$rev.flow.rpt" "$out/compile.log"
 	python3 -I de25/tools/clock-ip.py "$out/$rev.clocks.txt" "$out/$rev.fit.rpt" de25/de25.qip de25/files_de25.qip
+	# every PLL and clock-control cell with its site and bank, and BR's CLOCK_SPINE rule: lint-a5.sh's post-fit mode
+	de25/tools/lint-a5.sh --fit-report "$out/$rev.fit.rpt" > "$out/$rev.lint.txt" 2>&1 ||
+		{ cat "$out/$rev.lint.txt" >&2; die "lint-a5.sh fails after the fit (see $out/$rev.lint.txt)"; }
+	sed -n '/^lint-a5: (P)/,/^lint-a5: [0-9]* files/p' "$out/$rev.lint.txt" | sed '$d'
 fi
 
 if want asm; then
@@ -178,17 +184,18 @@ hash_of() {   # every HPS IO hash a file prints, one per line
 	sed -n -e 's/.*HPS IO hash is \([0-9A-Fa-f]\{64\}\).*/\1/p' -e 's/^HPS IO hash: *\([0-9A-Fa-f]\{64\}\).*/\1/p' \
 	       -e 's/^; HPS IO hash *; *\([0-9A-Fa-f]\{64\}\).*/\1/p' "$1" | tr 'a-f' 'A-F' | sort -u
 }
-hps_hash= hash_off= hash_gen1= hash_once= hash_src=
-[ -s "$out/$rev.hash" ] && read -r hps_hash hash_off hash_gen1 hash_once hash_src < "$out/$rev.hash"
+hps_hash= hash_off= hash_gen1= hash_count= hash_src=
+[ -s "$out/$rev.hash" ] && read -r hps_hash hash_off hash_gen1 hash_count hash_src < "$out/$rev.hash"
 if want hash; then
 	step hash "the HPS IO hash, from every source"
 	all=
 	hash_src=
-	for src in "$out/$rev.asm.rpt" "$out/$rev.pfg.log" "$info"; do
+	for tag in asm pfg info; do   # the manifest's names for the three sources (DESIGN.md 2.9)
+		case $tag in asm) src=$out/$rev.asm.rpt;; pfg) src=$out/$rev.pfg.log;; info) src=$info;; esac
 		h=$(hash_of "$src")
-		say "  ${src}: ${h:-(prints none)}"
+		say "  $tag ${src}: ${h:-(prints none)}"
 		[ -n "$h" ] && { all="$all$h
-"; hash_src="${hash_src:+$hash_src,}${src##*/}"; }
+"; hash_src="${hash_src:+$hash_src,}$tag"; }
 	done
 	uniq=$(printf '%s' "$all" | sed '/^$/d' | sort -u)
 	[ -n "$uniq" ] || die "no source printed an HPS IO hash"
@@ -209,12 +216,11 @@ print(" ".join("0x%X" % o for o in offs) or "none")' "$rbf" "$hps_hash")
 	[ "$off" != none ] || die "the HPS IO hash's 32 bytes are not in $rbf"
 	# shellcheck disable=SC2086
 	set -- $off
-	hash_off=$1 hash_once=no hash_gen1=no
-	[ $# -eq 1 ] && hash_once=yes
+	hash_off=$1 hash_count=$# hash_gen1=no
 	[ $((hash_off)) -eq $((GEN1_OFFSET)) ] && hash_gen1=yes
-	say "HPS IO hash offset in ${rbf##*/}: $off (generation 1's $GEN1_OFFSET: $hash_gen1; occurs once: $hash_once)"
-	[ "$hash_once" = yes ] || say "WARNING: the hash occurs $# times in ${rbf##*/}; the manifest records the first"
-	printf '%s %s %s %s %s\n' "$hps_hash" "$hash_off" "$hash_gen1" "$hash_once" "$hash_src" > "$out/$rev.hash"
+	say "HPS IO hash offset in ${rbf##*/}: $off (generation 1's $GEN1_OFFSET: $hash_gen1; occurs $hash_count time(s))"
+	[ "$hash_count" -eq 1 ] || say "WARNING: the hash occurs $hash_count times in ${rbf##*/}; the manifest records the first"
+	printf '%s %s %s %s %s\n' "$hps_hash" "$hash_off" "$hash_gen1" "$hash_count" "$hash_src" > "$out/$rev.hash"
 fi
 
 if want manifest; then
@@ -227,8 +233,8 @@ if want manifest; then
 	[ -s de25/ip/refclk_mhz ] || die "no de25/ip/refclk_mhz (make-ip.sh, the ipgen step, writes it)"
 	baseline=$(git -C de25/baseline rev-parse HEAD)
 	python3 -I de25/tools/manifest.py "$rev" "$rbf" "$man" "$(cat "$out/$rev.quartus-version")" "$baseline" \
-		"$hps_hash" sys/de25/de25_map.vh "$hash_off" "$hash_gen1" "$hash_once" "$hash_src" "$(cat de25/ip/refclk_mhz)"
-	say "hps_io_hash_offset $hash_off (generation 1's $GEN1_OFFSET: $hash_gen1; once: $hash_once)"
+		"$hps_hash" sys/de25/de25_map.vh "$hash_off" "$hash_count" "$hash_src" "$(cat de25/ip/refclk_mhz)"
+	say "hps_io_hash_offset $hash_off (generation 1's $GEN1_OFFSET: $hash_gen1; count $hash_count)"
 fi
 
 if [ "$timing_failed" = 1 ]; then
