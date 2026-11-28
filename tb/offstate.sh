@@ -30,12 +30,14 @@
 #      `ifdef MISTER_OCRAM, first (sys/lw_lane.sv: each pair defining its local macros, then their guard); `default_nettype none first inside it, `default_nettype wire last. Each macro
 #      the file defines begins with LW_ (or, in hps_ocram_master.sv, MISTER_OCRAM_) and is undefined before the
 #      file ends; it undefines no macro it did not define; it defines no MISTER_LW_DIAG (a build sets that one).
-#   4. Every other file under sys/, and files.qip, is byte-identical to upstream; sys.qip adds only
+#   4. Every other file under sys/ (but sys/de25/), and files.qip, is byte-identical to upstream; sys.qip adds only
 #      SYSTEMVERILOG_FILE lines for LW-only files, SOURCE_FILE lines for the OCRAM headers (sys/ocram_*.vh, which
 #      only a guarded `include reads) and one SDC_FILE line for lw_bridge.sdc, right after
 #      sys_top.sdc's; Template.qsf's assignments (its comment and blank lines removed) are upstream's, and its
 #      bytes are: every upstream line kept byte for byte and in order, the lines added only comment or blank
 #      lines, and every line ending as upstream's lines end (CRLF), so a later upstream change merges.
+#   4b. The DE25-Nano build's directories, sys/de25/ and de25/, are ignored by name, and the DE10 project's file
+#      lists (sys/sys.qip, files.qip) name nothing in either: the DE10 build reads no DE25 file.
 #   5. sys/lw_bridge.sdc is inert in a build without MISTER_LW: its one command outside a guard collects the
 #      first synchroniser stages (lws0_*, which only sys/lw_cdc.sv declares, and check 2 empties without
 #      MISTER_LW), and every other command sits inside "if {[get_collection_size $lw_s0] > 0} {", which the file
@@ -440,9 +442,12 @@ for x in lw:
     check(not live, '%s: leaves %s defined' % (f, ' '.join(sorted(live))))
 
 print('-- every other file is upstream\'s')
+DE25_SYS, DE25_DIR = 'de25', 'de25'                       # sys/de25/ and de25/: the DE25-Nano build's files
 def tree(root):
     r = set()
-    for d, _, fs in os.walk(os.path.join(root, 'sys')):
+    for d, ds, fs in os.walk(os.path.join(root, 'sys')):
+        if d == os.path.join(root, 'sys'):
+            ds[:] = [x for x in ds if x != DE25_SYS]      # the DE25 build's own directory, ignored by name
         for x in fs:
             r.add(os.path.relpath(os.path.join(d, x), root))
     return r
@@ -464,6 +469,12 @@ sdc = re.compile(r'set_global_assignment -name SDC_FILE +\[file join \$::quartus
 rest = [l for l in qip if not add.match(l) and not sdc.match(l)]
 check(rest == open(os.path.join(UP, 'sys/sys.qip')).read().splitlines(),
       'sys/sys.qip: differs from upstream beyond the LW-only file lines')
+print('-- the DE10 file lists name no DE25 file')
+for f in ('sys/sys.qip', 'files.qip'):
+    for n, l in enumerate(open(f).read().splitlines(), 1):
+        c = l.split('#')[0]
+        check(not re.search(r'(^|[\s/\\])%s[/\\]' % DE25_DIR, c) and not re.search(r'\bsys[/\\]%s\b' % DE25_SYS, c),
+              '%s:%d: names a file of the DE25 build (sys/de25/ or de25/): %s' % (f, n, l.strip()))
 at = [i for i, l in enumerate(qip) if sdc.match(l)]
 check(len(at) == 1 and at[0] > 0 and re.search(r'\bsys_top\.sdc \]$', qip[at[0] - 1]) is not None,
       'sys/sys.qip: %d lw_bridge.sdc lines, not one right after sys_top.sdc\'s' % len(at))
