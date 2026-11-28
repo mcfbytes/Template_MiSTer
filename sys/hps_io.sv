@@ -56,6 +56,13 @@
 `define LW_UIO_FLAGS_X
 `endif
 `endif
+`ifdef MISTER_DE25
+// MISTER_DE25 (the Agilex 5 build): uio_block's flag registers at module scope in every build, since Agilex 5
+// ignores an initial value declared inside an always block.
+`ifndef LW_UIO_FLAGS_X
+`define LW_UIO_FLAGS_X
+`endif
+`endif
 
 //
 module hps_io #(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, BLKSZ=2, PS2WE=0, STRLEN=$size(CONF_STR)>>3, F12KEYMOD=0, FFB=0)
@@ -577,6 +584,11 @@ video_calc video_calc
 
 localparam MAX_W = $clog2((64 > (STRLEN+2)) ? 64 : (STRLEN+2))-1;
 
+`ifdef MISTER_DE25
+// MISTER_DE25: declared before the generate below reads it (Quartus Prime Pro binds a forward reference inside a
+// generate block to an undriven implicit net, Warning 16788).
+reg [MAX_W:0] byte_cnt;
+`endif
 wire [7:0] conf_byte;
 generate
 	if(CONF_STR_BRAM) begin
@@ -599,7 +611,9 @@ wire       pressed  = (ps2_key_raw[15:8] != 8'hf0);
 wire       extended = (~pressed ? (ps2_key_raw[23:16] == 8'he0) : (ps2_key_raw[15:8] == 8'he0));
 `endif
 
+`ifndef MISTER_DE25
 reg [MAX_W:0] byte_cnt;
+`endif
 reg   [3:0] sdn_ack;
 wire [15:0] disk = 16'd1 << io_din[11:8];
 
@@ -705,6 +719,14 @@ end
 `undef LW_OCRAM_MNT_HPS
 `endif
 
+`ifdef MISTER_DE25
+// MISTER_DE25: uio_block's registers with initial values, at module scope (Agilex 5 ignores an initial value
+// declared inside an always block).
+`ifndef MISTER_DISABLE_SPI_KBM
+reg        ps2skip = 0;
+`endif
+reg        old_status_set = 0;
+`endif
 always@(posedge clk_sys) begin : uio_block
 	reg [15:0] cmd;
 	reg  [2:0] b_wr;
@@ -713,14 +735,18 @@ always@(posedge clk_sys) begin : uio_block
 	reg  [7:0] atrig_idx;
 `endif
 	reg  [3:0] pdsp_idx;
+`ifndef MISTER_DE25
 `ifndef MISTER_DISABLE_SPI_KBM
 	reg        ps2skip = 0;
+`endif
 `endif
 `ifndef LW_UIO_FLAGS_X
 	reg  [3:0] stflg = 0;
 	reg[127:0] status_req;
 `endif
+`ifndef MISTER_DE25
 	reg        old_status_set = 0;
+`endif
 `ifndef LW_UIO_FLAGS_X
 	reg        old_upload_req = 0;
 `endif
@@ -1498,6 +1524,14 @@ reg  [7:0] vid_de_v;
 // Count once after startup or a timing change, then hold the result.
 reg [23:0] vid_fclks = 0;
 
+`ifdef MISTER_DE25
+// MISTER_DE25: this block's registers with initial values, in a scope of the block's own outside it (Agilex 5
+// ignores an initial value declared inside an always block); the scope keeps the names apart from the next block's.
+if (1) begin : de25_vid_calc
+reg old_vs = 0, old_hs = 0, old_hs_vclk = 0, old_de = 0, old_de_vclk = 0, old_de1 = 0, old_vmode = 0;
+reg [3:0] resto = 0;
+reg calch = 0;
+`endif
 always @(posedge clk_vid) begin
 	integer hcnt;
 	integer vcnt;
@@ -1505,9 +1539,11 @@ always @(posedge clk_vid) begin
 	reg [7:0] pcnt;
 	reg [7:0] de_v;
 	reg [15:0] de_h;
+`ifndef MISTER_DE25
 	reg old_vs = 0, old_hs = 0, old_hs_vclk = 0, old_de = 0, old_de_vclk = 0, old_de1 = 0, old_vmode = 0;
 	reg [3:0] resto = 0;
 	reg calch = 0;
+`endif
 
 	if(resto == 1) vid_fclks <= vid_fclks + 1'd1;
 	if(calch & de) ccnt <= ccnt + 1;
@@ -1561,15 +1597,25 @@ always @(posedge clk_vid) begin
 		end
 	end
 end
+`ifdef MISTER_DE25
+end
+`endif
 
 reg [31:0] vid_htime = 0;
 reg [31:0] vid_vtime = 0;
 reg [31:0] vid_pix = 0;
 
+`ifdef MISTER_DE25
+// MISTER_DE25: as de25_vid_calc, for this block's calch.
+if (1) begin : de25_vid_time
+reg calch = 0;
+`endif
 always @(posedge clk_100) begin
 	integer vtime, htime, hcnt;
 	reg old_vs, old_hs, old_vs2, old_hs2, old_de, old_de2;
+`ifndef MISTER_DE25
 	reg calch = 0;
+`endif
 
 	old_vs <= vs;
 	old_hs <= hs;
@@ -1600,6 +1646,9 @@ always @(posedge clk_100) begin
 	if(calch & old_de) hcnt <= hcnt + 1;
 	if(old_de2 & ~old_de) calch <= 0;
 end
+`ifdef MISTER_DE25
+end
+`endif
 
 reg [31:0] vid_vtime_hdmi;
 always @(posedge clk_100) begin

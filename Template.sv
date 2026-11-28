@@ -298,8 +298,15 @@ reg  [1:0] blk_st = 0;
 reg        blk_qv = 0;
 reg [15:0] blk_sum = 0;
 reg        blk_done = 0;
+`ifdef MISTER_DE25
+// MISTER_DE25 (the Agilex 5 build): at module scope, since Agilex 5 ignores an initial value declared inside an
+// always block. A core ported to the DE25 moves each such declaration the same way.
+reg        old_rd = 0;
+`endif
 always @(posedge clk_sys) begin
+`ifndef MISTER_DE25
 	reg old_rd = 0;
+`endif
 
 	old_rd   <= joystick_0[5];
 	blk_done <= 0;
@@ -323,8 +330,13 @@ always @(posedge clk_sys) begin
 end
 `endif
 
+`ifdef MISTER_DE25
+reg         old_btn = 0;   // MISTER_DE25: at module scope, as old_rd above
+`endif
 always @(posedge clk_sys) begin
+`ifndef MISTER_DE25
 	reg         old_btn = 0;
+`endif
 	reg [127:0] st;
 	reg         wb;
 
