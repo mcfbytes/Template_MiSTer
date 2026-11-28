@@ -21,7 +21,9 @@ and `DDR:` places in `sys/de25/sys_top_de25.sv`).
 | `de25/tools/fetch-baseline.sh` | fetches Altera's baseline at the pinned commit, writes `de25/baseline_hps.tcl` |
 | `de25/tools/lint-a5.sh` | the Agilex 5 traps over the build's file list, and the bank check of the pins |
 | `de25/tools/build.sh` | the build: ipgen, compile, asm, pfg, the HPS IO hash and its offset, the manifest |
-| `de25/tools/{powerup,clock-ip,manifest}.py` | build.sh's power-up report, clock-IP list and manifest |
+| `de25/tools/{powerup,clock-ip,manifest}.py` | build.sh's power-up report, clock-IP list and manifest (schema 1) |
+| `de25/manifest.example.json` | the manifest fixture: manifest.py's output on the baseline's own reports |
+| `tb/de25/manifest.sh` | the fixture reproduced from the baseline's outputs, the schema check and its negatives |
 | `tb/de25/top.sh` | the top-level bench: `de25_top` and the Template against a bench HPS |
 | `tb/de25/de10_same.sh` | the DE10 build of every shared file this branch edits is the base revision's token stream |
 
@@ -38,9 +40,17 @@ DE25_TB_IMAGE=<an image with Icarus 12> tb/de25/de10_same.sh
 
 `fetch-baseline.sh` refuses a clone that is not commit `8d88fc5aaa42…` or has local changes, and `--check`
 re-checks one in place. `lint-a5.sh` reads each file as the DE25 build does (the qsf's macros), fails on a trap in
-the shell's own files, on a project without the baseline's `HPS_INITIALIZATION "HPS FIRST"`, on an HPS or EMIF
-assignment that is not the baseline's, and on a pin we add that sits in an HPS or EMIF bank or that the baseline
-uses for another signal; it lists what it finds in the shared `sys/` files. The bench runs the bridge clock at
+the shell's own files, on a project without the baseline's `HPS_INITIALIZATION "HPS FIRST"` or without
+`PROMOTE_WARNING_TO_ERROR 12677`, on an HPS or EMIF assignment that is not the baseline's, and on a pin we add that
+sits in an HPS or EMIF bank or that the baseline uses for another signal; it lists what it finds in the shared
+`sys/` files. The evidence differs by mode. The HPS and EMIF lines are exact by construction (extracted unchanged).
+Before a compile, the banks of our pins come from `de25/de25_banks.txt`, a TRANSCRIPTION of the baseline's `.pin`
+(its SHA-256 is recorded there; the fetched tree has no `.pin`). It is a PROOF only when lint reads a `.pin` itself:
+`--baseline-pin` (the baseline's, checked against that SHA-256) or `--pin-report` / `output_files/<rev>.pin` (ours,
+after a compile: every HPS and EMIF row compared with the baseline's, and every pin we add at its real bank). After
+a fit (`--fit-report`, default `output_files/<rev>.fit.rpt`) it prints every PLL and clock-control cell with its site
+and bank (estimated from the nearest placed I/O pin: the report names no PLL's bank), and fails on a PLL that is not
+the HPS/EMIF IP's own in an HPS I/O bank without a `CLOCK_SPINE` line in the qsf. The bench runs the bridge clock at
 50 and 100 MHz with the shell's registers starting at X, and once with their initial values, in the host's order:
 probe, measure TICKS, release, the link; then a warm reboot and a second release.
 
@@ -62,10 +72,13 @@ or power-up value synthesis reports ignored, don't-care or not implemented) and 
 clock IP the design adds: hash-risk items). The HPS IO hash is a measurement: it is read from the assembler report,
 the pfg log and `quartus_pfg -i`, the build fails if they disagree or none prints one, and it is compared only when
 `DE25_EXPECT_HPS_IO_HASH` is set; its 32 bytes are then found in the image, and the build prints the offset, whether
-it is generation 1's `0x6A374` and whether the value occurs once. The manifest (DESIGN.md 2.9) holds
-`build_generation` (Quartus, baseline, the hash, its offset and the sources that printed it), `sha256`,
-`lw_map_generation`, `shell_version`, `lw_map`, `refclk_hz` (`DE25_REFCLK_MHZ`, default 50: make-ip.sh's one
-parameter, the V16 frequency the PLLs are made for), `scanout` and `core`. `build_id.v` is written by the `prep` step
+it is generation 1's `0x6A374` and whether the value occurs once. The manifest is schema 1 of DESIGN.md 2.9, exactly: `manifest` (1), `core`, `rbf`, `rbf_sha256`,
+`base_generation` (`quartus_build`, `baseline_commit`, `hps_io_hash`, `hps_io_hash_offset`, `hps_io_hash_count`,
+`hps_io_hash_source`, each source one of `asm`, `pfg`, `info`), `refclk_hz` (`DE25_REFCLK_MHZ`, default 50:
+make-ip.sh's one parameter, the V16 frequency the PLLs are made for), `lw_map_generation`, `shell_version` and
+`lw_map` (`shell`, `pair`, `window` {`base`, `size`}). Its fixture, `de25/manifest.example.json`, is manifest.py's
+output on the baseline's own reports; `tb/de25/manifest.sh` reproduces it and checks the schema, and lint checks it.
+After the fit, the `compile` step runs lint-a5.sh's post-fit mode (`<rev>.lint.txt`). `build_id.v` is written by the `prep` step
 (the DE10's `sys/build_id.tcl` is not run).
 
 ## Clocks and resets
@@ -81,6 +94,8 @@ releases the fabric. The fabric starts in two stages (CORRECTIONS-r2 C9, C10):
   the HPS's first store to `FABRIC_CTRL.RELEASE` and stays open until reconfiguration. Its resets, one per domain,
   are `~RELEASE | h2f_reset | ninit_done`: a warm reboot of the HPS clears RELEASE and resets stage 2 with its clocks
   still running. While not released, every LW address outside the shell page reads `0xDEADBEEF`.
+- hps_io's `clk_100` (an HPS_BUS line) is `clk_lw` in this revision: it is NOT a 100 MHz clock unless V16 is, so
+  the video-timing counts the host reads from hps_io are unverified until FC2 connects the 100 MHz PLL clock there.
 - Every reset is asserted asynchronously and released synchronously; every register of the shell is reset by its
   domain's, and none depends on its power-up value.
 
