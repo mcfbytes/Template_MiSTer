@@ -7,6 +7,9 @@ set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) .
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/hps_lw_bridge_a5.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/axi4_answer_all.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/lw_gp.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_rst_sync.sv ]
+# the scan-out block: instantiated only under MISTER_DE25_VIDEO (off in this revision)
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_fb_regs.sv ]
 set_global_assignment -name SOURCE_FILE        [file join $::quartus(qip_path) ../sys/de25/de25_map.vh ]
 # sys/de25's files include "de25_map.vh" by its bare name
 set_global_assignment -name SEARCH_PATH        [file join $::quartus(qip_path) ../sys/de25 ]

@@ -85,4 +85,8 @@
 `define DE25_WIN_BASE           21'h04_0000
 `define DE25_WIN_SIZE           21'h08_0000
 
+// the scan-out block's page, LW 0x1_2000 (DESIGN.md 2.6; sys/de25/de25_fb_regs.sv), decoded by sys_top_de25
+`define DE25_FB_BASE            21'h01_2000
+`define DE25_FB_PAGE            9'h012
+
 `endif

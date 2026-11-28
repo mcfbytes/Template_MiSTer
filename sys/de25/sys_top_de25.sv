@@ -20,6 +20,7 @@
 //============================================================================
 
 `default_nettype none
+`include "de25_map.vh"
 
 // CONTRACT. sys_top's job on the Agilex 5 DE25-Nano: the core is the DE10's `emu`, unchanged, and every net it and
 // the HPS see keeps sys_top.v's meaning (the link front and its acknowledge, GPI's bits, the reset latch on
@@ -32,15 +33,16 @@
 // "VIDEO:", "AUDIO:" and "DDR:". Until then the HDMI vsync the link's 0x30 command waits for is the core's own
 // vsync, the core's DDRAM port answers every read with zeros, the F2SDRAM master is idle, and the core's SDRAM_*
 // ports reach no pin.
-// Two stages (CORRECTIONS-r2 C9, C10). Stage 1, the shell: the firewall and lw_gp's bridge side, on clk_br, reset
-// by rst_br (rst_shell). Stage 2, everything else here: the LW window's bridge side (clk_lw), the keys (clk50, the
-// core's CLK_50M), the core's clk_sys, clk_vid and DDRAM_CLK (which derive from clk50). Its clocks have no edge
-// until the first FABRIC_CTRL.RELEASE (de25_top's second gate, which stays open until reconfiguration); its resets
-// follow `released`, RELEASE as stage 2 sees it, so a warm reboot of the HPS resets them with the clocks running.
+// Two stages (DESIGN.md 2.2). Stage 1, the shell: the firewall and lw_gp's bridge side, on clk_br, reset by rst_br
+// (rst_shell). Stage 2, everything else here: the LW window's bridge side (clk_lw), the scan-out block, the keys
+// (clk50, the core's CLK_50M), the core's clk_sys, clk_vid and DDRAM_CLK (which derive from clk50). Its clocks have
+// no edge until the first FABRIC_CTRL.RELEASE (de25_top's second gate, which stays open until reconfiguration); its
+// resets come from ninit_done | h2f_reset | ~RELEASE, so a warm reboot of the HPS resets ALL of stage 2 with its
+// clocks running, and the core is HELD IN RESET (the latch below starts over) until a host releases it again.
 // While not released every LW address outside the shell page reads 0xDEADBEEF and drops its store: the window is
 // never consulted. clk_br, clk_lw and clk50 come from the one pin V16; no logic here assumes their frequency.
-// Resets: one per domain, each asserted asynchronously while its stage is not released and released
-// synchronously (lw_arst, sys/lw_cdc.sv); every register in this file is reset by its domain's, and its
+// Resets: one per domain, each a de25_rst_sync cell asserted asynchronously by its sources (its clock may be
+// stopped) and released synchronously; every register in this file is reset by its domain's, and its
 // declaration initialiser (the same value) only makes simulation agree with the board. Crossings: those inside
 // lw_gp, lw_sys_window and hps_io, all from sys/lw_cdc.sv, and this file's resets. Nothing here waits on clk_sys.
 // No register in this file is declared inside an always block (Agilex 5 ignores such an initialiser).
@@ -59,7 +61,8 @@ module sys_top_de25
 )
 (
 	input  wire         clk_br,       // stage 1: the bridge clock, V16 through a gate from ~ninit_done; 50 or 100 MHz
-	input  wire         rst_br,       // rst_shell: clk_br's reset (de25_top's lw_arst on ninit_done | h2f_reset)
+	input  wire         rst_br,       // rst_shell: clk_br's reset (de25_top's de25_rst_sync on ninit_done | h2f_reset)
+	input  wire         ninit_done,   // the reset-release IP: high until the whole fabric is in user mode
 	output wire         fabric_release, // lw_gp's FABRIC_CTRL.RELEASE (clk_br): de25_top opens stage 2's gate on it
 	input  wire         clk_lw,       // stage 2: the LW window's bridge side, V16 through de25_top's second gate
 	input  wire         clk50,        // stage 2: CLK_50M and the key debouncer, the same gated clock as clk_lw
@@ -199,13 +202,14 @@ wire  [1:0] btn;
 wire        osd_status;
 wire        reset;
 wire        ram_clk;
-// clk_lw as a driven net (HPS_BUS is an inout port), in HPS_BUS's clk_100 slot: hps_io's video-timing counts
-// (vid_htime, vid_vtime, vid_vtime_hdmi) are in its cycles, which are NOT 100 MHz unless V16 is. The counts the
-// host reads are unverified until FC2 puts the 100 MHz PLL clock there.
-wire        clk_lw_bus = clk_lw;
+// HPS_BUS's clk_100 slot (HPS_BUS[43]): hps_io counts its video timing (vid_htime, vid_vtime, vid_pix,
+// vid_vtime_hdmi) in this clock's cycles and the host divides them as 100 MHz ticks. V16 is not known to be
+// 100 MHz, so it never goes here: with no pll_ddr (this revision) the slot is tied to 0, the counts stay 0, and the
+// host reads "no video" from a build that has none. FC2 routes clk_ddr (100 MHz) here.
+wire        clk_100_bus = 1'b0;
 
-wire        released;            // RELEASE as stage 2 sees it: lw_gp's register and ~rst_br (clk_br)
-wire        rst_lw, rst_50, rst_sys, rst_vid, rst_ram;   // each stage-2 domain's reset, from `released`
+wire        released;            // RELEASE as stage 2 sees it: lw_gp's register, once rst_lw has ended
+wire        rst_lw, rst_50, rst_sys, rst_vid, rst_ram;   // each stage-2 domain's reset (rst_fab)
 
 wire [31:0] gp_out;              // GPO as lw_gp holds it on clk_br: the last stored word
 wire [31:0] gp_out_sys;          // GPO as presented on clk_sys: the word the link front reads
@@ -234,17 +238,20 @@ wire [31:0] fb_base;
 wire [13:0] fb_stride;
 
 /////////////////////////  Resets  ////////////////////////////////
-// clk_br's reset (rst_shell) comes from de25_top. Stage 2's (rst_fab, C10) are made here, one lw_arst per domain,
-// from `released`: ~RELEASE | h2f_reset | ninit_done, the last two through rst_br, which asserts with either of them
-// at once. Stage 2's clocks keep running after a warm reboot, so these resets take effect.
+// clk_br's reset (rst_shell) comes from de25_top. Stage 2's (rst_fab) are made here, one de25_rst_sync per
+// domain, each asserted asynchronously by ninit_done | h2f_reset | ~RELEASE and released on its clock's third edge.
+// Stage 2's clocks keep running after a warm reboot, so these resets take effect at once. `released`, what lw_gp
+// shows as SHELL_STAT.released and masks the window with, is RELEASE once the window's domain is out of reset, so
+// an access that follows it is served (clk_lw is clk_br's own pin through the other gate: one clock for timing).
 
-assign released = fabric_release & ~rst_br;
+wire fab_src = ninit_done | ~hps_rst_n | ~fabric_release;
+assign released = fabric_release & ~rst_lw;
 
-lw_arst rstlw_sync(.clk(clk_lw), .rst_n(released), .q(rst_lw));
-lw_arst rst50_sync(.clk(clk50), .rst_n(released), .q(rst_50));
-lw_arst rstsys_sync(.clk(clk_sys), .rst_n(released), .q(rst_sys));
-lw_arst rstvid_sync(.clk(clk_vid), .rst_n(released), .q(rst_vid));
-lw_arst rstram_sync(.clk(ram_clk), .rst_n(released), .q(rst_ram));
+de25_rst_sync rstlw_sync(.clk(clk_lw), .src(fab_src), .q(rst_lw));
+de25_rst_sync rst50_sync(.clk(clk50), .src(fab_src), .q(rst_50));
+de25_rst_sync rstsys_sync(.clk(clk_sys), .src(fab_src), .q(rst_sys));
+de25_rst_sync rstvid_sync(.clk(clk_vid), .src(fab_src), .q(rst_vid));
+de25_rst_sync rstram_sync(.clk(ram_clk), .src(fab_src), .q(rst_ram));
 
 //////////////////////  LEDs/Buttons  ///////////////////////////////////
 
@@ -301,8 +308,7 @@ end
 // gp_in[24]     - the firewall's write machine holds no transaction (gp_in_lw; a read sees its own read machine busy)
 // gp_in[22]     - the LW host enable is set (gp_in_lw, from lw_sys_window)
 // The keys' bits are clk50 registers sampled on clk_sys, as the DE10's are (its keys are on FPGA_CLK2_50).
-assign gp_in    = {1'b0, btn_user | btn[1], btn_osd | btn[0], io_dig, 2'b00, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, ~hdmi_tx_int_n, io_ver, io_ack, io_wide, io_dout | io_dout_sys};
-assign gp_in_lw = {6'd0, lw_present, lw_idle_w, 1'b0, lw_held, 22'd0};
+// (gp_in and gp_in_lw are assigned below, after io_ack's declaration)
 
 `ifdef DE25_LANE_LINK
 wire [15:0] io_din;
@@ -345,6 +351,9 @@ always @(posedge clk_sys) begin
 	end
 end
 `endif
+
+assign gp_in    = {1'b0, btn_user | btn[1], btn_osd | btn[0], io_dig, 2'b00, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, ~hdmi_tx_int_n, io_ver, io_ack, io_wide, io_dout | io_dout_sys};
+assign gp_in_lw = {6'd0, lw_present, lw_idle_w, 1'b0, lw_held, 22'd0};
 
 wire  [7:0] core_type  = 'hA4; // generic core.
 
@@ -680,7 +689,7 @@ end
 // fabric reset, and the latch below, which rst_lw sets.
 
 wire hps_hold;
-lw_arst hps_sync(.clk(clk_lw), .rst_n(hps_rst_n), .q(hps_hold));
+de25_rst_sync hps_sync(.clk(clk_lw), .src(~hps_rst_n), .q(hps_hold));
 
 reg [20:0] init_cnt  `DE25_I(21'd0);
 reg        init_done `DE25_I(1'b0);
@@ -740,6 +749,57 @@ wire        lw_wburst, lw_hrst, lw_idv;
 wire  [1:0] lw_freed;
 wire [31:0] win_rdata;
 wire        win_write, win_wburst;   // lw_gp: the firewall's stores outside the shell page, while released
+wire [31:0] sysw_rdata;              // lw_sys_window's word
+wire        sysw_write, sysw_wburst; // the stores lw_sys_window takes
+
+// Stage 2's side of lw_gp's port (DESIGN.md 2.4, "Who decodes what"): page 0x1_2000 (DE25_FB_PAGE) is the scan-out
+// block, under MISTER_DE25_VIDEO; everything else is lw_sys_window's. Without the macro the page is the window's,
+// which answers 0xDEADBEEF there, and SHELL_CAPS bit 2 is 0.
+`ifdef MISTER_DE25_VIDEO
+localparam [31:0] DE25_CAPS = (32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_HDMI);
+wire        fbr_rsel = (lw_raddr[20:12] == `DE25_FB_PAGE);
+wire        fbr_wsel = (lw_waddr[20:12] == `DE25_FB_PAGE);
+wire [31:0] fbr_rdata;
+wire        fbr_show;
+wire [39:0] fbr_base;
+wire [11:0] fbr_width, fbr_height;
+wire [15:0] fbr_stride;
+assign win_rdata   = fbr_rsel ? fbr_rdata : sysw_rdata;
+assign sysw_write  = win_write  & ~fbr_wsel;
+assign sysw_wburst = win_wburst & ~fbr_wsel;
+
+// VIDEO: FC2 drives ascal's framebuffer mode from the outputs and STATUS from the scan-out path. Until then STATUS
+// is idle while CTRL is 0, and nothing else.
+de25_fb_regs fb_regs
+(
+	.clk(clk_lw),
+	.rst(rst_lw),
+	.raddr(lw_raddr),
+	.rdata(fbr_rdata),
+	.waddr(lw_waddr),
+	.write(win_write & fbr_wsel),
+	.wdata(lw_wdata),
+	.be(lw_be),
+	.fb_show(fbr_show),
+	.fb_base(fbr_base),
+	.fb_width(fbr_width),
+	.fb_height(fbr_height),
+	.fb_stride(fbr_stride),
+	.st_frames(16'd0),
+	.st_nack(1'b0),
+	.st_done(1'b0),
+	.st_scale(3'd0),
+	.st_accepted(1'b0),
+	.st_idle(~fbr_show),
+	.ev_rd_err(1'b0),
+	.ev_underrun(1'b0)
+);
+`else
+localparam [31:0] DE25_CAPS = 32'd1 << `DE25_CAP_PAIR;
+assign win_rdata   = sysw_rdata;
+assign sysw_write  = win_write;
+assign sysw_wburst = win_wburst;
+`endif
 wire        ddr_run;
 wire        ddr_idle = 1'b1;     // DDR: ddr_axi4's idle, crossed from clk_ddr; no master in this revision
 
@@ -800,7 +860,7 @@ hps_lw_bridge_a5 hps_lw_bridge
 	.lw_wburst(lw_wburst)
 );
 
-lw_gp lw_gp
+lw_gp #(.CAPS(DE25_CAPS)) lw_gp
 (
 	.clk(clk_br),
 	.rst(rst_br),
@@ -830,10 +890,10 @@ lw_gp lw_gp
 
 // GPO[31] = 0, the ID view or the core reset through GPO, as a clk_lw level: it clears the LW host enable and
 // refuses it. gp_out is the last stored word, so the level does not lag the store.
-lw_arst lw_idv_sync
+de25_rst_sync lw_idv_sync
 (
 	.clk(clk_lw),
-	.rst_n(gp_out[31]),
+	.src(~gp_out[31]),
 	.q(lw_idv)
 );
 
@@ -962,12 +1022,12 @@ lw_sys_window #(
 (
 	.clk(clk_lw),
 	.lw_raddr(lw_raddr),
-	.lw_rdata(win_rdata),
+	.lw_rdata(sysw_rdata),
 	.lw_waddr(lw_waddr),
-	.lw_write(win_write),
+	.lw_write(sysw_write),
 	.lw_wdata(lw_wdata),
 	.lw_be(lw_be),
-	.lw_wburst(win_wburst),
+	.lw_wburst(sysw_wburst),
 	.lw_hrst(lw_hrst | rst_lw),          // the HPS's reset, or stage 2's: the window starts from its reset state
 	.lw_freed(lw_freed),
 	.lw_idv(lw_idv),
@@ -1125,8 +1185,9 @@ wire clk_audio = 1'b0;
 
 ///////////////////////////  DDR (stand-in of this revision)  ///////////////////////////
 // DDR: ddr_axi4 (the core's ram1 port, the audio's ram2 port, the scaler's vbuf port onto F2SDRAM, on clk_ddr from
-// a PLL, its run and idle crossed to clk_br). Until then the core's DDRAM port never waits, drops every write and
-// returns zeros for every beat of every read; the F2SDRAM master is idle.
+// a PLL, its run and idle crossed to clk_br). Until then the core's DDRAM port drops every write and returns zeros
+// for every beat of every read, one burst at a time: while a burst is returning (or in reset) it holds waitrequest,
+// so a second read is refused until the first is answered, never accepted and lost. The F2SDRAM master is idle.
 
 wire [28:0] ram_address;
 wire  [7:0] ram_burstcount;
@@ -1140,7 +1201,7 @@ always @(posedge ram_clk) begin
 	else if(ram_read && !ram_beats) ram_beats <= ram_burstcount;
 	else if(ram_beats) ram_beats <= ram_beats - 1'd1;
 end
-wire        ram_waitrequest    = 1'b0;
+wire        ram_waitrequest    = rst_ram | (|ram_beats);
 wire [63:0] ram_readdata       = 64'd0;
 wire        ram_readdatavalid  = |ram_beats;
 
@@ -1195,7 +1256,7 @@ emu emu
 	.RESET(reset),
 	// HPS_BUS[383:46]: the LW window's clk_sys lines (lw_sys_window's hps_lw; bit map: docs/LW_BRIDGE.md)
 	.HPS_BUS({lw_bus, f1, hdmi_tx_vs,
-				 clk_lw_bus, clk_ihdmi,
+				 clk_100_bus, clk_ihdmi,
 				 ce_hpix, hde_emu, hhs_fix, hvs_fix,
 				 io_wait, clk_sys, io_fpga, io_uio, io_strobe, io_wide, io_din, io_dout}),
 

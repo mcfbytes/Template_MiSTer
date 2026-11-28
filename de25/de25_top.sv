@@ -23,28 +23,37 @@
 // and resets, and sys_top_de25 (the framework and the core).
 // - The EMIF and HPS I/O pins pass straight through under the baseline's own port names: the baseline's pin and
 //   I/O assignments (de25/baseline_hps.tcl) apply to them unchanged.
-// - The fabric is released in two stages (CORRECTIONS-r2 C9). Stage 1, the SHELL (sys_top_de25's firewall, the
+// - The fabric is released in two stages (DESIGN.md 2.2). Stage 1, the SHELL (sys_top_de25's firewall, the
 //   hps2fpga answer-all, lw_gp's bridge side; the f2h/f2s keep registers here): clk_br, V16 through gate_br, enabled
-//   by ~ninit_done. Stage 2, the FABRIC (everything else: the LW window and blocks, sys_top_de25's own logic, the
-//   shared sys/ modules, emu and its clocks): clk_fab, V16 through gate_fab, enabled by fab_clk_en, which the first
-//   store to the shell's FABRIC_CTRL.RELEASE sets and only ninit_done clears (C10). clk_fab is two nets of one
-//   clock: clk_lw (the window's bridge side) and clk50 (the core's CLK_50M and every PLL's reference). Before the
-//   release no stage-2 register sees a clock edge; the shell answers, every address outside its page reads
-//   0xDEADBEEF, and the host can measure V16 (the shell's TICKS) before anything depends on its frequency.
+//   by ~ninit_done itself. Stage 2, the FABRIC (everything else: the LW window and blocks, the scan-out block,
+//   sys_top_de25's own logic, the shared sys/ modules, emu and its clocks): clk_fab, V16 through gate_fab, enabled
+//   by fab_clk_en & ~ninit_done. fab_clk_en is set by the first store to FABRIC_CTRL.RELEASE and cleared only by
+//   ninit_done, asynchronously. clk_fab is two nets of one clock: clk_lw (the window's bridge side) and clk50 (the
+//   core's CLK_50M and every PLL's reference). Before the release no stage-2 register sees a clock edge; the shell
+//   answers, every address outside its page reads 0xDEADBEEF, and the host measures V16 (TICKS) first.
 // - No clock pin but V16 (CLOCK1_50), no PLL. V16 is 50 MHz by the board manual and 100 MHz by Altera's baseline;
 //   no RTL depends on it, and de25.sdc's 10 ns constraint is the conservative one for either value.
-// - Resets: rst_br, the shell's (rst_shell, C10), is asserted asynchronously while ninit_done or h2f_reset is high and
-//   released synchronously on clk_br (lw_arst, sys/lw_cdc.sv); rst_init the same from ninit_done alone (fab_clk_en).
-//   sys_top_de25 makes each stage-2 domain's reset from RELEASE and rst_br, so from ~RELEASE | h2f_reset | ninit_done. hps_subsys's bridge resets
-//   are ninit_done | h2f_reset, asynchronous, as the baseline drives them (each bridge's soft adapter in the HPS IP
-//   synchronises its own).
+// - Resets: every reset here and in sys_top_de25 is one de25_rst_sync cell: ASSERTED ASYNCHRONOUSLY by its sources
+//   (so while its clock is stopped, whatever its flops woke as) and released synchronously on the third edge of
+//   its clock. rst_br is rst_shell, from ninit_done | h2f_reset; sys_top_de25 makes each stage-2 domain's from
+//   ninit_done | h2f_reset | ~RELEASE. hps_subsys's four bridge resets take rst_br, the synchronised rst_shell, as
+//   Altera's baseline feeds them a synchronised reset, never the raw level.
+// - A warm reboot (h2f_reset, the fabric image kept) resets the shell and ALL of stage 2 with stage 2's clocks
+//   still running: RELEASE reads 0, and the core is HELD IN RESET until a host releases the fabric again.
 // - lwhps2fpga: the firewall in sys_top_de25. hps2fpga: axi4_answer_all, which answers every access. f2sdram: idle
 //   in this revision (sys_top_de25's DDR: places). fpga2hps: idle; its outputs feed a kept register, since a
 //   fpga2hps port whose outputs all reach nothing stops the fitter (errors 129015/24265, as a third-party port of
 //   this board recorded); the f2sdram port's outputs are kept the same way while its master is idle.
 // - f2h_irq0/1: sys_top_de25's 64 lines, the DE10's map. The warm-reset handshake is looped, as the baseline does.
-// No register here depends on its power-up value: each is reset by rst_br or rst_init.
+// No register here depends on its power-up value: each is reset by rst_br or cleared by ninit_done.
 
+`ifndef DE25_FAB_I
+`ifdef DE25_TB_RS0
+`define DE25_FAB_I = 1'b0
+`else
+`define DE25_FAB_I
+`endif
+`endif
 `ifndef DE25_I
 `ifdef DE25_TB_XSTART
 `define DE25_I(v)
@@ -127,16 +136,14 @@ module de25_top
 
 wire        ninit_done;          // the reset-release IP: high until the whole fabric is in user mode
 wire        clk_br;              // stage 1: V16 through gate_br, from ~ninit_done
-wire        clk_fab;             // stage 2: V16 through gate_fab, from `released`
+wire        clk_fab;             // stage 2: V16 through gate_fab, from fab_clk_en
 wire        clk_lw = clk_fab;    // the LW window's bridge side
 wire        clk50  = clk_fab;    // the core's CLK_50M and every PLL's reference
 wire        fabric_release;      // sys_top_de25 (lw_gp): FABRIC_CTRL.RELEASE, a clk_br register
-reg         fab_clk_en;          // the stage-2 gate's enable: set by the first RELEASE, cleared only by ninit_done
-wire        rst_init;            // clk_br, from ninit_done alone: fab_clk_en's reset
+reg         fab_clk_en `DE25_FAB_I;   // the stage-2 gate's enable: set by the first RELEASE, cleared by ninit_done
 wire        rst_br;              // rst_shell: clk_br, from ninit_done | h2f_reset (the shell, RELEASE included)
 wire        h2f_reset;           // hps_subsys: the HPS's fabric reset, active high, asynchronous
 wire        warm_reset_req;
-wire        bridge_rst = ninit_done | h2f_reset;
 wire [63:0] f2h_irq;
 
 // the lightweight HPS-to-FPGA bridge (to the firewall)
@@ -288,19 +295,18 @@ de25_clkgate gate_br
 de25_clkgate gate_fab
 (
 	.inclk(CLOCK1_50),
-	.ena(fab_clk_en & ~rst_init),
+	.ena(fab_clk_en & ~ninit_done),
 	.outclk(clk_fab)
 );
 
-// rst_shell (CORRECTIONS-r2 C10): the shell restarts with a warm reboot of the HPS, RELEASE with it.
-lw_arst init_rst(.clk(clk_br), .rst_n(~ninit_done), .q(rst_init));
-lw_arst br_rst(.clk(clk_br), .rst_n(~(ninit_done | h2f_reset)), .q(rst_br));
+// rst_shell: the shell restarts with a warm reboot of the HPS, RELEASE with it.
+de25_rst_sync br_rst(.clk(clk_br), .src(ninit_done | h2f_reset), .q(rst_br));
 
-// The stage-2 clocks open once: a warm reboot (h2f_reset, which clears RELEASE) resets stage 2's new modules with
-// their clocks still running, so no master is frozen mid-burst. The enable is qualified by rst_init itself, so it
-// is a clean 0 from configuration on, before clk_br's first edge, whatever fab_clk_en powered up as.
-always @(posedge clk_br or posedge rst_init) begin
-	if (rst_init) fab_clk_en <= 1'b0;
+// The stage-2 clocks open once: a warm reboot (h2f_reset, which clears RELEASE) resets stage 2 with its clocks
+// still running, so no master is frozen mid-burst. ninit_done clears the enable asynchronously and also gates it,
+// so the enable is 0 from configuration on, before clk_br's first edge, whatever fab_clk_en woke as.
+always @(posedge clk_br or posedge ninit_done) begin
+	if (ninit_done) fab_clk_en <= 1'b0;
 	else if (fabric_release) fab_clk_en <= 1'b1;
 end
 
@@ -367,7 +373,7 @@ hps_subsys hps
 	.f2sdram_ruser(f2s_ruser),
 	.f2sdram_awregion(f2s_awregion),
 	.f2sdram_clk_clk(clk_br),
-	.f2sdram_rst_reset(bridge_rst),
+	.f2sdram_rst_reset(rst_br),
 	.fpga2hps_awid('0),
 	.fpga2hps_awaddr('0),
 	.fpga2hps_awdomain('0),
@@ -422,7 +428,7 @@ hps_subsys hps
 	.fpga2hps_buser(f2h_buser),
 	.fpga2hps_ruser(f2h_ruser),
 	.fpga2hps_clk_clk(clk_br),
-	.fpga2hps_rst_reset(bridge_rst),
+	.fpga2hps_rst_reset(rst_br),
 	.h2f_reset_reset(h2f_reset),
 	.h2f_warm_reset_handshake_reset_req(warm_reset_req),
 	.h2f_warm_reset_handshake_reset_ack(warm_reset_req),
@@ -462,7 +468,7 @@ hps_subsys hps
 	.hps2fpga_rvalid(h2f_rvalid),
 	.hps2fpga_rready(h2f_rready),
 	.hps2fpga_clk_clk(clk_br),
-	.hps2fpga_rst_reset(bridge_rst),
+	.hps2fpga_rst_reset(rst_br),
 	.hps_io_hps_osc_clk(hps_osc_clk),
 	.hps_io_sdmmc_data0(hps_sdmmc_D0),
 	.hps_io_sdmmc_data1(hps_sdmmc_D1),
@@ -540,7 +546,7 @@ hps_subsys hps
 	.lwhps2fpga_rvalid(h2f_lw_rvalid),
 	.lwhps2fpga_rready(h2f_lw_rready),
 	.lwhps2fpga_clk_clk(clk_br),
-	.lwhps2fpga_rst_reset(bridge_rst)
+	.lwhps2fpga_rst_reset(rst_br)
 );
 
 // The HPS-to-FPGA bridge: every access answered (reads 0xDEADBEEF, stores dropped).
@@ -611,6 +617,7 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.clk_br(clk_br),
 	.rst_br(rst_br),
 	.fabric_release(fabric_release),
+	.ninit_done(ninit_done),
 	.clk_lw(clk_lw),
 	.clk50(clk50),
 	.hps_rst_n(~h2f_reset),
