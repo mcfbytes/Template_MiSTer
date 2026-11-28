@@ -17,15 +17,24 @@
 #   QUARTUS_RUN      quartus-run.sh, default /mnt/source/Buildroot_MiSTer/fpga/de25-base/tools/quartus-run.sh
 #   DE25_EXPECT_HPS_IO_HASH  if set, the build FAILS when the measured HPS IO hash differs (no default: the
 #                    hash is a measurement until the base generation's value is confirmed)
+#   DE25_REFCLK_MHZ  the frequency of V16 the PLLs are generated for, make-ip.sh's one parameter (default 50);
+#                    recorded as the manifest's refclk_hz (the host measures V16 with TICKS and refuses a mismatch)
 #   DE25_IN_CONTAINER=1      run the Quartus commands directly (set by the detached form, inside the image)
 #
 # Steps. check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
-# build_id.v is written. ipgen: de25/ip/make-ip.sh, then quartus_ipgenerate. compile: quartus_sh --flow compile
-# (the qsf disables the assembler). asm: quartus_asm. pfg: the HPS-first core image <rev>.core.rbf. info:
-# quartus_pfg -i on it. hash: the HPS IO hash from every source that prints one (the assembler report, the pfg
-# log, the info); sources that print none are not a mismatch, sources that disagree are a failure, and so is no
-# source at all. manifest: output_files/<rev>.core.json. Timing is reported after compile and, if any requirement
-# is not met, the script carries on and exits 3 at the end. One build at a time: about 10 minutes and 7 GB.
+# build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ, then quartus_ipgenerate. compile: quartus_sh
+# --flow compile (the qsf disables the assembler); then output_files/<rev>.powerup.txt, every register whose
+# initial or power-up value synthesis reports ignored, don't-care or not implemented (Warning 16754 and its
+# relatives), and output_files/<rev>.clocks.txt, the PLLs and clock IP the design adds (a hash risk: the baseline
+# has its own two PLLs; ours are listed by source and as the fitter placed them). asm: quartus_asm. pfg: the
+# HPS-first core image; the file quartus_pfg actually wrote (x.core.rbf, or x.core.core.rbf where the token doubles)
+# is the one the loader is given, and output_files/<rev>.rbf-name records it. info: quartus_pfg -i on it. hash: the
+# HPS IO hash from every source that prints one (the assembler report, the pfg log's Info (19848), the info);
+# sources that print none are not a mismatch, sources that disagree are a failure, and so is no source at all;
+# then the OFFSET of those 32 bytes in the image, found by searching it for the value, with whether it is
+# generation 1's 0x6A374 and whether the value occurs once. manifest: <image name less .rbf>.json beside the image
+# (DESIGN.md 2.9). Timing is reported after compile and, if any requirement is not met, the script carries on and
+# exits 3 at the end. One build at a time: about 10 minutes and 7 GB.
 set -eu
 
 prog=${0##*/}
@@ -58,7 +67,12 @@ proj=Template_DE25
 [ -f "$proj.qpf" ] || die "no $proj.qpf in $root"
 [ -f "$rev.qsf" ] || die "no revision $rev ($rev.qsf)"
 out=output_files
-sof=$out/$rev.sof rbf=$out/$rev.core.rbf info=$out/$rev.core.rbf.info
+sof=$out/$rev.sof rbf=$out/$rev.core.rbf
+# the image quartus_pfg wrote, once the pfg step has run (DESIGN.md 2.9: hps=ON may double the token)
+[ -s "$out/$rev.rbf-name" ] && rbf=$out/$(cat "$out/$rev.rbf-name")
+info=$rbf.info
+: "${DE25_REFCLK_MHZ:=50}"
+GEN1_OFFSET=0x6A374
 
 : "${QUARTUS_IMAGE:=de25/quartus-pro:26.3.0.114-agilex5}"
 export QUARTUS_IMAGE
@@ -111,7 +125,7 @@ fi
 
 if want ipgen; then
 	step ipgen "the shell's IP variants, then quartus_ipgenerate"
-	q sh de25/ip/make-ip.sh
+	q sh de25/ip/make-ip.sh "$DE25_REFCLK_MHZ"
 	q quartus_ipgenerate "$proj" -c "$rev" --synthesis=verilog --clear_ip_generation_dirs
 fi
 
@@ -124,6 +138,12 @@ if want compile; then
 	[ -f "$out/$rev.sta.summary" ] && grep -B1 -A2 'Slack' "$out/$rev.sta.summary" | head -40 || true
 fi
 
+if want compile; then
+	step compile "the power-up report and the clock IP"
+	python3 -I de25/tools/powerup.py "$out/$rev.powerup.txt" "$out/$rev.syn.rpt" "$out/$rev.flow.rpt" "$out/compile.log"
+	python3 -I de25/tools/clock-ip.py "$out/$rev.clocks.txt" "$out/$rev.fit.rpt" de25/de25.qip de25/files_de25.qip
+fi
+
 if want asm; then
 	step asm "quartus_asm"
 	q quartus_asm "$proj" -c "$rev"
@@ -131,10 +151,21 @@ if want asm; then
 fi
 
 if want pfg; then
+	rbf=$out/$rev.core.rbf
 	step pfg "the HPS-first core image $rbf"
-	rm -f "$rbf" "$info"
-	q quartus_pfg -c "$sof" "$rbf" -o hps=ON -o hps_core_only=ON 2>&1 | tee "$out/$rev.pfg.log"
-	[ -f "$rbf" ] || die "quartus_pfg wrote no $rbf"
+	for f in core.rbf core.rbf.info core.core.rbf core.core.rbf.info rbf-name; do rm -f "${out:?}/${rev:?}.$f"; done
+	q quartus_pfg -c "$sof" "$rbf" -o hps=ON -o hps_core_only=ON > "$out/$rev.pfg.log" 2>&1 ||
+		{ cat "$out/$rev.pfg.log" >&2; die "quartus_pfg failed"; }
+	cat "$out/$rev.pfg.log"
+	wrote=
+	for f in "$out/$rev.core.rbf" "$out/$rev.core.core.rbf"; do [ -f "$f" ] && wrote="$wrote ${f##*/}"; done
+	# shellcheck disable=SC2086
+	set -- $wrote
+	[ $# -eq 1 ] || die "quartus_pfg wrote ${wrote:-no image} (expected exactly one of $rev.core.rbf, $rev.core.core.rbf)"
+	echo "$1" > "$out/$rev.rbf-name"
+	rbf=$out/$1 info=$out/$1.info
+	if [ "$1" = "$rev.core.rbf" ]; then say "quartus_pfg wrote $1 (the name given)"
+	else say "NOTE: quartus_pfg wrote $1, not $rev.core.rbf (the token doubled): the loader is given $1"; fi
 fi
 
 if want info; then
@@ -147,15 +178,17 @@ hash_of() {   # every HPS IO hash a file prints, one per line
 	sed -n -e 's/.*HPS IO hash is \([0-9A-Fa-f]\{64\}\).*/\1/p' -e 's/^HPS IO hash: *\([0-9A-Fa-f]\{64\}\).*/\1/p' \
 	       -e 's/^; HPS IO hash *; *\([0-9A-Fa-f]\{64\}\).*/\1/p' "$1" | tr 'a-f' 'A-F' | sort -u
 }
-hps_hash=
+hps_hash= hash_off= hash_gen1= hash_once= hash_src=
+[ -s "$out/$rev.hash" ] && read -r hps_hash hash_off hash_gen1 hash_once hash_src < "$out/$rev.hash"
 if want hash; then
 	step hash "the HPS IO hash, from every source"
 	all=
+	hash_src=
 	for src in "$out/$rev.asm.rpt" "$out/$rev.pfg.log" "$info"; do
 		h=$(hash_of "$src")
 		say "  ${src}: ${h:-(prints none)}"
-		[ -n "$h" ] && all="$all$h
-"
+		[ -n "$h" ] && { all="$all$h
+"; hash_src="${hash_src:+$hash_src,}${src##*/}"; }
 	done
 	uniq=$(printf '%s' "$all" | sed '/^$/d' | sort -u)
 	[ -n "$uniq" ] || die "no source printed an HPS IO hash"
@@ -167,55 +200,35 @@ if want hash; then
 		[ "$hps_hash" = "$exp" ] || die "HPS IO hash $hps_hash is not the expected $exp (DE25_EXPECT_HPS_IO_HASH)"
 		say "HPS IO hash matches DE25_EXPECT_HPS_IO_HASH"
 	fi
+	[ -f "$rbf" ] || die "no $rbf to find the hash in"
+	off=$(python3 -I -c 'import sys
+d, h = open(sys.argv[1], "rb").read(), bytes.fromhex(sys.argv[2])
+offs, i = [], d.find(h)
+while i >= 0: offs.append(i); i = d.find(h, i + 1)
+print(" ".join("0x%X" % o for o in offs) or "none")' "$rbf" "$hps_hash")
+	[ "$off" != none ] || die "the HPS IO hash's 32 bytes are not in $rbf"
+	# shellcheck disable=SC2086
+	set -- $off
+	hash_off=$1 hash_once=no hash_gen1=no
+	[ $# -eq 1 ] && hash_once=yes
+	[ $((hash_off)) -eq $((GEN1_OFFSET)) ] && hash_gen1=yes
+	say "HPS IO hash offset in ${rbf##*/}: $off (generation 1's $GEN1_OFFSET: $hash_gen1; occurs once: $hash_once)"
+	[ "$hash_once" = yes ] || say "WARNING: the hash occurs $# times in ${rbf##*/}; the manifest records the first"
+	printf '%s %s %s %s %s\n' "$hps_hash" "$hash_off" "$hash_gen1" "$hash_once" "$hash_src" > "$out/$rev.hash"
 fi
 
 if want manifest; then
-	step manifest "$out/$rev.core.json"
+	man=${rbf%.rbf}.json
+	step manifest "$man"
 	command -v python3 >/dev/null || die "python3 not on PATH (run the manifest step on the host)"
 	[ -f "$rbf" ] || die "no $rbf"
-	[ -n "$hps_hash" ] || die "the manifest needs the hash step (run with --from hash)"
+	[ -n "$hps_hash" ] && [ -n "$hash_off" ] || die "the manifest needs the hash step (run with --from hash)"
 	[ -f "$out/$rev.quartus-version" ] || die "no $out/$rev.quartus-version (the check step writes it)"
+	[ -s de25/ip/refclk_mhz ] || die "no de25/ip/refclk_mhz (make-ip.sh, the ipgen step, writes it)"
 	baseline=$(git -C de25/baseline rev-parse HEAD)
-	python3 -I - "$rev" "$rbf" "$out/$rev.core.json" "$(cat "$out/$rev.quartus-version")" "$baseline" "$hps_hash" \
-		sys/de25/de25_map.vh <<'PYEOF'
-import hashlib, json, re, sys
-rev, rbf, dst, qver, baseline, hps_hash, mapvh = sys.argv[1:8]
-vh = open(mapvh).read()
-def define(name):
-    m = re.search(r'`define\s+%s\s+(\S+)' % name, vh)
-    if not m:
-        sys.exit('build.sh: %s has no %s' % (mapvh, name))
-    v = m.group(1)
-    m = re.fullmatch(r"(?:\d+)?'([dhb])([0-9a-fA-F_]+)", v)
-    if m:
-        return int(m.group(2).replace('_', ''), {'d': 10, 'h': 16, 'b': 2}[m.group(1)])
-    return int(v, 0)
-manifest = {
-    'core': re.sub(r'_DE25$', '', rev),
-    'rbf': rbf.split('/')[-1],
-    'rbf_sha256': hashlib.sha256(open(rbf, 'rb').read()).hexdigest(),
-    # BuildGeneration: what this image was built from, and the HPS IO hash it measured
-    'build_generation': {
-        'quartus_build': qver.strip(),
-        'baseline_commit': baseline,
-        'hps_io_hash': hps_hash,
-        'hps_io_hash_status': 'measured',
-    },
-    # LwMapGeneration: the LW register map this shell implements (SHELL_GEN's generation field)
-    'lw_map_generation': define('DE25_LW_MAP_GENERATION'),
-    'shell_version': define('DE25_SHELL_VERSION'),
-    'lw_map': {
-        'shell': '0x%05X' % define('DE25_SHELL_BASE'),
-        'pair': '0x%05X' % (define('DE25_SHELL_BASE') + define('DE25_SH_GPO')),
-        'window': 'AXI:%X:%X:LW' % (define('DE25_WIN_BASE'), define('DE25_WIN_SIZE')),
-    },
-    'scanout': 'by_core',
-}
-with open(dst, 'w') as f:
-    json.dump(manifest, f, indent=2)
-    f.write('\n')
-print(json.dumps(manifest, indent=2))
-PYEOF
+	python3 -I de25/tools/manifest.py "$rev" "$rbf" "$man" "$(cat "$out/$rev.quartus-version")" "$baseline" \
+		"$hps_hash" sys/de25/de25_map.vh "$hash_off" "$hash_gen1" "$hash_once" "$hash_src" "$(cat de25/ip/refclk_mhz)"
+	say "hps_io_hash_offset $hash_off (generation 1's $GEN1_OFFSET: $hash_gen1; once: $hash_once)"
 fi
 
 if [ "$timing_failed" = 1 ]; then

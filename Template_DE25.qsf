@@ -17,6 +17,12 @@ set_global_assignment -name FLOW_DISABLE_ASSEMBLER ON
 set_global_assignment -name FLOW_ENABLE_INTERACTIVE_TIMING_ANALYZER OFF
 # a pin without a location assignment is an error
 set_global_assignment -name PROMOTE_WARNING_TO_ERROR 12677
+# Power-up values: no register's initial value may be treated as don't-care (26.3's default is On), and the synthesis
+# report lists every register whose power-up setting it ignored, all of them (de25/tools/build.sh copies the list
+# to output_files/<rev>.powerup.txt). The baseline's synthesis report names both settings.
+set_global_assignment -name ALLOW_POWER_UP_DONT_CARE OFF
+set_global_assignment -name DISABLE_REGISTER_POWER_UP_INITIALIZATION OFF
+set_global_assignment -name SIZE_OF_IGNORED_POWER_UP_REPORT 100000
 
 # The device, its configuration and HPS-first boot, every HPS I/O and EMIF pin assignment, and the HPS subsystem,
 # its EMIF IP and the reset-release IP: Altera's baseline, unchanged (written by de25/tools/fetch-baseline.sh).

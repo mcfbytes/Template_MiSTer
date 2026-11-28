@@ -14,13 +14,16 @@ and `DDR:` places in `sys/de25/sys_top_de25.sv`).
 | `de25/de25.qip` | the framework: `de25_top.sv`, `sys/de25/*`, the shared `sys/` files this build reads, the SDCs |
 | `de25/files_de25.qip` | the core's files (the Template's, with `de25/rtl/pll.sv` for its Cyclone V PLL) |
 | `de25/de25_top.sv` | the board top: pins, Altera's `hps_subsys`, the clock gates and resets, `sys_top_de25` |
-| `de25/de25_pins.tcl` | the fabric pins: clocks, keys, switches, LEDs (each checked against the manual and the baseline) |
+| `de25/de25_pins.tcl` | the fabric pins: V16, keys, switches, LEDs (each checked against the manual and the baseline) |
+| `de25/de25_banks.txt` | each of those pins' bank and VCCIO and the baseline's signal there, from the baseline's .pin |
 | `de25/de25.sdc`, `de25/de25_lw.sdc` | clocks and the shell's constraints; the crossings' bounds are `sys/lw_bridge.sdc`'s |
-| `de25/ip/make-ip.sh` | writes the shell's IP variants (the clock gate `de25_clkgate`) with `ip-deploy` |
+| `de25/ip/make-ip.sh` | writes the shell's IP variants (the clock gate `de25_clkgate`) with `ip-deploy`; the script is their source |
 | `de25/tools/fetch-baseline.sh` | fetches Altera's baseline at the pinned commit, writes `de25/baseline_hps.tcl` |
 | `de25/tools/lint-a5.sh` | the Agilex 5 traps over the build's file list, and the bank check of the pins |
-| `de25/tools/build.sh` | the build: ipgen, compile, asm, pfg, the HPS IO hash, the manifest |
+| `de25/tools/build.sh` | the build: ipgen, compile, asm, pfg, the HPS IO hash and its offset, the manifest |
+| `de25/tools/{powerup,clock-ip,manifest}.py` | build.sh's power-up report, clock-IP list and manifest |
 | `tb/de25/top.sh` | the top-level bench: `de25_top` and the Template against a bench HPS |
+| `tb/de25/de10_same.sh` | the DE10 build of every shared file this branch edits is the base revision's token stream |
 
 Nothing of Altera's is committed: `de25/baseline/` and `de25/baseline_hps.tcl` are fetched and generated.
 
@@ -28,14 +31,18 @@ Nothing of Altera's is committed: `de25/baseline/` and `de25/baseline_hps.tcl` a
 
 ```sh
 de25/tools/fetch-baseline.sh          # clones github.com/altera-fpga/agilex5-ed-hps-baseline at QPDS26.3_REL_BASELINE_PR
-de25/tools/lint-a5.sh                 # --manual <manual.txt> prints each pin's line from the board manual
+de25/tools/lint-a5.sh                 # --baseline-pin <baseline_a55.pin> proves the pin delta; --manual <manual.txt>
 DE25_TB_IMAGE=<an image with Icarus 12> tb/de25/top.sh
+DE25_TB_IMAGE=<an image with Icarus 12> tb/de25/de10_same.sh
 ```
 
 `fetch-baseline.sh` refuses a clone that is not commit `8d88fc5aaa42…` or has local changes, and `--check`
-re-checks one in place. `lint-a5.sh` fails on a trap in the shell's own files or on a pin in an HPS or EMIF bank,
-and lists what it finds in the shared `sys/` files (which keep upstream's text). The bench runs the bridge clock at
-50 and 100 MHz with the shell's registers starting at X, and once with their initial values.
+re-checks one in place. `lint-a5.sh` reads each file as the DE25 build does (the qsf's macros), fails on a trap in
+the shell's own files, on a project without the baseline's `HPS_INITIALIZATION "HPS FIRST"`, on an HPS or EMIF
+assignment that is not the baseline's, and on a pin we add that sits in an HPS or EMIF bank or that the baseline
+uses for another signal; it lists what it finds in the shared `sys/` files. The bench runs the bridge clock at
+50 and 100 MHz with the shell's registers starting at X, and once with their initial values, in the host's order:
+probe, measure TICKS, release, the link; then a warm reboot and a second release.
 
 ## Build (one at a time, and only when approved)
 
@@ -48,21 +55,34 @@ de25/tools/build.sh --detached        # prints the `docker run -d` form for a ru
 
 It runs through the Buildroot tree's `fpga/de25-base/tools/quartus-run.sh` (`QUARTUS_RUN`) with the pinned image
 (`QUARTUS_IMAGE`, default `de25/quartus-pro:26.3.0.114-agilex5`; the `check` step refuses another Quartus build).
-Products in `output_files/`: `<rev>.core.rbf` (HPS-first core image), `<rev>.core.rbf.info`, `<rev>.core.json`.
-The HPS IO hash is a measurement: it is read from the assembler report, the pfg log and `quartus_pfg -i`, the
-build fails if they disagree or none prints one, and it is compared only when `DE25_EXPECT_HPS_IO_HASH` is set.
-The manifest names the BuildGeneration (Quartus build, baseline commit, HPS IO hash, measured), the
-LwMapGeneration (`lw_map_generation`, the register map's), the shell version, the LW map, `scanout` and the rbf's
-SHA-256. `build_id.v` is written by the `prep` step (the DE10's `sys/build_id.tcl` is not run).
+Products in `output_files/`: the HPS-first core image (`<rev>.core.rbf`, or `<rev>.core.core.rbf` if 26.3 doubles
+the token: the `pfg` step records which in `<rev>.rbf-name`, and that file is the one the loader is given), its
+`.info`, its manifest (the image's name less `.rbf`, plus `.json`), `<rev>.powerup.txt` (every register whose initial
+or power-up value synthesis reports ignored, don't-care or not implemented) and `<rev>.clocks.txt` (the PLLs and
+clock IP the design adds: hash-risk items). The HPS IO hash is a measurement: it is read from the assembler report,
+the pfg log and `quartus_pfg -i`, the build fails if they disagree or none prints one, and it is compared only when
+`DE25_EXPECT_HPS_IO_HASH` is set; its 32 bytes are then found in the image, and the build prints the offset, whether
+it is generation 1's `0x6A374` and whether the value occurs once. The manifest (DESIGN.md 2.9) holds
+`build_generation` (Quartus, baseline, the hash, its offset and the sources that printed it), `sha256`,
+`lw_map_generation`, `shell_version`, `lw_map`, `refclk_hz` (`DE25_REFCLK_MHZ`, default 50: make-ip.sh's one
+parameter, the V16 frequency the PLLs are made for), `scanout` and `core`. `build_id.v` is written by the `prep` step
+(the DE10's `sys/build_id.tcl` is not run).
 
 ## Clocks and resets
 
-- `clk_br` = CLOCK1_50 (V16) through a clock gate, no PLL: the bridges, the firewall, the pair, the LW window. The
-  manual says 50 MHz, Altera's baseline 100 MHz; nothing depends on it and the SDC constrains it at 10 ns.
-- `clk50` = CLOCK2_50 (BF23) through a second gate: the core's `CLK_50M`.
-- Both gates stay shut while the reset-release IP's `ninit_done` is high, so no register sees a clock edge before
-  the whole fabric is in user mode. Every domain has its reset, asserted asynchronously while `ninit_done` is high
-  and released synchronously; every register of the shell is reset by its domain's.
+The one clock pin is CLOCK1_50 (V16). The manual says 50 MHz, Altera's baseline 100 MHz: nothing depends on it, the
+SDC's 10 ns is the conservative constraint for either, and the host measures it (the shell's TICKS) before it
+releases the fabric. The fabric starts in two stages (CORRECTIONS-r2 C9, C10):
+
+- Stage 1, the shell (the firewall, the hps2fpga answer-all, `lw_gp`'s bridge side): `clk_br`, V16 through a clock
+  gate opened when the reset-release IP's `ninit_done` falls; reset `rst_shell` = `ninit_done | h2f_reset`.
+- Stage 2, everything else (the LW window, `sys_top_de25`'s logic, the shared sys/ modules, the core, every PLL):
+  V16 through a second gate, as `clk_lw` (the window's bridge side) and `clk50` (the core's `CLK_50M`). It opens on
+  the HPS's first store to `FABRIC_CTRL.RELEASE` and stays open until reconfiguration. Its resets, one per domain,
+  are `~RELEASE | h2f_reset | ninit_done`: a warm reboot of the HPS clears RELEASE and resets stage 2 with its clocks
+  still running. While not released, every LW address outside the shell page reads `0xDEADBEEF`.
+- Every reset is asserted asynchronously and released synchronously; every register of the shell is reset by its
+  domain's, and none depends on its power-up value.
 
 ## Porting a core
 
@@ -70,12 +90,15 @@ SHA-256. `build_id.v` is written by the `prep` step (the DE10's `sys/build_id.tc
    and put the core's own macros (the LW tiers it builds) beside the four the Template sets.
 2. Write the core's `files_de25.qip` from its `files.qip`. A Cyclone V PLL (`altera_pll`) has no Agilex 5 model:
    replace it with an IOPLL of the same module name and ports, or (for a 50 MHz core) a pass-through like
-   `de25/rtl/pll.sv`. Its reference is `CLK_50M`, gated until the release.
+   `de25/rtl/pll.sv`. Its reference is `CLK_50M` (V16), gated until the release; generate it for `DE25_REFCLK_MHZ`.
 3. Run `de25/tools/lint-a5.sh`: no `altsyncram`, `altddio_*` or `cyclonev_*`; no register declared with an
    initial value inside an `always` block; no true-dual-port RAM on two clocks.
-4. Declare every net before its first use, above all inside `generate` blocks (Quartus Prime Pro makes a 1-bit or an
+4. Move every register declared with an initial value inside an `always` block to module scope, under
+   `` `ifdef MISTER_DE25 `` with the original kept under `` `ifndef MISTER_DE25 `` (as `Template.sv` and
+   `sys/hps_io.sv` do), so the DE10 build reads the same text; `tb/de25/de10_same.sh` proves it.
+5. Declare every net before its first use, above all inside `generate` blocks (Quartus Prime Pro makes a 1-bit or an
    undriven net otherwise, Warnings 16746 and 16788; `tb/de25/top.sh` lists the ones Icarus sees).
-5. Add `AXI:40000:80000:LW` to `CONF_STR` (with `` `SYS_LW_CAPS ``), as on the DE10 with the LW bridge.
+6. Add `AXI:40000:80000:LW` to `CONF_STR` (with `` `SYS_LW_CAPS ``), as on the DE10 with the LW bridge.
 
 ## Licence
 
