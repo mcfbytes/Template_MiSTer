@@ -726,6 +726,11 @@ end
 reg        ps2skip = 0;
 `endif
 reg        old_status_set = 0;
+// MISTER_DE25: the PS/2 devices' nets uio_block reads and writes, at module scope: with PS2DIV = 0 the generate
+// block below that declares them is not built, and Quartus Prime Pro resolves the names in uio_block anyway.
+reg  [7:0] kbd_data, mouse_data;
+reg        kbd_we, mouse_we, kbd_rd, mouse_rd;
+wire [8:0] kbd_data_host, mouse_data_host;
 `endif
 always@(posedge clk_sys) begin : uio_block
 	reg [15:0] cmd;
@@ -1164,10 +1169,12 @@ generate
 			end
 		end
 
+`ifndef MISTER_DE25
 		reg  [7:0] kbd_data;
 		reg        kbd_we;
 		wire [8:0] kbd_data_host;
 		reg        kbd_rd;
+`endif
 
 		ps2_device keyboard
 		(
@@ -1187,10 +1194,12 @@ generate
 			.rd(kbd_rd)
 		);
 
+`ifndef MISTER_DE25
 		reg  [7:0] mouse_data;
 		reg        mouse_we;
 		wire [8:0] mouse_data_host;
 		reg        mouse_rd;
+`endif
 
 		ps2_device mouse
 		(
@@ -1215,6 +1224,10 @@ generate
 		assign ps2_kbd_data_out = 0;
 		assign ps2_mouse_clk_out = 0;
 		assign ps2_mouse_data_out = 0;
+`ifdef MISTER_DE25
+		assign kbd_data_host = 0;
+		assign mouse_data_host = 0;
+`endif
 	end
 endgenerate
 
