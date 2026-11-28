@@ -1,5 +1,6 @@
 //============================================================================
 //  ddr_axi4.sv -- part of the DE25 framework
+//  SPDX-License-Identifier: GPL-3.0-or-later
 //
 //  This program is free software; you can redistribute it and/or modify it
 //  under the terms of the GNU General Public License as published by the Free
@@ -43,31 +44,59 @@
 //  * Idle bound. Let the slave hold each AW, W beat and AR at most L cycles before its ready, and give each B,
 //    first R beat and later R beat at most L cycles after the handshake it follows. Then idle rises at most
 //    2 + max(WR_OUT, RD_OUT) * (MAXB * (L + 4) + 2 * L + 2) clk cycles after run falls (defaults: 18 * L + 68).
-//    A slave that never answers keeps idle at 0.
+//    Exactly: with run low, idle is 1 by the second clk edge after the last B, last R beat or AW/AR handshake that
+//    leaves nothing owed, and by the third after run falls with nothing owed. A slave that never answers keeps
+//    idle at 0.
 //  * Every AXI burst finishes, whatever a client does. A write burst is issued only once all its data is in this
 //    module's FIFO, so W never waits on a client; a read burst is issued only once its FIFO room is reserved, so
-//    RREADY never waits on a client. A client whose reset request rises mid-write-burst has the burst completed
-//    with empty beats (byte enables 0, as f2sdram_safe_terminator does), so its data stays aligned with its
-//    commands; read data still owed to a client when its reset request rises is discarded, never delivered after.
-//    A stopped client clock leaves its partial burst in the FIFO, unissued.
+//    RREADY never waits on a client. A stopped client clock leaves its partial burst in the FIFO, unissued.
+//  * A client's reset request (ram1_reset_req, ram2_reset_req, vbuf_reset_req: levels on the port's clock) never
+//    costs a word the client is owed, because the real clients (ddr_svc, the cores' ddram pattern) have no reset
+//    and wait for it forever. While it is high the port serves as usual: read words still owed are delivered,
+//    waitrequest stays low but for FIFO room, and a command taken while it is high is answered like one outside
+//    the window (a write taken and dropped, a read answered with zeros; oob does not count it). A write burst open
+//    when it rises is completed by the port with empty beats (byte enables 0), one each cycle the FIFO has room,
+//    to the burst's end, whether the request has fallen or not; a client beat in such a cycle is that empty beat.
+//    So a client that keeps writing through the request without gaps (the ddram pattern) ends its burst in step;
+//    a client that the request resets must hold it until the burst's end, or its next write's first beats fill
+//    the old burst. f2sdram_safe_terminator (the DE10) does the same with three differences: it ignores a command
+//    taken during the request (a read gets no data at all); it cuts a read waiting for its command handshake; and
+//    it passes the slave's waitrequest through. While a write burst is open a read waits (waitrequest high while
+//    read is high and write low), so a read presented during a completion is held, not lost.
 //  * Shape. INCR bursts of full-width beats (AxSIZE 5), none crossing 4 KiB, at most MAXB beats; client words
 //    are packed into 32-byte beats within a burst and placed by WSTRB; reads pick the lanes. Order per client is
 //    the Avalon order: a client's read is issued only after its earlier writes have their B, its write only after
 //    its earlier reads have their last R. Up to WR_OUT writes and RD_OUT reads (each 1..4) are in flight at once.
 //  * Arbitration per direction: vbuf, then ram2, then ram1; a ready ram1 or ram2 passed over AGE times wins the
 //    next grant (an aged ram1 first), so ram1 waits at most AGE grants of its direction.
+//  * Throughput, a slave answering L clk after each AW/AR/WLAST and ready otherwise (measured, bench arm T, at
+//    L 8/32/64). Alone, vbuf 16-word reads back to back: 1422/611/346 MB/s with RD_OUT 1, 1600/1600/1224 with
+//    RD_OUT 4. The scaler's pattern (one 16-word read outstanding, a 16-word write after each read's words) with
+//    ram1 single-word reads each waiting for its word, at L 32/64: RD_OUT 1, scaler reads 195/112 MB/s, its worst
+//    read 118/213 clk, ram1's worst 78/142 clk; RD_OUT 4, 226/144 MB/s, 95/159 clk, ram1 63/93 clk. The per-port
+//    order rule (a read waits for the port's earlier writes' B) limits the scaler: its reads alone at one
+//    outstanding reach 451/288 MB/s, with the write between them 226/144. 1080p60 needs 373 MB/s (24 bpp).
 //  * `rerr` is sticky until reset: a non-OKAY B or R, a misplaced RLAST, a non-zero ID, a stray B or R. Read
 //    beats answered non-OKAY are delivered as zeros.
-//  * Resets. rst (clk; also vbuf's), rst_ram1, rst_ram2: synchronous, every register of their domain. They are
-//    the configuration reset: asserted together and each held at least four cycles of every clock, before any
-//    traffic, and on a warm reboot (the HPS itself resetting). While a domain is in reset its Avalon port holds
-//    waitrequest and the AXI valids are low from the first clk edge of rst: the slave sees the burst in flight
-//    abandoned, AWVALID/ARVALID/WVALID falling mid-burst with no WLAST and the B and R owed never taken. That is
-//    safe only because the HPS is resetting with it; any other reset must follow a stop with idle read 1. The
-//    clients' own resets are ram1_reset_req, ram2_reset_req and vbuf_reset_req, levels on their port's clock.
+//  * Resets. rst (clk; also vbuf's), rst_ram1 (ram1_clk), rst_ram2 (ram2_clk): synchronous, every register of
+//    their domain, in any order and of any length. They are the configuration reset and the warm reboot (the HPS
+//    itself resetting); every domain is reset in each such episode, its reset taking effect when its clock runs.
+//    A cross-clock port opens only once both its sides have come out of reset (a handshake through the crossing),
+//    so a client clock stopped through the reset, started later, or never running (the Template ties DDRAM_CLK to
+//    0) leaves that port closed (waitrequest high, nothing issued, no pointer trusted) and the other two served.
+//    A reset of one side alone while the port is open leaves the port closed until the other side's reset. While
+//    a domain is in reset its port holds waitrequest and the AXI valids are low from the first clk edge of rst:
+//    the slave sees the burst in flight abandoned, AWVALID/ARVALID/WVALID falling mid-burst with no WLAST and the
+//    B and R owed never taken. That is safe only because the HPS is resetting with it; any other reset must follow
+//    a stop with idle read 1.
 // Clocks: clk is the DDR clock (clk_ddr, a 100 MHz PLL output), which also clocks vbuf, run and the status
-// outputs. ram1 and ram2 cross through dual-clock FIFOs whose Gray pointers cross through lw_sync (lw_cdc.sv).
-// Register names for the constraints: ddrf_w_lwgray, ddrf_r_lwgray.
+// outputs. ram1 and ram2 cross through dual-clock FIFOs whose Gray pointers cross through lw_sync (lw_cdc.sv), and
+// through a 2-bit opening handshake (two lw_sync bits, each code taken on two agreeing samples). A Gray pointer
+// is correct only while every bus's skew stays below the period of the clock that writes it, so the constraints
+// owe each of the twelve pointer buses its own set_max_skew of 5 ns, one group per bus, not one glob, and the
+// client clocks a ceiling of 200 MHz (clk_ddr is 100 MHz). The buses (p = p_ram1, p_ram2; f = f_cmd, f_wr, f_rd):
+// p|f|g_x.ddrf_w_lwgray[*] -> p|f|g_x.w_sync|lws0_q[*] and p|f|g_x.ddrf_r_lwgray[*] -> p|f|g_x.r_sync|lws0_q[*].
+// The handshake registers are p|g_hs.ddrh_c_lwx and p|g_hs.ddrh_k_lwx (false paths, no skew bound needed).
 
 module ddr_axi4 #(
 	parameter [31:0] DDR_LO  = 32'h1E00_0000,   // the window, core byte addresses; multiples of 32
@@ -255,7 +284,7 @@ function automatic in_win(input [26:0] a, input [7:0] n);
 	begin
 		s      = {1'b0, a, 5'd0};
 		e      = s + {20'd0, n, 5'd0};
-		in_win = s >= {1'b0, DDR_LO} && e <= {1'b0, DDR_HI};
+		in_win = n != 8'd0 && s >= {1'b0, DDR_LO} && e <= {1'b0, DDR_HI};
 	end
 endfunction
 
@@ -458,7 +487,7 @@ module ddr_axi4_port #(
 
 	input wire             clk,
 	input wire             rst,
-	output reg             sp_v `DDR_IV,  // a command is open: its next split is offered
+	output wire            sp_v,          // a command is open: its next split is offered
 	output reg             sp_w `DDR_IV,
 	output wire      [7:0] sp_n,          // beats, 1..MAXB
 	output wire     [26:0] sp_a,          // its first beat, core byte address [31:5]
@@ -491,27 +520,29 @@ endgenerate
 /////////////////////////////// c_clk /////////////////////////////////////
 
 wire          cf_full, wf_full;
+wire          c_open;             // both sides have seen their reset (the handshake below)
 reg     [7:0] wb_left `DDR_IV;    // beats still to come in the open write burst; 0: none open
 reg  [LB-1:0] wl `DDR_IV;         // the lane of its next beat
 reg   [255:0] acc_d `DDR_IV;      // the beat being packed
 reg    [31:0] acc_s `DDR_IV;
 reg           term `DDR_IV;       // completing the open burst with empty beats, after a reset request
-reg    [11:0] pend `DDR_IV;       // read words owed to this client
-reg    [11:0] disc `DDR_IV;       // of them, owed to it before its last reset request: discarded
 
 wire          in_b   = wb_left != 8'd0;
-assign c_waitrequest = c_rst | c_req | term | (in_b ? wf_full : (cf_full | wf_full));
+wire          tq     = term | c_req;
+wire          rd_try = c_read & ~c_write;
+// an open burst takes only its beats: a read waits for its end
+assign c_waitrequest = c_rst | ~c_open | (in_b ? (wf_full | rd_try) : (cf_full | wf_full));
 wire    [7:0] bc     = (c_burstcount == 8'd0) ? 8'd1 : c_burstcount;
 wire   [31:0] ba     = {c_address, {LB0{1'b0}}};
 wire          a_beat = c_write & ~c_waitrequest;
-wire          s_beat = ~c_rst & (c_req | term) & in_b & ~wf_full;
+wire          s_beat = ~c_rst & tq & in_b & ~wf_full;
 wire          first  = a_beat & ~in_b;
 wire          beat   = a_beat | s_beat;
 wire [LB-1:0] ln     = first ? ba[4:LB0] : wl;
 wire    [7:0] left   = first ? bc : wb_left;
 wire          last   = left == 8'd1;
 wire          wpush  = beat & (ln == LMAX || last);
-wire          rd_acc = c_read & ~c_write & ~in_b & ~c_waitrequest;
+wire          rd_acc = rd_try & ~in_b & ~c_waitrequest;
 
 reg   [255:0] m_d;
 reg    [31:0] m_s;
@@ -524,7 +555,8 @@ end
 
 // read words back: lanes lo..hi of each entry, one a cycle
 wire  [261:0] rq;
-wire          rq_v;
+wire          rq_f;
+wire          rq_v = rq_f & c_open;
 reg  [LB-1:0] rcur_r `DDR_IV;
 reg           rmid `DDR_IV;       // rcur_r is the next lane of the head entry
 wire [LB-1:0] rlo  = rq[261] ? rq[258 +: LB] : {LB{1'b0}};
@@ -536,7 +568,6 @@ always @(posedge c_clk) begin
 	if (c_rst) begin
 		wb_left <= 8'd0; wl <= {LB{1'b0}}; acc_d <= 256'd0; acc_s <= 32'd0; term <= 1'b0;
 		c_readdatavalid <= 1'b0; c_readdata <= {CW{1'b0}}; rmid <= 1'b0; rcur_r <= {LB{1'b0}};
-		pend <= 12'd0; disc <= 12'd0;
 	end
 	else begin
 		if (beat) begin
@@ -545,30 +576,27 @@ always @(posedge c_clk) begin
 			acc_d   <= wpush ? 256'd0 : m_d;
 			acc_s   <= wpush ? 32'd0 : m_s;
 		end
-		term <= (beat ? !last : in_b) & (term | c_req);
+		term <= (beat ? !last : in_b) & tq;
 
-		c_readdatavalid <= rq_v & ~c_req & (disc == 12'd0);
+		c_readdatavalid <= rq_v;
 		c_readdata      <= rq[rcur * CW +: CW];
 		if (rq_v) begin
 			rmid   <= ~rpop;
 			rcur_r <= rcur + 1'd1;
 		end
-		pend <= pend + (rd_acc ? {4'd0, bc} : 12'd0) - (rq_v ? 12'd1 : 12'd0);
-		if (c_req) disc <= pend - (rq_v ? 12'd1 : 12'd0);
-		else if (rq_v && disc != 12'd0) disc <= disc - 12'd1;
 	end
 end
 
 /////////////////////////////// FIFOs /////////////////////////////////////
 
-wire  [40:0] cq;
+wire  [41:0] cq;
 wire         cq_v, ld, w_v, wpop_all, rpush_all;
 wire [DA:0]  w_cnt, r_used;
 wire [261:0] r_d;
 
-ddr_afifo #(.W(41), .A(CA), .XCLK(XCLK)) f_cmd
+ddr_afifo #(.W(42), .A(CA), .XCLK(XCLK)) f_cmd
 (
-	.w_clk(c_clk), .w_rst(c_rst), .w_push(first | rd_acc), .w_d({c_write, bc, ba}), .w_full(cf_full), .w_used(),
+	.w_clk(c_clk), .w_rst(c_rst), .w_push(first | rd_acc), .w_d({c_req, c_write, bc, ba}), .w_full(cf_full), .w_used(),
 	.r_clk(clk), .r_rst(rst), .r_pop(ld), .r_q(cq), .r_v(cq_v), .r_count()
 );
 
@@ -581,11 +609,13 @@ ddr_afifo #(.W(288), .A(DA), .XCLK(XCLK)) f_wr
 ddr_afifo #(.W(262), .A(DA), .XCLK(XCLK)) f_rd
 (
 	.w_clk(clk), .w_rst(rst), .w_push(rpush_all), .w_d(r_d), .w_full(), .w_used(r_used),
-	.r_clk(c_clk), .r_rst(c_rst), .r_pop(rpop), .r_q(rq), .r_v(rq_v), .r_count()
+	.r_clk(c_clk), .r_rst(c_rst), .r_pop(rpop), .r_q(rq), .r_v(rq_f), .r_count()
 );
 
 /////////////////////////////// clk ///////////////////////////////////////
 
+wire          k_open;             // the clk side of the handshake
+reg           sp_open `DDR_IV;    // a command is in the splitter
 reg    [26:0] hd_a `DDR_IV;       // the next split's first beat
 reg     [7:0] hd_left `DDR_IV;    // beats still to split
 reg           hd_first `DDR_IV;
@@ -611,6 +641,7 @@ wire    [8:0] q_off  = {7'd0, q_l0} + {1'b0, q_bc} - 9'd1;   // its last word, c
 wire    [7:0] q_beat = q_off[8:LB] + 8'd1;
 wire   [32:0] q_end  = {1'b0, q_ba} + {21'd0, q_bc, {LB0{1'b0}}};
 wire          q_ok   = {1'b0, q_ba} >= {1'b0, LO} && q_end <= {1'b0, HI};
+wire          q_nx   = cq[41];      // taken during a reset request: answered like a burst outside the window
 
 wire    [7:0] to4k  = 8'd128 - {1'b0, hd_a[6:0]};             // beats to the next 4 KiB boundary
 wire    [7:0] n1    = (hd_left < to4k) ? hd_left : to4k;
@@ -624,8 +655,9 @@ wire   [15:0] e_n = sp_n, e_wcnt = w_cnt, e_wclaim = wclaim, e_rused = r_used, e
 wire          ws_room = (ws_wp - ws_rp) != 3'd4;
 wire          rs_room = (rs_wp - rs_rp) != 3'd4;
 assign        sp_rdy = sp_w ? (ws_room && e_wcnt - e_wclaim >= e_n) : (rs_room && e_rused + e_rresv + e_n <= DEPTH);
-assign        ld    = cq_v & (~sp_v | (take & sp_l));
-assign        oob_p = ld & ~q_ok;
+assign        sp_v  = sp_open & (hd_left != 8'd0);
+assign        ld    = k_open & cq_v & (~sp_v | (take & sp_l));
+assign        oob_p = ld & ~q_ok & ~q_nx;
 
 // the head segments
 wire    [7:0] wsh_n = ws_n[ws_rp[1:0] * 8 +: 8];
@@ -647,7 +679,7 @@ assign        r_d = {rs_b == 8'd0, rs_end, rs_lo[rs_rp[1:0] * 2 +: 2], rs_hi[rs_
 
 always @(posedge clk) begin
 	if (rst) begin
-		sp_v <= 1'b0; sp_w <= 1'b0; sp_ok <= 1'b0;
+		sp_open <= 1'b0; sp_w <= 1'b0; sp_ok <= 1'b0;
 		hd_a <= 27'd0; hd_left <= 8'd0; hd_first <= 1'b0; hd_lo <= {LB{1'b0}}; hd_hi <= {LB{1'b0}};
 		wclaim <= {(DA+1){1'b0}}; rresv <= {(DA+1){1'b0}};
 		ws_n <= 32'd0; ws_r <= 4'd0; ws_wp <= 3'd0; ws_rp <= 3'd0; ws_b <= 8'd0;
@@ -655,9 +687,9 @@ always @(posedge clk) begin
 	end
 	else begin
 		if (ld) begin
-			sp_v     <= 1'b1;
+			sp_open  <= 1'b1;
 			sp_w     <= cq[40];
-			sp_ok    <= q_ok;
+			sp_ok    <= q_ok & ~q_nx;
 			hd_a     <= q_ba[31:5];
 			hd_left  <= q_beat;
 			hd_first <= 1'b1;
@@ -668,8 +700,9 @@ always @(posedge clk) begin
 			hd_a     <= hd_a + {19'd0, sp_n};
 			hd_left  <= hd_left - sp_n;
 			hd_first <= 1'b0;
-			if (sp_l) sp_v <= 1'b0;
+			if (sp_l) sp_open <= 1'b0;
 		end
+		else if (hd_left == 8'd0) sp_open <= 1'b0;
 		if (take & sp_w) begin
 			ws_n[ws_wp[1:0] * 8 +: 8] <= sp_n;
 			ws_r[ws_wp[1:0]]          <= take_real;
@@ -695,10 +728,71 @@ always @(posedge clk) begin
 	end
 end
 
+// The opening handshake of a cross-clock port. Each side starts closed at its own reset and publishes a state:
+// c side 00 in reset, 01 out of it and waiting, 11 open; clk side 00 in reset, 01 having seen the c side's 01
+// after its own reset, 11 open. The c side opens on the clk side's 01, the clk side on the c side's 11; each code
+// is taken only when two successive samples agree. Until it opens a side moves no pointer and trusts none, so a
+// side whose clock was stopped through the other's reset, or never runs, keeps the port closed.
 `ifdef DDR_TB_XSTART
-wire tb_x = (^{c_readdatavalid, wb_left, wl, acc_d, acc_s, term, pend, disc, rcur_r, rmid,
-               sp_v, sp_w, sp_ok, hd_a, hd_left, hd_first, hd_lo, hd_hi, wclaim, rresv, ws_n, ws_r, ws_wp, ws_rp,
-               ws_b, rs_n, rs_r, rs_lo, rs_hi, rs_wp, rs_rp, rs_b} === 1'bx) || f_cmd.tb_x || f_wr.tb_x || f_rd.tb_x;
+wire htb_x;
+`endif
+generate
+	if (XCLK) begin : g_hs
+		(* preserve *) reg [1:0] ddrh_c_lwx `DDR_IV;   // c_clk
+		(* preserve *) reg [1:0] ddrh_k_lwx `DDR_IV;   // clk
+		reg  [1:0] hk_d `DDR_IV, hc_d `DDR_IV;
+		wire [1:0] hk_s, hc_s;
+		lw_sync #(.W(2)) k2c (.clk(c_clk), .d(ddrh_k_lwx), .q(hk_s));
+		lw_sync #(.W(2)) c2k (.clk(clk), .d(ddrh_c_lwx), .q(hc_s));
+		always @(posedge c_clk) begin
+			if (c_rst) begin
+				ddrh_c_lwx <= 2'b00;
+				hk_d       <= 2'b00;
+			end
+			else begin
+				hk_d <= hk_s;
+				if (ddrh_c_lwx == 2'b01) begin
+					if (hk_s == 2'b01 && hk_d == 2'b01) ddrh_c_lwx <= 2'b11;
+				end
+				else if (ddrh_c_lwx != 2'b11) ddrh_c_lwx <= 2'b01;
+			end
+		end
+		always @(posedge clk) begin
+			if (rst) begin
+				ddrh_k_lwx <= 2'b00;
+				hc_d       <= 2'b00;
+			end
+			else begin
+				hc_d <= hc_s;
+				if (ddrh_k_lwx == 2'b00) begin
+					if (hc_s == 2'b01 && hc_d == 2'b01) ddrh_k_lwx <= 2'b01;
+				end
+				else if (ddrh_k_lwx == 2'b01) begin
+					if (hc_s == 2'b11 && hc_d == 2'b11) ddrh_k_lwx <= 2'b11;
+				end
+				else if (ddrh_k_lwx != 2'b11) ddrh_k_lwx <= 2'b00;
+			end
+		end
+		assign c_open = ddrh_c_lwx == 2'b11;
+		assign k_open = ddrh_k_lwx == 2'b11;
+`ifdef DDR_TB_XSTART
+		assign htb_x = (^{ddrh_c_lwx, ddrh_k_lwx, hk_d, hc_d}) === 1'bx;
+`endif
+	end
+	else begin : g_nhs
+		assign c_open = 1'b1;
+		assign k_open = 1'b1;
+`ifdef DDR_TB_XSTART
+		assign htb_x = 1'b0;
+`endif
+	end
+endgenerate
+
+`ifdef DDR_TB_XSTART
+wire tb_x = (^{c_readdatavalid, wb_left, wl, acc_d, acc_s, term, rcur_r, rmid,
+               sp_open, sp_w, sp_ok, hd_a, hd_left, hd_first, hd_lo, hd_hi, wclaim, rresv, ws_n, ws_r, ws_wp, ws_rp,
+               ws_b, rs_n, rs_r, rs_lo, rs_hi, rs_wp, rs_rp, rs_b} === 1'bx) || f_cmd.tb_x || f_wr.tb_x || f_rd.tb_x ||
+            htb_x;
 `endif
 
 endmodule
@@ -708,7 +802,7 @@ endmodule
 // RAM write or the pop it counts, so a word is in the RAM before the reader can see it; without, w_clk is
 // r_clk and the pointers are read directly. w_used and r_count lag the far side, so each errs safe.
 // The RAM is read every cycle at the head's address, so a word read during its own write is re-read. Each side
-// has its reset; the two are asserted together, each held while the other side's synchronisers flush.
+// has its reset; the port's handshake keeps a side from trusting the other's pointer until both are fresh.
 module ddr_afifo #(parameter W = 8, parameter A = 2, parameter XCLK = 1)
 (
 	input wire          w_clk,
@@ -721,12 +815,11 @@ module ddr_afifo #(parameter W = 8, parameter A = 2, parameter XCLK = 1)
 	input wire          r_clk,
 	input wire          r_rst,
 	input wire          r_pop,      // ignored while !r_v
-	output reg  [W-1:0] r_q `DDR_IV,
+	output reg  [W-1:0] r_q,        // data only, qualified by r_v
 	output reg          r_v `DDR_IV,
 	output wire   [A:0] r_count     // entries visible to the reader, the head among them
 );
 
-reg   [W-1:0] mem [0:(1 << A) - 1];   // data only: every word is written before the reader can see it
 reg     [A:0] wp `DDR_IV;
 reg     [A:0] rp `DDR_IV;
 wire    [A:0] rp_w, wp_r;
@@ -747,7 +840,21 @@ assign w_full  = w_used[A];
 assign r_count = wp_r - rp;
 wire    [A:0] rp_n = (r_pop && r_v) ? rp + 1'd1 : rp;
 
-always @(posedge w_clk) if (w_push && !w_full && !w_rst) mem[wp[A-1:0]] <= w_d;
+// The RAM and its read register hold data only: every word is written before the reader can see it, and r_q
+// counts only under r_v. The data FIFOs are block RAM, the command FIFOs MLAB.
+generate
+	if (A >= 4) begin : g_m20k
+		(* ramstyle = "M20K, no_rw_check" *) reg [W-1:0] mem [0:(1 << A) - 1];
+		always @(posedge w_clk) if (w_push && !w_full && !w_rst) mem[wp[A-1:0]] <= w_d;
+		always @(posedge r_clk) r_q <= mem[rp_n[A-1:0]];
+	end
+	else begin : g_mlab
+		(* ramstyle = "MLAB, no_rw_check" *) reg [W-1:0] mem [0:(1 << A) - 1];
+		always @(posedge w_clk) if (w_push && !w_full && !w_rst) mem[wp[A-1:0]] <= w_d;
+		always @(posedge r_clk) r_q <= mem[rp_n[A-1:0]];
+	end
+endgenerate
+
 always @(posedge w_clk) begin
 	if (w_rst) wp <= {(A+1){1'b0}};
 	else if (w_push && !w_full) wp <= wp + 1'd1;
@@ -756,12 +863,10 @@ end
 always @(posedge r_clk) begin
 	if (r_rst) begin
 		rp  <= {(A+1){1'b0}};
-		r_q <= {W{1'b0}};
 		r_v <= 1'b0;
 	end
 	else begin
 		rp  <= rp_n;
-		r_q <= mem[rp_n[A-1:0]];
 		r_v <= rp_n != wp_r;
 	end
 end
