@@ -3,21 +3,30 @@
 # Checks the DE25-Nano build's sources for the Agilex 5 / Quartus Prime Pro traps (de25/README.md, "Traps") and its
 # pins for their I/O banks. No Quartus needed; python3 only.
 #
-# usage: de25/tools/lint-a5.sh [--strict] [--allow-missing] [--pin-report FILE] [--manual FILE]
-#   --strict         a finding in a shared sys/ file or in the core is an error too (by default it is listed)
-#   --allow-missing  a listed file that does not exist yet is listed, not an error (before a unit is merged)
-#   --pin-report F   a Quartus .pin report to read the banks from (default: output_files/<rev>.pin if present,
-#                    else de25/de25_banks.txt)
-#   --manual F       the board manual as text: each assigned pin's line in it is printed beside the pin
+# usage: de25/tools/lint-a5.sh [--strict] [--allow-missing] [--pin-report FILE] [--baseline-pin FILE] [--manual FILE]
+#   --strict          a finding in a shared sys/ file or in the core is an error too (by default it is listed)
+#   --allow-missing   a listed file that does not exist yet, or a fetched baseline that is absent, is listed, not an
+#                     error (before a unit is merged, or before de25/tools/fetch-baseline.sh)
+#   --pin-report F    this build's Quartus .pin report (default output_files/Template_DE25.pin if present)
+#   --baseline-pin F  the baseline's own .pin report (baseline_a55.pin; default $DE25_BASELINE_PIN): the HPS and
+#                     EMIF assignments are proven equal to it, and our pins' banks and baseline signals read from it
+#                     (without it, from de25/de25_banks.txt)
+#   --manual F        the board manual as text: each assigned pin's line in it is printed beside the pin
 #
 # The file list is the build's: every SYSTEMVERILOG_FILE, VERILOG_FILE and SOURCE_FILE of de25/de25.qip and
-# de25/files_de25.qip. Ours = de25/ and sys/de25/; shared = the rest of sys/; core = everything else.
+# de25/files_de25.qip, in that order, each read as the build reads it: preprocessed with the qsf's VERILOG_MACROs
+# (MISTER_DE25 among them) and the `define/`undef of the files before it. Ours = de25/ and sys/de25/; shared = the
+# rest of sys/; core = everything else.
 # Errors (exit 1): in OUR files, (1) a register, integer or logic declared with an initial value inside an always
 # or initial block (Agilex 5 ignores it, Warning 16754), (3) an array written under two or more clocks (a dual-clock
 # true-dual-port RAM: Agilex 5 has none); in ANY file, (2) a Cyclone V or legacy atom or megafunction (altsyncram,
-# altddio_*, cyclonev_*, altpll, altera_pll ...); and (B) a pin of de25/de25_pins.tcl in an HPS or EMIF bank, or a
-# pin whose bank is unknown. Listed, not errors: (1) and (3) in shared and core files, and (4) every NON-ZERO
-# declaration initial value in the shared sys/ files (the values a register would lose if Agilex 5 did not keep it).
+# altddio_*, cyclonev_*, altpll, altera_pll ...); (H) a project without HPS_INITIALIZATION "HPS FIRST" (the
+# baseline's line, unchanged, through de25/baseline_hps.tcl) or with another HPS_INITIALIZATION anywhere; (D) the pin
+# delta: de25/baseline_hps.tcl's pin lines not exactly the fetched baseline .qsf's HPS and EMIF lines, or (with a
+# baseline .pin) not its pins and signals, or (with this build's .pin) an HPS or EMIF row that differs from the
+# baseline's; (B) a pin WE add (de25/de25_pins.tcl) in an HPS or EMIF bank, with an unknown bank, or one the baseline
+# uses for a signal other than the one de25/de25_banks.txt declares our port takes over. Listed, not errors: (1) and
+# (3) in shared and core files, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 command -v python3 >/dev/null || { echo "lint-a5.sh: python3 not on PATH" >&2; exit 1; }
@@ -28,11 +37,13 @@ root = sys.argv[1]
 args = sys.argv[2:]
 strict = allow_missing = False
 pin_report = manual = None
+base_pin = os.environ.get('DE25_BASELINE_PIN') or None
 while args:
     a = args.pop(0)
     if a == '--strict': strict = True
     elif a == '--allow-missing': allow_missing = True
     elif a == '--pin-report': pin_report = args.pop(0)
+    elif a == '--baseline-pin': base_pin = args.pop(0)
     elif a == '--manual': manual = args.pop(0)
     else: sys.exit('lint-a5.sh: unknown argument ' + a)
 
@@ -54,11 +65,44 @@ def kind(f):
     if f.startswith('sys/'): return 'shared'
     return 'core'
 
+# the build's macros: the qsf's VERILOG_MACROs, then each file's `define and `undef in file-list order
+DEFS = set()
+for l in open(os.path.join(root, 'Template_DE25.qsf')):
+    m = re.match(r'\s*set_global_assignment\s+-name\s+VERILOG_MACRO\s+"(\w+)(=[^"]*)?"', l)
+    if m: DEFS.add(m.group(1))
+def preprocess(src):
+    # the lines a build reads: inactive `ifdef branches and every directive line blanked, line numbers kept
+    out, stack = [], []          # stack: [parent active, a branch taken, this branch active]
+    active = True
+    for l in src.split('\n'):
+        m = re.match(r'\s*`(ifdef|ifndef|elsif|else|endif|define|undef)\b\s*(\w*)', l)
+        if not m:
+            out.append(l if active else '')
+            if active and re.match(r'\s*`(include|timescale|default_nettype|resetall|celldefine|endcelldefine)\b', l):
+                out[-1] = ''
+            continue
+        d, n = m.group(1), m.group(2)
+        if d in ('ifdef', 'ifndef'):
+            c = (n in DEFS) == (d == 'ifdef')
+            stack.append([active, c, active and c]); active = active and c
+        elif d == 'elsif':
+            t = stack[-1]; c = (not t[1]) and n in DEFS
+            t[1] = t[1] or c; t[2] = t[0] and c; active = t[2]
+        elif d == 'else':
+            t = stack[-1]; c = not t[1]
+            t[1] = True; t[2] = t[0] and c; active = t[2]
+        elif d == 'endif':
+            if stack: active = stack.pop()[0]
+        elif active and d == 'define': DEFS.add(n)
+        elif active and d == 'undef': DEFS.discard(n)
+        out.append('')
+    return '\n'.join(out)
+
 def strip(src):
     src = re.sub(r'/\*.*?\*/', lambda m: re.sub(r'[^\n]', ' ', m.group(0)), src, flags=re.S)
     src = re.sub(r'//[^\n]*', '', src)
     src = re.sub(r'\(\*(?!\s*\))[^\n]*?\*\)', ' ', src)     # attributes, never @(*)
-    src = re.sub(r'(?m)^[ \t]*`.*$', '', src)       # preprocessor lines: every branch is linted
+    src = preprocess(src)
     return re.sub(r'"(\\.|[^"\\\n])*"', '""', src)
 
 ATOMS = re.compile(r'\b(altsyncram|altdpram|altddio_\w+|cyclonev_\w+|altpll|altera_pll|altlvds_\w+|altiobuf_\w+|'
@@ -162,68 +206,125 @@ def scan(f):
 for f in files:
     scan(f)
 
-# ---- (B) the bank check
-pins = {}
-stds = {}
+# ---- (H) HPS first, the baseline's line
+BQ = 'de25/baseline/terasic-de25-nano-devkit/baseline-a55/baseline_a55.qsf'
+HPS_FIRST = 'set_global_assignment -name HPS_INITIALIZATION "HPS FIRST"'
+qsf = open(os.path.join(root, 'Template_DE25.qsf')).read().splitlines()
+def no_comment(ls): return [l.strip() for l in ls if l.strip() and not l.strip().startswith('#')]
+if not any(re.fullmatch(r'set_global_assignment\s+-name\s+SOURCE_TCL_SCRIPT_FILE\s+de25/baseline_hps\.tcl', l)
+           for l in no_comment(qsf)):
+    err('(H) Template_DE25.qsf does not read de25/baseline_hps.tcl (SOURCE_TCL_SCRIPT_FILE)')
+bh = os.path.join(root, 'de25/baseline_hps.tcl')
+tcl = open(bh).read().splitlines() if os.path.exists(bh) else None
+for name, ls in (('Template_DE25.qsf', qsf), ('de25/de25_pins.tcl', open(os.path.join(root, 'de25/de25_pins.tcl')).read().splitlines())):
+    for l in no_comment(ls):
+        if 'HPS_INITIALIZATION' in l: err('(H) %s sets HPS_INITIALIZATION itself: %s' % (name, l))
+if tcl is None:
+    (note if allow_missing else err)('(H) no de25/baseline_hps.tcl (run de25/tools/fetch-baseline.sh)')
+else:
+    hl = [l for l in no_comment(tcl) if 'HPS_INITIALIZATION' in l]
+    if hl != [HPS_FIRST]: err('(H) de25/baseline_hps.tcl sets HPS_INITIALIZATION as %r, not once as %r' % (hl, HPS_FIRST))
+    if os.path.exists(os.path.join(root, BQ)):
+        if HPS_FIRST not in [l.strip() for l in open(os.path.join(root, BQ))]:
+            err('(H) the fetched baseline .qsf has no %s' % HPS_FIRST)
+    print('lint-a5: (H) HPS_INITIALIZATION "HPS FIRST": %s' % ('the baseline\'s line, once' if hl == [HPS_FIRST] else 'NO'))
+
+# ---- (D) the pin delta: the HPS and EMIF assignments are the baseline's
+def is_hps(sig): return re.match(r'(hps_|emif_hps_)', sig) is not None
+def pinrows(path):
+    rows = {}
+    for l in open(path, errors='replace'):
+        p = [x.strip() for x in l.split(' : ')]
+        if len(p) >= 6 and p[1] and re.fullmatch(r'[A-Z]+\d+', p[1]):
+            rows[p[1]] = {'sig': p[0], 'dir': p[2], 'std': p[3], 'vcc': p[4], 'bank': p[5]}
+    return rows
+base = pinrows(base_pin) if base_pin and os.path.exists(base_pin) else None
+if base_pin and base is None: err('(D) no baseline .pin report at %s' % base_pin)
+proved = []
+if tcl is not None:
+    mine = [l.strip() for l in tcl if re.match(r'\s*set_(location|instance)_assignment\b', l)]
+    if os.path.exists(os.path.join(root, BQ)):
+        theirs = [l.strip().replace(' -entity baseline_a55', ' -entity de25_top') for l in open(os.path.join(root, BQ))
+                  if re.match(r'\s*set_(location|instance)_assignment\b', l) and re.search(r' -to (hps_|emif_hps_)', l)
+                  and not l.strip().startswith('#')]
+        if mine != theirs:
+            err('(D) de25/baseline_hps.tcl\'s %d pin lines are not the baseline .qsf\'s %d HPS and EMIF lines' %
+                (len(mine), len(theirs)))
+        else:
+            proved.append('the %d HPS and EMIF pin lines equal the fetched baseline .qsf\'s, in order' % len(mine))
+        if any(not re.search(r' -to (hps_|emif_hps_)', l) for l in mine):
+            err('(D) de25/baseline_hps.tcl assigns a pin that is not an HPS or EMIF pin')
+    else:
+        (note if allow_missing else err)('(D) no fetched baseline .qsf at %s' % BQ)
+    if base is not None:
+        locs = {}
+        for l in mine:
+            m = re.match(r'set_location_assignment\s+PIN_(\w+)\s+-to\s+(\S+)', l)
+            if m: locs[m.group(1)] = m.group(2)
+        bad = [(p, s_, base.get(p, {}).get('sig')) for p, s_ in locs.items() if base.get(p, {}).get('sig') != s_]
+        for b_ in bad: err('(D) PIN_%s: baseline_hps.tcl assigns %s, the baseline .pin has %s' % b_)
+        top = open(os.path.join(root, 'de25/de25_top.sv')).read()
+        sigs = sorted(set(re.sub(r'(\[\d+\]|\(n\))$', '', r['sig']) for r in base.values() if is_hps(r['sig'])))
+        miss = [x for x in sigs if not re.search(r'\b%s\b' % re.escape(x), top)]
+        for x in miss: err('(D) the baseline\'s %s is not a port of de25_top' % x)
+        if not bad and not miss:
+            proved.append('every location equals the baseline .pin\'s signal (%d), and its %d HPS/EMIF signals are de25_top '
+                          'ports' % (len(locs), len(sigs)))
+    else:
+        note('(D) not proven against the baseline .pin report (give --baseline-pin or DE25_BASELINE_PIN)')
+own = pin_report or os.path.join(root, 'output_files', 'Template_DE25.pin')
+if os.path.exists(own) and base is not None:
+    ours_rows = pinrows(own)
+    diff = [p for p in sorted(set(base) | set(ours_rows))
+            if (is_hps(base.get(p, {}).get('sig', '')) or is_hps(ours_rows.get(p, {}).get('sig', '')))
+            and base.get(p) != ours_rows.get(p)]
+    for p in diff: err('(D) PIN_%s: this build %s, the baseline %s' % (p, ours_rows.get(p), base.get(p)))
+    if not diff: proved.append('this build\'s HPS and EMIF .pin rows equal the baseline\'s')
+for x in proved: print('lint-a5: (D) ' + x)
+
+# ---- (B) the pins we add
+pins, stds = {}, {}
 for l in open(os.path.join(root, 'de25/de25_pins.tcl')):
     m = re.match(r'\s*set_location_assignment\s+PIN_(\w+)\s+-to\s+(\S+)', l)
     if m: pins[m.group(2)] = m.group(1)
     m = re.match(r'\s*set_instance_assignment\s+-name\s+IO_STANDARD\s+"([^"]+)"\s+-to\s+(\S+)', l)
     if m: stds[m.group(2)] = m.group(1)
 def std_of(port):
-    if port in stds: return stds[port]
-    base = re.sub(r'\[\d+\]$', '[*]', port)
-    return stds.get(base, '?')
-
-bank, vcc, forbidden, src = {}, {}, set(), None
-cands = [pin_report] if pin_report else []
-rev_pin = os.path.join(root, 'output_files', 'Template_DE25.pin')
-if not pin_report and os.path.exists(rev_pin): cands.append(rev_pin)
-for c in cands:
-    for l in open(c, errors='replace'):
-        p = [x.strip() for x in l.split(' : ')]
-        if len(p) >= 6 and p[1]:
-            bank[p[1]] = p[5]; vcc[p[1]] = p[4]
-            if re.match(r'(hps_|emif_hps_)', p[0]): forbidden.add(p[5])
-    src = os.path.relpath(c, root) if c.startswith(root) else c
-    break
-if src is None:
+    return stds.get(port, stds.get(re.sub(r'\[\d+\]$', '[*]', port), '?'))
+table, forbidden = {}, set()
+for l in open(os.path.join(root, 'de25/de25_banks.txt')):
+    f = l.split('#')[0].split()
+    if not f: continue
+    if f[0] == 'hps-emif-banks': forbidden.update(f[1:])
+    else: table[f[0]] = {'bank': f[1], 'vcc': f[2], 'sig': f[3], 'ours': f[4]}
+if base is not None:
+    forbidden = set(r['bank'] for r in base.values() if is_hps(r['sig']))
+    src = os.path.relpath(base_pin, root) if os.path.abspath(base_pin).startswith(root) else base_pin
+else:
     src = 'de25/de25_banks.txt'
-    for l in open(os.path.join(root, src)):
-        l = l.split('#')[0].split()
-        if not l: continue
-        if l[0] == 'hps-emif-banks': forbidden.update(l[1:])
-        else: bank[l[0]] = l[1]; vcc[l[0]] = l[2] if len(l) > 2 else '?'
-if not forbidden:
-    err('(B) %s names no HPS or EMIF bank' % src)
-
-# the baseline's own assignment of the same pin, when the baseline is fetched
-base_std = {}
-bq = os.path.join(root, 'de25/baseline/terasic-de25-nano-devkit/baseline-a55/baseline_a55.qsf')
-if os.path.exists(bq):
-    loc = {}
-    for l in open(bq):
-        m = re.match(r'\s*set_location_assignment\s+PIN_(\w+)\s+-to\s+(\S+)', l)
-        if m: loc[m.group(2)] = m.group(1)
-    for l in open(bq):
-        m = re.match(r'\s*set_instance_assignment\s+-name\s+IO_STANDARD\s+"([^"]+)"\s+-to\s+(\S+)', l)
-        if m and m.group(2) in loc: base_std[loc[m.group(2)]] = (m.group(2), m.group(1))
+if not forbidden: err('(B) %s names no HPS or EMIF bank' % src)
 man = open(manual, errors='replace').read().split('\n') if manual else []
-
-print('lint-a5: bank check (banks from %s; HPS/EMIF banks: %s)' % (src, ' '.join(sorted(forbidden))))
-print('  %-10s %-5s %-6s %-6s %-14s %s' % ('port', 'pin', 'bank', 'VCCIO', 'I/O standard', 'baseline / manual'))
+print('lint-a5: (B) the pins we add (facts from %s; HPS/EMIF banks: %s)' % (src, ' '.join(sorted(forbidden))))
+print('  %-10s %-5s %-6s %-6s %-14s %s' % ('port', 'pin', 'bank', 'VCCIO', 'I/O standard', 'the baseline\'s signal there / manual'))
 for port, p in sorted(pins.items(), key=lambda x: x[1]):
-    b = bank.get(p)
-    bs = base_std.get(p)
-    ref = ('baseline: %s %s' % bs) if bs else 'baseline: not assigned'
+    row = (base or {}).get(p) if base is not None else table.get(p)
+    t = table.get(p)
+    sig = None if row is None else row['sig']
+    if sig is not None and re.match(r'(RESERVED|GND|VCC)', sig): sig = '-'
+    ref = 'baseline: %s' % (sig if sig is not None else '?')
     if man:
         ml = [x.strip() for x in man if re.search(r'\bPIN_%s\b' % p, x)]
         ref += ' | manual: ' + (' '.join(ml[0].split()) if ml else 'NOT FOUND')
-    print('  %-10s %-5s %-6s %-6s %-14s %s' % (port, p, b or '?', vcc.get(p, '?'), std_of(port), ref))
-    if b is None: err('(B) %s (PIN_%s): bank unknown in %s' % (port, p, src))
-    elif b in forbidden: err('(B) %s (PIN_%s) is in bank %s, an HPS or EMIF bank' % (port, p, b))
-    if bs and bs[1] != std_of(port):
-        err('(B) %s (PIN_%s): I/O standard %s, the baseline assigns %s' % (port, p, std_of(port), bs[1]))
+    print('  %-10s %-5s %-6s %-6s %-14s %s' % (port, p, row['bank'] if row else '?', row['vcc'] if row else '?',
+                                              std_of(port), ref))
+    if row is None: err('(B) %s (PIN_%s): bank unknown in %s' % (port, p, src)); continue
+    if row['bank'] in forbidden: err('(B) %s (PIN_%s) is in bank %s, an HPS or EMIF bank' % (port, p, row['bank']))
+    if sig != '-':
+        if t is None or t['ours'] != port or t['sig'] != sig:
+            err('(B) %s (PIN_%s): the baseline uses the pin for %s, and de25/de25_banks.txt does not declare %s takes it '
+                'over' % (port, p, sig, port))
+        elif base is not None and row['std'] != std_of(port):
+            err('(B) %s (PIN_%s): I/O standard %s, the baseline\'s %s' % (port, p, std_of(port), row['std']))
 
 print('lint-a5: %d files (%d ours, %d shared, %d core)' % (len(files), sum(kind(f) == 'ours' for f in files),
       sum(kind(f) == 'shared' for f in files), sum(kind(f) == 'core' for f in files)))

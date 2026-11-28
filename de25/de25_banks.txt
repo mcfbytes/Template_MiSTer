@@ -1,23 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The I/O bank of each fabric pin the DE25 shell assigns (de25/de25_pins.tcl), and the banks the HPS I/O and the
-# EMIF occupy: facts taken from the pin report of Altera's baseline compiled with Quartus Prime Pro 26.3.0 b114
-# (baseline_a55.pin, baseline 8d88fc5). de25/tools/lint-a5.sh reads a pin report when one is present and this
-# table otherwise. Format: PIN BANK VCCIO, or 'hps-emif-banks' followed by the banks no shell pin may use.
-V16 6C 3.3V
-BF23 6E 3.3V
-DJ35 2A_T 1.1V
-C8 6D 3.3V
-C11 6D 3.3V
-DK24 2A_T 1.1V
-DD24 2A_T 1.1V
-DD27 2A_T 1.1V
-DF27 2A_T 1.1V
-DF35 2A_T 1.1V
-DJ32 2A_T 1.1V
-DN22 2A_T 1.1V
-DP23 2A_T 1.1V
-DN25 2A_T 1.1V
-DP25 2A_T 1.1V
-DJ27 2A_T 1.1V
-DP30 2A_T 1.1V
+# The I/O bank of each fabric pin the DE25 shell assigns (de25/de25_pins.tcl), the signal Altera's baseline gives the
+# same pin, and the banks the HPS I/O and the EMIF occupy: facts from the pin report of the baseline compiled with
+# Quartus Prime Pro 26.3.0 b114 (baseline_a55.pin, baseline 8d88fc5). de25/tools/lint-a5.sh reads a pin report when
+# one is given and this table otherwise. Format: PIN BANK VCCIO BASELINE_SIGNAL ('-' = unused by the baseline) OUR_PORT, the port
+# taking over the baseline's signal for the same function; or 'hps-emif-banks' and the banks no shell pin may use.
+V16 6C 3.3V pll_refclk_100 CLOCK1_50
+C8 6D 3.3V fpga_user_push_buttons[0] KEY[0]
+C11 6D 3.3V fpga_user_push_buttons[1] KEY[1]
+DK24 2A_T 1.1V fpga_user_switches[0] SW[0]
+DD24 2A_T 1.1V fpga_user_switches[1] SW[1]
+DD27 2A_T 1.1V fpga_user_switches[2] SW[2]
+DF27 2A_T 1.1V fpga_user_switches[3] SW[3]
+DF35 2A_T 1.1V fpga_user_leds[0] LED[0]
+DJ32 2A_T 1.1V fpga_user_leds[1] LED[1]
+DN22 2A_T 1.1V fpga_user_leds[2] LED[2]
+DP23 2A_T 1.1V fpga_user_leds[3] LED[3]
+DN25 2A_T 1.1V fpga_user_leds[4] LED[4]
+DP25 2A_T 1.1V fpga_user_leds[5] LED[5]
+DJ27 2A_T 1.1V fpga_user_leds[6] LED[6]
+DP30 2A_T 1.1V fpga_user_leds[7] LED[7]
 hps-emif-banks 3A_B 3A_T HPS
