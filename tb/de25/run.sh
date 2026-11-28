@@ -23,7 +23,7 @@
 #   D    axi4_answer_all at 128 bits, 38-bit addresses: arm A's torture with no bus behind it.  D50, D100
 #   P    the shell's fixed point (C9): firewall, answering stub and lw_gp with the bus idle (payloads random, no
 #        VALID), clk_sys stopped then running; every register held at its initial value, then woken one at a
-#        time in random order (or held X until it wakes), A5_ORDERS orders: no output ever leaves its idle value,
+#        time in random order (or, clk_sys stopped, held X until it wakes), A5_ORDERS orders: no output ever leaves its idle value,
 #        and each of our registers' reset value is its initial value.  P50, P100
 #   V    verilator --lint-only -Wall on the three modules at their defaults and every lw_gp depth: silent
 #   F    fault injection: each mutant of tb/de25/faults.txt is built into a scratch copy and its arm must FAIL

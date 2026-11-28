@@ -938,7 +938,8 @@ end
 // is "in reset", and with hps_rst_n high it flushes.  lw_wdata and lw_be are the W payload passed through and are
 // left out (lw_write and lw_wburst qualify them).  Before the orders: each of our registers' reset value equals
 // its initial value.  The first half of the orders runs with clk_sys stopped (stage 1 before the release), the
-// rest with it running and gp_in random.
+// rest with it running and gp_in random, the registers then held at their initial values only (clk_sys is stage
+// 2: it has no edge while configuration wakes the shell).
 //////////////////////////////////////////////////////////////////////////////
 `ifdef A5_ARM_P
 `include "a5_fixpt.vh"
@@ -1081,7 +1082,9 @@ initial begin : main
 	check(bus_rdata == 32'hDEADBEEF && !fabric_release && !win_write && !win_wburst && gp_out == 0, "the shell's idle");
 	for (o = 0; o < `A5_ORDERS; o = o + 1) begin
 		if (o == `A5_ORDERS / 2) begin sys_run = 1; $display("-- P: clk_sys running from order %0d", o); end
-		xm = o % 2;
+		// X only while clk_sys is stopped: clk_sys is stage 2 and has no edge before RELEASE, so it cannot run while
+		// configuration wakes the shell; with it running, a held-X lw_xfer hold register would be captured as data
+		xm = (o < `A5_ORDERS / 2) && o % 2;
 		for (k = 0; k < FX_N; k = k + 1) perm[k] = k;
 		for (k = FX_N - 1; k > 0; k = k - 1) begin t = rnd(k + 1); n = perm[k]; perm[k] = perm[t]; perm[t] = n; end
 		@(negedge clk);
@@ -1096,7 +1099,7 @@ initial begin : main
 		cycles(40);
 		#0.1;
 		checks = checks + 1;
-		if (outs !== idle_ref) begin fails = fails + 1; $display("FAIL order %0d: not idle once every register woke", o); end
+		if (outs !== idle_ref) begin fails = fails + 1; $display("FAIL order %0d: not idle once every register woke: %b", o, outs ^ idle_ref); end
 		mon = 0;
 	end
 	check(n_moves == 0, "an output moved");
