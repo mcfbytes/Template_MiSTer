@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The I/O bank of each fabric pin the DE25 shell assigns (de25/de25_pins.tcl), and the banks the HPS I/O and the
+# EMIF occupy: facts taken from the pin report of Altera's baseline compiled with Quartus Prime Pro 26.3.0 b114
+# (baseline_a55.pin, baseline 8d88fc5). de25/tools/lint-a5.sh reads a pin report when one is present and this
+# table otherwise. Format: PIN BANK VCCIO, or 'hps-emif-banks' followed by the banks no shell pin may use.
+V16 6C 3.3V
+BF23 6E 3.3V
+DJ35 2A_T 1.1V
+C8 6D 3.3V
+C11 6D 3.3V
+DK24 2A_T 1.1V
+DD24 2A_T 1.1V
+DD27 2A_T 1.1V
+DF27 2A_T 1.1V
+DF35 2A_T 1.1V
+DJ32 2A_T 1.1V
+DN22 2A_T 1.1V
+DP23 2A_T 1.1V
+DN25 2A_T 1.1V
+DP25 2A_T 1.1V
+DJ27 2A_T 1.1V
+DP30 2A_T 1.1V
+hps-emif-banks 3A_B 3A_T HPS

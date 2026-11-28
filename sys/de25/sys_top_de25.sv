@@ -1,0 +1,1338 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//============================================================================
+//  sys_top_de25.sv -- the DE25-Nano's sys_top (de25/README.md)
+//
+//  Derived from sys/sys_top.v: MiSTer hardware abstraction module,
+//  (c)2017-2020 Alexey Melnikov, with the LW bridge framework's changes to it.
+//
+//  This program is free software; you can redistribute it and/or modify it
+//  under the terms of the GNU General Public License as published by the Free
+//  Software Foundation; either version 3 of the License, or (at your option)
+//  any later version.
+//
+//  This program is distributed in the hope that it will be useful, but WITHOUT
+//  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+//  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+//  more details.
+//
+//  You should have received a copy of the GNU General Public License along
+//  with this program.  If not, see <https://www.gnu.org/licenses/>.
+//============================================================================
+
+`default_nettype none
+
+// CONTRACT. sys_top's job on the Agilex 5 DE25-Nano: the core is the DE10's `emu`, unchanged, and every net it and
+// the HPS see keeps sys_top.v's meaning (the link front and its acknowledge, GPI's bits, the reset latch on
+// GPO[31:30], the command arms, HPS_BUS, the LW window and its lines on f2h_irq). What differs is where the nets
+// come from: GPO and GPI are lw_gp's register pair behind the LW bridge (this device has no hard GPO/GPI), the LW
+// AXI4 port is answered at every address by hps_lw_bridge_a5, clk_br is a board clock pin with no PLL, and the
+// core's reset is held after the fabric's release for INIT_HOLD clk_br cycles (at least 20 ms whether V16 runs at
+// 50 or 100 MHz: the count only lengthens a hold that has no upper bound), as sysmem holds it on the DE10.
+// Without video, audio, DDR and the on-board SDRAM (this revision): the places a later revision fills are marked
+// "VIDEO:", "AUDIO:" and "DDR:". Until then the HDMI vsync the link's 0x30 command waits for is the core's own
+// vsync, the core's DDRAM port answers every read with zeros, the F2SDRAM master is idle, and the core's SDRAM_*
+// ports reach no pin.
+// Clocks: clk_br (the bridge, the pair, the LW window, the core reset); clk50 (CLK_50M, the keys); the core's
+// clk_sys, clk_vid and DDRAM_CLK. de25_top gates clk_br and clk50 until the fabric is released, and the core's
+// clocks derive from clk50. Resets: one per domain, each asserted asynchronously while ninit_done is high and
+// released synchronously (lw_arst, sys/lw_cdc.sv); every register in this file is reset by its domain's, and its
+// declaration initialiser (the same value) only makes simulation agree with the board. Crossings: those inside
+// lw_gp, lw_sys_window and hps_io, all from sys/lw_cdc.sv, and this file's resets. Nothing here waits on clk_sys.
+// No register in this file is declared inside an always block (Agilex 5 ignores such an initialiser).
+
+`ifndef DE25_I
+`ifdef DE25_TB_XSTART
+`define DE25_I(v)
+`else
+`define DE25_I(v) = v
+`endif
+`endif
+
+module sys_top_de25
+#(
+	parameter [20:0] INIT_HOLD = 21'd1999999   // clk_br cycles of core reset after the release, less one
+)
+(
+	input  wire         clk_br,       // the bridge clock: a board pin through a gate, no PLL; 50 or 100 MHz
+	input  wire         rst_br,       // clk_br's reset (de25_top's lw_arst on ninit_done)
+	input  wire         clk50,        // a board 50 MHz pin through a gate: CLK_50M and the key debouncer
+	input  wire         ninit_done,   // the reset-release IP: high until the whole fabric is in user mode
+	input  wire         hps_rst_n,    // the HPS's fabric reset (hps_subsys h2f_reset, inverted), asynchronous
+
+	// the lightweight HPS-to-FPGA bridge (hps_subsys lwhps2fpga_*), AXI4 slave, clk_br
+	input  wire [3:0]     h2f_lw_awid,
+	input  wire [28:0]    h2f_lw_awaddr,
+	input  wire [7:0]     h2f_lw_awlen,
+	input  wire [2:0]     h2f_lw_awsize,
+	input  wire [1:0]     h2f_lw_awburst,
+	input  wire           h2f_lw_awlock,
+	input  wire [3:0]     h2f_lw_awcache,
+	input  wire [2:0]     h2f_lw_awprot,
+	input  wire           h2f_lw_awvalid,
+	output wire           h2f_lw_awready,
+	input  wire [31:0]    h2f_lw_wdata,
+	input  wire [3:0]     h2f_lw_wstrb,
+	input  wire           h2f_lw_wlast,
+	input  wire           h2f_lw_wvalid,
+	output wire           h2f_lw_wready,
+	output wire [3:0]     h2f_lw_bid,
+	output wire [1:0]     h2f_lw_bresp,
+	output wire           h2f_lw_bvalid,
+	input  wire           h2f_lw_bready,
+	input  wire [3:0]     h2f_lw_arid,
+	input  wire [28:0]    h2f_lw_araddr,
+	input  wire [7:0]     h2f_lw_arlen,
+	input  wire [2:0]     h2f_lw_arsize,
+	input  wire [1:0]     h2f_lw_arburst,
+	input  wire           h2f_lw_arlock,
+	input  wire [3:0]     h2f_lw_arcache,
+	input  wire [2:0]     h2f_lw_arprot,
+	input  wire           h2f_lw_arvalid,
+	output wire           h2f_lw_arready,
+	output wire [3:0]     h2f_lw_rid,
+	output wire [31:0]    h2f_lw_rdata,
+	output wire [1:0]     h2f_lw_rresp,
+	output wire           h2f_lw_rlast,
+	output wire           h2f_lw_rvalid,
+	input  wire           h2f_lw_rready,
+	// DDR: the FPGA-to-SDRAM port (hps_subsys f2sdram_*), AXI4 master, clk_br; idle in this revision
+	output wire [39:0]    f2s_araddr,
+	output wire [1:0]     f2s_arburst,
+	output wire [3:0]     f2s_arcache,
+	output wire [4:0]     f2s_arid,
+	output wire [7:0]     f2s_arlen,
+	output wire           f2s_arlock,
+	output wire [2:0]     f2s_arprot,
+	output wire [3:0]     f2s_arqos,
+	input  wire           f2s_arready,
+	output wire [2:0]     f2s_arsize,
+	output wire           f2s_arvalid,
+	output wire [39:0]    f2s_awaddr,
+	output wire [1:0]     f2s_awburst,
+	output wire [3:0]     f2s_awcache,
+	output wire [4:0]     f2s_awid,
+	output wire [7:0]     f2s_awlen,
+	output wire           f2s_awlock,
+	output wire [2:0]     f2s_awprot,
+	output wire [3:0]     f2s_awqos,
+	input  wire           f2s_awready,
+	output wire [2:0]     f2s_awsize,
+	output wire           f2s_awvalid,
+	input  wire [4:0]     f2s_bid,
+	output wire           f2s_bready,
+	input  wire [1:0]     f2s_bresp,
+	input  wire           f2s_bvalid,
+	input  wire [255:0]   f2s_rdata,
+	input  wire [4:0]     f2s_rid,
+	input  wire           f2s_rlast,
+	output wire           f2s_rready,
+	input  wire [1:0]     f2s_rresp,
+	input  wire           f2s_rvalid,
+	output wire [255:0]   f2s_wdata,
+	output wire           f2s_wlast,
+	input  wire           f2s_wready,
+	output wire [31:0]    f2s_wstrb,
+	output wire           f2s_wvalid,
+	output wire [7:0]     f2s_aruser,
+	output wire [7:0]     f2s_awuser,
+	output wire [7:0]     f2s_wuser,
+	input  wire [7:0]     f2s_buser,
+	output wire [3:0]     f2s_arregion,
+	input  wire [7:0]     f2s_ruser,
+	output wire [3:0]     f2s_awregion,
+	// the 64 FPGA-to-HPS interrupt lines: [31:0] to f2h_irq0, [63:32] to f2h_irq1
+	output wire  [63:0] f2h_irq,
+
+	// board
+	input  wire   [1:0] KEY,          // active low: KEY[0] the OSD button, KEY[1] the user button
+	input  wire   [3:0] SW,
+	output wire   [7:0] LED
+);
+
+// The DE25 build always defines MISTER_LW (the link is the LW pair); the OCRAM tiers and the DE10's board
+// variants are not built on this board.
+`ifndef MISTER_LW
+de25_needs_MISTER_LW de25_lw_guard();
+`endif
+`ifdef MISTER_OCRAM
+de25_builds_no_OCRAM_tier de25_ocram_guard();
+`endif
+`ifdef MISTER_DUAL_SDRAM
+de25_has_no_dual_sdram de25_dual_guard();
+`endif
+
+// The link front's local macros, as sys_top.v derives them; undefined at the end of this file.
+`ifdef MISTER_LW
+`ifdef MISTER_LW_LANE
+`define DE25_LANE_LINK
+`endif
+`ifdef MISTER_LW_OSD
+`define DE25_OSD_PORTS
+`endif
+`endif
+
+/////////////////////////  Declarations  ////////////////////////////////
+// Every net is declared before its first use (Quartus Prime Pro binds a forward reference to an implicit net).
+
+wire        clk_sys;
+wire        clk_vid, ce_pix;
+wire  [7:0] r_out, g_out, b_out;
+wire        vs_emu, hs_emu, de_emu, f1;
+wire        vs_fix, hs_fix;
+wire        clk_ihdmi, ce_hpix, hde_emu, hhs_fix, hvs_fix;
+wire        vga_force_scaler;
+wire  [1:0] scanlines;
+wire [12:0] ARX, ARY;
+wire        freeze, hdmi_blackout, bob_deint;
+wire [15:0] audio_l, audio_r;
+wire        audio_s;
+wire  [1:0] audio_mix;
+wire        led_user;
+wire  [1:0] led_power, led_disk;
+wire  [1:0] btn;
+wire        osd_status;
+wire        reset;
+wire        ram_clk;
+wire        clk_br_bus = clk_br;  // clk_br as a driven net: HPS_BUS is an inout port
+
+wire        rst_50, rst_sys, rst_vid, rst_ram;   // each domain's reset, from ninit_done
+
+wire [31:0] gp_out;              // GPO as lw_gp holds it on clk_br: the last stored word
+wire [31:0] gp_out_sys;          // GPO as presented on clk_sys: the word the link front reads
+wire [31:0] gp_in;               // GPI's clk_sys bits
+wire [31:0] gp_in_lw;            // GPI's clk_br bits (the firewall's and the window's)
+
+wire  [1:0] io_ver = 1;          // 0 - obsolete. 1 - optimized HPS I/O. 2,3 - reserved for future.
+wire        io_wait;
+wire        io_wide;
+wire [15:0] io_dout;
+reg  [15:0] io_dout_sys `DE25_I(16'd0);
+reg         vs_wait `DE25_I(1'b0);
+
+wire        lw_present, lw_idle, lw_idle_w, lw_held;
+wire  [2:0] lw_lines;
+
+wire        hdmi_tx_vs;          // VIDEO: the HDMI transmitter's vsync; this revision has none
+wire        hdmi_tx_int_n = 1'b1; // VIDEO: the ADV7513's interrupt pin (low = interrupt); this revision has none
+reg         video_sync `DE25_I(1'b0);
+
+wire        fb_en;
+wire  [4:0] fb_fmt;
+wire [11:0] fb_width;
+wire [11:0] fb_height;
+wire [31:0] fb_base;
+wire [13:0] fb_stride;
+
+/////////////////////////  Resets  ////////////////////////////////
+// clk_br's reset comes from de25_top; the others are made here, one lw_arst per domain.
+
+lw_arst rst50_sync(.clk(clk50), .rst_n(~ninit_done), .q(rst_50));
+lw_arst rstsys_sync(.clk(clk_sys), .rst_n(~ninit_done), .q(rst_sys));
+lw_arst rstvid_sync(.clk(clk_vid), .rst_n(~ninit_done), .q(rst_vid));
+lw_arst rstram_sync(.clk(ram_clk), .rst_n(~ninit_done), .q(rst_ram));
+
+//////////////////////  LEDs/Buttons  ///////////////////////////////////
+
+reg [7:0] led_overtake `DE25_I(8'd0);
+reg [7:0] led_state    `DE25_I(8'd0);
+wire      led_locked   = 1'b0;   // VIDEO: the pixel PLL's lock
+
+wire led_p =  led_power[1] ? ~led_power[0] : 1'b0;
+wire led_d =  led_disk[1]  ? ~led_disk[0]  : ~(led_disk[0] | gp_out[29]);
+wire led_u = ~led_user;
+
+// DE10's board LED map; the DE25 LEDs' polarity is unmeasured.
+assign LED = (led_overtake & led_state) | (~led_overtake & {1'b0,led_locked,1'b0, ~led_p, 1'b0, ~led_d, 1'b0, ~led_u});
+
+// No I/O board on this board: the digital-I/O flag is SW[3], as on a DE10 without one.
+wire io_dig = SW[3];
+
+// The keys, debounced as sys_top.v does it (a sample every 100,001 clk50 cycles, eight equal samples). The board
+// debounces them too (manual §3.7.1).
+reg        btn_user `DE25_I(1'b0);
+reg        btn_osd  `DE25_I(1'b0);
+reg [16:0] btn_div  `DE25_I(17'd0);
+reg  [7:0] deb_user `DE25_I(8'd0);
+reg  [7:0] deb_osd  `DE25_I(8'd0);
+always @(posedge clk50) begin
+	if(rst_50) begin
+		btn_div  <= 0;
+		deb_user <= 0;
+		deb_osd  <= 0;
+		btn_user <= 0;
+		btn_osd  <= 0;
+	end
+	else begin
+		btn_div <= btn_div + 1'd1;
+		if(btn_div > 100000) btn_div <= 0;
+
+		if(!btn_div) begin
+			deb_user <= {deb_user[6:0], ~KEY[1]};
+			if(&deb_user) btn_user <= 1;
+			if(!deb_user) btn_user <= 0;
+
+			deb_osd <= {deb_osd[6:0], ~KEY[0]};
+			if(&deb_osd) btn_osd <= 1;
+			if(!deb_osd) btn_osd <= 0;
+		end
+	end
+end
+
+/////////////////////////  HPS I/O  /////////////////////////////////////
+
+// gp_in[31] = 0 - quick flag that FPGA is initialized (HPS reads 1 when FPGA is not in user mode)
+// gp_in[26] = 0 - no OCRAM floor on this board
+// gp_in[25] = 1 - the LW firewall answers every LW address (gp_in_lw, from hps_lw_bridge_a5)
+// gp_in[24]     - the firewall's write machine holds no transaction (gp_in_lw; a read sees its own read machine busy)
+// gp_in[22]     - the LW host enable is set (gp_in_lw, from lw_sys_window)
+// The keys' bits are clk50 registers sampled on clk_sys, as the DE10's are (its keys are on FPGA_CLK2_50).
+assign gp_in    = {1'b0, btn_user | btn[1], btn_osd | btn[0], io_dig, 2'b00, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, ~hdmi_tx_int_n, io_ver, io_ack, io_wide, io_dout | io_dout_sys};
+assign gp_in_lw = {6'd0, lw_present, lw_idle_w, 1'b0, lw_held, 22'd0};
+
+`ifdef DE25_LANE_LINK
+wire [15:0] io_din;
+`else
+wire [15:0] io_din = gp_out_sys[15:0];
+`endif
+wire        io_clk = gp_out_sys[17];
+wire        io_ss0 = gp_out_sys[18];
+wire        io_ss1 = gp_out_sys[19];
+wire        io_ss2 = gp_out_sys[20];
+
+`ifdef DE25_LANE_LINK
+wire  [3:0] io_sel;     // {osd_vga, osd_hdmi, fpga, uio}
+wire        io_strobe;
+wire        io_ack;
+wire  [3:0] link_sel = {io_ss1 & ~io_ss2, io_ss1 & ~io_ss0, ~io_ss1 & io_ss0, ~io_ss1 & io_ss2};   // the link's own
+
+wire io_osd_hdmi = io_sel[2];
+wire io_fpga     = io_sel[1];
+wire io_uio      = io_sel[0];
+wire io_osd_vga  = io_sel[3];
+`else
+wire io_osd_hdmi = io_ss1 & ~io_ss0;
+wire io_fpga     = ~io_ss1 & io_ss0;
+wire io_uio      = ~io_ss1 & io_ss2;
+wire io_osd_vga  = io_ss1 & ~io_ss2;
+
+reg  io_ack `DE25_I(1'b0);
+reg  rack   `DE25_I(1'b0);
+wire io_strobe = ~rack & io_clk;
+
+always @(posedge clk_sys) begin
+	if(rst_sys) begin
+		rack   <= 0;
+		io_ack <= 0;
+	end
+	else if(~(io_wait | vs_wait) | io_strobe) begin
+		rack <= io_clk;
+		io_ack <= rack;
+	end
+end
+`endif
+
+wire  [7:0] core_type  = 'hA4; // generic core.
+
+// HPS will not communicate to core if magic is different
+wire [31:0] core_magic = {24'h5CA623, core_type};
+
+////////////////////  The command arms (sys_top.v's, without video)  ////////////////////
+// The DE10's MISTER_DEBUG_NOHDMI shape: every command a stock Main sends is decoded and its registers kept for the
+// video and audio paths a later revision adds; the replies are the ones a build without the scaler gives. The
+// YC/composite command (0x41) has no target on this board.
+
+reg [15:0] cfg     `DE25_I(16'd0);
+reg        cfg_set `DE25_I(1'b0);
+wire       vga_fb       = 0;     // VIDEO: cfg[12] | vga_force_scaler with the scaler
+wire       direct_video = 1;     // VIDEO: cfg[10] with the scaler
+wire       audio_96k    = cfg[6];
+wire       csync_en     = cfg[3];
+wire       lowlat       = 1'b0;  // VIDEO: command 0x20's word 8+ with the scaler
+
+// UIO_SET_VIDEO (0x20) reply: bit 0 pixel repetition, bit 1 VRR, bits 2+ a scaler feature compiled out.
+`ifdef MISTER_DISABLE_DOWNSCALE
+	wire scaler_no_downscale = 1;
+	wire scaler_no_vga = 0;      // no analog output on this board
+`elsif MISTER_DISABLE_VGA_SCALER
+	wire scaler_no_downscale = 0;
+	wire scaler_no_vga = 0;
+`endif
+
+reg  [4:0] vol_att   `DE25_I(5'b11111);
+reg  [1:0] vol_boost `DE25_I(2'd0);
+
+reg [11:0] coef_addr `DE25_I(12'd0);
+reg  [9:0] coef_data `DE25_I(10'd0);
+reg        coef_wr   `DE25_I(1'b0);
+
+reg [11:0] VSET       `DE25_I(12'd0);
+reg [11:0] HSET       `DE25_I(12'd0);
+reg        FREESCALE  `DE25_I(1'b0);
+reg  [2:0] scaler_flt `DE25_I(3'd0);
+
+reg [11:0] vs_line `DE25_I(12'd0);
+
+reg        scaler_out `DE25_I(1'b0);
+reg        vrr_mode   `DE25_I(1'b0);
+
+reg [31:0] aflt_rate `DE25_I(32'd7056000);
+reg [39:0] acx       `DE25_I(40'd4258969);
+reg  [7:0] acx0      `DE25_I(8'd3);
+reg  [7:0] acx1      `DE25_I(8'd3);
+reg  [7:0] acx2      `DE25_I(8'd1);
+reg [23:0] acy0      `DE25_I(-24'd6216759);
+reg [23:0] acy1      `DE25_I(24'd6143386);
+reg [23:0] acy2      `DE25_I(-24'd2023767);
+reg        areset    `DE25_I(1'b0);
+reg [12:0] arc1x     `DE25_I(13'd0);
+reg [12:0] arc1y     `DE25_I(13'd0);
+reg [12:0] arc2x     `DE25_I(13'd0);
+reg [12:0] arc2y     `DE25_I(13'd0);
+
+//1920x1080@60 PCLK=148.5MHz CEA
+reg  [11:0] WIDTH   `DE25_I(12'd1920);
+reg  [11:0] HFP     `DE25_I(12'd88);
+reg  [12:0] HS      `DE25_I(13'd48);
+reg  [11:0] HBP     `DE25_I(12'd148);
+reg  [11:0] HEIGHT  `DE25_I(12'd1080);
+reg  [11:0] VFP     `DE25_I(12'd4);
+reg  [12:0] VS      `DE25_I(13'd5);
+reg  [11:0] VBP     `DE25_I(12'd36);
+reg         HDMI_PR `DE25_I(1'b0);
+
+reg        LFB_EN     `DE25_I(1'b0);
+reg        LFB_FLT    `DE25_I(1'b0);
+reg  [5:0] LFB_FMT    `DE25_I(6'd0);
+reg [11:0] LFB_WIDTH  `DE25_I(12'd0);
+reg [11:0] LFB_HEIGHT `DE25_I(12'd0);
+reg [11:0] LFB_HMIN   `DE25_I(12'd0);
+reg [11:0] LFB_HMAX   `DE25_I(12'd0);
+reg [11:0] LFB_VMIN   `DE25_I(12'd0);
+reg [11:0] LFB_VMAX   `DE25_I(12'd0);
+reg [31:0] LFB_BASE   `DE25_I(32'd0);
+reg [13:0] LFB_STRIDE `DE25_I(14'd0);
+
+reg        FB_EN     `DE25_I(1'b0);
+reg  [5:0] FB_FMT    `DE25_I(6'd0);
+reg [11:0] FB_WIDTH  `DE25_I(12'd0);
+reg [11:0] FB_HEIGHT `DE25_I(12'd0);
+reg [31:0] FB_BASE   `DE25_I(32'd0);
+reg [13:0] FB_STRIDE `DE25_I(14'd0);
+
+reg  [7:0] frame_cnt `DE25_I(8'd0);
+
+// sys_top.v's block-local registers of the command arms, at module scope
+reg  [7:0] cmd     `DE25_I(8'd0);
+reg        has_cmd `DE25_I(1'b0);
+reg  [7:0] cnt     `DE25_I(8'd0);
+reg        vs_d0   `DE25_I(1'b0);
+reg        vs_d1   `DE25_I(1'b0);
+reg        vs_d2   `DE25_I(1'b0);
+reg  [4:0] acx_att `DE25_I(5'd0);
+reg  [1:0] sl_r    `DE25_I(2'd0);
+
+always@(posedge clk_sys) begin
+	if(rst_sys) begin
+		coef_wr <= 0;
+		coef_addr <= 0;
+		coef_data <= 0;
+		sl_r <= 0;
+		has_cmd <= 0;
+		cmd <= 0;
+		cnt <= 0;
+		areset <= 0;
+		acx_att <= 0;
+		io_dout_sys <= 0;
+		vs_wait <= 0;
+		vs_d0 <= 0;
+		vs_d1 <= 0;
+		vs_d2 <= 0;
+		cfg <= 0;
+		cfg_set <= 0;
+		scaler_out <= 0;
+		{HDMI_PR,vrr_mode} <= 0;
+		WIDTH <= 1920; HFP <= 88; HS <= 48; HBP <= 148;
+		HEIGHT <= 1080; VFP <= 4; VS <= 5; VBP <= 36;
+		{LFB_EN,LFB_FLT,LFB_FMT} <= 0;
+		LFB_BASE <= 0;
+		LFB_WIDTH <= 0;
+		LFB_HEIGHT <= 0;
+		LFB_HMIN <= 0;
+		LFB_HMAX <= 0;
+		LFB_VMIN <= 0;
+		LFB_VMAX <= 0;
+		LFB_STRIDE <= 0;
+		{led_overtake, led_state} <= 0;
+		vol_att <= 5'b11111;
+		vol_boost <= 0;
+		VSET <= 0;
+		{FREESCALE,HSET} <= 0;
+		scaler_flt <= 0;
+		vs_line <= 0;
+		aflt_rate <= 7056000;
+		acx  <= 4258969;
+		acx0 <= 3;
+		acx1 <= 3;
+		acx2 <= 1;
+		acy0 <= -24'd6216759;
+		acy1 <=  24'd6143386;
+		acy2 <= -24'd2023767;
+		arc1x <= 0;
+		arc1y <= 0;
+		arc2x <= 0;
+		arc2y <= 0;
+	end
+	else begin
+		coef_wr <= 0;
+		sl_r <= FB_EN ? 2'b00 : scanlines;
+
+		if(~io_uio) begin
+			has_cmd <= 0;
+			cmd <= 0;
+			areset <= 0;
+			acx_att <= 0;
+			acx <= acx >> acx_att;
+			io_dout_sys <= 0;
+		end
+		else
+		if(io_strobe) begin
+			io_dout_sys <= 0;
+			if(!has_cmd) begin
+				has_cmd <= 1;
+				cmd <= io_din[7:0];
+				cnt <= 0;
+				if(io_din[7:0] == 'h30) vs_wait <= 1;
+				if(io_din[7:0] == 'h39) begin
+					aflt_rate <= 7056000;
+					acx  <= 4258969;
+					acx0 <= 3;
+					acx1 <= 3;
+					acx2 <= 1;
+					acy0 <= -24'd6216759;
+					acy1 <=  24'd6143386;
+					acy2 <= -24'd2023767;
+					areset <= 1;
+					io_dout_sys <= 'b11;
+				end
+`ifdef MISTER_DISABLE_DOWNSCALE
+				if(io_din[7:0] == 'h20) io_dout_sys <= {12'd0, scaler_no_vga, scaler_no_downscale, 2'b11};
+`elsif MISTER_DISABLE_VGA_SCALER
+				if(io_din[7:0] == 'h20) io_dout_sys <= {12'd0, scaler_no_vga, scaler_no_downscale, 2'b11};
+`else
+				if(io_din[7:0] == 'h20) io_dout_sys <= 'b11;
+`endif
+`ifdef MISTER_DISABLE_ADAPTIVE
+				if(io_din[7:0] == 'h2B) io_dout_sys <= {fb_en, sl_r, 4'b0110};
+`else
+				if(io_din[7:0] == 'h2B) io_dout_sys <= {fb_en, sl_r, 4'b0111};
+`endif
+				if(io_din[7:0] == 'h2F) io_dout_sys <= 1;
+				if(io_din[7:0] == 'h3E) io_dout_sys <= 1;
+				if(io_din[7:0] == 'h42) io_dout_sys <= {1'b1, frame_cnt};
+				if(io_din[7:0] == 'h44) io_dout_sys <= 1;
+			end
+			else begin
+				cnt <= cnt + 1'd1;
+				if(cmd == 1) begin
+					cfg <= io_din;
+					cfg_set <= 1;
+					scaler_out <= 1;
+				end
+				if(cmd == 'h20) begin
+					cfg_set <= 0;
+					if(cnt<8) begin
+						case(cnt[2:0])
+							0: {HDMI_PR,vrr_mode,WIDTH} <= {io_din[15:14], io_din[11:0]};
+							1: HFP    <= io_din[11:0];
+							2: HS     <= {io_din[15], io_din[11:0]};
+							3: HBP    <= io_din[11:0];
+							4: HEIGHT <= io_din[11:0];
+							5: VFP    <= io_din[11:0];
+							6: VS     <= {io_din[15],io_din[11:0]};
+							7: VBP    <= io_din[11:0];
+						endcase
+					end
+					// VIDEO: words 8+ (the PLL words, lowlat, cfg_done) are accepted and ignored in this revision
+				end
+				if(cmd == 'h2F) begin
+					case(cnt[3:0])
+						0: {LFB_EN,LFB_FLT,LFB_FMT} <= {io_din[15], io_din[14], io_din[5:0]};
+						1: LFB_BASE[15:0]  <= io_din[15:0];
+						2: LFB_BASE[31:16] <= io_din[15:0];
+						3: LFB_WIDTH       <= io_din[11:0];
+						4: LFB_HEIGHT      <= io_din[11:0];
+						5: LFB_HMIN        <= io_din[11:0];
+						6: LFB_HMAX        <= io_din[11:0];
+						7: LFB_VMIN        <= io_din[11:0];
+						8: LFB_VMAX        <= io_din[11:0];
+						9: LFB_STRIDE      <= io_din[13:0];
+					endcase
+				end
+				if(cmd == 'h25) {led_overtake, led_state} <= io_din;
+				if(cmd == 'h26) vol_att <= io_din[4:0];
+				if(cmd == 'h27) VSET <= io_din[11:0];
+				if(cmd == 'h2A) begin
+					if(cnt[0]) {coef_wr,coef_data} <= {1'b1,io_din[9:0]};
+					else coef_addr <= io_din[11:0];
+				end
+				if(cmd == 'h2B) scaler_flt <= io_din[2:0];
+				if(cmd == 'h37) {FREESCALE,HSET} <= {io_din[15],io_din[11:0]};
+				if(cmd == 'h38) vs_line <= io_din[11:0];
+				if(cmd == 'h39) begin
+					case(cnt[3:0])
+						 0: {vol_boost,acx_att} <= io_din[6:0];
+						 1: aflt_rate[15:0]  <= io_din;
+						 2: aflt_rate[31:16] <= io_din;
+						 3: acx[15:0]        <= io_din;
+						 4: acx[31:16]       <= io_din;
+						 5: acx[39:32]       <= io_din[7:0];
+						 6: acx0             <= io_din[7:0];
+						 7: acx1             <= io_din[7:0];
+						 8: acx2             <= io_din[7:0];
+						 9: acy0[15:0]       <= io_din;
+						10: acy0[23:16]      <= io_din[7:0];
+						11: acy1[15:0]       <= io_din;
+						12: acy1[23:16]      <= io_din[7:0];
+						13: acy2[15:0]       <= io_din;
+						14: acy2[23:16]      <= io_din[7:0];
+					endcase
+				end
+				if(cmd == 'h3A) begin
+					case(cnt[3:0])
+						 0: arc1x <= io_din[12:0];
+						 1: arc1y <= io_din[12:0];
+						 2: arc2x <= io_din[12:0];
+						 3: arc2y <= io_din[12:0];
+					endcase
+				end
+				// VIDEO: 0x3E (the shadow mask) and 0x40 (the scaler's state) with the scaler
+			end
+		end
+
+		vs_d0 <= hdmi_tx_vs;
+		if(vs_d0 == hdmi_tx_vs) vs_d1 <= vs_d0;
+
+		vs_d2 <= vs_d1;
+		if(~vs_d2 & vs_d1) vs_wait <= 0;
+	end
+end
+
+reg vs_r   `DE25_I(1'b0);
+reg vs_old `DE25_I(1'b0);
+always @(posedge clk_sys) begin
+	if(rst_sys) begin
+		vs_r      <= 0;
+		vs_old    <= 0;
+		frame_cnt <= 0;
+	end
+	else begin
+		vs_r <= vs_fix;
+		if(vs_r == vs_fix) vs_old <= vs_r;
+		if(~vs_old & vs_r) frame_cnt <= frame_cnt + 1'd1;
+	end
+end
+
+always @(posedge clk_sys) begin
+	if(rst_sys) begin
+		FB_EN     <= 0;
+		FB_FMT    <= 0;
+		FB_WIDTH  <= 0;
+		FB_HEIGHT <= 0;
+		FB_BASE   <= 0;
+		FB_STRIDE <= 0;
+	end
+	else begin
+		FB_EN <= LFB_EN | fb_en;
+		if(LFB_EN) begin
+			FB_FMT    <= LFB_FMT;
+			FB_WIDTH  <= LFB_WIDTH;
+			FB_HEIGHT <= LFB_HEIGHT;
+			FB_BASE   <= LFB_BASE;
+			FB_STRIDE <= LFB_STRIDE;
+		end
+		else begin
+			FB_FMT    <= fb_fmt;
+			FB_WIDTH  <= fb_width;
+			FB_HEIGHT <= fb_height;
+			FB_BASE   <= fb_base;
+			FB_STRIDE <= fb_stride;
+		end
+	end
+end
+
+///////////////////////////  RESET  ///////////////////////////////////
+// sysmem's reset on the DE10: the fabric's start (here rst_br, then INIT_HOLD+1 clk_br cycles), the HPS's fabric
+// reset, and the latch below, which rst_br sets.
+
+wire hps_hold;
+lw_arst hps_sync(.clk(clk_br), .rst_n(hps_rst_n), .q(hps_hold));
+
+reg [20:0] init_cnt  `DE25_I(21'd0);
+reg        init_done `DE25_I(1'b0);
+always @(posedge clk_br) begin
+	if(rst_br) begin
+		init_cnt  <= 0;
+		init_done <= 0;
+	end
+	else if(~init_done) begin
+		init_cnt <= init_cnt + 1'd1;
+		if(init_cnt == INIT_HOLD) init_done <= 1;
+	end
+end
+
+reg       reset_req `DE25_I(1'b1);
+reg [1:0] resetd    `DE25_I(2'd0);
+reg [1:0] resetd2   `DE25_I(2'd0);
+reg       old_reset `DE25_I(1'b1);
+assign reset = ~init_done | hps_hold | reset_req;
+
+always @(posedge clk_br) begin
+	if(rst_br) begin
+		reset_req <= 1;
+		old_reset <= 1;
+		resetd    <= 0;
+		resetd2   <= 0;
+	end
+	else begin
+		//latch the reset
+		old_reset <= reset;
+		if(~old_reset & reset) reset_req <= 1;
+
+		//special combination to set/clear the reset
+		//preventing of accidental reset control
+		if(resetd==1) reset_req <= 1;
+		if(resetd==2 && resetd2==0) reset_req <= 0;
+
+		resetd  <= gp_out[31:30];
+		resetd2 <= resetd;
+	end
+end
+
+////////////////////  LW BRIDGE  ///////////////////////////////////
+// The LW bridge (512 MB at 0x2000_0000, 2 MiB of it Buildroot's mister_lw_bridge node): hps_lw_bridge_a5 answers
+// every address and puts the low 2 MiB on the register bus. lw_gp holds the shell block and the link pair at
+// 0x1_0000 (outside the window: the bootstrap), lw_sys_window the `SYS_LW_CAPS window at 0x4_0000. The read word
+// is lw_gp's on its page, else the window's (0xDEADBEEF outside every block). Both modules answer in fixed cycles:
+// a GPO store is posted (lw_gp queues it for clk_sys), so no access waits on the core's clock.
+
+wire [20:0] lw_raddr, lw_waddr;
+wire        lw_write;
+wire [31:0] lw_rdata, lw_wdata;
+wire  [3:0] lw_be;
+wire [383:46] lw_bus;
+wire        lw_wburst, lw_hrst, lw_idv;
+wire  [1:0] lw_freed;
+wire        gp_sel;
+wire [31:0] gp_rdata, win_rdata;
+wire        ddr_run;
+wire        ddr_idle = 1'b1;     // DDR: ddr_axi4's idle, crossed from clk_ddr; no master in this revision
+
+assign lw_rdata = gp_sel ? gp_rdata : win_rdata;
+
+hps_lw_bridge_a5 hps_lw_bridge
+(
+	.clk(clk_br),
+	.rst(rst_br),
+	.hps_rst_n(hps_rst_n),
+	.lw_hrst(lw_hrst),
+	.lw_freed(lw_freed),
+	.present(lw_present),
+	.idle(lw_idle),
+	.idle_w(lw_idle_w),
+
+	.awid(h2f_lw_awid),
+	.awaddr(h2f_lw_awaddr),
+	.awlen(h2f_lw_awlen),
+	.awsize(h2f_lw_awsize),
+	.awburst(h2f_lw_awburst),
+	.awlock(h2f_lw_awlock),
+	.awcache(h2f_lw_awcache),
+	.awprot(h2f_lw_awprot),
+	.awvalid(h2f_lw_awvalid),
+	.awready(h2f_lw_awready),
+	.wdata(h2f_lw_wdata),
+	.wstrb(h2f_lw_wstrb),
+	.wlast(h2f_lw_wlast),
+	.wvalid(h2f_lw_wvalid),
+	.wready(h2f_lw_wready),
+	.bid(h2f_lw_bid),
+	.bresp(h2f_lw_bresp),
+	.bvalid(h2f_lw_bvalid),
+	.bready(h2f_lw_bready),
+	.arid(h2f_lw_arid),
+	.araddr(h2f_lw_araddr),
+	.arlen(h2f_lw_arlen),
+	.arsize(h2f_lw_arsize),
+	.arburst(h2f_lw_arburst),
+	.arlock(h2f_lw_arlock),
+	.arcache(h2f_lw_arcache),
+	.arprot(h2f_lw_arprot),
+	.arvalid(h2f_lw_arvalid),
+	.arready(h2f_lw_arready),
+	.rid(h2f_lw_rid),
+	.rdata(h2f_lw_rdata),
+	.rresp(h2f_lw_rresp),
+	.rlast(h2f_lw_rlast),
+	.rvalid(h2f_lw_rvalid),
+	.rready(h2f_lw_rready),
+
+	.lw_raddr(lw_raddr),
+	.lw_rdata(lw_rdata),
+	.lw_waddr(lw_waddr),
+	.lw_write(lw_write),
+	.lw_wdata(lw_wdata),
+	.lw_be(lw_be),
+	.lw_wburst(lw_wburst)
+);
+
+lw_gp lw_gp
+(
+	.clk(clk_br),
+	.rst(rst_br),
+	.lw_hrst(lw_hrst),
+	.lw_raddr(lw_raddr),
+	.sel(gp_sel),
+	.rdata(gp_rdata),
+	.lw_waddr(lw_waddr),
+	.lw_write(lw_write),
+	.lw_wdata(lw_wdata),
+	.lw_be(lw_be),
+	.gp_out(gp_out),
+	.clk_sys(clk_sys),
+	.rst_sys(rst_sys),
+	.gp_out_sys(gp_out_sys),
+	.gp_in(gp_in),
+	.gp_in_lw(gp_in_lw),
+	.core_magic(core_magic),
+	.ddr_run(ddr_run),
+	.ddr_idle(ddr_idle)
+);
+
+// GPO[31] = 0, the ID view or the core reset through GPO, as a clk_br level: it clears the LW host enable and
+// refuses it. gp_out is the last stored word, so the level does not lag the store.
+lw_arst lw_idv_sync
+(
+	.clk(clk_br),
+	.rst_n(gp_out[31]),
+	.q(lw_idv)
+);
+
+// The tiers the core builds (its .qsf macros), mapped to lw_sys_window's parameters as sys_top.v maps them.
+`ifdef MISTER_LW_PAD
+localparam        LW_PAD_EN    = 1;
+`else
+localparam        LW_PAD_EN    = 0;
+`endif
+`ifdef MISTER_LW_EVT
+localparam        LW_EVT_EN    = 1;
+`else
+localparam        LW_EVT_EN    = 0;
+`endif
+`ifdef DE25_OSD_PORTS
+localparam        LW_OSD_EN    = 1;
+`else
+localparam        LW_OSD_EN    = 0;
+`endif
+localparam        LW_SEC_EXT   = 0;
+localparam  [1:0] LW_MNT_EXT   = 2'd0;
+`ifdef MISTER_LW_SECTOR_SLOT
+localparam        LW_SEC_EN    = 1;
+localparam [31:0] LW_SEC_SLOT  = `MISTER_LW_SECTOR_SLOT;
+`else
+localparam        LW_SEC_EN    = 0;
+localparam [31:0] LW_SEC_SLOT  = 32'd1;
+`endif
+`ifdef MISTER_LW_SECTOR_FRAME
+localparam [31:0] LW_SEC_FRAME = `MISTER_LW_SECTOR_FRAME;
+`else
+localparam [31:0] LW_SEC_FRAME = 32'd128;
+`endif
+`ifdef MISTER_LW_SECTOR_GAP
+localparam [31:0] LW_SEC_GAP   = `MISTER_LW_SECTOR_GAP;
+`else
+localparam [31:0] LW_SEC_GAP   = 32'd2;
+`endif
+`ifdef MISTER_LW_BLKSZ
+localparam  [2:0] LW_BLKSZ     = `MISTER_LW_BLKSZ;
+`else
+localparam  [2:0] LW_BLKSZ     = 3'd2;
+`endif
+`ifdef MISTER_LW_SAVE0_SLOT
+localparam        LW_SAVE0_EN    = 1;
+localparam [31:0] LW_SAVE0_SLOT  = `MISTER_LW_SAVE0_SLOT;
+`else
+localparam        LW_SAVE0_EN    = 0;
+localparam [31:0] LW_SAVE0_SLOT  = 32'hE;
+`endif
+`ifdef MISTER_LW_SAVE0_WSRC
+localparam [31:0] LW_SAVE0_WSRC  = `MISTER_LW_SAVE0_WSRC;
+`else
+localparam [31:0] LW_SAVE0_WSRC  = 32'd0;
+`endif
+`ifdef MISTER_LW_SAVE0_EXTENT
+localparam [31:0] LW_SAVE0_EXT   = `MISTER_LW_SAVE0_EXTENT;
+`else
+localparam [31:0] LW_SAVE0_EXT   = 32'd0;
+`endif
+`ifdef MISTER_LW_SAVE0_FRAME
+localparam [31:0] LW_SAVE0_FRAME = `MISTER_LW_SAVE0_FRAME;
+`else
+localparam [31:0] LW_SAVE0_FRAME = 32'd256;
+`endif
+`ifdef MISTER_LW_SAVE0_LBA_BITS
+localparam [31:0] LW_SAVE0_LBAB  = `MISTER_LW_SAVE0_LBA_BITS;
+`else
+localparam [31:0] LW_SAVE0_LBAB  = 32'd32;
+`endif
+`ifdef MISTER_LW_SAVE1_SLOT
+localparam        LW_SAVE1_EN    = 1;
+localparam [31:0] LW_SAVE1_SLOT  = `MISTER_LW_SAVE1_SLOT;
+`else
+localparam        LW_SAVE1_EN    = 0;
+localparam [31:0] LW_SAVE1_SLOT  = 32'hF;
+`endif
+`ifdef MISTER_LW_SAVE1_WSRC
+localparam [31:0] LW_SAVE1_WSRC  = `MISTER_LW_SAVE1_WSRC;
+`else
+localparam [31:0] LW_SAVE1_WSRC  = 32'd0;
+`endif
+`ifdef MISTER_LW_SAVE1_EXTENT
+localparam [31:0] LW_SAVE1_EXT   = `MISTER_LW_SAVE1_EXTENT;
+`else
+localparam [31:0] LW_SAVE1_EXT   = 32'd0;
+`endif
+`ifdef MISTER_LW_SAVE1_FRAME
+localparam [31:0] LW_SAVE1_FRAME = `MISTER_LW_SAVE1_FRAME;
+`else
+localparam [31:0] LW_SAVE1_FRAME = 32'd256;
+`endif
+`ifdef MISTER_LW_SAVE1_LBA_BITS
+localparam [31:0] LW_SAVE1_LBAB  = `MISTER_LW_SAVE1_LBA_BITS;
+`else
+localparam [31:0] LW_SAVE1_LBAB  = 32'd32;
+`endif
+
+`ifdef MISTER_LW_LANE
+localparam        LW_LANE_EN   = 1;
+wire        lane_own, lane_hold, lane_strobe;
+wire  [3:0] lane_sel;
+wire [15:0] lane_din;
+`else
+localparam        LW_LANE_EN   = 0;
+`endif
+
+`ifdef DE25_OSD_PORTS
+// VIDEO: the OSDBUF writer's bytes to the HDMI osd's osd_buffer port; no osd in this revision
+wire        lw_osd_we;
+wire [12:0] lw_osd_addr;
+wire  [7:0] lw_osd_byte;
+`endif
+
+lw_sys_window #(
+	.PAD_EN(LW_PAD_EN), .EVT_EN(LW_EVT_EN), .OSD_EN(LW_OSD_EN),
+	.SEC_EN(LW_SEC_EN), .SEC_SLOT(LW_SEC_SLOT), .SEC_FRAME(LW_SEC_FRAME), .SEC_GAP(LW_SEC_GAP), .BLKSZ(LW_BLKSZ),
+	.SAVE0_EN(LW_SAVE0_EN), .SAVE0_SLOT(LW_SAVE0_SLOT), .SAVE0_WSRC(LW_SAVE0_WSRC), .SAVE0_EXT(LW_SAVE0_EXT),
+	.SAVE0_FRAME(LW_SAVE0_FRAME), .SAVE0_LBA_BITS(LW_SAVE0_LBAB),
+	.SAVE1_EN(LW_SAVE1_EN), .SAVE1_SLOT(LW_SAVE1_SLOT), .SAVE1_WSRC(LW_SAVE1_WSRC), .SAVE1_EXT(LW_SAVE1_EXT),
+	.SAVE1_FRAME(LW_SAVE1_FRAME), .SAVE1_LBA_BITS(LW_SAVE1_LBAB),
+	.LANE_EN(LW_LANE_EN),
+	.SEC_EXT(LW_SEC_EXT),
+	.MNT_EXT(LW_MNT_EXT)
+) lw_sys_window
+(
+	.clk(clk_br),
+	.lw_raddr(lw_raddr),
+	.lw_rdata(win_rdata),
+	.lw_waddr(lw_waddr),
+	.lw_write(lw_write),
+	.lw_wdata(lw_wdata),
+	.lw_be(lw_be),
+	.lw_wburst(lw_wburst),
+	.lw_hrst(lw_hrst),
+	.lw_freed(lw_freed),
+	.lw_idv(lw_idv),
+	.held(lw_held),
+	.lines(lw_lines),
+	.clk_sys(clk_sys),
+	.hps_lw(lw_bus),
+	.io_wide(io_wide),
+`ifdef DE25_OSD_PORTS
+	.osd_sel({1'b0, io_osd_hdmi}),           // one osd on this board, the HDMI one
+	.osd_view(gp_out_sys[31]),
+	.osd_we(lw_osd_we),
+	.osd_addr(lw_osd_addr),
+	.osd_byte(lw_osd_byte),
+`else
+	.osd_sel(2'b00),
+	.osd_view(1'b0),
+	.osd_we(),
+	.osd_addr(),
+	.osd_byte(),
+`endif
+`ifdef MISTER_LW_LANE
+	.lane_busy(|link_sel | ~gp_out_sys[31]),   // a select, or the ID view: no lane frame starts
+	.lane_wait(io_wait | vs_wait),
+	.lane_dout(io_dout | io_dout_sys),
+	.lane_own(lane_own),
+	.lane_hold(lane_hold),
+	.lane_sel(lane_sel),
+	.lane_strobe(lane_strobe),
+	.lane_din(lane_din),
+`else
+	.lane_busy(1'b0),
+	.lane_wait(1'b0),
+	.lane_dout(16'd0),
+	.lane_own(),
+	.lane_hold(),
+	.lane_sel(),
+	.lane_strobe(),
+	.lane_din(),
+`endif
+	.xsec_en(1'b0),
+	.xsec_ack(1'b0),
+	.xsec_wr(1'b0),
+	.xsec_dat(16'd0),
+	.xsec_adr(14'd0),
+	.xsec_reset(),
+	.xsec_hps_ack(),
+	.xsec_req(),
+	.xsec_lba(),
+	.xsec_commit(),
+	.xmnt_en(2'd0),
+	.xmnt_ack(2'd0),
+	.xmnt_hps_ack(),
+	.xmnt_rd(),
+	.xmnt_wr(),
+	.xmnt_lba()
+);
+
+// The link front (lw_link, sys/lw_lane.sv) with the frame lane: the link's own selects, strobe and ack, or the
+// lane player's while it plays a frame.
+`ifdef DE25_LANE_LINK
+lw_link lw_link
+(
+	.clk_sys(clk_sys),
+	.l_sel(link_sel),
+	.l_clk(io_clk),
+	.l_din(gp_out_sys[15:0]),
+	.l_wait(io_wait | vs_wait),
+	.p_own(lane_own),
+	.p_hold(lane_hold),
+	.p_sel(lane_sel),
+	.p_strobe(lane_strobe),
+	.p_din(lane_din),
+	.io_sel(io_sel),
+	.io_strobe(io_strobe),
+	.io_din(io_din),
+	.io_ack(io_ack)
+);
+`endif
+
+// f2h_irq[7+k] = LW line ordinal k, level-high (the LW directory's LINE words); [1] the core's video_sync line,
+// [0] the HDMI vsync, as on the DE10.
+assign f2h_irq = {53'd0, lw_lines, 6'd0, video_sync, hdmi_tx_vs};
+
+///////////////////////////  VIDEO (stand-ins of this revision)  ///////////////////////////
+// VIDEO: ascal, the osd, the HDMI output and the pixel PLL. Until then the HDMI vsync is the core's own, so the
+// link's 0x30 (wait for vsync) completes, and the HPS_BUS video lines carry the core's raw picture.
+
+de25_sync_fix sync_v(.clk(clk_vid), .rst(rst_vid), .sync_in(vs_emu), .sync_out(vs_fix));
+de25_sync_fix sync_h(.clk(clk_vid), .rst(rst_vid), .sync_in(hs_emu), .sync_out(hs_fix));
+
+assign hdmi_tx_vs = vs_fix;
+assign clk_ihdmi  = clk_vid;
+assign ce_hpix    = ce_pix;
+assign hde_emu    = de_emu;
+assign hhs_fix    = hs_fix;
+assign hvs_fix    = vs_fix;
+
+reg [11:0] line_cnt  `DE25_I(12'd0);
+reg [11:0] sync_line `DE25_I(12'd0);
+reg  [1:0] hs_cnt    `DE25_I(2'd0);
+reg        old_hs    `DE25_I(1'b0);
+always @(posedge clk_vid) begin
+	if(rst_vid) begin
+		old_hs     <= 0;
+		video_sync <= 0;
+		line_cnt   <= 0;
+		sync_line  <= 0;
+		hs_cnt     <= 0;
+	end
+	else begin
+		old_hs <= hs_fix;
+		if(~old_hs & hs_fix) begin
+
+			video_sync <= (sync_line == line_cnt);
+
+			line_cnt <= line_cnt + 1'd1;
+			if(~hs_cnt[1]) begin
+				hs_cnt <= hs_cnt + 1'd1;
+				if(hs_cnt[0]) begin
+					sync_line <= (line_cnt - vs_line);
+					line_cnt <= 0;
+				end
+			end
+		end
+
+		if(de_emu) hs_cnt <= 0;
+	end
+end
+
+assign osd_status = 1'b0;        // VIDEO: the HDMI osd's status
+
+`ifdef MISTER_FB
+	`ifdef MISTER_FB_PALETTE
+		wire        fb_pal_clk;
+		wire  [7:0] fb_pal_a;
+		wire [23:0] fb_pal_d;
+		wire [23:0] fb_pal_q = 24'd0;   // VIDEO: ascal's second palette
+		wire        fb_pal_wr;
+	`endif
+	wire   fb_force_blank;
+	wire   fb_vbl = 1'b0;              // VIDEO: ascal's o_vbl on clk_vid
+`else
+	assign fb_en = 0;
+	assign fb_fmt = 0;
+	assign fb_width = 0;
+	assign fb_height = 0;
+	assign fb_base = 0;
+	assign fb_stride = 0;
+`endif
+
+///////////////////////////  AUDIO  ///////////////////////////
+// AUDIO: pll_audio (24.576 MHz), audio_out and its I2S to the ADV7513. CLK_AUDIO is 0 until then.
+wire clk_audio = 1'b0;
+
+///////////////////////////  DDR (stand-in of this revision)  ///////////////////////////
+// DDR: ddr_axi4 (the core's ram1 port, the audio's ram2 port, the scaler's vbuf port onto F2SDRAM, on clk_ddr from
+// a PLL, its run and idle crossed to clk_br). Until then the core's DDRAM port never waits, drops every write and
+// returns zeros for every beat of every read; the F2SDRAM master is idle.
+
+wire [28:0] ram_address;
+wire  [7:0] ram_burstcount;
+wire        ram_read;
+wire [63:0] ram_writedata;
+wire  [7:0] ram_byteenable;
+wire        ram_write;
+reg   [7:0] ram_beats `DE25_I(8'd0);
+always @(posedge ram_clk) begin
+	if(rst_ram) ram_beats <= 0;
+	else if(ram_read && !ram_beats) ram_beats <= ram_burstcount;
+	else if(ram_beats) ram_beats <= ram_beats - 1'd1;
+end
+wire        ram_waitrequest    = 1'b0;
+wire [63:0] ram_readdata       = 64'd0;
+wire        ram_readdatavalid  = |ram_beats;
+
+assign f2s_araddr = '0;
+assign f2s_arburst = '0;
+assign f2s_arcache = '0;
+assign f2s_arid = '0;
+assign f2s_arlen = '0;
+assign f2s_arlock = '0;
+assign f2s_arprot = '0;
+assign f2s_arqos = '0;
+assign f2s_arsize = '0;
+assign f2s_arvalid = '0;
+assign f2s_awaddr = '0;
+assign f2s_awburst = '0;
+assign f2s_awcache = '0;
+assign f2s_awid = '0;
+assign f2s_awlen = '0;
+assign f2s_awlock = '0;
+assign f2s_awprot = '0;
+assign f2s_awqos = '0;
+assign f2s_awsize = '0;
+assign f2s_awvalid = '0;
+assign f2s_bready = 1'b1;
+assign f2s_rready = 1'b1;
+assign f2s_wdata = '0;
+assign f2s_wlast = '0;
+assign f2s_wstrb = '0;
+assign f2s_wvalid = '0;
+assign f2s_aruser = '0;
+assign f2s_awuser = '0;
+assign f2s_wuser = '0;
+assign f2s_arregion = '0;
+assign f2s_awregion = '0;
+
+///////////////////  User module connection ////////////////////////////
+
+wire        VGA_DISABLE;
+wire  [3:0] adc_bus;             // no ADC on this board: the core's ADC_BUS reaches no pin
+wire        SD_CS, SD_CLK, SD_MOSI;
+wire        uart_rts, uart_txd, uart_dsr;
+wire  [6:0] user_out;
+// no on-board SDRAM in this revision: the core's SDRAM_* ports reach no pin
+wire [12:0] sdram_a;
+wire [15:0] sdram_dq;
+wire  [1:0] sdram_ba;
+wire        sdram_dqml, sdram_dqmh, sdram_nwe, sdram_ncas, sdram_nras, sdram_ncs, sdram_clk, sdram_cke;
+
+emu emu
+(
+	.CLK_50M(clk50),
+	.RESET(reset),
+	// HPS_BUS[383:46]: the LW window's clk_sys lines (lw_sys_window's hps_lw; bit map: docs/LW_BRIDGE.md)
+	.HPS_BUS({lw_bus, f1, hdmi_tx_vs,
+				 clk_br_bus, clk_ihdmi,
+				 ce_hpix, hde_emu, hhs_fix, hvs_fix,
+				 io_wait, clk_sys, io_fpga, io_uio, io_strobe, io_wide, io_din, io_dout}),
+
+	.VGA_R(r_out),
+	.VGA_G(g_out),
+	.VGA_B(b_out),
+	.VGA_HS(hs_emu),
+	.VGA_VS(vs_emu),
+	.VGA_DE(de_emu),
+	.VGA_F1(f1),
+	.VGA_SCALER(vga_force_scaler),
+	.VGA_DISABLE(VGA_DISABLE),
+
+	.HDMI_WIDTH(12'd0),          // VIDEO: direct_video ? 0 : hdmi_width
+	.HDMI_HEIGHT(12'd0),         // VIDEO: direct_video ? 0 : hdmi_height
+	.HDMI_FREEZE(freeze),
+	.HDMI_BLACKOUT(hdmi_blackout),
+	.HDMI_BOB_DEINT(bob_deint),
+
+	.LFB_FMT(LFB_FMT),
+	.LFB_BASE(LFB_BASE),
+	.LFB_WIDTH(LFB_WIDTH),
+	.LFB_HEIGHT(LFB_HEIGHT),
+	.LFB_STRIDE(LFB_STRIDE),
+
+	.CLK_VIDEO(clk_vid),
+	.CE_PIXEL(ce_pix),
+	.VGA_SL(scanlines),
+	.VIDEO_ARX(ARX),
+	.VIDEO_ARY(ARY),
+
+`ifdef MISTER_FB
+	.FB_EN(fb_en),
+	.FB_FORMAT(fb_fmt),
+	.FB_WIDTH(fb_width),
+	.FB_HEIGHT(fb_height),
+	.FB_BASE(fb_base),
+	.FB_STRIDE(fb_stride),
+	.FB_VBL(fb_vbl),
+	.FB_LL(lowlat),
+	.FB_FORCE_BLANK(fb_force_blank),
+
+`ifdef MISTER_FB_PALETTE
+	.FB_PAL_CLK (fb_pal_clk),
+	.FB_PAL_ADDR(fb_pal_a),
+	.FB_PAL_DOUT(fb_pal_d),
+	.FB_PAL_DIN (fb_pal_q),
+	.FB_PAL_WR  (fb_pal_wr),
+`endif
+
+`endif
+
+	.LED_USER(led_user),
+	.LED_POWER(led_power),
+	.LED_DISK(led_disk),
+
+	.CLK_AUDIO(clk_audio),
+	.AUDIO_L(audio_l),
+	.AUDIO_R(audio_r),
+	.AUDIO_S(audio_s),
+	.AUDIO_MIX(audio_mix),
+
+	.ADC_BUS(adc_bus),
+
+	.DDRAM_CLK(ram_clk),
+	.DDRAM_ADDR(ram_address),
+	.DDRAM_BURSTCNT(ram_burstcount),
+	.DDRAM_BUSY(ram_waitrequest),
+	.DDRAM_DOUT(ram_readdata),
+	.DDRAM_DOUT_READY(ram_readdatavalid),
+	.DDRAM_RD(ram_read),
+	.DDRAM_DIN(ram_writedata),
+	.DDRAM_BE(ram_byteenable),
+	.DDRAM_WE(ram_write),
+
+	.SDRAM_DQ(sdram_dq),
+	.SDRAM_A(sdram_a),
+	.SDRAM_DQML(sdram_dqml),
+	.SDRAM_DQMH(sdram_dqmh),
+	.SDRAM_BA(sdram_ba),
+	.SDRAM_nCS(sdram_ncs),
+	.SDRAM_nWE(sdram_nwe),
+	.SDRAM_nRAS(sdram_nras),
+	.SDRAM_nCAS(sdram_ncas),
+	.SDRAM_CLK(sdram_clk),
+	.SDRAM_CKE(sdram_cke),
+
+	.BUTTONS(btn),
+	.OSD_STATUS(osd_status),
+
+	// no secondary SD card on this board: no card detected
+	.SD_SCK(SD_CLK),
+	.SD_MOSI(SD_MOSI),
+	.SD_MISO(1'b1),
+	.SD_CS(SD_CS),
+	.SD_CD(1'b1),
+
+	// no HPS UART to the core on this board: the lines idle
+	.UART_CTS(1'b0),
+	.UART_RTS(uart_rts),
+	.UART_RXD(1'b1),
+	.UART_TXD(uart_txd),
+	.UART_DTR(uart_dsr),
+	.UART_DSR(1'b0),
+
+	// no user port on this board: every line reads released (high)
+	.USER_OUT(user_out),
+	.USER_IN(7'h7F)
+);
+
+`ifdef DE25_LANE_LINK
+`undef DE25_LANE_LINK
+`endif
+`ifdef DE25_OSD_PORTS
+`undef DE25_OSD_PORTS
+`endif
+
+endmodule
+
+/////////////////////////////////////////////////////////////////////
+
+// sys_top.v's sync_fix (the sync polarity normaliser), under its own name (sys_top.v is not in the DE25 build, but
+// a bench may read both files), with a synchronous reset on its clock.
+module de25_sync_fix
+(
+	input  wire clk,
+	input  wire rst,
+	input  wire sync_in,
+	output wire sync_out
+);
+
+reg        pol `DE25_I(1'b0);
+reg [31:0] cnt `DE25_I(32'd0);
+reg        s1  `DE25_I(1'b0);
+reg        s2  `DE25_I(1'b0);
+
+assign sync_out = sync_in ^ pol;
+
+always @(posedge clk) begin
+	if(rst) begin
+		pol <= 0;
+		cnt <= 0;
+		s1  <= 0;
+		s2  <= 0;
+	end
+	else begin
+		s1 <= sync_in;
+		s2 <= s1;
+		cnt <= s2 ? (cnt - 1) : (cnt + 1);
+
+		if(~s2 & s1) begin
+			cnt <= 0;
+			pol <= cnt[31];
+		end
+	end
+end
+
+endmodule
+
+`default_nettype wire

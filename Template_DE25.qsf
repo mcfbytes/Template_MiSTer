@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# --------------------------------------------------------------------------
+#
+# MiSTer project, the DE25-Nano (Agilex 5) revision: Quartus Prime Pro 26.3 only (de25/README.md).
+#
+# Do not add files to the project in the Quartus IDE: the core's files go in de25/files_de25.qip, the
+# framework's are in de25/de25.qip. Build with de25/tools/build.sh, after de25/tools/fetch-baseline.sh.
+#
+# --------------------------------------------------------------------------
+
+set_global_assignment -name TOP_LEVEL_ENTITY de25_top
+set_global_assignment -name LAST_QUARTUS_VERSION "26.3.0 Pro Edition"
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
+# the assembler runs as its own step (de25/tools/build.sh), as in Altera's baseline
+set_global_assignment -name FLOW_DISABLE_ASSEMBLER ON
+set_global_assignment -name FLOW_ENABLE_INTERACTIVE_TIMING_ANALYZER OFF
+# a pin without a location assignment is an error
+set_global_assignment -name PROMOTE_WARNING_TO_ERROR 12677
+
+# The device, its configuration and HPS-first boot, every HPS I/O and EMIF pin assignment, and the HPS subsystem,
+# its EMIF IP and the reset-release IP: Altera's baseline, unchanged (written by de25/tools/fetch-baseline.sh).
+# No assignment in this project touches an HPS or EMIF pin, the HPS or EMIF IP, or a PLL in an HPS I/O bank.
+set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/baseline_hps.tcl
+# the fabric pins the shell uses (manual-checked; de25/tools/lint-a5.sh lists their banks)
+set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/de25_pins.tcl
+
+# The board and the LW link: every DE25 core builds the LW floor (the pair is its link to the HPS).
+set_global_assignment -name VERILOG_MACRO "MISTER_DE25=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_LW=1"
+# the Template's LW tiers: pads (L1) and the status back-channel (L2)
+set_global_assignment -name VERILOG_MACRO "MISTER_LW_PAD=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
+# Not on this board in this revision: MISTER_OCRAM* (the build stops, naming de25_builds_no_OCRAM_tier),
+# MISTER_DUAL_SDRAM. The framework's other LW macros (Template.qsf) apply as they do there.
+
+# the framework, then the core
+set_global_assignment -name QIP_FILE de25/de25.qip
+set_global_assignment -name QIP_FILE de25/files_de25.qip
