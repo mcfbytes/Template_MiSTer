@@ -133,6 +133,9 @@ wire             sd_buff_wr;
 `endif
 `endif
 
+`ifdef MISTER_DE25
+wire clk_sys;   // MISTER_DE25: declared before hps_io's port list reads it (Quartus Prime Pro: Warning 16746)
+`endif
 hps_io #(.CONF_STR(CONF_STR)
 `ifdef MISTER_LW
 `ifdef TPL_BLK
@@ -178,7 +181,9 @@ hps_io #(.CONF_STR(CONF_STR)
 
 ///////////////////////   CLOCKS   ///////////////////////////////
 
+`ifndef MISTER_DE25
 wire clk_sys;
+`endif
 pll pll
 (
 	.refclk(CLK_50M),

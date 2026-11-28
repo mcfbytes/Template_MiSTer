@@ -21,14 +21,11 @@
 // CONTRACT. The module Template.sv instantiates as `pll` (rtl/pll.v on the DE10, a Cyclone V PLL), with its ports,
 // so Template.sv builds unchanged. On the DE25 in this revision it is a PASS-THROUGH: outclk_0 IS refclk, the
 // core's CLK_50M, and `locked` is high. There is no PLL and no register here.
-// Holding the core clock off until the fabric is released is done upstream, not here: de25_top drives CLK_50M from
-// CLOCK2_50 through a clock gate that stays shut while the reset-release IP's ninit_done is high, so outclk_0 has no
-// edge before the whole fabric is in user mode, and the core's registers keep their configured values until then.
-// `rst` is ignored (Template.sv ties it to 0).
-// What remains for a core that replaces this with a real IOPLL (a later revision): the IOPLL's reference is then a
-// gated clock, so its lock is only reached after the release; its `rst` must be held while ninit_done is high (the
-// wrapper must take that from the top, since a core's PLL instance cannot see it), and the core must hold its own
-// logic in reset until `locked`, which Template.sv does not read.
+// The release needs nothing more here: refclk is CLK_50M, de25_top's stage-2 clock (V16 through the gate that
+// fab_clk_en opens on the first FABRIC_CTRL.RELEASE), so outclk_0 has no edge before the release, and the core's
+// registers keep their configured values until then. `rst` is ignored (Template.sv ties it to 0).
+// A real IOPLL wrapper (FC2's) derives its reset inside the wrapper from the gated reference, generated for
+// refclk_hz (de25/ip/make-ip.sh's one parameter); no emu port and no Template edit carry it.
 
 module pll
 (

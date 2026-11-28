@@ -199,7 +199,10 @@ wire  [1:0] btn;
 wire        osd_status;
 wire        reset;
 wire        ram_clk;
-wire        clk_lw_bus = clk_lw;  // clk_lw as a driven net: HPS_BUS is an inout port
+// clk_lw as a driven net (HPS_BUS is an inout port), in HPS_BUS's clk_100 slot: hps_io's video-timing counts
+// (vid_htime, vid_vtime, vid_vtime_hdmi) are in its cycles, which are NOT 100 MHz unless V16 is. The counts the
+// host reads are unverified until FC2 puts the 100 MHz PLL clock there.
+wire        clk_lw_bus = clk_lw;
 
 wire        released;            // RELEASE as stage 2 sees it: lw_gp's register and ~rst_br (clk_br)
 wire        rst_lw, rst_50, rst_sys, rst_vid, rst_ram;   // each stage-2 domain's reset, from `released`
