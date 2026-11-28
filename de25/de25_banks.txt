@@ -4,6 +4,9 @@
 # Quartus Prime Pro 26.3.0 b114 (baseline_a55.pin, baseline 8d88fc5). de25/tools/lint-a5.sh reads a pin report when
 # one is given and this table otherwise. Format: PIN BANK VCCIO BASELINE_SIGNAL ('-' = unused by the baseline) OUR_PORT, the port
 # taking over the baseline's signal for the same function; or 'hps-emif-banks' and the banks no shell pin may use.
+# This is a TRANSCRIPTION (the fetched baseline tree has no .pin): lint-a5.sh calls its check a proof only when it
+# reads a .pin itself (--baseline-pin, --pin-report), and refuses a --baseline-pin whose SHA-256 is not this one.
+baseline-pin-sha256 1ab5a201b17810a8f80c15359e7622c6d8f48d894948d14e43c812e5e9f60e16
 V16 6C 3.3V pll_refclk_100 CLOCK1_50
 C8 6D 3.3V fpga_user_push_buttons[0] KEY[0]
 C11 6D 3.3V fpga_user_push_buttons[1] KEY[1]

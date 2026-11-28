@@ -11,6 +11,9 @@
 #   --baseline-pin F  the baseline's own .pin report (baseline_a55.pin; default $DE25_BASELINE_PIN): the HPS and
 #                     EMIF assignments are proven equal to it, and our pins' banks and baseline signals read from it
 #                     (without it, from de25/de25_banks.txt)
+#   --fit-report F    this build's fit report (default output_files/Template_DE25.fit.rpt if present): every PLL and
+#                     clock-control cell is printed with its site and bank, and a PLL of ours in an HPS I/O bank
+#                     without a CLOCK_SPINE assignment in the qsf is an error (BR's hash-preservation rule)
 #   --manual F        the board manual as text: each assigned pin's line in it is printed beside the pin
 #
 # The file list is the build's: every SYSTEMVERILOG_FILE, VERILOG_FILE and SOURCE_FILE of de25/de25.qip and
@@ -36,7 +39,7 @@ import os, re, sys
 root = sys.argv[1]
 args = sys.argv[2:]
 strict = allow_missing = False
-pin_report = manual = None
+pin_report = manual = fit_report = None
 base_pin = os.environ.get('DE25_BASELINE_PIN') or None
 while args:
     a = args.pop(0)
@@ -44,6 +47,7 @@ while args:
     elif a == '--allow-missing': allow_missing = True
     elif a == '--pin-report': pin_report = args.pop(0)
     elif a == '--baseline-pin': base_pin = args.pop(0)
+    elif a == '--fit-report': fit_report = args.pop(0)
     elif a == '--manual': manual = args.pop(0)
     else: sys.exit('lint-a5.sh: unknown argument ' + a)
 
@@ -229,6 +233,22 @@ else:
             err('(H) the fetched baseline .qsf has no %s' % HPS_FIRST)
     print('lint-a5: (H) HPS_INITIALIZATION "HPS FIRST": %s' % ('the baseline\'s line, once' if hl == [HPS_FIRST] else 'NO'))
 
+# ---- (W) no unconstrained pin: the baseline's PROMOTE_WARNING_TO_ERROR 12677 is in effect
+if not any(re.fullmatch(r'set_global_assignment\s+-name\s+PROMOTE_WARNING_TO_ERROR\s+12677', l) for l in no_comment(qsf)):
+    err('(W) Template_DE25.qsf does not set PROMOTE_WARNING_TO_ERROR 12677 (a pin without a location must be an error)')
+else:
+    print('lint-a5: (W) PROMOTE_WARNING_TO_ERROR 12677: set')
+
+# ---- (M) the manifest fixture has exactly schema 1's keys (DESIGN.md 2.9)
+import subprocess
+r = subprocess.run([sys.executable, '-I', os.path.join(root, 'de25/tools/manifest.py'), '--check',
+                    os.path.join(root, 'de25/manifest.example.json')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                   text=True)
+if r.returncode != 0:
+    err('(M) de25/manifest.example.json is not manifest schema 1: ' + r.stdout.strip().replace('\n', '; '))
+else:
+    print('lint-a5: (M) de25/manifest.example.json: manifest schema 1')
+
 # ---- (D) the pin delta: the HPS and EMIF assignments are the baseline's
 def is_hps(sig): return re.match(r'(hps_|emif_hps_)', sig) is not None
 def pinrows(path):
@@ -240,6 +260,14 @@ def pinrows(path):
     return rows
 base = pinrows(base_pin) if base_pin and os.path.exists(base_pin) else None
 if base_pin and base is None: err('(D) no baseline .pin report at %s' % base_pin)
+import hashlib
+tsha = [l.split()[1] for l in open(os.path.join(root, 'de25/de25_banks.txt')) if l.startswith('baseline-pin-sha256 ')]
+if len(tsha) != 1: err('(D) de25/de25_banks.txt records no single baseline-pin-sha256')
+if base is not None and tsha:
+    bsha = hashlib.sha256(open(base_pin, 'rb').read()).hexdigest()
+    if bsha != tsha[0]:
+        err('(D) --baseline-pin %s has SHA-256 %s, not the %s de25/de25_banks.txt was transcribed from' %
+            (base_pin, bsha, tsha[0]))
 proved = []
 if tcl is not None:
     mine = [l.strip() for l in tcl if re.match(r'\s*set_(location|instance)_assignment\b', l)]
@@ -251,7 +279,8 @@ if tcl is not None:
             err('(D) de25/baseline_hps.tcl\'s %d pin lines are not the baseline .qsf\'s %d HPS and EMIF lines' %
                 (len(mine), len(theirs)))
         else:
-            proved.append('the %d HPS and EMIF pin lines equal the fetched baseline .qsf\'s, in order' % len(mine))
+            proved.append('exact by construction: the %d HPS and EMIF pin lines equal the fetched baseline .qsf\'s, in '
+                          'order' % len(mine))
         if any(not re.search(r' -to (hps_|emif_hps_)', l) for l in mine):
             err('(D) de25/baseline_hps.tcl assigns a pin that is not an HPS or EMIF pin')
     else:
@@ -268,18 +297,22 @@ if tcl is not None:
         miss = [x for x in sigs if not re.search(r'\b%s\b' % re.escape(x), top)]
         for x in miss: err('(D) the baseline\'s %s is not a port of de25_top' % x)
         if not bad and not miss:
-            proved.append('every location equals the baseline .pin\'s signal (%d), and its %d HPS/EMIF signals are de25_top '
-                          'ports' % (len(locs), len(sigs)))
+            proved.append('PROOF against the baseline .pin: every location carries its signal there (%d), and its %d '
+                          'HPS/EMIF signals are de25_top ports' % (len(locs), len(sigs)))
     else:
-        note('(D) not proven against the baseline .pin report (give --baseline-pin or DE25_BASELINE_PIN)')
+        note('(D) the locations are not proven against a .pin (give --baseline-pin or DE25_BASELINE_PIN)')
 own = pin_report or os.path.join(root, 'output_files', 'Template_DE25.pin')
-if os.path.exists(own) and base is not None:
-    ours_rows = pinrows(own)
+ours_rows = pinrows(own) if os.path.exists(own) else None
+if pin_report and ours_rows is None: err('(D) no .pin report at %s' % pin_report)
+if ours_rows is not None and base is not None:
     diff = [p for p in sorted(set(base) | set(ours_rows))
             if (is_hps(base.get(p, {}).get('sig', '')) or is_hps(ours_rows.get(p, {}).get('sig', '')))
             and base.get(p) != ours_rows.get(p)]
     for p in diff: err('(D) PIN_%s: this build %s, the baseline %s' % (p, ours_rows.get(p), base.get(p)))
-    if not diff: proved.append('this build\'s HPS and EMIF .pin rows equal the baseline\'s')
+    if not diff: proved.append('PROOF from this build\'s .pin: every HPS and EMIF row (location, I/O standard, bank, '
+                               'signal) equals the baseline .pin\'s')
+elif ours_rows is not None:
+    note('(D) this build\'s .pin is not compared with the baseline\'s (give --baseline-pin)')
 for x in proved: print('lint-a5: (D) ' + x)
 
 # ---- (B) the pins we add
@@ -295,21 +328,27 @@ table, forbidden = {}, set()
 for l in open(os.path.join(root, 'de25/de25_banks.txt')):
     f = l.split('#')[0].split()
     if not f: continue
+    if f[0] == 'baseline-pin-sha256': continue
     if f[0] == 'hps-emif-banks': forbidden.update(f[1:])
     else: table[f[0]] = {'bank': f[1], 'vcc': f[2], 'sig': f[3], 'ours': f[4]}
-if base is not None:
+def rel(x): return os.path.relpath(x, root) if os.path.abspath(x).startswith(root) else x
+if ours_rows is not None:
+    forbidden = set(r['bank'] for r in ours_rows.values() if is_hps(r['sig']))
+    src = 'PROOF from this build\'s .pin, %s' % rel(own)
+elif base is not None:
     forbidden = set(r['bank'] for r in base.values() if is_hps(r['sig']))
-    src = os.path.relpath(base_pin, root) if os.path.abspath(base_pin).startswith(root) else base_pin
+    src = 'PROOF against the baseline .pin, %s' % rel(base_pin)
 else:
-    src = 'de25/de25_banks.txt'
+    src = 'TRANSCRIPTION, de25/de25_banks.txt (from a .pin of SHA-256 %s...)' % (tsha[0][:12] if tsha else '?')
 if not forbidden: err('(B) %s names no HPS or EMIF bank' % src)
 man = open(manual, errors='replace').read().split('\n') if manual else []
-print('lint-a5: (B) the pins we add (facts from %s; HPS/EMIF banks: %s)' % (src, ' '.join(sorted(forbidden))))
+print('lint-a5: (B) the pins we add (banks: %s; HPS/EMIF banks: %s)' % (src, ' '.join(sorted(forbidden))))
 print('  %-10s %-5s %-6s %-6s %-14s %s' % ('port', 'pin', 'bank', 'VCCIO', 'I/O standard', 'the baseline\'s signal there / manual'))
 for port, p in sorted(pins.items(), key=lambda x: x[1]):
-    row = (base or {}).get(p) if base is not None else table.get(p)
+    row = (ours_rows.get(p) if ours_rows is not None else base.get(p) if base is not None else table.get(p))
     t = table.get(p)
-    sig = None if row is None else row['sig']
+    # the signal the BASELINE gives the pin (our own .pin names our port there)
+    sig = (base.get(p, {}).get('sig') if base is not None else t['sig'] if t else None) if row is not None else None
     if sig is not None and re.match(r'(RESERVED|GND|VCC)', sig): sig = '-'
     ref = 'baseline: %s' % (sig if sig is not None else '?')
     if man:
@@ -318,13 +357,80 @@ for port, p in sorted(pins.items(), key=lambda x: x[1]):
     print('  %-10s %-5s %-6s %-6s %-14s %s' % (port, p, row['bank'] if row else '?', row['vcc'] if row else '?',
                                               std_of(port), ref))
     if row is None: err('(B) %s (PIN_%s): bank unknown in %s' % (port, p, src)); continue
+    if ours_rows is not None and row['sig'] != port:
+        err('(B) %s (PIN_%s): this build\'s .pin has %s there' % (port, p, row['sig']))
     if row['bank'] in forbidden: err('(B) %s (PIN_%s) is in bank %s, an HPS or EMIF bank' % (port, p, row['bank']))
     if sig != '-':
         if t is None or t['ours'] != port or t['sig'] != sig:
             err('(B) %s (PIN_%s): the baseline uses the pin for %s, and de25/de25_banks.txt does not declare %s takes it '
                 'over' % (port, p, sig, port))
-        elif base is not None and row['std'] != std_of(port):
+        elif (ours_rows is not None or base is not None) and row['std'] != std_of(port):
             err('(B) %s (PIN_%s): I/O standard %s, the baseline\'s %s' % (port, p, std_of(port), row['std']))
+
+# ---- (P) after a fit: every PLL and clock-control cell, its site and bank; BR's hash-preservation rule
+fit = fit_report or os.path.join(root, 'output_files', 'Template_DE25.fit.rpt')
+if fit_report and not os.path.exists(fit_report): err('(P) no fit report at %s' % fit_report)
+if os.path.exists(fit):
+    ft = open(fit, errors='replace').read().split('\n')
+    def table(title):
+        # the data rows of the report table whose title row is `; <title> ;`, as lists of cells
+        rows, i = [], next((k for k, l in enumerate(ft) if re.fullmatch(r';\s*%s\s*;' % re.escape(title), l.strip())), None)
+        if i is None: return rows
+        rules = 0
+        for l in ft[i + 1:]:
+            if l.startswith('+'):
+                rules += 1
+                if rules >= 3: break
+                continue
+            if not l.startswith(';'): break
+            rows.append([c.strip() for c in l.strip().strip(';').split(';')])
+        return rows
+    def coord(site):
+        m = re.search(r'_X(\d+)_Y(\d+)', site)
+        return (int(m.group(1)), int(m.group(2))) if m else None
+    iopins = []                                   # (name, bank, x, y): every placed I/O pin
+    for t in ('Input Pins', 'Output Pins', 'Bidir Pins'):
+        for r in table(t):
+            if len(r) > 4 and r[0] != 'Name' and re.fullmatch(r'\d+', r[3] or '') and re.fullmatch(r'\d+', r[4] or ''):
+                iopins.append((r[0], r[2], int(r[3]), int(r[4])))
+    hps_banks = set(b for n, b, x, y in iopins if is_hps(n))
+    def bank_at(xy):
+        # the bank of the nearest placed I/O pin: an ESTIMATE, the fit report names no PLL's bank
+        if not xy or not iopins: return '?', None
+        d = sorted(((x - xy[0]) ** 2 + (y - xy[1]) ** 2, b) for n, b, x, y in iopins)
+        near = sorted(set(b for dd, b in d if dd == d[0][0]))
+        return '/'.join(near), d[0][0] ** 0.5
+    plls, name = [], None
+    for r in table('PLL Usage Summary'):
+        if r and r[0] and not r[0].startswith('--'):
+            name = r[0]; plls.append({'name': name})
+        elif name and len(r) > 1 and r[0].startswith('-- IOPLL Location'): plls[-1]['site'] = r[1]
+        elif name and len(r) > 1 and r[0].startswith('-- IOPLL Type'): plls[-1]['type'] = r[1]
+        elif name and len(r) > 1 and r[0].startswith('-- IOPLL Reference Clock Frequency'): plls[-1]['ref'] = r[1]
+    spine = [re.sub(r'^.*-to\s+', '', l).strip('{}"') for l in no_comment(qsf) if re.search(r'-name\s+CLOCK_SPINE\b', l)]
+    own_ip = re.compile(r'(^|\|)(hps|u_hps_subsys|u_emif_hps|emif\w*)\|')
+    print('lint-a5: (P) after the fit (%s): PLLs and clock control, each site\'s bank estimated from the nearest placed '
+          'I/O pin; HPS I/O banks %s' % (rel(fit), ' '.join(sorted(hps_banks)) or '?'))
+    for q in plls:
+        b, dist = bank_at(coord(q.get('site', '')))
+        mine = not own_ip.search(q['name'])
+        inhps = any(x in hps_banks for x in b.split('/'))
+        sp = [x for x in spine if q['name'].startswith(x.rstrip('*')) or x == q['name']]
+        print('  PLL %s\n      site %s, bank %s (nearest pin %.1f away), type %s, reference %s, %s%s' % (
+            q['name'], q.get('site', '?'), b, dist or -1, q.get('type', '?'), q.get('ref', '?'),
+            'checked (not the HPS/EMIF IP\'s)' if mine else 'the HPS/EMIF IP\'s own (exempt)', ', CLOCK_SPINE assigned' if sp else ''))
+        if mine and inhps and not sp:
+            err('(P) PLL %s sits at %s, in HPS I/O bank %s, with no CLOCK_SPINE assignment in the qsf' %
+                (q['name'], q.get('site', '?'), b))
+    gl = [r for r in table('Global & Other Fast Signals Summary') if len(r) > 1 and r[0] != 'Name']
+    for r in gl:
+        if re.search(r'(clk_gate|clkctrl|clkena|IOPLL|PLL)', r[0] + r[1], re.I):
+            b, dist = bank_at(coord(r[1]))
+            print('  clock %s\n      site %s, bank %s (nearest pin %.1f away), region %s' %
+                  (r[0], r[1], b, dist or -1, r[3] if len(r) > 3 else '?'))
+    if not plls: note('(P) the fit report lists no PLL')
+else:
+    note('(P) no fit report yet (%s): PLL sites are checked after a compile' % rel(fit))
 
 print('lint-a5: %d files (%d ours, %d shared, %d core)' % (len(files), sum(kind(f) == 'ours' for f in files),
       sum(kind(f) == 'shared' for f in files), sum(kind(f) == 'core' for f in files)))
