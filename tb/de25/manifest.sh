@@ -7,14 +7,14 @@
 #   3  negatives: the fixture with a key added (scanout), with one removed (refclk_hz), with build_generation for
 #      base_generation, and with a hash source outside {asm, pfg, info}, each fails the check
 # usage: tb/de25/manifest.sh [--regen]   (--regen writes the fixture from step 2's output)
-# env:   DE25_BASELINE_OUT  the baseline's output_files (default /mnt/source/de25-baseline-26.3/terasic-de25-nano-
-#                           devkit/baseline-a55/output_files; read only); without it steps 2 and --regen are skipped
+# env:   DE25_BASELINE_OUT  the output_files directory of a compile of Altera's baseline at 8d88fc5 with Quartus Pro
+#                           26.3.0 b114 (read only; no default); without it steps 2 and --regen are skipped
 #        DE25_FA_DIR        the directory holding de25_map.vh (default sys/de25), as tb/de25/top.sh
 #        DE25_TB_OUT        scratch (default tb/out/de25)
 set -eu
 [ "${1:-}" = --regen ] && REGEN=1
 cd "$(dirname "$0")/../.."
-BO=${DE25_BASELINE_OUT:-/mnt/source/de25-baseline-26.3/terasic-de25-nano-devkit/baseline-a55/output_files}
+BO=${DE25_BASELINE_OUT:-}
 FA=${DE25_FA_DIR:-sys/de25}
 O=${DE25_TB_OUT:-tb/out/de25}
 FIX=de25/manifest.example.json
@@ -22,7 +22,7 @@ mkdir -p "$O"
 fail=0
 python3 -I de25/tools/manifest.py --check "$FIX" || fail=1
 
-if [ -f "$BO/baseline_a55.core.rbf" ] && [ -f "$FA/de25_map.vh" ]; then
+if [ -n "$BO" ] && [ -f "$BO/baseline_a55.core.rbf" ] && [ -f "$FA/de25_map.vh" ]; then
 	h=$(sed -n 's/.*HPS IO hash is \([0-9A-Fa-f]\{64\}\).*/\1/p' "$BO/pfg.log" | sort -u)
 	src=
 	grep -qs "HPS IO hash *; *$h" "$BO/baseline_a55.asm.rpt" && src=asm

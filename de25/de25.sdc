@@ -35,3 +35,21 @@ set_false_path -from [get_registers -nowarn {*sys_top|cfg[*]}]
 set_false_path -from [get_registers -nowarn {*sys_top|vs_line[*]}]
 set_false_path -to   [get_registers -nowarn {*sys_top|led_overtake[*] *sys_top|led_state[*]}]
 set_false_path -from [get_registers -nowarn {*sys_top|led_overtake[*] *sys_top|led_state[*]}]
+
+# The asynchronous reset sources (DESIGN.md 2.2): ninit_done (the reset-release IP), h2f_reset (the HPS) and
+# FABRIC_CTRL.RELEASE reach only the asynchronous presets of de25_rst_sync's chains (de25rs_q) and the
+# asynchronous clear of de25_top's fab_clk_en. Their assertion is asynchronous by design and their release is
+# re-timed by the chain, so these paths are cut (no recovery/removal check), as Altera's baseline cuts its own
+# reset synchronisers' sources. A pattern that matches nothing is reported, never silently dropped.
+set de25_rs [get_registers -nowarn {*|de25rs_q[*]}]
+if {[get_collection_size $de25_rs] > 0} {
+	set_false_path -to [get_pins -nowarn -compatibility_mode {*|de25rs_q[*]|clrn}]
+} else {
+	post_message -type critical_warning "de25.sdc: no de25_rst_sync chain (de25rs_q) found"
+}
+set de25_fce [get_pins -nowarn -compatibility_mode {*|fab_clk_en|clrn}]
+if {[get_collection_size $de25_fce] > 0} {
+	set_false_path -to $de25_fce
+} else {
+	post_message -type warning "de25.sdc: no fab_clk_en|clrn pin found (its asynchronous clear is not cut)"
+}

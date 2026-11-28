@@ -85,19 +85,45 @@ After the fit, the `compile` step runs lint-a5.sh's post-fit mode (`<rev>.lint.t
 
 The one clock pin is CLOCK1_50 (V16). The manual says 50 MHz, Altera's baseline 100 MHz: nothing depends on it, the
 SDC's 10 ns is the conservative constraint for either, and the host measures it (the shell's TICKS) before it
-releases the fabric. The fabric starts in two stages (CORRECTIONS-r2 C9, C10):
+releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
 
 - Stage 1, the shell (the firewall, the hps2fpga answer-all, `lw_gp`'s bridge side): `clk_br`, V16 through a clock
-  gate opened when the reset-release IP's `ninit_done` falls; reset `rst_shell` = `ninit_done | h2f_reset`.
-- Stage 2, everything else (the LW window, `sys_top_de25`'s logic, the shared sys/ modules, the core, every PLL):
-  V16 through a second gate, as `clk_lw` (the window's bridge side) and `clk50` (the core's `CLK_50M`). It opens on
-  the HPS's first store to `FABRIC_CTRL.RELEASE` and stays open until reconfiguration. Its resets, one per domain,
-  are `~RELEASE | h2f_reset | ninit_done`: a warm reboot of the HPS clears RELEASE and resets stage 2 with its clocks
-  still running. While not released, every LW address outside the shell page reads `0xDEADBEEF`.
-- hps_io's `clk_100` (an HPS_BUS line) is `clk_lw` in this revision: it is NOT a 100 MHz clock unless V16 is, so
-  the video-timing counts the host reads from hps_io are unverified until FC2 connects the 100 MHz PLL clock there.
-- Every reset is asserted asynchronously and released synchronously; every register of the shell is reset by its
-  domain's, and none depends on its power-up value.
+  gate whose enable is `~ninit_done` itself; reset `rst_shell` from `ninit_done | h2f_reset`. The four bridge
+  resets of `hps_subsys` take this synchronised reset, as Altera's baseline feeds them one, never the raw level.
+- Stage 2, everything else (the LW window, the scan-out block, `sys_top_de25`'s logic, the shared sys/ modules, the
+  core, every PLL): V16 through a second gate, as `clk_lw` (the window's bridge side) and `clk50` (the core's
+  `CLK_50M`). Its enable, `fab_clk_en & ~ninit_done`, is set by the HPS's first store to `FABRIC_CTRL.RELEASE` and
+  cleared only by `ninit_done`, asynchronously. Its resets, one per domain, come from `ninit_done | h2f_reset |
+  ~RELEASE`. `SHELL_STAT.released` rises only once the window's domain is out of reset, so an access that follows
+  it is served. While not released, every LW address outside the shell page reads `0xDEADBEEF`.
+- **A warm reboot HOLDS the core in reset.** `h2f_reset` clears RELEASE and resets the shell and ALL of stage 2 with
+  stage 2's clocks still running (they open once): the core, the shared text and the scan-out block sit in reset,
+  clocked and dark, until a host releases the fabric again. This is not the DE10's behaviour, where the fabric
+  never sees the HPS reset.
+- **No reset rests on a power-up value.** Every reset is one cell, `sys/de25/de25_rst_sync.sv`: asserted
+  asynchronously by its sources (so while its clock is stopped, whatever its flops woke as) and released on the
+  third edge of its clock. `tb/de25/top.sh` starts the cells at X (x50) and at 0 (z50) and checks that stage 2 has
+  no clock edge before RELEASE and that the shell stays in reset until `ninit_done` falls. In the SDC the
+  asynchronous sources' paths into the cells' presets (and `fab_clk_en`'s clear) are cut, as the baseline cuts its
+  own reset synchronisers' sources; the cut names the cells' `de25rs_q` flops, and a pattern that matches nothing
+  is reported.
+- hps_io's `clk_100` slot (`HPS_BUS[43]`) is tied to 0 while there is no `pll_ddr`, never V16: the video-timing
+  counts the host reads stay 0 ("no video"), never a number at the wrong scale. FC2 puts `clk_ddr` there.
+- The scan-out block (`sys/de25/de25_fb_regs.sv`, LW `0x1_2000`, DESIGN.md 2.6) is built only under
+  `MISTER_DE25_VIDEO`, off in this revision; `SHELL_CAPS` bit 2 follows the macro.
+
+## Shared-file sites (each under `MISTER_DE25`; `tb/de25/de10_same.sh` proves the DE10 text unchanged)
+
+- A: `sys/hps_io.sv` `byte_cnt` declared before the generate that reads it.
+- B: `ps2skip`, `old_status_set` at module scope. C: the `LW_UIO_FLAGS_X` registers at module scope.
+- D, E: the `video_calc` blocks' registers with initial values in named scopes of their own.
+- F: `Template.sv` `old_rd`, `old_btn` at module scope. G: `Template.sv` `clk_sys` declared before `hps_io`.
+- H: `sys/hps_io.sv` the PS/2 devices' nets (`kbd_*`, `mouse_*`) at module scope, the generate block's own
+  declarations kept for the DE10; with `PS2DIV` = 0 the two `*_data_host` wires are tied to 0.
+- Not edited, listed: `(* ramstyle = "M10K" *)` in `sys/lw_pad.sv`, `lw_sector.sv`, `lw_lane.sv` and `lw_osd.sv`
+  is ignored on this family (it has no M10K; Quartus builds such arrays from what it has), a cost in size and
+  timing, not correctness. `rtl/lfsr.v` (the Template core's) is a free-running `lcell` ring oscillator: it runs
+  from configuration, before the release, which the gates cannot stop; it is the core's text, not the shell's.
 
 ## Porting a core
 
@@ -112,7 +138,8 @@ releases the fabric. The fabric starts in two stages (CORRECTIONS-r2 C9, C10):
    `` `ifdef MISTER_DE25 `` with the original kept under `` `ifndef MISTER_DE25 `` (as `Template.sv` and
    `sys/hps_io.sv` do), so the DE10 build reads the same text; `tb/de25/de10_same.sh` proves it.
 5. Declare every net before its first use, above all inside `generate` blocks (Quartus Prime Pro makes a 1-bit or an
-   undriven net otherwise, Warnings 16746 and 16788; `tb/de25/top.sh` lists the ones Icarus sees).
+   undriven net otherwise, Warnings 16746 and 16788; `tb/de25/top.sh` fails on an implicit net Icarus or verilator
+   sees, and on any verilator error).
 6. Add `AXI:40000:80000:LW` to `CONF_STR` (with `` `SYS_LW_CAPS ``), as on the DE10 with the LW bridge.
 
 ## Licence

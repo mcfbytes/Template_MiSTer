@@ -5,16 +5,16 @@
 #
 # usage: de25/tools/build.sh [--from STEP] [--to STEP] [--ipgen-only] [--no-asm] [--detached] [REVISION]
 #   REVISION      the project revision, default Template_DE25 (the project is the .qpf of that name)
-#   STEP          one of: check prep ipgen compile asm pfg info hash manifest (in this order)
+#   STEP          one of: check prep ipgen compile asm pfg info reports hash manifest (in this order)
 #   --from/--to   run only the steps from/to STEP (inclusive)
 #   --ipgen-only  = --to ipgen            --no-asm  = --to compile
 #   --detached    print, and do not run, the detached `docker run -d` form of the container steps (check..info),
-#                 for a run that must outlive this shell; finish with `de25/tools/build.sh --from hash REVISION`
+#                 for a run that must outlive this shell; finish with `de25/tools/build.sh --from reports REVISION`
 # env (all from the caller; this script holds no licence path and no NIC ID):
 #   QUARTUS_IMAGE    the pinned image, default de25/quartus-pro:26.3.0.114-agilex5 (`check` refuses another build)
 #   QUARTUS_LICENSE  licence file(s), colon-separated, as quartus-run.sh takes them (a compile needs them)
 #   QUARTUS_MAC      the NIC ID the licence was issued for, as quartus-run.sh takes it
-#   QUARTUS_RUN      quartus-run.sh, default /mnt/source/Buildroot_MiSTer/fpga/de25-base/tools/quartus-run.sh
+#   QUARTUS_RUN      the Buildroot tree's fpga/de25-base/tools/quartus-run.sh (required for the container steps)
 #   DE25_EXPECT_HPS_IO_HASH  if set, the build FAILS when the measured HPS IO hash differs (no default: the
 #                    hash is a measurement until the base generation's value is confirmed)
 #   DE25_REFCLK_MHZ  the frequency of V16 the PLLs are generated for, make-ip.sh's one parameter (default 50);
@@ -23,20 +23,19 @@
 #
 # Steps. check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
 # build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ, then quartus_ipgenerate. compile: quartus_sh
-# --flow compile (the qsf disables the assembler); then output_files/<rev>.powerup.txt, every register whose
-# initial or power-up value synthesis reports ignored, don't-care or not implemented (Warning 16754 and its
-# relatives), output_files/<rev>.clocks.txt, the PLLs and clock IP the design adds (a hash risk: the baseline has
-# its own two PLLs; ours are listed by source and as the fitter placed them), and lint-a5.sh's post-fit run
-# (output_files/<rev>.lint.txt: every PLL's site and bank; a PLL of ours in an HPS I/O bank without CLOCK_SPINE
-# fails the build). asm: quartus_asm. pfg: the
-# HPS-first core image; the file quartus_pfg actually wrote (x.core.rbf, or x.core.core.rbf where the token doubles)
-# is the one the loader is given, and output_files/<rev>.rbf-name records it. info: quartus_pfg -i on it. hash: the
-# HPS IO hash from every source that prints one (the assembler report, the pfg log's Info (19848), the info);
-# sources that print none are not a mismatch, sources that disagree are a failure, and so is no source at all;
-# then the OFFSET of those 32 bytes in the image, found by searching it for the value, with whether it is
-# generation 1's 0x6A374 and whether the value occurs once. manifest: <image name less .rbf>.json beside the image
-# (DESIGN.md 2.9). Timing is reported after compile and, if any requirement is not met, the script carries on and
-# exits 3 at the end. One build at a time: about 10 minutes and 7 GB.
+# --flow compile (the qsf disables the assembler). asm: quartus_asm. pfg: the HPS-first core image; the file
+# quartus_pfg actually wrote (x.core.rbf, or x.core.core.rbf where the token doubles) is the one the loader is given,
+# and output_files/<rev>.rbf-name records it. info: quartus_pfg -i on it. The last three steps are Python and run on
+# the host (the image may have no python3; a --detached run stops after info). reports: <rev>.fwdref.txt (Warnings
+# 16746, 16749, 16788: use before declaration), <rev>.powerup.txt (every register whose initial or power-up value
+# synthesis reports ignored, don't-care or not implemented, Warning 16754 and its relatives), <rev>.clocks.txt (the
+# PLLs and clock IP the design adds, hash-risk items) and lint-a5.sh's post-fit run, <rev>.lint.txt (a failure
+# stops the build). hash: the HPS IO hash from every source that prints one (the assembler report, the pfg log's
+# Info (19848), the info); sources that print none are not a mismatch, sources that disagree are a failure, and so
+# is no source at all; then the OFFSET of those 32 bytes in the image, found by searching it for the value, with
+# whether it is generation 1's 0x6A374 and how often it occurs. manifest: <image name less .rbf>.json beside the
+# image (DESIGN.md 2.9). Timing is reported after compile and, if any requirement is not met, the script carries on
+# and exits 3 at the end. One build at a time: about 10 minutes and 7 GB.
 set -eu
 
 prog=${0##*/}
@@ -46,7 +45,7 @@ say() { echo "$prog: $*"; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root"
 
-STEPS="check prep ipgen compile asm pfg info hash manifest"
+STEPS="check prep ipgen compile asm pfg info reports hash manifest"
 from=check to=manifest detached=0 rev=Template_DE25
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -78,7 +77,7 @@ GEN1_OFFSET=0x6A374
 
 : "${QUARTUS_IMAGE:=de25/quartus-pro:26.3.0.114-agilex5}"
 export QUARTUS_IMAGE
-: "${QUARTUS_RUN:=/mnt/source/Buildroot_MiSTer/fpga/de25-base/tools/quartus-run.sh}"
+: "${QUARTUS_RUN:=}"
 PINNED_BUILD="Version 26.3.0 Build 114"
 
 if [ "$detached" = 1 ]; then
@@ -91,7 +90,7 @@ if [ "$detached" = 1 ]; then
 		IFS=$old_ifs
 	fi
 	echo "# the container steps of a $rev build, detached (logs in $out/build-$rev.log); then, on the host:"
-	echo "#   de25/tools/build.sh --from hash $rev"
+	echo "#   de25/tools/build.sh --from reports $rev"
 	echo "mkdir -p $out && docker run -d --name de25-build-$rev ${QUARTUS_MAC:+--mac-address $QUARTUS_MAC} \\"
 	echo "  --user $(id -u):$(id -g) -e HOME=/tmp -e DE25_IN_CONTAINER=1 -v $root:/w -w /w \\"
 	echo "  -v $stub:/usr/lib/x86_64-linux-gnu/libudev.so.1.7.8:ro$mounts ${lmf:+-e LM_LICENSE_FILE=$lmf} \\"
@@ -105,6 +104,10 @@ q() {
 	else [ -x "$QUARTUS_RUN" ] || die "no quartus-run.sh at $QUARTUS_RUN (set QUARTUS_RUN)"; "$QUARTUS_RUN" "$@"; fi
 }
 step() { say "== $1: $2"; }
+# the reports, the hash offset and the manifest are Python, run on the host (the Quartus image may have none)
+if want reports || want hash || want manifest; then
+	command -v python3 >/dev/null || die "no python3: the reports, hash and manifest steps need it (run them on the host: --from reports)"
+fi
 timing_failed=0
 
 if want check; then
@@ -140,15 +143,6 @@ if want compile; then
 	[ -f "$out/$rev.sta.summary" ] && grep -B1 -A2 'Slack' "$out/$rev.sta.summary" | head -40 || true
 fi
 
-if want compile; then
-	step compile "the power-up report and the clock IP"
-	python3 -I de25/tools/powerup.py "$out/$rev.powerup.txt" "$out/$rev.syn.rpt" "$out/$rev.flow.rpt" "$out/compile.log"
-	python3 -I de25/tools/clock-ip.py "$out/$rev.clocks.txt" "$out/$rev.fit.rpt" de25/de25.qip de25/files_de25.qip
-	# every PLL and clock-control cell with its site and bank, and BR's CLOCK_SPINE rule: lint-a5.sh's post-fit mode
-	de25/tools/lint-a5.sh --fit-report "$out/$rev.fit.rpt" > "$out/$rev.lint.txt" 2>&1 ||
-		{ cat "$out/$rev.lint.txt" >&2; die "lint-a5.sh fails after the fit (see $out/$rev.lint.txt)"; }
-	sed -n '/^lint-a5: (P)/,/^lint-a5: [0-9]* files/p' "$out/$rev.lint.txt" | sed '$d'
-fi
 
 if want asm; then
 	step asm "quartus_asm"
@@ -177,6 +171,21 @@ fi
 if want info; then
 	step info "quartus_pfg -i $rbf"
 	q quartus_pfg -i "$rbf" > "$info" 2>&1 || { cat "$info" >&2; die "quartus_pfg -i failed"; }
+fi
+
+if want reports; then
+	step reports "the forward-reference report, the power-up report and the clock IP"
+	# Quartus Prime Pro's use-before-declaration warnings (16746 an implicit net, 16749, 16788 an undriven one in a
+	# generate block), every one listed: a shared-file site the lead rules on
+	grep -h -E '\((16746|16749|16788)\)' "$out/$rev.syn.rpt" "$out/compile.log" 2>/dev/null | sort -u > "$out/$rev.fwdref.txt" || true
+	say "$out/$rev.fwdref.txt: $(wc -l < "$out/$rev.fwdref.txt") lines (Warnings 16746, 16749, 16788)"
+	sed 's/^/  /' "$out/$rev.fwdref.txt"
+	python3 -I de25/tools/powerup.py "$out/$rev.powerup.txt" "$out/$rev.syn.rpt" "$out/$rev.flow.rpt" "$out/compile.log"
+	python3 -I de25/tools/clock-ip.py "$out/$rev.clocks.txt" "$out/$rev.fit.rpt" de25/de25.qip de25/files_de25.qip
+	# every PLL and clock-control cell with its site and bank, and BR's CLOCK_SPINE rule: lint-a5.sh's post-fit mode
+	de25/tools/lint-a5.sh --fit-report "$out/$rev.fit.rpt" > "$out/$rev.lint.txt" 2>&1 ||
+		{ cat "$out/$rev.lint.txt" >&2; die "lint-a5.sh fails after the fit (see $out/$rev.lint.txt)"; }
+	sed -n '/^lint-a5: (P)/,/^lint-a5: [0-9]* files/p' "$out/$rev.lint.txt" | sed '$d'
 fi
 
 hash_of() {   # every HPS IO hash a file prints, one per line
