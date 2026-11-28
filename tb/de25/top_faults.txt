@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# tb/de25/top.sh arm F: name|run|file|sed script. Each mutant is built into a scratch copy of the tree and its run
+# (x50, z50, v50 ...) must FAIL; a mutation that does not change its file fails arm F too.
+# Not a mutant: the scan-out block taking a store before the release. Its domain is in reset and its clock stopped
+# until then (rst_lw), so ungating the store changes nothing observable; the before-release check covers lw_gp's mask.
+gpi24_tied_1|x50|sys/de25/sys_top_de25.sv|s@lw_present, lw_idle_w, 1'b0@lw_present, 1'b1, 1'b0@
+irq_map_shifted|x50|sys/de25/sys_top_de25.sv|s@{53'd0, lw_lines, 6'd0, video_sync, hdmi_tx_vs}@{54'd0, lw_lines, 5'd0, video_sync, hdmi_tx_vs}@
+bridge_rst_inverted|x50|de25/de25_top.sv|s@_rst_reset(rst_br)@_rst_reset(~rst_br)@g
+warm_ack_tied_0|x50|de25/de25_top.sv|s@\.h2f_warm_reset_handshake_reset_ack(warm_reset_req)@.h2f_warm_reset_handshake_reset_ack(1'b0)@
+gate_fab_open|x50|de25/de25_top.sv|s@\.ena(fab_clk_en & ~ninit_done)@.ena(~ninit_done)@
+shell_rst_without_h2f|x50|de25/de25_top.sv|s@\.src(ninit_done | h2f_reset)@.src(ninit_done)@
+fab_clk_en_cleared_by_h2f|x50|de25/de25_top.sv|s@if (ninit_done) fab_clk_en <= 1'b0;@if (ninit_done || h2f_reset) fab_clk_en <= 1'b0;@
+fab_rst_without_release|z50|sys/de25/sys_top_de25.sv|s@wire fab_src = ninit_done | ~hps_rst_n | ~fabric_release;@wire fab_src = ninit_done | ~hps_rst_n;@
+latch_never_releases|x50|sys/de25/sys_top_de25.sv|s@if(resetd==2 && resetd2==0) reset_req <= 0;@@
+clk_100_on_v16|x50|sys/de25/sys_top_de25.sv|s@wire        clk_100_bus = 1'b0;@wire        clk_100_bus = clk_lw;@
+fb_caps_bit_off|v50|sys/de25/sys_top_de25.sv|s@(32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_HDMI)@(32'd1 << `DE25_CAP_PAIR)@

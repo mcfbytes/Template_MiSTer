@@ -25,11 +25,13 @@ module user_rst_clkgate
 (
 	output wire ninit_done
 );
-reg  nd = 1'b1;
+// X at time 0, then high from 1 ps: an edge, so every asynchronously-set flop it reaches sees its assertion, as the
+// device's level-sensitive presets would from configuration on; low after release_ns
+reg  nd = 1'bx;
 real release_ns = 2000.0;
 assign ninit_done = nd;
 initial begin
-	#0.01;
+	#0.001 nd = 1'b1;
 	#(release_ns) nd = 1'b0;
 end
 endmodule

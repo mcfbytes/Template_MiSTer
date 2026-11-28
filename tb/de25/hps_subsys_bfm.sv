@@ -21,8 +21,9 @@
 
 // BENCH ONLY. Module hps_subsys with the port list of the generated subsystem (gen/vds/hps_subsys/hps_subsys_bb.v of
 // the baseline at 8d88fc5, an interface fact), so de25_top elaborates unchanged. The LW bridge is an AXI4 master
-// driven by the tasks below (single-beat INCR, size 4 bytes, the host's accesses); every other master port is
-// idle, every slave port ready and silent, every pin output 0. h2f_reset_reset is `hrst`, which the bench drives.
+// driven by the tasks below (single-beat INCR, size 4 bytes, the host's accesses), the H2F bridge likewise (16
+// bytes), the warm-reset request by a task; every other master port is idle, every slave port ready and silent,
+// every pin output 0. h2f_reset_reset is `hrst`, which the bench drives.
 // Each LW task fails the bench if its response takes more than MAX_CYC bridge cycles: no access may wait on the
 // core's clock, so every response comes in a few fixed cycles (lat_max records the worst seen).
 
@@ -265,9 +266,39 @@ module hps_subsys
 
 localparam integer MAX_CYC = 64;
 
-reg     hrst = 1'b1;
+// h2f_reset: X at time 0, then high from 1 ps (an edge, so every asynchronously-set flop it reaches sees its
+// assertion as the device's level-sensitive preset would), until the bench lowers it (the HPS leaves reset).
+reg     hrst = 1'bx;
+initial #0.001 hrst = 1'b1;
 assign  h2f_reset_reset = hrst;
-assign  h2f_warm_reset_handshake_reset_req = 1'b0;
+// the warm-reset handshake: the bench raises wrst_req (warm_handshake below) and the top must acknowledge
+reg     wrst_req = 1'b0;
+assign  h2f_warm_reset_handshake_reset_req = wrst_req;
+// the H2F master (h2f_write, h2f_read below)
+reg [3:0] h_awid = 0;
+reg [37:0] h_awaddr = 0;
+reg [7:0] h_awlen = 0;
+reg [2:0] h_awsize = 0;
+reg [1:0] h_awburst = 0;
+reg [0:0] h_awlock = 0;
+reg [3:0] h_awcache = 0;
+reg [2:0] h_awprot = 0;
+reg [0:0] h_awvalid = 0;
+reg [127:0] h_wdata = 0;
+reg [15:0] h_wstrb = 0;
+reg [0:0] h_wlast = 0;
+reg [0:0] h_wvalid = 0;
+reg [0:0] h_bready = 0;
+reg [3:0] h_arid = 0;
+reg [37:0] h_araddr = 0;
+reg [7:0] h_arlen = 0;
+reg [2:0] h_arsize = 0;
+reg [1:0] h_arburst = 0;
+reg [0:0] h_arlock = 0;
+reg [3:0] h_arcache = 0;
+reg [2:0] h_arprot = 0;
+reg [0:0] h_arvalid = 0;
+reg [0:0] h_rready = 0;
 
 assign emif_hps_emif_mem_0_mem_cs = '0;
 assign emif_hps_emif_mem_0_mem_ca = '0;
@@ -301,31 +332,30 @@ assign fpga2hps_rlast = '0;
 assign fpga2hps_rvalid = '0;
 assign fpga2hps_buser = '0;
 assign fpga2hps_ruser = '0;
-assign h2f_warm_reset_handshake_reset_req = '0;
-assign hps2fpga_awid = '0;
-assign hps2fpga_awaddr = '0;
-assign hps2fpga_awlen = '0;
-assign hps2fpga_awsize = '0;
-assign hps2fpga_awburst = '0;
-assign hps2fpga_awlock = '0;
-assign hps2fpga_awcache = '0;
-assign hps2fpga_awprot = '0;
-assign hps2fpga_awvalid = '0;
-assign hps2fpga_wdata = '0;
-assign hps2fpga_wstrb = '0;
-assign hps2fpga_wlast = '0;
-assign hps2fpga_wvalid = '0;
-assign hps2fpga_bready = '1;
-assign hps2fpga_arid = '0;
-assign hps2fpga_araddr = '0;
-assign hps2fpga_arlen = '0;
-assign hps2fpga_arsize = '0;
-assign hps2fpga_arburst = '0;
-assign hps2fpga_arlock = '0;
-assign hps2fpga_arcache = '0;
-assign hps2fpga_arprot = '0;
-assign hps2fpga_arvalid = '0;
-assign hps2fpga_rready = '1;
+assign hps2fpga_awid = h_awid;
+assign hps2fpga_awaddr = h_awaddr;
+assign hps2fpga_awlen = h_awlen;
+assign hps2fpga_awsize = h_awsize;
+assign hps2fpga_awburst = h_awburst;
+assign hps2fpga_awlock = h_awlock;
+assign hps2fpga_awcache = h_awcache;
+assign hps2fpga_awprot = h_awprot;
+assign hps2fpga_awvalid = h_awvalid;
+assign hps2fpga_wdata = h_wdata;
+assign hps2fpga_wstrb = h_wstrb;
+assign hps2fpga_wlast = h_wlast;
+assign hps2fpga_wvalid = h_wvalid;
+assign hps2fpga_bready = h_bready;
+assign hps2fpga_arid = h_arid;
+assign hps2fpga_araddr = h_araddr;
+assign hps2fpga_arlen = h_arlen;
+assign hps2fpga_arsize = h_arsize;
+assign hps2fpga_arburst = h_arburst;
+assign hps2fpga_arlock = h_arlock;
+assign hps2fpga_arcache = h_arcache;
+assign hps2fpga_arprot = h_arprot;
+assign hps2fpga_arvalid = h_arvalid;
+assign hps2fpga_rready = h_rready;
 assign hps_io_sdmmc_cclk = '0;
 assign hps_io_usb0_stp = '0;
 assign hps_io_emac0_tx_clk = '0;
@@ -362,11 +392,21 @@ task automatic lat(input integer c, input [28:0] a, input string what);
 endtask
 
 // Signals are sampled 0.1 ns after a rising edge, so a valid/ready pair seen high there transfers at the next edge.
+// The HPS issues nothing on a bridge whose reset it sees asserted: a task that finds its port's *_rst_reset
+// high (or X) fails the bench, so a reset of the wrong polarity, or a raw unsynchronised level, is caught.
+task automatic port_live(input rst_in, input string port, input [37:0] a);
+	if (rst_in !== 1'b0) begin
+		$display("FAIL hps_subsys BFM: an access to 0x%h on %s while its bridge reset reads %b", a, port, rst_in);
+		$finish(1);
+	end
+endtask
+
 task automatic lw_write(input [28:0] a, input [31:0] d, input [3:0] s = 4'hF);
 	integer c;
 	reg aw_done, w_done, aw_hs, w_hs;
 	begin
 		@(posedge clk); #0.1;
+		port_live(lwhps2fpga_rst_reset, "lwhps2fpga", {9'd0, a});
 		tid = tid + 1'd1;
 		lwhps2fpga_awid = tid; lwhps2fpga_awaddr = a; lwhps2fpga_awlen = 0; lwhps2fpga_awsize = 3'd2;
 		lwhps2fpga_awburst = 2'd1; lwhps2fpga_awvalid = 1'b1;
@@ -401,6 +441,7 @@ task automatic lw_read(input [28:0] a, output [31:0] d);
 	reg ar_hs;
 	begin
 		@(posedge clk); #0.1;
+		port_live(lwhps2fpga_rst_reset, "lwhps2fpga", {9'd0, a});
 		tid = tid + 1'd1;
 		lwhps2fpga_arid = tid; lwhps2fpga_araddr = a; lwhps2fpga_arlen = 0; lwhps2fpga_arsize = 3'd2;
 		lwhps2fpga_arburst = 2'd1; lwhps2fpga_arvalid = 1'b1;
@@ -425,6 +466,89 @@ task automatic lw_read(input [28:0] a, output [31:0] d);
 		@(posedge clk); #0.1;
 		lwhps2fpga_rready = 1'b0;
 		n_rd = n_rd + 1;
+	end
+endtask
+
+wire hclk = hps2fpga_clk_clk;
+
+// one single-beat 16-byte store on H2F: BID echoed, BRESP OKAY, within MAX_CYC
+task automatic h2f_write(input [37:0] a, input [127:0] d);
+	integer c;
+	reg aw_done, w_done, aw_hs, w_hs;
+	begin
+		@(posedge hclk); #0.1;
+		port_live(hps2fpga_rst_reset, "hps2fpga", a);
+		h_awid = h_awid + 1'd1; h_awaddr = a; h_awlen = 0; h_awsize = 3'd4; h_awburst = 2'd1; h_awvalid = 1'b1;
+		h_wdata = d; h_wstrb = 16'hFFFF; h_wlast = 1'b1; h_wvalid = 1'b1; h_bready = 1'b1;
+		aw_done = 0; w_done = 0; c = 0;
+		while (!(aw_done && w_done)) begin
+			aw_hs = h_awvalid && hps2fpga_awready;
+			w_hs  = h_wvalid && hps2fpga_wready;
+			@(posedge hclk); #0.1; c = c + 1;
+			if (aw_hs) begin aw_done = 1; h_awvalid = 1'b0; end
+			if (w_hs)  begin w_done = 1;  h_wvalid = 1'b0; end
+			lat(c, a[28:0], "H2F write address/data");
+		end
+		while (hps2fpga_bvalid !== 1'b1) begin
+			@(posedge hclk); #0.1; c = c + 1;
+			lat(c, a[28:0], "H2F write response");
+		end
+		if (hps2fpga_bid !== h_awid || hps2fpga_bresp !== 2'b00) begin
+			$display("FAIL hps_subsys BFM: H2F write 0x%h answered BID %h BRESP %b (expected %h OKAY)", a,
+			         hps2fpga_bid, hps2fpga_bresp, h_awid);
+			$finish(1);
+		end
+		@(posedge hclk); #0.1;
+		h_bready = 1'b0;
+	end
+endtask
+
+// one single-beat 16-byte read on H2F: RID echoed, RRESP OKAY, RLAST, within MAX_CYC; the data is returned
+task automatic h2f_read(input [37:0] a, output [127:0] d);
+	integer c;
+	reg ar_hs;
+	begin
+		@(posedge hclk); #0.1;
+		port_live(hps2fpga_rst_reset, "hps2fpga", a);
+		h_arid = h_arid + 1'd1; h_araddr = a; h_arlen = 0; h_arsize = 3'd4; h_arburst = 2'd1; h_arvalid = 1'b1;
+		h_rready = 1'b1;
+		c = 0; ar_hs = 0;
+		while (!ar_hs) begin
+			ar_hs = hps2fpga_arready === 1'b1;
+			@(posedge hclk); #0.1; c = c + 1;
+			lat(c, a[28:0], "H2F read address");
+		end
+		h_arvalid = 1'b0;
+		while (hps2fpga_rvalid !== 1'b1) begin
+			@(posedge hclk); #0.1; c = c + 1;
+			lat(c, a[28:0], "H2F read data");
+		end
+		d = hps2fpga_rdata;
+		if (hps2fpga_rid !== h_arid || hps2fpga_rresp !== 2'b00 || hps2fpga_rlast !== 1'b1) begin
+			$display("FAIL hps_subsys BFM: H2F read 0x%h answered RID %h RRESP %b RLAST %b", a, hps2fpga_rid,
+			         hps2fpga_rresp, hps2fpga_rlast);
+			$finish(1);
+		end
+		@(posedge hclk); #0.1;
+		h_rready = 1'b0;
+	end
+endtask
+
+// the warm-reset handshake: request, then the acknowledge within MAX_CYC bridge cycles, then release
+task automatic warm_handshake(output integer cyc);
+	begin
+		@(posedge clk); #0.1;
+		wrst_req = 1'b1;
+		cyc = 0;
+		while (h2f_warm_reset_handshake_reset_ack !== 1'b1) begin
+			@(posedge clk); #0.1; cyc = cyc + 1;
+			if (cyc > MAX_CYC) begin $display("FAIL hps_subsys BFM: no warm-reset acknowledge"); $finish(1); end
+		end
+		wrst_req = 1'b0;
+		@(posedge clk); #0.1;
+		if (h2f_warm_reset_handshake_reset_ack !== 1'b0) begin
+			$display("FAIL hps_subsys BFM: the warm-reset acknowledge stays high after the request falls"); $finish(1);
+		end
 	end
 endtask
 

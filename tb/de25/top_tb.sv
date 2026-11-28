@@ -75,6 +75,7 @@ initial begin
 	force dut.sys_top.emu.hps_io.EXT_BUS[32] = 1'b0;
 end
 
+localparam [28:0] FB = 29'h1_2000, CAPS = 29'h1_0008;
 localparam [28:0] SH = 29'h1_0000, STAT = 29'h1_000C, FCTRL = 29'h1_0014, TICKS = 29'h1_0018, GPO = 29'h1_0100, GPI = 29'h1_0104, STATUS = 29'h1_0108, PSTAT = 29'h1_0114,
                   PMAGIC = 29'h1_011C, WIN = 29'h4_0000;
 localparam [31:0] IOVIEW = 32'h8000_0000, UIO = 32'h0010_0000, STROBE = 32'h0002_0000;
@@ -164,11 +165,117 @@ task automatic release_fabric(input string pass);
 			if (n0 > 100) begin $display("FAIL %sSHELL_STAT.released never set", pass); $finish(1); end
 		end
 		$display("  ok %sSHELL_STAT.released after the RELEASE store (%0d reads)", pass, n0);
+		// the first access after SHELL_STAT.released reads 1 is served by the window (its domain is out of reset)
+		rd(WIN + 'h00, d); expect32({pass, "the window answers the first access after STAT.released"}, d, 32'h5244574C);
 		rd(FCTRL, d);    expect32({pass, "FABRIC_CTRL reads back RELEASE"}, d, 32'd1);
 		wr(FCTRL, 32'd0);
 		rd(FCTRL, d);    expect32({pass, "FABRIC_CTRL after a store of 0 (sticky)"}, d, 32'd1);
 	end
 endtask
+
+// No reset rests on a power-up value while its clock is stopped: from 1 ps (when ninit_done and h2f_reset are
+// first driven high) until ninit_done falls, rst_shell and every stage-2 reset are asserted and both gates shut.
+integer pre_checks = 0, pre_bad = 0;
+initial begin
+	#0.002;
+	while (dut.ninit_done !== 1'b0) begin
+		pre_checks = pre_checks + 1;
+		if (dut.rst_br !== 1'b1 || {dut.sys_top.rst_lw, dut.sys_top.rst_50, dut.sys_top.rst_sys, dut.sys_top.rst_vid,
+		    dut.sys_top.rst_ram} !== 5'h1F || dut.gate_fab.ena !== 1'b0 || dut.gate_br.ena !== 1'b0) begin
+			if (pre_bad < 3) $display("FAIL before ninit_done falls (%0t ps): rst_shell %b, stage-2 resets %b, gate enables %b %b",
+			    $time, dut.rst_br, {dut.sys_top.rst_lw, dut.sys_top.rst_50, dut.sys_top.rst_sys, dut.sys_top.rst_vid,
+			    dut.sys_top.rst_ram}, dut.gate_br.ena, dut.gate_fab.ena);
+			pre_bad = pre_bad + 1;
+		end
+		#7.3;
+	end
+end
+
+// hps_io's clk_100 slot (HPS_BUS[43]) is tied low: it never rises (the counts it would clock read 0 below)
+integer clk100_edges = 0;
+always @(posedge dut.sys_top.emu.hps_io.HPS_BUS[43]) clk100_edges = clk100_edges + 1;
+
+// GPI[24] is the firewall's write-machine idle, cycle for cycle (and it must be seen busy at least once)
+integer gpi24_bad = 0, gpi24_busy = 0;
+always @(posedge dut.clk_br) if (dut.rst_br === 1'b0) begin
+	if (dut.sys_top.gp_in_lw[24] !== dut.sys_top.lw_idle_w) gpi24_bad = gpi24_bad + 1;
+	if (dut.sys_top.lw_idle_w === 1'b0) gpi24_busy = gpi24_busy + 1;
+end
+
+// the f2h_irq map, the DE10's: bit 0 the HDMI vsync, bit 1 video_sync, bits 8..10 the LW lines
+task irq_map;   // static: a procedural force may not name an automatic variable
+	begin
+		force dut.sys_top.hdmi_tx_vs = 1'b0;
+		force dut.sys_top.video_sync = 1'b0;
+		force dut.sys_top.lw_lines = 3'd0;
+		#1; irq_is("every source low", 64'd0);
+		force dut.sys_top.hdmi_tx_vs = 1'b1; #1; irq_is("the HDMI vsync", 64'd1);
+		force dut.sys_top.hdmi_tx_vs = 1'b0;
+		force dut.sys_top.video_sync = 1'b1; #1; irq_is("video_sync", 64'd2);
+		force dut.sys_top.video_sync = 1'b0;
+		force dut.sys_top.lw_lines = 3'd1; #1; irq_is("LW line 0", 64'h100);
+		force dut.sys_top.lw_lines = 3'd2; #1; irq_is("LW line 1", 64'h200);
+		force dut.sys_top.lw_lines = 3'd4; #1; irq_is("LW line 2", 64'h400);
+		release dut.sys_top.hdmi_tx_vs;
+		release dut.sys_top.video_sync;
+		release dut.sys_top.lw_lines;
+	end
+endtask
+task automatic irq_is(input string what, input [63:0] want);
+	if (dut.f2h_irq !== want) begin
+		$display("FAIL f2h_irq with %s: 0x%016h, expected 0x%016h", what, dut.f2h_irq, want); fails = fails + 1;
+	end
+	else $display("  ok f2h_irq with %s = 0x%016h", what, want);
+endtask
+
+// the H2F bridge: the answer-all stub reads 0xDEADBEEF across 128 bits and takes stores, OKAY, IDs echoed
+task automatic h2f_check(input string when);
+	reg [127:0] q;
+	begin
+		dut.hps.h2f_read(38'h0, q);              expect32({when, "H2F read at 0, word 0"}, q[31:0], 32'hDEADBEEF);
+		expect32({when, "H2F read at 0, word 3"}, q[127:96], 32'hDEADBEEF);
+		dut.hps.h2f_write(38'h10, {4{32'h1234_5678}});
+		dut.hps.h2f_read(38'h3F_FFFF_FFF0, q);   expect32({when, "H2F read at the top"}, q[63:32], 32'hDEADBEEF);
+		$display("  ok %sH2F: reads, a store, OKAY and IDs echoed in fixed cycles", when);
+	end
+endtask
+
+`ifdef MISTER_DE25_VIDEO
+// the scan-out block (DESIGN.md 2.6), after the release: its sixteen words and their rules
+task automatic fb_words(input string pass);
+	integer k;
+	begin
+		rd(FB + 'h00, d); expect32({pass, "FB MAGIC"}, d, 32'hDE25FB5A);
+		rd(FB + 'h04, d); expect32({pass, "FB VERSION"}, d, 32'd3);
+		rd(FB + 'h08, d); expect32({pass, "FB CTRL at reset (and a store before the release dropped)"}, d, 32'd0);
+		rd(FB + 'h0C, d); expect32({pass, "FB BASE_LO at reset"}, d, 32'hA000_1000);
+		rd(FB + 'h10, d); expect32({pass, "FB BASE_HI at reset"}, d, 32'd0);
+		rd(FB + 'h14, d); expect32({pass, "FB WIDTH at reset"}, d, 32'd640);
+		rd(FB + 'h18, d); expect32({pass, "FB HEIGHT at reset"}, d, 32'd480);
+		rd(FB + 'h1C, d); expect32({pass, "FB STRIDE at reset"}, d, 32'd2560);
+		rd(FB + 'h24, d); expect1({pass, "FB STATUS idle while CTRL is 0"}, d[2], 1'b1);
+		bad = 0;
+		for (k = 8; k < 16; k = k + 1) if (k != 9) begin
+			wr(FB + k * 4, 32'hFFFF_FFFF);
+			rd(FB + k * 4, d); if (d !== 32'd0) bad = bad + 1;
+		end
+		if (bad) begin $display("FAIL %sFB words 8, 10-15 do not read 0", pass); fails = fails + 1; end
+		else $display("  ok %sFB words 8 and 10-15 read 0 after a store", pass);
+		wr(FB + 'h0C, 32'hB123_45FF);
+		rd(FB + 'h0C, d); expect32({pass, "FB BASE_LO keeps bits 31:8"}, d, 32'hB123_4500);
+		wr(FB + 'h1C, 32'h0000_1FFF);
+		rd(FB + 'h1C, d); expect32({pass, "FB STRIDE keeps bits 15:8"}, d, 32'h0000_1F00);
+		wr(FB + 'h08, 32'd1);
+		rd(FB + 'h08, d); expect32({pass, "FB CTRL set"}, d, 32'd1);
+		rd(FB + 'h24, d); expect1({pass, "FB STATUS not idle while CTRL is 1"}, d[2], 1'b0);
+		expect1({pass, "fb_show follows CTRL"}, dut.sys_top.fbr_show, 1'b1);
+		expect32({pass, "fb_base"}, dut.sys_top.fbr_base[31:0], 32'hB123_4500);
+		wr(FB + 'h0C, 32'hA000_1000);
+		wr(FB + 'h1C, 32'd2560);
+		wr(FB + 'h08, 32'd0);
+	end
+endtask
+`endif
 
 initial begin
 	dut.rst_release.release_ns = 3000.0;
@@ -202,9 +309,28 @@ initial begin
 	wr(WIN + 'h18, 32'h4C57_0001);   // dropped: step 8 finds ENABLE quiet
 	rd(FCTRL, d);       expect32("FABRIC_CTRL before the release", d, 32'd0);
 	rd(STAT, d);        expect1("SHELL_STAT.released before the release", d[2], 1'b0);
+	if (pre_checks > 100 && !pre_bad)
+		$display("  ok before ninit_done fell (%0d samples): rst_shell, every stage-2 reset asserted, both gates shut",
+		         pre_checks);
+	else begin $display("FAIL the pre-release reset checks (%0d samples, %0d bad)", pre_checks, pre_bad); fails = fails + 1; end
+	rd(FB + 'h00, d);   expect32("the scan-out page before the release", d, 32'hDEADBEEF);
+	wr(FB + 'h08, 32'd1);            // a store to CTRL before the release: dropped
+	rd(CAPS, d);
+`ifdef MISTER_DE25_VIDEO
+	expect1("SHELL_CAPS bit 2 (the scan-out block is built)", d[2], 1'b1);
+`else
+	expect1("SHELL_CAPS bit 2 (no scan-out block)", d[2], 1'b0);
+`endif
+	h2f_check("before the release: ");
 
 	// 4
 	release_fabric("");
+
+`ifdef MISTER_DE25_VIDEO
+	fb_words("");
+`else
+	rd(FB + 'h00, d);   expect32("the scan-out page after the release, not built", d, 32'hDEADBEEF);
+`endif
 
 	// 0: no shell register is left at X by its domain's reset (xcheck.vh checks each domain as its reset ends)
 	wait (xdone === 1'b1);
@@ -245,6 +371,10 @@ initial begin
 	cyc = 0;
 	while (dut.sys_top.reset !== 1'b0 && cyc < INIT_HOLD + 1000) begin @(posedge CLOCK1_50); cyc = cyc + 1; end
 	expect1("the core's RESET released", dut.sys_top.reset, 1'b0);
+	irq_map;
+	h2f_check("after the release: ");
+	dut.hps.warm_handshake(cyc);
+	$display("  ok the warm-reset handshake acknowledged in %0d bridge cycles", cyc);
 
 	// 11: a warm reboot of the HPS, the fabric image kept
 	$display("top_tb: warm reboot (h2f_reset pulsed) at %0t ps", $time);
@@ -277,17 +407,50 @@ initial begin
 	while (dut.sys_top.reset !== 1'b0 && cyc < INIT_HOLD + 1000) begin @(posedge CLOCK1_50); cyc = cyc + 1; end
 	expect1("second: the core's RESET released", dut.sys_top.reset, 1'b0);
 	rd(WIN + 'h00, d); expect32("second: LWDR MAGIC", d, 32'h5244574C);
+`ifdef MISTER_DE25_VIDEO
+	wr(FB + 'h08, 32'd1);
+`endif
+
+	// GPI[24]
+	if (gpi24_bad || !gpi24_busy) begin
+		$display("FAIL GPI[24] is not the firewall's idle_w (%0d mismatching cycles, %0d busy)", gpi24_bad, gpi24_busy);
+		fails = fails + 1;
+	end
+	else $display("  ok GPI[24] is the firewall's idle_w in every cycle (busy in %0d)", gpi24_busy);
+
+	// hps_io's clk_100 slot is tied low: the video-timing counts the host reads stay 0
+	expect32("hps_io vid_htime (clk_100 tied low)", dut.sys_top.emu.hps_io.video_calc.vid_htime, 32'd0);
+	expect32("hps_io vid_vtime (clk_100 tied low)", dut.sys_top.emu.hps_io.video_calc.vid_vtime, 32'd0);
+	expect32("hps_io vid_pix (clk_100 tied low)", dut.sys_top.emu.hps_io.video_calc.vid_pix, 32'd0);
+	expect32("hps_io clk_100 (HPS_BUS[43]) edges", clk100_edges, 32'd0);
+	// (vid_vtime_hdmi, the fourth count, has no initial value in hps_io: with no clock it holds its power-up value)
+
+`ifdef MISTER_DE25_VIDEO
+	// a warm reboot returns the scan-out block to its reset state (CTRL 0)
+	dut.hps.hrst = 1'b1;
+	repeat (20) @(posedge CLOCK1_50);
+	dut.hps.hrst = 1'b0;
+	repeat (10) @(posedge CLOCK1_50);
+	rd(FB + 'h00, d);   expect32("after a second reboot: the scan-out page", d, 32'hDEADBEEF);
+	release_fabric("third ");
+	rd(FB + 'h08, d);   expect32("after a warm reboot: FB CTRL back to 0", d, 32'd0);
+`endif
 
 	$display("top_tb: %0d LW reads, %0d LW writes, worst response %0d bridge cycles", dut.hps.n_rd, dut.hps.n_wr,
 	         dut.hps.lat_max);
 	if (fails) begin $display("FAIL top_tb: %0d checks failed", fails); $finish(1); end
 	$display("PASS top_tb (bridge clock %0d MHz%s)", 500000 / BR_HALF_PS,
-`ifdef DE25_TB_XSTART
+`ifdef DE25_TB_RS0
+	         ", reset cells started at 0"
+`elsif DE25_TB_XSTART
 	         ", shell registers started at X"
 `else
 	         ""
 `endif
 	        );
+`ifdef MISTER_DE25_VIDEO
+	$display("top_tb: with the scan-out block (MISTER_DE25_VIDEO)");
+`endif
 	$finish(0);
 end
 

@@ -1,33 +1,33 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The DE25-Nano top-level arm (tb/de25/top_tb.sv): de25_top with the Template's emu against a bench HPS.
-#   x50   the bridge clock at 50 MHz, the shell's registers starting at X (DE25_TB_XSTART)
+#   x50   the bridge clock at 50 MHz, the shell's registers and every reset cell starting at X (DE25_TB_XSTART)
 #   x100  the same at 100 MHz (CLOCK1_50's frequency is unmeasured: 50 by the board manual, 100 by Altera's baseline)
+#   z50   50 MHz with the reset cells and the stage-2 gate's enable starting at 0 (DE25_TB_RS0), the rest at X:
+#         with x50, no reset rests on a flop's power-up value while its clock is stopped
 #   i50   50 MHz with the declaration initial values, as Quartus builds it
-#   lint  verilator --lint-only -Wall over the same design; the warnings in the DE25 shell's own files are listed
-#         (informational: the arm's result is the three runs')
+#   v50   x50 with the scan-out block built (MISTER_DE25_VIDEO, which compile 1 leaves off)
+#   lint  verilator --lint-only -Wall over the same design, without and with the video macro: any %Error, and any
+#         implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus implicit-net warning
+#   F     (tb/de25/top.sh F) fault injection: each mutant of tb/de25/top_faults.txt is built into a scratch copy of
+#         the tree and its run must FAIL; a mutation that does not change its file fails the arm too
 # rtl/cos.sv is replaced by de25_stubs.sv's constant (Icarus cannot read its table), as arm E of tb/run.sh does.
-# usage: tb/de25/top.sh
+# usage: tb/de25/top.sh [F]
 # env:   DE25_TB_OUT    logs and build products (default tb/out/de25)
-#        DE25_TB_IMAGE  an image with Icarus Verilog >= 12, when the host has none (docker run, as tb/run.sh)
-#        DE25_FA_DIR    the directory holding hps_lw_bridge_a5.sv, axi4_answer_all.sv, lw_gp.sv and de25_map.vh,
-#                       default sys/de25 (a sibling worktree's, before those files are merged)
+#        DE25_TB_IMAGE  an image with Icarus Verilog >= 12 and verilator, when the host has none (docker run)
 set -eu
 cd "$(dirname "$0")/../.."
 O=${DE25_TB_OUT:-tb/out/de25}
-FA=${DE25_FA_DIR:-sys/de25}
+ARM=${1:-}
 
 if [ -z "${DE25_TB_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]'; then
 	[ -n "${DE25_TB_IMAGE:-}" ] || { echo "tb/de25/top.sh: needs Icarus Verilog >= 12, or DE25_TB_IMAGE" >&2; exit 2; }
-	fam=
-	case $FA in /*) fam="-v $FA:/fa:ro"; FA=/fa;; esac
-	# shellcheck disable=SC2086
-	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -e DE25_FA_DIR="$FA" \
-		-v "$PWD:/w" -w /w $fam "$DE25_TB_IMAGE" sh tb/de25/top.sh
+	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" \
+		-v "$PWD:/w" -w /w "$DE25_TB_IMAGE" sh tb/de25/top.sh $ARM
 fi
 
-for f in hps_lw_bridge_a5.sv axi4_answer_all.sv lw_gp.sv de25_map.vh; do
-	[ -f "$FA/$f" ] || { echo "tb/de25/top.sh: no $FA/$f (the firewall and the pair: set DE25_FA_DIR)" >&2; exit 2; }
+for f in hps_lw_bridge_a5.sv axi4_answer_all.sv lw_gp.sv de25_map.vh de25_rst_sync.sv de25_fb_regs.sv; do
+	[ -f "sys/de25/$f" ] || { echo "tb/de25/top.sh: no sys/de25/$f" >&2; exit 2; }
 done
 mkdir -p "$O"
 printf '`define BUILD_DATE "000000"' > "$O/build_id.v"
@@ -91,55 +91,97 @@ print('top.sh: xcheck over %d registers in %d groups' % (n, len(groups)))
 PYEOF
 
 SRC="tb/de25/top_tb.sv tb/de25/hps_subsys_bfm.sv tb/de25/de25_stubs.sv de25/de25_top.sv sys/de25/sys_top_de25.sv
- $FA/hps_lw_bridge_a5.sv $FA/axi4_answer_all.sv $FA/lw_gp.sv sys/lw_cdc.sv sys/lw_sys_window.sv sys/lw_pad.sv
- sys/lw_evt.sv sys/lw_sector.sv sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv
+ sys/de25/de25_rst_sync.sv sys/de25/de25_fb_regs.sv
+ sys/de25/hps_lw_bridge_a5.sv sys/de25/axi4_answer_all.sv sys/de25/lw_gp.sv sys/lw_cdc.sv sys/lw_sys_window.sv
+ sys/lw_pad.sv sys/lw_evt.sv sys/lw_sector.sv sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv
  Template.sv rtl/lfsr.v rtl/mycore.v de25/rtl/pll.sv"
 DEFS="-DMISTER_DE25=1 -DMISTER_LW=1 -DMISTER_LW_PAD=1 -DMISTER_LW_EVT=1"
+VIDEO="-DMISTER_DE25_VIDEO=1"
+
+run() {   # root name half_ps extra-defines [quiet]: 0 when the run passes
+	r=$1 n=$2 o=$1/$O
+	mkdir -p "$o"
+	# shellcheck disable=SC2086
+	if ! (cd "$r" && iverilog -g2012 -Wimplicit $DEFS $4 -I . -I "$O" -I sys/de25 -I sys -s top_tb \
+			-Ptop_tb.BR_HALF_PS=$3 -o "$O/top_$n.vvp" $SRC) > "$o/top_$n.err" 2>&1; then
+		[ -n "${5:-}" ] || { echo "FAIL top $n: compile ($o/top_$n.err)"; tail -20 "$o/top_$n.err"; }
+		return 1
+	fi
+	if grep -q 'implicit definition' "$o/top_$n.err"; then
+		[ -n "${5:-}" ] || { echo "FAIL top $n: an implicit net:"; grep 'implicit definition' "$o/top_$n.err" | sort -u | sed 's/^/  /'; }
+		return 1
+	fi
+	(cd "$r" && vvp -n "$O/top_$n.vvp") > "$o/top_$n.log" 2>&1 || true
+	if grep -q '^PASS top_tb' "$o/top_$n.log" && ! grep -q '^FAIL' "$o/top_$n.log"; then
+		[ -n "${5:-}" ] || echo "PASS top $n: $(grep '^PASS top_tb' "$o/top_$n.log")"
+		return 0
+	fi
+	[ -n "${5:-}" ] || { echo "FAIL top $n ($o/top_$n.log)"; grep -E '^FAIL' "$o/top_$n.log" | head -20; }
+	return 1
+}
+arg() {   # the run of a name: half_ps defines
+	case $1 in
+		x50) echo "10000 -DDE25_TB_XSTART";;
+		x100) echo "5000 -DDE25_TB_XSTART";;
+		z50) echo "10000 -DDE25_TB_XSTART -DDE25_TB_RS0";;
+		i50) echo "10000";;
+		v50) echo "10000 -DDE25_TB_XSTART $VIDEO";;
+	esac
+}
 
 fail=0
-run() {   # name half_ps extra-defines
-	n=$1
-	# shellcheck disable=SC2086
-	if ! iverilog -g2012 -Wimplicit $DEFS $3 -I . -I "$O" -I "$FA" -I sys -s top_tb -Ptop_tb.BR_HALF_PS=$2 \
-			-o "$O/top_$n.vvp" $SRC > "$O/top_$n.err" 2>&1; then
-		echo "FAIL top $n: compile ($O/top_$n.err)"; tail -20 "$O/top_$n.err"; fail=1; return
-	fi
-	if grep -n 'implicit' "$O/top_$n.err" | grep -E 'de25|top_tb' >/dev/null; then
-		echo "FAIL top $n: an implicit net in the shell ($O/top_$n.err)"; fail=1
-	fi
-	vvp -n "$O/top_$n.vvp" > "$O/top_$n.log" 2>&1 || true
-	if grep -q '^PASS top_tb' "$O/top_$n.log" && ! grep -q '^FAIL' "$O/top_$n.log"; then
-		echo "PASS top $n: $(grep '^PASS top_tb' "$O/top_$n.log")"
-	else
-		echo "FAIL top $n ($O/top_$n.log)"; grep -E '^FAIL' "$O/top_$n.log" | head -20; fail=1
-	fi
-}
-run x50 10000 -DDE25_TB_XSTART
-run x100 5000 -DDE25_TB_XSTART
-run i50 10000 ""
-
-# Use before declaration in the shared and core files (Icarus binds them in two passes; Quartus Prime Pro makes an
-# implicit 1-bit net, and inside a generate block an undriven one: Warnings 16746 and 16788). Listed for the lead.
-if [ -f "$O/top_i50.err" ]; then
-	imp=$(grep 'implicit definition' "$O/top_i50.err" | sort -u || true)
-	echo "listed: used before their declaration (Quartus Prime Pro 16746/16788):"
-	if [ -n "$imp" ]; then echo "$imp" | sed 's/^/  /'; else echo "  none"; fi
+if [ "$ARM" = F ]; then
+	# arm F: every mutant must turn its run red
+	nm=0 bad=0
+	while IFS='|' read -r name rn file sedscr; do
+		case $name in ''|'#'*) continue;; esac
+		nm=$((nm + 1))
+		m=$O/mut/$name
+		rm -rf "$m" && mkdir -p "$m/tb"
+		cp -R de25 sys rtl Template.sv "$m/" && cp -R tb/de25 "$m/tb/"
+		rm -rf "$m/de25/baseline"
+		mkdir -p "$m/$O" && cp "$O/xcheck.vh" "$O/build_id.v" "$m/$O/"
+		sed -e "$sedscr" "$file" > "$m/$file"
+		if cmp -s "$file" "$m/$file"; then echo "FAIL F $name: the mutation does not change $file"; bad=$((bad + 1)); continue; fi
+		set -- $(arg "$rn")
+		hp=$1; shift
+		if run "$m" "$rn" "$hp" "$*" quiet; then
+			echo "FAIL F $name: run $rn stays green with the mutant"; bad=$((bad + 1))
+		else
+			why=$(grep -h -m1 '^FAIL\|implicit definition\|error' "$m/$O/top_$rn.log" "$m/$O/top_$rn.err" 2>/dev/null | head -1)
+			echo "ok   F $name: run $rn red ($why)"
+		fi
+		rm -rf "$m"
+	done < tb/de25/top_faults.txt
+	[ $bad -eq 0 ] && echo "PASS tb/de25/top.sh F: $nm mutants, every one red" || { echo "FAIL tb/de25/top.sh F: $bad of $nm"; exit 1; }
+	exit 0
 fi
 
+for rn in x50 x100 z50 i50 v50; do
+	set -- $(arg "$rn")
+	hp=$1; shift
+	run . "$rn" "$hp" "$*" || fail=1
+done
+
 if command -v verilator >/dev/null; then
-	# shellcheck disable=SC2086
-	verilator --lint-only --no-timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY \
-		$DEFS -I. -I"$O" -I"$FA" -Isys --top-module de25_top \
-		tb/de25/hps_subsys_bfm.sv tb/de25/de25_stubs.sv de25/de25_top.sv sys/de25/sys_top_de25.sv \
-		$FA/hps_lw_bridge_a5.sv $FA/axi4_answer_all.sv $FA/lw_gp.sv sys/lw_cdc.sv sys/lw_sys_window.sv sys/lw_pad.sv \
-		sys/lw_evt.sv sys/lw_sector.sv sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv \
-		Template.sv rtl/lfsr.v rtl/mycore.v de25/rtl/pll.sv > "$O/lint.log" 2>&1 || true
-	ours=$(grep -E '^%(Warning|Error)' "$O/lint.log" | grep -E 'de25/de25_top.sv|sys/de25/sys_top_de25.sv|de25/rtl/pll.sv' || true)
-	errs=$(grep -c '^%Error' "$O/lint.log" || true)
-	echo "lint: verilator -Wall: $(grep -c '^%Warning' "$O/lint.log" || true) warnings, $errs errors in all; in the shell's files:"
-	if [ -n "$ours" ]; then echo "$ours" | sed 's/^/  /'; else echo "  none"; fi
+	for v in plain video; do
+		vd=; [ $v = video ] && vd=$VIDEO
+		# shellcheck disable=SC2086
+		verilator --lint-only --no-timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
+			-Wno-PINCONNECTEMPTY $DEFS $vd -I. -I"$O" -Isys/de25 -Isys --top-module de25_top \
+			tb/de25/hps_subsys_bfm.sv tb/de25/de25_stubs.sv de25/de25_top.sv sys/de25/sys_top_de25.sv \
+			sys/de25/de25_rst_sync.sv sys/de25/de25_fb_regs.sv sys/de25/hps_lw_bridge_a5.sv sys/de25/axi4_answer_all.sv \
+			sys/de25/lw_gp.sv sys/lw_cdc.sv sys/lw_sys_window.sv sys/lw_pad.sv sys/lw_evt.sv sys/lw_sector.sv \
+			sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv Template.sv rtl/lfsr.v rtl/mycore.v \
+			de25/rtl/pll.sv > "$O/lint_$v.log" 2>&1 || true
+		errs=$(grep -E '^%Error|^%Warning-IMPLICIT' "$O/lint_$v.log" || true)
+		ours=$(grep -E '^%Warning' "$O/lint_$v.log" | grep -E 'de25/de25_top.sv|sys/de25/(sys_top_de25|de25_rst_sync|de25_fb_regs).sv|de25/rtl/pll.sv' || true)
+		echo "lint $v: verilator -Wall: $(grep -c '^%Warning' "$O/lint_$v.log" || true) warnings, $(grep -c '^%Error' "$O/lint_$v.log" || true) errors"
+		if [ -n "$errs" ]; then echo "FAIL lint $v: errors or implicit nets:"; echo "$errs" | sed 's/^/  /'; fail=1; fi
+		if [ -n "$ours" ]; then echo "  warnings in the shell's files (listed):"; echo "$ours" | sed 's/^/    /'; fi
+	done
 else
-	echo "lint: SKIPPED (no verilator)"
+	echo "FAIL lint: no verilator"; fail=1
 fi
 
 [ $fail -eq 0 ] && echo "PASS tb/de25/top.sh" || { echo "FAIL tb/de25/top.sh"; exit 1; }
