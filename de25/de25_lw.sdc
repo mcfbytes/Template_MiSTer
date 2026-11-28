@@ -11,15 +11,19 @@ if {[get_collection_size [get_keepers -nowarn {*|lws0_*}]] == 0} {
 }
 
 # The clock groups, asynchronous to one another:
-#  - the bridge clock (clk_br_pin: the firewall, the pair's bridge side, the LW window, the core reset);
-#  - the core's clocks: clk50_pin and every clock derived inside emu (a core's PLL, matched by wildcard);
+#  - the pin clock clk_v16 (the bridge side, the core reset, and a core that runs on CLK_50M directly);
+#  - the clocks derived inside emu (a core's PLL outputs, matched by wildcard), when there are any;
 #  - the HPS internal oscillator (created by the HPS IP's own constraints), as the baseline separates it.
-set de25_br   [get_clocks -nowarn {clk_br_pin}]
-set de25_core [get_clocks -nowarn {clk50_pin *emu|*}]
+set de25_v16  [get_clocks -nowarn {clk_v16}]
+set de25_core [get_clocks -nowarn {*emu|*}]
 set de25_osc  [get_clocks -nowarn {hps_internal_osc}]
+set de25_groups [list -group $de25_v16]
+if {[get_collection_size $de25_core] > 0} { lappend de25_groups -group $de25_core }
 if {[get_collection_size $de25_osc] > 0} {
-	set_clock_groups -asynchronous -group $de25_br -group $de25_core -group $de25_osc
+	lappend de25_groups -group $de25_osc
 } else {
-	post_message -type warning "de25_lw.sdc: no hps_internal_osc clock; grouping clk_br and the core's clocks only"
-	set_clock_groups -asynchronous -group $de25_br -group $de25_core
+	post_message -type warning "de25_lw.sdc: no hps_internal_osc clock"
+}
+if {[llength $de25_groups] > 2} {
+	set_clock_groups -asynchronous {*}$de25_groups
 }

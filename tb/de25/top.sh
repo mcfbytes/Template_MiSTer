@@ -62,7 +62,7 @@ def domains(text):
     if left:
         sys.exit('top.sh: registers with no clocked always block: ' + ', '.join(sorted(left)))
     return dom
-RST = {'clk_br': 'rst_br', 'clk50': 'rst_50', 'clk_sys': 'rst_sys', 'clk_vid': 'rst_vid', 'ram_clk': 'rst_ram',
+RST = {'clk_br': 'rst_br', 'clk_lw': 'rst_lw', 'clk50': 'rst_50', 'clk_sys': 'rst_sys', 'clk_vid': 'rst_vid', 'ram_clk': 'rst_ram',
        'clk': 'rst'}
 groups = []   # (reset net, [registers])
 for clk, regs in domains(body(top, 'de25_top')).items():

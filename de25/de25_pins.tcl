@@ -12,24 +12,22 @@
 # V16   CLOCK1_50    CLOCK1_50, 50 MHz, 3.3V  pll_refclk_100 (100 MHz), 3.3-V LVCMOS  6C    location verified; FREQUENCY
 #                                                                                         UNMEASURED (the two sources
 #                                                                                         disagree), constrained at 10 ns
-# BF23  CLOCK2_50    CLOCK2_50, 50 MHz, 3.3V  not assigned                          6E    verified by the manual alone
-#                                                                                         (also the third-party qsf)
-# C8    KEY[0]       KEY[0], 3.3-V LVCMOS     fpga_user_push_buttons[0]             6D    verified
-# C11   KEY[1]       KEY[1], 3.3-V LVCMOS     fpga_user_push_buttons[1]             6D    verified
+# C8    KEY[0]       KEY[0], 3.3-V LVCMOS     fpga_user_push_buttons[0]             6D    verified; active low (manual)
+# C11   KEY[1]       KEY[1], 3.3-V LVCMOS     fpga_user_push_buttons[1]             6D    verified; active low (manual)
 # DK24..DF27 SW[3:0] SW[0..3], 1.1V           fpga_user_switches[0..3], 1.1-V       2A_T  verified
-# DF35..DP30 LED[7:0] LEDR[0..7], 1.1V        fpga_user_leds[0..7], 1.1-V           2A_T  verified
+# DF35..DP30 LED[7:0] LEDR[0..7], 1.1V        fpga_user_leds[0..7], 1.1-V           2A_T  verified; POLARITY UNMEASURED
+#                                                                                         (sys_top_de25 drives the DE10's
+#                                                                                         map, high = lit assumed)
 #
-# Not assigned in this revision: CLOCK0_50 (DJ35), the HDMI transmitter and its I2S/I2C, the on-board SDRAM (two
-# chips; its pins sit in banks 6G/6H, which the baseline leaves unassigned, and a third-party port measured them
-# moving the HPS IO hash), the GPIO headers, the fabric LPDDR4B.
+# V16 is the only clock pin: the bridge clock, the core's CLK_50M and every PLL's reference. Not assigned in this
+# revision: CLOCK0_50 (DJ35), CLOCK2_50 (BF23), the HDMI transmitter and its I2S/I2C, the on-board SDRAM (two chips;
+# its pins sit in banks 6G/6H, which the baseline leaves unassigned, and a third-party port measured them moving the
+# HPS IO hash), the GPIO headers, the fabric LPDDR4B.
 
-# the clocks (manual table 3-6)
+# the clock (manual table 3-6)
 set_location_assignment PIN_V16 -to CLOCK1_50
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK1_50
 set_instance_assignment -name INPUT_TERMINATION OFF -to CLOCK1_50
-set_location_assignment PIN_BF23 -to CLOCK2_50
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK2_50
-set_instance_assignment -name INPUT_TERMINATION OFF -to CLOCK2_50
 
 # the push-buttons, active low and debounced on the board (manual §3.7.1)
 set_location_assignment PIN_C8 -to KEY[0]

@@ -26,16 +26,21 @@
 // GPO[31:30], the command arms, HPS_BUS, the LW window and its lines on f2h_irq). What differs is where the nets
 // come from: GPO and GPI are lw_gp's register pair behind the LW bridge (this device has no hard GPO/GPI), the LW
 // AXI4 port is answered at every address by hps_lw_bridge_a5, clk_br is a board clock pin with no PLL, and the
-// core's reset is held after the fabric's release for INIT_HOLD clk_br cycles (at least 20 ms whether V16 runs at
+// core's reset is held after the fabric's release for INIT_HOLD clk_lw cycles (at least 20 ms whether V16 runs at
 // 50 or 100 MHz: the count only lengthens a hold that has no upper bound), as sysmem holds it on the DE10.
 // Without video, audio, DDR and the on-board SDRAM (this revision): the places a later revision fills are marked
 // "VIDEO:", "AUDIO:" and "DDR:". Until then the HDMI vsync the link's 0x30 command waits for is the core's own
 // vsync, the core's DDRAM port answers every read with zeros, the F2SDRAM master is idle, and the core's SDRAM_*
 // ports reach no pin.
-// Clocks: clk_br (the bridge, the pair, the LW window, the core reset); clk50 (CLK_50M, the keys); the core's
-// clk_sys, clk_vid and DDRAM_CLK. de25_top gates clk_br and clk50 until the fabric is released, and the core's
-// clocks derive from clk50. Resets: one per domain, each asserted asynchronously while ninit_done is high and
-// released synchronously (lw_arst, sys/lw_cdc.sv); every register in this file is reset by its domain's, and its
+// Two stages (CORRECTIONS-r2 C9, C10). Stage 1, the shell: the firewall and lw_gp's bridge side, on clk_br, reset
+// by rst_br (rst_shell). Stage 2, everything else here: the LW window's bridge side (clk_lw), the keys (clk50, the
+// core's CLK_50M), the core's clk_sys, clk_vid and DDRAM_CLK (which derive from clk50). Its clocks have no edge
+// until the first FABRIC_CTRL.RELEASE (de25_top's second gate, which stays open until reconfiguration); its resets
+// follow `released`, RELEASE as stage 2 sees it, so a warm reboot of the HPS resets them with the clocks running.
+// While not released every LW address outside the shell page reads 0xDEADBEEF and drops its store: the window is
+// never consulted. clk_br, clk_lw and clk50 come from the one pin V16; no logic here assumes their frequency.
+// Resets: one per domain, each asserted asynchronously while its stage is not released and released
+// synchronously (lw_arst, sys/lw_cdc.sv); every register in this file is reset by its domain's, and its
 // declaration initialiser (the same value) only makes simulation agree with the board. Crossings: those inside
 // lw_gp, lw_sys_window and hps_io, all from sys/lw_cdc.sv, and this file's resets. Nothing here waits on clk_sys.
 // No register in this file is declared inside an always block (Agilex 5 ignores such an initialiser).
@@ -50,13 +55,14 @@
 
 module sys_top_de25
 #(
-	parameter [20:0] INIT_HOLD = 21'd1999999   // clk_br cycles of core reset after the release, less one
+	parameter [20:0] INIT_HOLD = 21'd1999999   // clk_lw cycles of core reset after the release, less one
 )
 (
-	input  wire         clk_br,       // the bridge clock: a board pin through a gate, no PLL; 50 or 100 MHz
-	input  wire         rst_br,       // clk_br's reset (de25_top's lw_arst on ninit_done)
-	input  wire         clk50,        // a board 50 MHz pin through a gate: CLK_50M and the key debouncer
-	input  wire         ninit_done,   // the reset-release IP: high until the whole fabric is in user mode
+	input  wire         clk_br,       // stage 1: the bridge clock, V16 through a gate from ~ninit_done; 50 or 100 MHz
+	input  wire         rst_br,       // rst_shell: clk_br's reset (de25_top's lw_arst on ninit_done | h2f_reset)
+	output wire         fabric_release, // lw_gp's FABRIC_CTRL.RELEASE (clk_br): de25_top opens stage 2's gate on it
+	input  wire         clk_lw,       // stage 2: the LW window's bridge side, V16 through de25_top's second gate
+	input  wire         clk50,        // stage 2: CLK_50M and the key debouncer, the same gated clock as clk_lw
 	input  wire         hps_rst_n,    // the HPS's fabric reset (hps_subsys h2f_reset, inverted), asynchronous
 
 	// the lightweight HPS-to-FPGA bridge (hps_subsys lwhps2fpga_*), AXI4 slave, clk_br
@@ -193,9 +199,10 @@ wire  [1:0] btn;
 wire        osd_status;
 wire        reset;
 wire        ram_clk;
-wire        clk_br_bus = clk_br;  // clk_br as a driven net: HPS_BUS is an inout port
+wire        clk_lw_bus = clk_lw;  // clk_lw as a driven net: HPS_BUS is an inout port
 
-wire        rst_50, rst_sys, rst_vid, rst_ram;   // each domain's reset, from ninit_done
+wire        released;            // RELEASE as stage 2 sees it: lw_gp's register and ~rst_br (clk_br)
+wire        rst_lw, rst_50, rst_sys, rst_vid, rst_ram;   // each stage-2 domain's reset, from `released`
 
 wire [31:0] gp_out;              // GPO as lw_gp holds it on clk_br: the last stored word
 wire [31:0] gp_out_sys;          // GPO as presented on clk_sys: the word the link front reads
@@ -224,12 +231,17 @@ wire [31:0] fb_base;
 wire [13:0] fb_stride;
 
 /////////////////////////  Resets  ////////////////////////////////
-// clk_br's reset comes from de25_top; the others are made here, one lw_arst per domain.
+// clk_br's reset (rst_shell) comes from de25_top. Stage 2's (rst_fab, C10) are made here, one lw_arst per domain,
+// from `released`: ~RELEASE | h2f_reset | ninit_done, the last two through rst_br, which asserts with either of them
+// at once. Stage 2's clocks keep running after a warm reboot, so these resets take effect.
 
-lw_arst rst50_sync(.clk(clk50), .rst_n(~ninit_done), .q(rst_50));
-lw_arst rstsys_sync(.clk(clk_sys), .rst_n(~ninit_done), .q(rst_sys));
-lw_arst rstvid_sync(.clk(clk_vid), .rst_n(~ninit_done), .q(rst_vid));
-lw_arst rstram_sync(.clk(ram_clk), .rst_n(~ninit_done), .q(rst_ram));
+assign released = fabric_release & ~rst_br;
+
+lw_arst rstlw_sync(.clk(clk_lw), .rst_n(released), .q(rst_lw));
+lw_arst rst50_sync(.clk(clk50), .rst_n(released), .q(rst_50));
+lw_arst rstsys_sync(.clk(clk_sys), .rst_n(released), .q(rst_sys));
+lw_arst rstvid_sync(.clk(clk_vid), .rst_n(released), .q(rst_vid));
+lw_arst rstram_sync(.clk(ram_clk), .rst_n(released), .q(rst_ram));
 
 //////////////////////  LEDs/Buttons  ///////////////////////////////////
 
@@ -661,16 +673,16 @@ always @(posedge clk_sys) begin
 end
 
 ///////////////////////////  RESET  ///////////////////////////////////
-// sysmem's reset on the DE10: the fabric's start (here rst_br, then INIT_HOLD+1 clk_br cycles), the HPS's fabric
-// reset, and the latch below, which rst_br sets.
+// sysmem's reset on the DE10: the fabric's start (here the release, then INIT_HOLD+1 clk_lw cycles), the HPS's
+// fabric reset, and the latch below, which rst_lw sets.
 
 wire hps_hold;
-lw_arst hps_sync(.clk(clk_br), .rst_n(hps_rst_n), .q(hps_hold));
+lw_arst hps_sync(.clk(clk_lw), .rst_n(hps_rst_n), .q(hps_hold));
 
 reg [20:0] init_cnt  `DE25_I(21'd0);
 reg        init_done `DE25_I(1'b0);
-always @(posedge clk_br) begin
-	if(rst_br) begin
+always @(posedge clk_lw) begin
+	if(rst_lw) begin
 		init_cnt  <= 0;
 		init_done <= 0;
 	end
@@ -686,8 +698,8 @@ reg [1:0] resetd2   `DE25_I(2'd0);
 reg       old_reset `DE25_I(1'b1);
 assign reset = ~init_done | hps_hold | reset_req;
 
-always @(posedge clk_br) begin
-	if(rst_br) begin
+always @(posedge clk_lw) begin
+	if(rst_lw) begin
 		reset_req <= 1;
 		old_reset <= 1;
 		resetd    <= 0;
@@ -712,8 +724,9 @@ end
 // The LW bridge (512 MB at 0x2000_0000, 2 MiB of it Buildroot's mister_lw_bridge node): hps_lw_bridge_a5 answers
 // every address and puts the low 2 MiB on the register bus. lw_gp holds the shell block and the link pair at
 // 0x1_0000 (outside the window: the bootstrap), lw_sys_window the `SYS_LW_CAPS window at 0x4_0000. The read word
-// is lw_gp's on its page, else the window's (0xDEADBEEF outside every block). Both modules answer in fixed cycles:
-// a GPO store is posted (lw_gp queues it for clk_sys), so no access waits on the core's clock.
+// is lw_gp's on its page, else the window's (0xDEADBEEF outside every block); lw_gp owns that mux, and while not
+// `released` it reads 0xDEADBEEF outside the page and drops the store. Both modules answer in fixed cycles: a GPO
+// store is posted (lw_gp queues it for clk_sys, which stops before the release), so no access waits on the core.
 
 wire [20:0] lw_raddr, lw_waddr;
 wire        lw_write;
@@ -722,12 +735,11 @@ wire  [3:0] lw_be;
 wire [383:46] lw_bus;
 wire        lw_wburst, lw_hrst, lw_idv;
 wire  [1:0] lw_freed;
-wire        gp_sel;
-wire [31:0] gp_rdata, win_rdata;
+wire [31:0] win_rdata;
+wire        win_write, win_wburst;   // lw_gp: the firewall's stores outside the shell page, while released
 wire        ddr_run;
 wire        ddr_idle = 1'b1;     // DDR: ddr_axi4's idle, crossed from clk_ddr; no master in this revision
 
-assign lw_rdata = gp_sel ? gp_rdata : win_rdata;
 
 hps_lw_bridge_a5 hps_lw_bridge
 (
@@ -791,12 +803,17 @@ lw_gp lw_gp
 	.rst(rst_br),
 	.lw_hrst(lw_hrst),
 	.lw_raddr(lw_raddr),
-	.sel(gp_sel),
-	.rdata(gp_rdata),
+	.bus_rdata(lw_rdata),
+	.win_rdata(win_rdata),
 	.lw_waddr(lw_waddr),
 	.lw_write(lw_write),
+	.lw_wburst(lw_wburst),
 	.lw_wdata(lw_wdata),
 	.lw_be(lw_be),
+	.win_write(win_write),
+	.win_wburst(win_wburst),
+	.released(released),
+	.fabric_release(fabric_release),
 	.gp_out(gp_out),
 	.clk_sys(clk_sys),
 	.rst_sys(rst_sys),
@@ -808,11 +825,11 @@ lw_gp lw_gp
 	.ddr_idle(ddr_idle)
 );
 
-// GPO[31] = 0, the ID view or the core reset through GPO, as a clk_br level: it clears the LW host enable and
+// GPO[31] = 0, the ID view or the core reset through GPO, as a clk_lw level: it clears the LW host enable and
 // refuses it. gp_out is the last stored word, so the level does not lag the store.
 lw_arst lw_idv_sync
 (
-	.clk(clk_br),
+	.clk(clk_lw),
 	.rst_n(gp_out[31]),
 	.q(lw_idv)
 );
@@ -940,15 +957,15 @@ lw_sys_window #(
 	.MNT_EXT(LW_MNT_EXT)
 ) lw_sys_window
 (
-	.clk(clk_br),
+	.clk(clk_lw),
 	.lw_raddr(lw_raddr),
 	.lw_rdata(win_rdata),
 	.lw_waddr(lw_waddr),
-	.lw_write(lw_write),
+	.lw_write(win_write),
 	.lw_wdata(lw_wdata),
 	.lw_be(lw_be),
-	.lw_wburst(lw_wburst),
-	.lw_hrst(lw_hrst),
+	.lw_wburst(win_wburst),
+	.lw_hrst(lw_hrst | rst_lw),          // the HPS's reset, or stage 2's: the window starts from its reset state
 	.lw_freed(lw_freed),
 	.lw_idv(lw_idv),
 	.held(lw_held),
@@ -1175,7 +1192,7 @@ emu emu
 	.RESET(reset),
 	// HPS_BUS[383:46]: the LW window's clk_sys lines (lw_sys_window's hps_lw; bit map: docs/LW_BRIDGE.md)
 	.HPS_BUS({lw_bus, f1, hdmi_tx_vs,
-				 clk_br_bus, clk_ihdmi,
+				 clk_lw_bus, clk_ihdmi,
 				 ce_hpix, hde_emu, hhs_fix, hvs_fix,
 				 io_wait, clk_sys, io_fpga, io_uio, io_strobe, io_wide, io_din, io_dout}),
 

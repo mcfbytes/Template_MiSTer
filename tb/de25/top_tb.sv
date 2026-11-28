@@ -20,17 +20,25 @@
 `default_nettype none
 
 // de25_top with the Template's emu, against hps_subsys_bfm.sv (an AXI4 master on the LW bridge) and the IP stand-ins
-// of de25_stubs.sv. With DE25_TB_XSTART the shell's own registers start at X: after the release every one of them
-// must have left X (the reset, not the initial value, sets them). Then the bench host does what a host does:
-//   1  SHELL_MAGIC, SHELL_GEN and PAIR_MAGIC; GPI in the ID view (GPO[31] = 0) reads the core magic
-//   2  GPO = {1, 0, ...}: the I/O view, and the reset latch's release (GPO[31:30] 00 -> 10); STATUS bit 1
-//   3  GPI bits 25 (the firewall is present), 24 (its write machine idle), 19:18 (io_ver 1), 31 (0)
-//   4  the stock four-phase handshake (data, strobe up, ack up, strobe down, ack down, reply) on the UIO select:
+// of de25_stubs.sv. With DE25_TB_XSTART the shell's own registers start at X: after each domain's reset every one
+// of them must have left X (the reset, not the initial value, sets them). Then the bench host does what a host
+// does, in the two-stage order of CORRECTIONS-r2 C9 and C10:
+//   1  probe: SHELL_MAGIC, SHELL_GEN and PAIR_MAGIC; GPI in the ID view (GPO[31] = 0) reads the core magic
+//   2  measure: TICKS read twice a known time apart counts one per bridge cycle (the bench's V16 frequency)
+//   3  before the release: clk_sys, CLK_50M and the window's clock have had no edge; a window read is 0xDEADBEEF
+//      and a window store is dropped; FABRIC_CTRL and SHELL_STAT.released read 0
+//   4  RELEASE: a store of 1 to FABRIC_CTRL, then SHELL_STAT.released; a store of 0 leaves it set
+//   5  GPO = {1, 0, ...}: the I/O view, and the reset latch's release (GPO[31:30] 00 -> 10); STATUS bit 1
+//   6  GPI bits 25 (the firewall is present), 24 (its write machine idle), 19:18 (io_ver 1), 31 (0)
+//   7  the stock four-phase handshake (data, strobe up, ack up, strobe down, ack down, reply) on the UIO select:
 //      command 0x14, then one word per byte, the whole CONF_STR, compared with the Template's; PAIR_STAT shows no
 //      overflow (the acked discipline never fills the queue)
-//   5  the LW host enable: ENABLE quiet, the key stored, ENABLE.en and GPI bit 22 (held) set
-//   6  the directory: MAGIC, VERSION, LAYOUT, COUNT = 2, WIN_BASE, WIN_SIZE; entry 0 PAD, entry 1 EVT
-//   7  the core leaves reset INIT_HOLD bridge cycles after the release
+//   8  the LW host enable: ENABLE quiet (the store of step 3 was dropped), the key stored, ENABLE.en and GPI bit 22
+//   9  the directory: MAGIC, VERSION, LAYOUT, COUNT = 2, WIN_BASE, WIN_SIZE; entry 0 PAD, entry 1 EVT
+//  10  the core leaves reset INIT_HOLD window cycles after the release
+//  11  a warm reboot (h2f_reset pulsed): the shell answers after it; FABRIC_CTRL and SHELL_STAT.released read 0; the
+//      stage-2 clocks keep toggling; every stage-2 reset and the core's reset are asserted; a window read is
+//      0xDEADBEEF; a second RELEASE brings the link back (steps 5 and 7 again: CONF_STR readable)
 // Every LW access must be answered within the BFM's bound (no access waits on the core's clock).
 // Parameters: BR_HALF_PS (the bridge clock CLOCK1_50: 10000 = 50 MHz, 5000 = 100 MHz).
 
@@ -39,9 +47,14 @@ module top_tb;
 parameter integer BR_HALF_PS = 10000;
 localparam [20:0] INIT_HOLD = 21'd2000;
 
-reg CLOCK1_50 = 1'b0, CLOCK2_50 = 1'b0;
+reg CLOCK1_50 = 1'b0;
 always #(BR_HALF_PS / 1000.0) CLOCK1_50 = ~CLOCK1_50;
-initial begin #3.3; forever #10.0 CLOCK2_50 = ~CLOCK2_50; end
+
+// stage 2's clocks: edges counted from time 0 (an edge out of X counts)
+integer e_sys = 0, e_50 = 0, e_lw = 0;
+always @(posedge dut.sys_top.clk_sys) e_sys = e_sys + 1;
+always @(posedge dut.clk50)           e_50  = e_50 + 1;
+always @(posedge dut.clk_lw)          e_lw  = e_lw + 1;
 
 reg  [1:0] KEY = 2'b11;
 reg  [3:0] SW  = 4'd0;
@@ -50,7 +63,6 @@ wire [7:0] LED;
 de25_top #(.INIT_HOLD(INIT_HOLD)) dut
 (
 	.CLOCK1_50(CLOCK1_50),
-	.CLOCK2_50(CLOCK2_50),
 	.KEY(KEY),
 	.SW(SW),
 	.LED(LED)
@@ -63,7 +75,7 @@ initial begin
 	force dut.sys_top.emu.hps_io.EXT_BUS[32] = 1'b0;
 end
 
-localparam [28:0] SH = 29'h1_0000, GPO = 29'h1_0100, GPI = 29'h1_0104, STATUS = 29'h1_0108, PSTAT = 29'h1_0114,
+localparam [28:0] SH = 29'h1_0000, STAT = 29'h1_000C, FCTRL = 29'h1_0014, TICKS = 29'h1_0018, GPO = 29'h1_0100, GPI = 29'h1_0104, STATUS = 29'h1_0108, PSTAT = 29'h1_0114,
                   PMAGIC = 29'h1_011C, WIN = 29'h4_0000;
 localparam [31:0] IOVIEW = 32'h8000_0000, UIO = 32'h0010_0000, STROBE = 32'h0002_0000;
 
@@ -110,21 +122,60 @@ reg xdone = 1'b0;
 `include "xcheck.vh"
 initial xcheck_run;
 
-reg [31:0] d;
+reg [31:0] d, t0, t1;
 reg [15:0] r;
 reg [8*4096-1:0] cs;
-integer strlen, k, bad, cyc;
+integer strlen, k, bad, cyc, n0, n1, n2;
+realtime rt0, rt1;
+
+// steps 5 and 7: the I/O view, then CONF_STR read whole over the handshake
+task automatic io_view_and_conf_str(input string pass);
+	begin
+		wr(GPO, IOVIEW);
+		rd(GPO, d);     expect32({pass, "GPO reads back"}, d, IOVIEW);
+		rd(STATUS, d);  expect1({pass, "STATUS bit 1 (~GPI[31])"}, d[1], 1'b1);
+		strlen = dut.sys_top.emu.hps_io.STRLEN;
+		cs = dut.sys_top.emu.hps_io.CONF_STR;
+		spi_w(IOVIEW | UIO, 16'h0014, r);
+		bad = 0;
+		for (k = 1; k <= strlen + 1; k = k + 1) begin
+			spi_w(IOVIEW | UIO, 16'h0000, r);
+			if (r[7:0] !== (k <= strlen ? cs[(strlen - k) * 8 +: 8] : 8'h00)) begin
+				if (bad < 5) $display("FAIL %sCONF_STR byte %0d: 0x%02h, expected 0x%02h", pass, k, r[7:0],
+				                      k <= strlen ? cs[(strlen - k) * 8 +: 8] : 8'h00);
+				bad = bad + 1;
+			end
+		end
+		wr(GPO, IOVIEW);
+		if (bad) fails = fails + 1;
+		else $display("  ok %sCONF_STR read whole over the handshake: %0d bytes, then 0", pass, strlen);
+		rd(PSTAT, d);
+		expect1({pass, "PAIR_STAT overflow"}, d[0], 1'b0);
+		expect32({pass, "PAIR_STAT overflow count"}, {16'd0, d[31:16]}, 32'd0);
+	end
+endtask
+
+task automatic release_fabric(input string pass);
+	begin
+		wr(FCTRL, 32'd1);
+		n0 = 0; d = 0;
+		while (!d[2]) begin
+			rd(STAT, d); n0 = n0 + 1;
+			if (n0 > 100) begin $display("FAIL %sSHELL_STAT.released never set", pass); $finish(1); end
+		end
+		$display("  ok %sSHELL_STAT.released after the RELEASE store (%0d reads)", pass, n0);
+		rd(FCTRL, d);    expect32({pass, "FABRIC_CTRL reads back RELEASE"}, d, 32'd1);
+		wr(FCTRL, 32'd0);
+		rd(FCTRL, d);    expect32({pass, "FABRIC_CTRL after a store of 0 (sticky)"}, d, 32'd1);
+	end
+endtask
 
 initial begin
 	dut.rst_release.release_ns = 3000.0;
 	#1000 dut.hps.hrst = 1'b0;           // the HPS leaves reset first (HPS-first boot)
 	wait (dut.ninit_done === 1'b0);
-	$display("top_tb: fabric released at %0t ps, bridge clock %0d MHz", $time, 500000 / BR_HALF_PS);
+	$display("top_tb: ninit_done fell at %0t ps, bridge clock %0d MHz", $time, 500000 / BR_HALF_PS);
 	repeat (40) @(posedge CLOCK1_50);
-
-	// 0: no shell register is left at X by its domain's reset (xcheck.vh checks each domain as its reset ends)
-	wait (xdone === 1'b1);
-	if (xbad) fails = fails + xbad; else $display("  ok every shell register (%0d) left X at its reset", xn);
 
 	// 1
 	rd(SH + 0, d);  expect32("SHELL_MAGIC", d, 32'h41355348);
@@ -132,45 +183,50 @@ initial begin
 	rd(PMAGIC, d);  expect32("PAIR_MAGIC", d, 32'h5CA623A4);
 	rd(GPI, d);     expect32("GPI in the ID view", d, 32'h5CA623A4);
 
-	// 2
-	wr(GPO, IOVIEW);
-	rd(GPO, d);     expect32("GPO reads back", d, IOVIEW);
-	rd(STATUS, d);  expect1("STATUS bit 1 (~GPI[31])", d[1], 1'b1);
+	// 2: the host's clock is the bench's time; 2000 ns apart, the count must be the bridge cycles in it
+	rd(TICKS, t0); rt0 = $realtime;
+	#2000;
+	rd(TICKS, t1); rt1 = $realtime;
+	n0 = (rt1 - rt0) * 500.0 / BR_HALF_PS;   // bridge cycles between the two reads, the bench's own count
+	if ((t1 - t0) < n0 - 1 || (t1 - t0) > n0 + 1) begin
+		$display("FAIL TICKS: %0d in %0.1f ns, expected %0d", t1 - t0, rt1 - rt0, n0); fails = fails + 1;
+	end
+	else $display("  ok TICKS: %0d in %0.1f ns = %0.1f MHz measured", t1 - t0, rt1 - rt0, (t1 - t0) * 1000.0 / (rt1 - rt0));
 
 	// 3
+	expect32("clk_sys edges before the release", e_sys, 0);
+	expect32("CLK_50M edges before the release", e_50, 0);
+	expect32("window clock edges before the release", e_lw, 0);
+	rd(WIN + 'h00, d);  expect32("a window read before the release", d, 32'hDEADBEEF);
+	rd(WIN + 'h18, d);  expect32("ENABLE before the release", d, 32'hDEADBEEF);
+	wr(WIN + 'h18, 32'h4C57_0001);   // dropped: step 8 finds ENABLE quiet
+	rd(FCTRL, d);       expect32("FABRIC_CTRL before the release", d, 32'd0);
+	rd(STAT, d);        expect1("SHELL_STAT.released before the release", d[2], 1'b0);
+
+	// 4
+	release_fabric("");
+
+	// 0: no shell register is left at X by its domain's reset (xcheck.vh checks each domain as its reset ends)
+	wait (xdone === 1'b1);
+	if (xbad) fails = fails + xbad; else $display("  ok every shell register (%0d) left X at its reset", xn);
+
+	// 5, 7
+	io_view_and_conf_str("");
+
+	// 6
 	rd(GPI, d);
 	expect1("GPI[31]", d[31], 1'b0);
 	expect1("GPI[25] firewall present", d[25], 1'b1);
 	expect1("GPI[24] write machine idle", d[24], 1'b1);
 	expect32("GPI[19:18] io_ver", {30'd0, d[19:18]}, 32'd1);
 
-	// 4
-	strlen = dut.sys_top.emu.hps_io.STRLEN;
-	cs = dut.sys_top.emu.hps_io.CONF_STR;
-	spi_w(IOVIEW | UIO, 16'h0014, r);
-	bad = 0;
-	for (k = 1; k <= strlen + 1; k = k + 1) begin
-		spi_w(IOVIEW | UIO, 16'h0000, r);
-		if (r[7:0] !== (k <= strlen ? cs[(strlen - k) * 8 +: 8] : 8'h00)) begin
-			if (bad < 5) $display("FAIL CONF_STR byte %0d: 0x%02h, expected 0x%02h", k, r[7:0],
-			                      k <= strlen ? cs[(strlen - k) * 8 +: 8] : 8'h00);
-			bad = bad + 1;
-		end
-	end
-	wr(GPO, IOVIEW);
-	if (bad) fails = fails + 1;
-	else $display("  ok CONF_STR read whole over the handshake: %0d bytes, then 0", strlen);
-	rd(PSTAT, d);
-	expect1("PAIR_STAT overflow", d[0], 1'b0);
-	expect32("PAIR_STAT overflow count", {16'd0, d[31:16]}, 32'd0);
-
-	// 5
+	// 8
 	rd(WIN + 'h18, d); expect1("ENABLE quiet before the key", d[30], 1'b1);
 	wr(WIN + 'h18, 32'h4C57_0001);
 	rd(WIN + 'h18, d); expect1("ENABLE.en after the key", d[31], 1'b1);
 	rd(GPI, d);        expect1("GPI[22] host enable held", d[22], 1'b1);
 
-	// 6
+	// 9
 	rd(WIN + 'h00, d); expect32("LWDR MAGIC", d, 32'h5244574C);
 	rd(WIN + 'h04, d); expect32("LWDR VERSION", d, 32'h0002_0000);
 	rd(WIN + 'h08, d); expect32("LWDR LAYOUT", d, 32'h0080_0040);
@@ -185,10 +241,42 @@ initial begin
 	rd(WIN + 'hC8, d); expect32("entry 1 OFFSET", d, 32'h0000_3000);
 	rd(WIN + 'hD4, d); expect32("entry 1 LINE", {24'd0, d[7:0]}, 32'd2);
 
-	// 7
+	// 10
 	cyc = 0;
 	while (dut.sys_top.reset !== 1'b0 && cyc < INIT_HOLD + 1000) begin @(posedge CLOCK1_50); cyc = cyc + 1; end
 	expect1("the core's RESET released", dut.sys_top.reset, 1'b0);
+
+	// 11: a warm reboot of the HPS, the fabric image kept
+	$display("top_tb: warm reboot (h2f_reset pulsed) at %0t ps", $time);
+	dut.hps.hrst = 1'b1;
+	repeat (20) @(posedge CLOCK1_50);
+	expect1("rst_shell asserted with h2f_reset", dut.rst_br, 1'b1);
+	n0 = e_sys; n1 = e_50; n2 = e_lw;
+	repeat (20) @(posedge CLOCK1_50);
+	if (e_sys > n0 && e_50 > n1 && e_lw > n2) $display("  ok stage 2's clocks keep toggling through the warm reboot");
+	else begin $display("FAIL stage 2's clocks stopped at the warm reboot"); fails = fails + 1; end
+	expect32("stage-2 resets asserted (rst_lw rst_50 rst_sys rst_vid rst_ram)",
+	         {27'd0, dut.sys_top.rst_lw, dut.sys_top.rst_50, dut.sys_top.rst_sys, dut.sys_top.rst_vid,
+	          dut.sys_top.rst_ram}, 32'h1F);
+	expect1("the core's RESET asserted", dut.sys_top.reset, 1'b1);
+	dut.hps.hrst = 1'b0;
+	repeat (10) @(posedge CLOCK1_50);
+	rd(SH + 0, d);      expect32("after the reboot: SHELL_MAGIC", d, 32'h41355348);
+	rd(PMAGIC, d);      expect32("after the reboot: PAIR_MAGIC", d, 32'h5CA623A4);
+	rd(FCTRL, d);       expect32("after the reboot: FABRIC_CTRL", d, 32'd0);
+	rd(STAT, d);        expect1("after the reboot: SHELL_STAT.released", d[2], 1'b0);
+	rd(WIN + 'h00, d);  expect32("after the reboot: a window read", d, 32'hDEADBEEF);
+	expect1("after the reboot: rst_lw still asserted", dut.sys_top.rst_lw, 1'b1);
+	n0 = e_lw;
+	repeat (4) @(posedge CLOCK1_50);
+	if (e_lw > n0) $display("  ok after the reboot: the window clock still toggles");
+	else begin $display("FAIL after the reboot: the window clock stopped"); fails = fails + 1; end
+	release_fabric("second ");
+	io_view_and_conf_str("second ");
+	cyc = 0;
+	while (dut.sys_top.reset !== 1'b0 && cyc < INIT_HOLD + 1000) begin @(posedge CLOCK1_50); cyc = cyc + 1; end
+	expect1("second: the core's RESET released", dut.sys_top.reset, 1'b0);
+	rd(WIN + 'h00, d); expect32("second: LWDR MAGIC", d, 32'h5244574C);
 
 	$display("top_tb: %0d LW reads, %0d LW writes, worst response %0d bridge cycles", dut.hps.n_rd, dut.hps.n_wr,
 	         dut.hps.lat_max);

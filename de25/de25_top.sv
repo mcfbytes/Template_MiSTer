@@ -23,14 +23,19 @@
 // and resets, and sys_top_de25 (the framework and the core).
 // - The EMIF and HPS I/O pins pass straight through under the baseline's own port names: the baseline's pin and
 //   I/O assignments (de25/baseline_hps.tcl) apply to them unchanged.
-// - Clocks: clk_br is CLOCK1_50 (pin V16) through a clock gate (de25_clkgate), no PLL; it clocks every bridge of
-//   hps_subsys, the firewall, the pair and the LW window. clk50 is CLOCK2_50 (pin BF23) through a second gate; it
-//   is the core's CLK_50M. Both gates are shut while the reset-release IP's ninit_done is high, so no register of
-//   the shell, the shared sys/ modules or the core sees a clock edge before the whole fabric is in user mode, and
-//   every register still holds its configured value when its clock starts. V16's frequency is 50 MHz by the board
-//   manual and 100 MHz by Altera's baseline; nothing here depends on it, and de25.sdc constrains it at 10 ns.
-// - Resets: rst_br (clk_br) is asserted asynchronously while ninit_done is high and released synchronously
-//   (lw_arst, sys/lw_cdc.sv); sys_top_de25 makes its own domains' resets the same way. hps_subsys's bridge resets
+// - The fabric is released in two stages (CORRECTIONS-r2 C9). Stage 1, the SHELL (sys_top_de25's firewall, the
+//   hps2fpga answer-all, lw_gp's bridge side; the f2h/f2s keep registers here): clk_br, V16 through gate_br, enabled
+//   by ~ninit_done. Stage 2, the FABRIC (everything else: the LW window and blocks, sys_top_de25's own logic, the
+//   shared sys/ modules, emu and its clocks): clk_fab, V16 through gate_fab, enabled by fab_clk_en, which the first
+//   store to the shell's FABRIC_CTRL.RELEASE sets and only ninit_done clears (C10). clk_fab is two nets of one
+//   clock: clk_lw (the window's bridge side) and clk50 (the core's CLK_50M and every PLL's reference). Before the
+//   release no stage-2 register sees a clock edge; the shell answers, every address outside its page reads
+//   0xDEADBEEF, and the host can measure V16 (the shell's TICKS) before anything depends on its frequency.
+// - No clock pin but V16 (CLOCK1_50), no PLL. V16 is 50 MHz by the board manual and 100 MHz by Altera's baseline;
+//   no RTL depends on it, and de25.sdc's 10 ns constraint is the conservative one for either value.
+// - Resets: rst_br, the shell's (rst_shell, C10), is asserted asynchronously while ninit_done or h2f_reset is high and
+//   released synchronously on clk_br (lw_arst, sys/lw_cdc.sv); rst_init the same from ninit_done alone (fab_clk_en).
+//   sys_top_de25 makes each stage-2 domain's reset from RELEASE and rst_br, so from ~RELEASE | h2f_reset | ninit_done. hps_subsys's bridge resets
 //   are ninit_done | h2f_reset, asynchronous, as the baseline drives them (each bridge's soft adapter in the HPS IP
 //   synchronises its own).
 // - lwhps2fpga: the firewall in sys_top_de25. hps2fpga: axi4_answer_all, which answers every access. f2sdram: idle
@@ -38,7 +43,7 @@
 //   fpga2hps port whose outputs all reach nothing stops the fitter (errors 129015/24265, as a third-party port of
 //   this board recorded); the f2sdram port's outputs are kept the same way while its master is idle.
 // - f2h_irq0/1: sys_top_de25's 64 lines, the DE10's map. The warm-reset handshake is looped, as the baseline does.
-// No register here depends on its power-up value: each is reset by rst_br.
+// No register here depends on its power-up value: each is reset by rst_br or rst_init.
 
 `ifndef DE25_I
 `ifdef DE25_TB_XSTART
@@ -53,9 +58,8 @@ module de25_top
 	parameter [20:0] INIT_HOLD = 21'd1999999   // sys_top_de25's: clk_br cycles of core reset after the release
 )
 (
-	// the board's 50 MHz clock inputs (manual table 3-6); CLOCK0_50 (DJ35) is not used
+	// the board's 50 MHz clock input V16 (manual table 3-6); CLOCK0_50 (DJ35) and CLOCK2_50 (BF23) are not used
 	input  wire         CLOCK1_50,
-	input  wire         CLOCK2_50,
 
 	input  wire   [1:0] KEY,
 	input  wire   [3:0] SW,
@@ -122,8 +126,14 @@ module de25_top
 /////////////////////////  Declarations  ////////////////////////////////
 
 wire        ninit_done;          // the reset-release IP: high until the whole fabric is in user mode
-wire        clk_br, clk50;
-wire        rst_br;
+wire        clk_br;              // stage 1: V16 through gate_br, from ~ninit_done
+wire        clk_fab;             // stage 2: V16 through gate_fab, from `released`
+wire        clk_lw = clk_fab;    // the LW window's bridge side
+wire        clk50  = clk_fab;    // the core's CLK_50M and every PLL's reference
+wire        fabric_release;      // sys_top_de25 (lw_gp): FABRIC_CTRL.RELEASE, a clk_br register
+reg         fab_clk_en;          // the stage-2 gate's enable: set by the first RELEASE, cleared only by ninit_done
+wire        rst_init;            // clk_br, from ninit_done alone: fab_clk_en's reset
+wire        rst_br;              // rst_shell: clk_br, from ninit_done | h2f_reset (the shell, RELEASE included)
 wire        h2f_reset;           // hps_subsys: the HPS's fabric reset, active high, asynchronous
 wire        warm_reset_req;
 wire        bridge_rst = ninit_done | h2f_reset;
@@ -275,14 +285,24 @@ de25_clkgate gate_br
 	.outclk(clk_br)
 );
 
-de25_clkgate gate_50
+de25_clkgate gate_fab
 (
-	.inclk(CLOCK2_50),
-	.ena(~ninit_done),
-	.outclk(clk50)
+	.inclk(CLOCK1_50),
+	.ena(fab_clk_en & ~rst_init),
+	.outclk(clk_fab)
 );
 
-lw_arst br_rst(.clk(clk_br), .rst_n(~ninit_done), .q(rst_br));
+// rst_shell (CORRECTIONS-r2 C10): the shell restarts with a warm reboot of the HPS, RELEASE with it.
+lw_arst init_rst(.clk(clk_br), .rst_n(~ninit_done), .q(rst_init));
+lw_arst br_rst(.clk(clk_br), .rst_n(~(ninit_done | h2f_reset)), .q(rst_br));
+
+// The stage-2 clocks open once: a warm reboot (h2f_reset, which clears RELEASE) resets stage 2's new modules with
+// their clocks still running, so no master is frozen mid-burst. The enable is qualified by rst_init itself, so it
+// is a clean 0 from configuration on, before clk_br's first edge, whatever fab_clk_en powered up as.
+always @(posedge clk_br or posedge rst_init) begin
+	if (rst_init) fab_clk_en <= 1'b0;
+	else if (fabric_release) fab_clk_en <= 1'b1;
+end
 
 /////////////////////////  The HPS subsystem  ////////////////////////////////
 
@@ -590,8 +610,9 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 (
 	.clk_br(clk_br),
 	.rst_br(rst_br),
+	.fabric_release(fabric_release),
+	.clk_lw(clk_lw),
 	.clk50(clk50),
-	.ninit_done(ninit_done),
 	.hps_rst_n(~h2f_reset),
 
 	.h2f_lw_awid(h2f_lw_awid),

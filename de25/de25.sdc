@@ -4,12 +4,15 @@
 
 set_time_format -unit ns -decimal_places 3
 
-# The board's clock pins (manual table 3-6: three 50 MHz inputs). V16 (CLOCK1_50) is 50 MHz by the manual and
-# 100 MHz by Altera's baseline; it is constrained at 10 ns, which is safe for either, and no RTL depends on it.
-# Each pin reaches the fabric through a clock gate (de25_clkgate), which the timing analyser propagates the clock
-# through: the gated networks keep these clocks' names.
-create_clock -name clk_br_pin -period 10.000 [get_ports {CLOCK1_50}]
-create_clock -name clk50_pin  -period 20.000 [get_ports {CLOCK2_50}]
+# The board's one clock pin in this revision, V16 (CLOCK1_50; manual table 3-6: a 50 MHz input). It is 50 MHz by
+# the manual and 100 MHz by Altera's baseline, and nothing measured it yet (the host does, by the shell's TICKS,
+# before it releases the fabric). The 10 ns constraint is the conservative one for either value: it holds at 100 MHz,
+# so it holds at 50; no RTL depends on the frequency. V16 reaches the fabric through two clock gates
+# (de25_clkgate), which the timing analyser propagates the clock through: gate_br (stage 1, clk_br: the bridges,
+# the shell) and gate_fab (stage 2, clk_fab: the LW window's bridge side as clk_lw, the core's CLK_50M as clk50,
+# every PLL's reference). Both are this one clock, so the shell, the window and a core clocked straight from CLK_50M
+# are one clock domain here; a core's PLL outputs are grouped apart in de25_lw.sdc.
+create_clock -name clk_v16 -period 10.000 [get_ports {CLOCK1_50}]
 
 derive_clock_uncertainty
 
