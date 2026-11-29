@@ -4,9 +4,11 @@
 #   A    hps_lw_bridge_a5 under random AXI4 traffic: AW and W in either order with random gaps, every burst type,
 #        LEN to 256, every size (and oversize), random IDs, random BREADY/RREADY stall modes, the 4 KB wrap, all
 #        of the 512 MB, HPS resets at random instants mid-transaction (orphans freed), every register started X,
-#        every state encoding of both machines forced and reset; 2 x A5_TXNS transactions; the checker matches
+#        every state encoding of both machines forced and reset, the unused code without rst idle in one cycle,
+#        half the HPS resets warm reboots (the shell's rst mid-traffic); 2 x A5_TXNS transactions; the checker matches
 #        every response to its transaction (ID, RLAST, data), holds every wait to its fixed cycles and fails a
-#        transaction unanswered.  A50 and A100: the bridge clock at 50 and 100 MHz
+#        transaction unanswered.  A50 and A100: the bridge clock at 50 and 100 MHz, seeds 1 and 2 (one clock: the
+#        rate alone would make the two runs cycle-identical)
 #   B    hps_lw_bridge_a5 and the AXI3 sys/hps_lw_bridge.sv (through tb/lw_stub_atom.sv) driven by one master
 #        with what both serve (LEN <= 15, below 2 MiB, HPS resets): every READY, VALID, payload and register-bus
 #        signal equal in every cycle
@@ -20,17 +22,22 @@
 #        at 2 MHz), the HPS reset.  C<f>_<b>: clk_sys f = 2, 12, 21, 33, 53, 100, 150, 200 MHz (2, 12, 21.477,
 #        33.8688, 53.69, 100, 150, 200, plus 50 ppm), bridge clock b = 50 or 100 MHz; last, a warm reboot (rst
 #        again, clk_sys running): RELEASE, released, GPO and the queue back to idle, then a second release
-#   D    axi4_answer_all at 128 bits, 38-bit addresses: arm A's torture with no bus behind it.  D50, D100
+#   D    axi4_answer_all at 128 bits, 38-bit addresses: arm A's torture with no bus behind it.  D50, D100 (seeds 1, 2)
+#   Q    lw_gp alone at the register bus with the delay models: random GPO, W1C, RELEASE, DDR_CTRL, partial,
+#        burst and aliased stores, the shell's rst and lw_hrst mid-transfer, clk_sys started and stopped, an
+#        independent model every cycle, every presented word in order, after an rst only the word in flight.
+#        Q<f>_<b> at 8 ratios
 #   P    the shell's fixed point (C9): firewall, answering stub and lw_gp with the bus idle (payloads random, no
 #        VALID), clk_sys stopped then running; every register held at its initial value, then woken one at a
 #        time in random order (or, clk_sys stopped, held X until it wakes), A5_ORDERS orders: no output ever leaves its idle value,
 #        and each of our registers' reset value is its initial value.  P50, P100
 #   V    verilator --lint-only -Wall on the three modules at their defaults and every lw_gp depth: silent
 #   F    fault injection: each mutant of tb/de25/faults.txt is built into a scratch copy and its arm must FAIL
-# Groups: A = A50 A100, C = every C arm, D = D50 D100, P = P50 P100; default: V A B C D P.  A5_QUICK=1 shortens the runs.
+# C220_100 stands where C200_100 would repeat C100_50's ratio.  A5_FAULTS names another mutant list for F.
+# Groups: A = A50 A100, C = every C arm, D = D50 D100, P = P50 P100, Q = every Q arm; default: V A B C D P Q.  A5_QUICK=1 shortens the runs.
 # Outside the container: LW_TB_IMAGE names the image (iverilog >= 12); A5_TB_OUT the output directory.
 set -u
-ARMS=${*:-${A5_TB_ARMS:-V A B C D P}}
+ARMS=${*:-${A5_TB_ARMS:-V A B C D P Q}}
 O=${A5_TB_OUT:-tb/de25/out}
 SRC=${A5_SRC:-sys}
 JOBS=${A5_JOBS:-8}
@@ -41,14 +48,14 @@ if [ -z "${A5_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]
     mkdir -p "$O"; OA=$(cd "$O" && pwd)
     case $OA in "$PWD"/*) V="";; *) V="-v $OA:$OA";; esac
     exec docker run --rm -u "$(id -u):$(id -g)" $V -e A5_TB_ARMS="$ARMS" -e A5_TB_OUT="$OA" -e A5_SRC="$SRC" \
-      -e A5_JOBS="$JOBS" -e LW_TB_SEEDS="$SEEDS" -e A5_QUICK="${A5_QUICK:-}" -e A5_INNER=1 -v "$PWD:/w" -w /w \
+      -e A5_JOBS="$JOBS" -e LW_TB_SEEDS="$SEEDS" -e A5_QUICK="${A5_QUICK:-}" -e A5_FAULTS="${A5_FAULTS:-}" -e A5_INNER=1 -v "$PWD:/w" -w /w \
       "$LW_TB_IMAGE" sh tb/de25/run.sh
   fi
   echo "tb/de25/run.sh: needs Icarus Verilog >= 12 on PATH, or LW_TB_IMAGE set to an image with it" >&2; exit 2
 fi
 
 mkdir -p "$O"
-Q=""; [ -n "${A5_QUICK:-}" ] && Q="-DA5_TXNS=4000 -DA5_WORDS=600 -DA5_ORDERS=40"
+Q=""; [ -n "${A5_QUICK:-}" ] && Q="-DA5_TXNS=4000 -DA5_WORDS=600 -DA5_ORDERS=40 -DA5_QOPS=30000"
 RTL="$SRC/lw_cdc.sv $SRC/de25/hps_lw_bridge_a5.sv $SRC/de25/axi4_answer_all.sv $SRC/de25/lw_gp.sv"
 TB="tb/de25/axi4_m.sv tb/de25/lw_a5_tb.sv"
 
@@ -146,6 +153,12 @@ fixpt() {
     }' "$L1" > "$F"
 }
 
+# the clk_sys half period, ps, for f MHz
+sys_hp() {
+  case $1 in 2) echo 250000;; 12) echo 41667;; 21) echo 23281;; 33) echo 14762;; 53) echo 9313;; 100) echo 5000;;
+             150) echo 3333;; 200) echo 2500;; 220) echo 2273;; *) return 1;; esac
+}
+
 # the arm's macros
 defs() {
   case $1 in
@@ -154,11 +167,14 @@ defs() {
     B) echo "-DA5_ARM_B -DA5_BR_HP_PS=5000";;
     D50) echo "-DA5_ARM_D -DA5_BR_HP_PS=10000";;
     D100) echo "-DA5_ARM_D -DA5_BR_HP_PS=5000";;
+    Q*_*) f=${1#Q}; b=${f#*_}; f=${f%_*}
+          h=$(sys_hp "$f") || return 1
+          case $b in 50) bh=10000;; 100) bh=5000;; *) return 1;; esac
+          echo "-DA5_ARM_Q -DLW_TB_CDC -DA5_SYS_HP_PS=$h -DA5_BR_HP_PS=$bh";;
     P50) echo "-DA5_ARM_P -DA5_BR_HP_PS=10000";;
     P100) echo "-DA5_ARM_P -DA5_BR_HP_PS=5000";;
     C*_*) f=${1#C}; b=${f#*_}; f=${f%_*}
-          case $f in 2) h=250000;; 12) h=41667;; 21) h=23281;; 33) h=14762;; 53) h=9313;; 100) h=5000;;
-                     150) h=3333;; 200) h=2500;; *) return 1;; esac
+          h=$(sys_hp "$f") || return 1
           case $b in 50) bh=10000;; 100) bh=5000;; *) return 1;; esac
           s=""; [ "$f" = 2 ] && s="-DA5_SLOW"
           echo "-DA5_ARM_C -DLW_TB_CDC -DA5_SYS_HP_PS=$h -DA5_BR_HP_PS=$bh $s";;
@@ -176,7 +192,7 @@ run() {
        $TB $RTL $X > "$O/$g/compile.log" 2>&1; then
     echo "arm $g: FAILED (does not compile: $O/$g/compile.log)" > "$O/$g.verdict"; return
   fi
-  ss=1; case $g in C*) ss=$SEEDS;; esac
+  ss=1; case $g in C*|Q*) ss=$SEEDS;; A100|D100) ss=2;; esac
   res=""; bad=0
   for s in $ss; do
     vvp -n "$O/$g/tb.vvp" +lw_seed=$s > "$O/$g/seed$s.log" 2>&1
@@ -216,7 +232,8 @@ faults() {
         grep '^arm')
     case $r in *FAILED*) echo "fault $nm: CAUGHT by arm $arm: $(grep -h '^FAIL' "$O"/F_$nm/*/seed*.log | sort | uniq -c | sort -rn | head -3 | tr -s ' ' | tr '\n' ';')" >> "$O/F.log";;
                *) echo "fault $nm: MISSED by arm $arm ($r)" >> "$O/F.log"; st=1;; esac
-  done < tb/de25/faults.txt
+  done < "${A5_FAULTS:-tb/de25/faults.txt}"
+  [ -r "${A5_FAULTS:-tb/de25/faults.txt}" ] && [ $n -gt 0 ] || { echo "arm F: FAILED (no mutant list, or it is empty)"; return; }
   if [ $st = 0 ]; then echo "arm F: PASSED ($n mutants, each caught)"; else echo "arm F: FAILED"; fi
 }
 
@@ -226,7 +243,9 @@ for g in $ARMS; do
     A) L="$L A50 A100";;
     D) L="$L D50 D100";;
     P) L="$L P50 P100";;
-    C) for f in 2 12 21 33 53 100 150 200; do for b in 50 100; do L="$L C${f}_$b"; done; done;;
+    C) for c in 2_50 2_100 12_50 12_100 21_50 21_100 33_50 33_100 53_50 53_100 100_50 100_100 150_50 150_100 \
+                200_50 220_100; do L="$L C$c"; done;;
+    Q) for c in 2_100 12_50 33_100 53_50 100_100 150_50 200_50 220_100; do L="$L Q$c"; done;;
     *) L="$L $g";;
   esac
 done

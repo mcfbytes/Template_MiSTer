@@ -42,6 +42,8 @@ module axi4_m #(
 	parameter MAXOUT = 4,
 	parameter ILLEGAL_PCT = 10,
 	parameter [AW-1:0] HOT_ADDR = 0,
+	parameter [AW-1:0] HOT_PAGE = 0,     // MODE 0, nonzero: a fifth of the first-page bucket goes to the shell words
+                                      // (offsets 0x000-0x11C) of this page or of a random page below 2 MiB
 	parameter SEED_SALT = 0
 )
 (
@@ -153,7 +155,12 @@ task automatic gen(output [AW-1:0] a, output [7:0] len, output [2:0] size, outpu
 		end
 		else begin
 			if (r < 20)      a = x[20:0];                          // the register bus
-			else if (r < 30) a = {x[11:0] & 12'hFFC};             // the first page
+			else if (r < 30) begin
+				a = {x[11:0] & 12'hFFC};                            // the first page
+				if (HOT_PAGE != 0) begin                           // or the shell words, in their page or aliased
+					if (rnd(5) == 0) a = (x[40] ? HOT_PAGE : {x[20:12], 12'h000}) | (x[50:42] & 9'h11C) | x[1:0];
+				end
+			end
 			else if (r < 60) a = 29'h20_0000 + (x[28:0] % 29'h1FE0_0000);   // above 2 MiB, all of the 512 MB
 			else if (r < 75) a = 29'h1F_F000 + x[12:0];           // either side of 2 MiB
 			else if (r < 85) a = 29'h1FFF_F000 + x[11:0];         // the top

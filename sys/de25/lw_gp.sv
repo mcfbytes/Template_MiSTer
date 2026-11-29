@@ -25,7 +25,7 @@
 //             register bus's read mux, which keeps the window out until the fabric is released
 //
 //  CONTRACT.  lw_gp's bridge side is part of the SHELL (stage 1: alive once rst falls); the window and the core
-//  are stage 2, clocked only once `released`.
+//  are stage 2, clocked once RELEASE is first set and held in reset while it is clear.
 //   * The page (byte offsets; names in sys/de25/de25_map.vh): 0x000 SHELL_MAGIC "A5SH", 0x004 SHELL_GEN
 //     {LwMapGeneration, version}, 0x008 SHELL_CAPS (CAPS), 0x00C SHELL_STAT {29'd0, released, ddr_idle, 1'b0},
 //     0x010 DDR_CTRL {31'd0, RUN}, 0x014 FABRIC_CTRL {31'd0, RELEASE}, 0x018 TICKS; the pair, F's words where F
@@ -35,13 +35,20 @@
 //   * The bus: bus_rdata is the page's word for an address in the page; outside it, the window's word (win_rdata)
 //     while `released`, else 0xDEADBEEF, so the unclocked window is never consulted.  win_write and win_wburst are
 //     the firewall's lw_write and lw_wburst for addresses outside the page while `released`, else 0: a store to
-//     the window before the release is dropped.  `released` is the top's stage-2 gate enable, a clk level.
-//   * RELEASE (fabric_release) is set by a full-word store with bit 0 = 1 and stays set until rst (a
-//     reconfiguration): a store of 0 and the HPS reset leave it.  The top gates the stage-2 clocks with it.
-//   * TICKS counts clk cycles from rst, one per cycle, wrapping at 2^32: two reads a known time apart measure the
-//     bridge clock, whose frequency nothing here assumes.
-//   * Stores take effect only as single full-word stores (lw_be 4'hF); a partial store anywhere in the page is
-//     dropped.  Nothing here is gated by the LW host enable: this page is the bootstrap.  Reads change nothing.
+//     the window before the release is dropped.  `released` (a clk level from the top) is RELEASE as stage 2
+//     sees it: 1 only while the window's domain is out of reset, so 0 again once rst clears RELEASE; never the
+//     stage-2 clock-gate enable, which stays set across a warm reboot.
+//   * RELEASE (fabric_release) is set by a full-word store with bit 0 = 1 and stays set until rst (the shell's
+//     reset: a reconfiguration, or h2f_reset at a warm reboot, which therefore CLEARS it); a store of 0 and
+//     lw_hrst alone leave it.  The top opens the stage-2 clocks at its first setting and resets stage 2 while it
+//     is clear.
+//   * TICKS counts clk cycles from rst, one per cycle, wrapping at 2^32, and returns to 0 with every rst: two
+//     reads a known time apart measure the bridge clock, whose frequency nothing here assumes, and a TICKS
+//     smaller than an earlier read shows a warm reboot reached the shell.
+//   * A shell word takes only a single full 4-byte store (lw_write with lw_be 4'hF in the page): a partial store
+//     and every beat of a burst store (lw_wburst) are answered by the firewall and dropped, changing nothing; a
+//     store outside the page changes nothing here whatever its offset.  Nothing here is gated by the LW host
+//     enable: this page is the bootstrap.  Reads change nothing.
 //     Nothing here delays a bus access: every store and read is answered by the firewall in its fixed cycles.
 //   * GPO stores are POSTED.  gp_out (clk) is the last stored word at once: GPO reads it back, the GPI view mux
 //     and every clk user (GPO[31] -> lw_idv, the OCRAM run latch) take it.  The word also enters a queue of DEPTH
@@ -56,7 +63,8 @@
 //     holds DEPTH words, which apply in order when it runs again.  The crossing needs two clk_sys periods to
 //     exceed its 8 ns bundle bound: clk_sys up to 220 MHz.
 //   * The HPS reset (lw_hrst) returns GPO to 0 as the hard register is reset with the HPS: gp_out becomes 0, the
-//     queue is replaced by the one word 0, GPO stores while it is high are dropped uncounted, RUN clears.
+//     queue is replaced by the one word 0, GPO stores while it is high are dropped uncounted, RUN clears.  A
+//     PAIR_STAT write-1-to-clear is taken in every cycle, the one lw_hrst rises in included.
 //   * GPI reads gp_out[31] ? {1'b0, gp_in[30:0] | gp_in_lw[30:0]} : core_magic, as the Cyclone V atom is wired in
 //     sys_top.v.  gp_in (clk_sys registers) crosses as one held-data snapshot relaunched whenever the last one has
 //     landed: a GPI read shows gp_in exactly as it stood at one clk_sys edge, so a sample whose ack bit shows a
@@ -67,9 +75,11 @@
 //     cleared with the rest) resets every state register to its initial value, which is idle: with the bus idle,
 //     no output moves whatever order the registers wake in.  The queue then holds the word 0 twice (level reads 2
 //     until clk_sys first runs): a handshake cell whose clk_sys half woke inconsistent may lose the first launch,
-//     never the second, so gp_out_sys reaches 0 from any power-up state.  No register is on clk_sys: rst_sys is
-//     accepted for the top's uniformity and unused.  The queue's storage is data, read only where level says it
-//     holds a word.  No constant here depends on the frequency of either clock.
+//     never the second, so gp_out_sys reaches 0 from any power-up state.  Nothing is launched while rst is high
+//     and lw_xfer has no reset, so after an rst clk_sys sees at most the one word already in flight, then 0.  No
+//     register is on clk_sys: rst_sys is accepted for the top's uniformity and unused.  The queue's storage is
+//     data, read only where level says it holds a word.  No constant here depends on the frequency of either
+//     clock.
 //  Every crossing is an lw_cdc.sv cell.  ddr_idle and ddr_run are clk levels (the top crosses them to the DDR
 //  master's clock).
 //============================================================================
@@ -157,7 +167,7 @@ wire         busy;
 wire  [PW:0] cnt   = wp - rp;
 wire [PW+1:0] level = {1'b0, cnt} + {{(PW+1){1'b0}}, busy};
 wire         full  = level >= DEPTH_L;
-wire         go    = (cnt != 0) && !busy;
+wire         go    = (cnt != 0) && !busy && !rst;
 wire  [PW:0] rp_n  = go ? rp + 1'd1 : rp;
 wire         hrst_rise = lw_hrst && !hrst_q;
 
@@ -204,7 +214,7 @@ always @(posedge clk) begin
 				wp              <= wp + 1'd1;
 			end
 		end
-		else if (st_pstat && lw_wdata[`DE25_PS_OVF]) ovf_q <= 1'b0;
+		if (st_pstat && lw_wdata[`DE25_PS_OVF]) ovf_q <= 1'b0;       // st_gpo's overflow is another address
 
 		if (lw_hrst) run_q <= 1'b0;
 		else if (st_ddr) run_q <= lw_wdata[`DE25_DDR_RUN];
