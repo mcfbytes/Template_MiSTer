@@ -49,8 +49,9 @@ Before a compile, the banks of our pins come from `de25/de25_banks.txt`, a TRANS
 `--baseline-pin` (the baseline's, checked against that SHA-256) or `--pin-report` / `output_files/<rev>.pin` (ours,
 after a compile: every HPS and EMIF row compared with the baseline's, and every pin we add at its real bank). After
 a fit (`--fit-report`, default `output_files/<rev>.fit.rpt`) it prints every PLL and clock-control cell with its site
-and bank (estimated from the nearest placed I/O pin: the report names no PLL's bank), and fails on a PLL that is not
-the HPS/EMIF IP's own in an HPS I/O bank without a `CLOCK_SPINE` line in the qsf. The bench runs the bridge clock at
+and bank (the nearest placed I/O pin's: a hint, not the proof, which is the hash), and fails on a PLL that is not the
+HPS/EMIF IP's own and has no location assignment in the qsf; a design with no PLL of ours passes. The qsf carries no
+`CLOCK_SPINE` line (lint fails on one), and 12677 must be an error. The bench runs the bridge clock at
 50 and 100 MHz with the shell's registers starting at X, and once with their initial values, in the host's order:
 probe, measure TICKS, release, the link; then a warm reboot and a second release.
 

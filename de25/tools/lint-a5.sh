@@ -12,8 +12,8 @@
 #                     EMIF assignments are proven equal to it, and our pins' banks and baseline signals read from it
 #                     (without it, from de25/de25_banks.txt)
 #   --fit-report F    this build's fit report (default output_files/Template_DE25.fit.rpt if present): every PLL and
-#                     clock-control cell is printed with its site and bank, and a PLL of ours in an HPS I/O bank
-#                     without a CLOCK_SPINE assignment in the qsf is an error (BR's hash-preservation rule)
+#                     clock-control cell is printed with its site and its bank (the nearest placed pin's: a hint), and
+#                     a PLL of ours without a location assignment in the qsf is an error; a design with no PLL passes
 #   --manual F        the board manual as text: each assigned pin's line in it is printed beside the pin
 #
 # The file list is the build's: every SYSTEMVERILOG_FILE, VERILOG_FILE and SOURCE_FILE of de25/de25.qip and
@@ -241,6 +241,10 @@ if not any(re.fullmatch(r'set_global_assignment\s+-name\s+PROMOTE_WARNING_TO_ERR
     err('(W) Template_DE25.qsf does not set PROMOTE_WARNING_TO_ERROR 12677 (a pin without a location must be an error)')
 else:
     print('lint-a5: (W) PROMOTE_WARNING_TO_ERROR 12677: set')
+# the qsf carries no CLOCK_SPINE line (DESIGN.md 2.2): a PLL of ours is kept out of the HPS I/O banks by its location
+sp = [l for l in no_comment(qsf) if re.search(r'-name\s+CLOCK_SPINE\b', l)]
+for l in sp: err('(W) Template_DE25.qsf carries a CLOCK_SPINE line (a PLL of ours is placed by a location assignment '
+                 'outside the HPS I/O banks instead): %s' % l)
 
 # ---- (M) the manifest fixture has exactly schema 1's keys (DESIGN.md 2.9)
 import subprocess
@@ -410,28 +414,35 @@ if os.path.exists(fit):
         elif name and len(r) > 1 and r[0].startswith('-- IOPLL Location'): plls[-1]['site'] = r[1]
         elif name and len(r) > 1 and r[0].startswith('-- IOPLL Type'): plls[-1]['type'] = r[1]
         elif name and len(r) > 1 and r[0].startswith('-- IOPLL Reference Clock Frequency'): plls[-1]['ref'] = r[1]
-    spine = [re.sub(r'^.*-to\s+', '', l).strip('{}"') for l in no_comment(qsf) if re.search(r'-name\s+CLOCK_SPINE\b', l)]
+    # the location assignments of the project (the qsf and the pin script it sources), as (site, target)
+    import fnmatch
+    plocs = []
+    for l in no_comment(qsf) + no_comment(open(os.path.join(root, 'de25/de25_pins.tcl')).read().splitlines()):
+        m = re.match(r'set_location_assignment\s+(\S+)\s+-to\s+(\S+)', l)
+        if m: plocs.append((m.group(1), m.group(2).strip('{}"')))
+    def placed(name):
+        return [s_ for s_, t in plocs if fnmatch.fnmatchcase(name, t) or name.startswith(t + '|')]
     own_ip = re.compile(r'(^|\|)(hps|u_hps_subsys|u_emif_hps|emif\w*)\|')
-    print('lint-a5: (P) after the fit (%s): PLLs and clock control, each site\'s bank estimated from the nearest placed '
-          'I/O pin; HPS I/O banks %s' % (rel(fit), ' '.join(sorted(hps_banks)) or '?'))
+    print('lint-a5: (P) after the fit (%s): PLLs and clock control; each bank is the nearest placed I/O pin\'s, a hint '
+          'and not the proof (the hash is); HPS I/O banks %s' % (rel(fit), ' '.join(sorted(hps_banks)) or '?'))
     for q in plls:
         b, dist = bank_at(coord(q.get('site', '')))
         mine = not own_ip.search(q['name'])
-        inhps = any(x in hps_banks for x in b.split('/'))
-        sp = [x for x in spine if q['name'].startswith(x.rstrip('*')) or x == q['name']]
-        print('  PLL %s\n      site %s, bank %s (nearest pin %.1f away), type %s, reference %s, %s%s' % (
+        la = placed(q['name'])
+        print('  PLL %s\n      site %s, bank %s (hint: nearest pin %.1f away), type %s, reference %s, %s' % (
             q['name'], q.get('site', '?'), b, dist or -1, q.get('type', '?'), q.get('ref', '?'),
-            'checked (not the HPS/EMIF IP\'s)' if mine else 'the HPS/EMIF IP\'s own (exempt)', ', CLOCK_SPINE assigned' if sp else ''))
-        if mine and inhps and not sp:
-            err('(P) PLL %s sits at %s, in HPS I/O bank %s, with no CLOCK_SPINE assignment in the qsf' %
-                (q['name'], q.get('site', '?'), b))
+            ('ours, location assigned %s' % ' '.join(la) if la else 'ours, NO location assignment') if mine
+            else 'the HPS/EMIF IP\'s own (exempt)'))
+        if mine and not la:
+            err('(P) PLL %s (fitted at %s) has no location assignment in the qsf (DESIGN.md 2.2: every PLL of ours is '
+                'placed outside the HPS I/O banks)' % (q['name'], q.get('site', '?')))
     gl = [r for r in table('Global & Other Fast Signals Summary') if len(r) > 1 and r[0] != 'Name']
     for r in gl:
         if re.search(r'(clk_gate|clkctrl|clkena|IOPLL|PLL)', r[0] + r[1], re.I):
             b, dist = bank_at(coord(r[1]))
             print('  clock %s\n      site %s, bank %s (nearest pin %.1f away), region %s' %
                   (r[0], r[1], b, dist or -1, r[3] if len(r) > 3 else '?'))
-    if not plls: note('(P) the fit report lists no PLL')
+    if not plls: note('(P) the fit report lists no PLL: nothing to place')
 else:
     note('(P) no fit report yet (%s): PLL sites are checked after a compile' % rel(fit))
 

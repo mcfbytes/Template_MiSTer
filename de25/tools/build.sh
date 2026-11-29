@@ -182,7 +182,7 @@ if want reports; then
 	sed 's/^/  /' "$out/$rev.fwdref.txt"
 	python3 -I de25/tools/powerup.py "$out/$rev.powerup.txt" "$out/$rev.syn.rpt" "$out/$rev.flow.rpt" "$out/compile.log"
 	python3 -I de25/tools/clock-ip.py "$out/$rev.clocks.txt" "$out/$rev.fit.rpt" de25/de25.qip de25/files_de25.qip
-	# every PLL and clock-control cell with its site and bank, and BR's CLOCK_SPINE rule: lint-a5.sh's post-fit mode
+	# every PLL and clock-control cell with its site and bank, and a location for each PLL of ours: lint-a5.sh's post-fit mode
 	de25/tools/lint-a5.sh --fit-report "$out/$rev.fit.rpt" > "$out/$rev.lint.txt" 2>&1 ||
 		{ cat "$out/$rev.lint.txt" >&2; die "lint-a5.sh fails after the fit (see $out/$rev.lint.txt)"; }
 	sed -n '/^lint-a5: (P)/,/^lint-a5: [0-9]* files/p' "$out/$rev.lint.txt" | sed '$d'
