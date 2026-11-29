@@ -165,6 +165,7 @@ reg clk = 1'b0, c1 = 1'b0, c2 = 1'b0;
 reg c1_stop = 1'b0, c2_stop = 1'b0;
 reg never1 = 1'b0;             // arm Q: ram1's clock never runs
 reg [1:0] khold = 2'b00;       // arm K: client clocks held stopped
+reg [1:0] kx = 2'b00;          // arm O: clients whose port is closed by the clk side's lone reset
 real P1 = 18.626, P2 = 40.690;
 always #(clkp / 2000.0) clk = ~clk;
 always begin #(P1 / 2.0); if (!c1_stop || c1) c1 = ~c1; end
@@ -308,6 +309,7 @@ integer max_rstall = 0, cur_rstall = 0, l_obs = 0, aw_w = 0, w_w = 0, ar_w = 0;
 integer n_wcut = 0, n_rcut = 0;
 integer max_idle_lat = 0, n_idle_meas = 0, max_hold_run0 = 0;
 integer t_prog = 0;            // last AXI handshake, ns: the watchdog's progress mark
+integer prog_cyc = 0;          // and its cycle: a wait still open counts toward L up to now
 
 task lobs(input integer v);
 	if (v > l_obs) l_obs = v;
@@ -381,7 +383,7 @@ always @(posedge clk) begin : slave
 	if (arvalid && arready) o_ar = o_ar + 1;
 	if (rvalid && rready && arq_a.size() > 0 && r_beat == arq_l[0]) o_rl = o_rl + 1;
 	if ((awvalid && awready) || (wvalid && wready) || (bvalid && bready) || (arvalid && arready) || (rvalid && rready))
-		t_prog = $time;
+		begin t_prog = $time; prog_cyc = cyc; end
 	qa = (rst || k) ? 0 : qa + 1;
 	qr = (rst || run) ? 0 : qr + 1;
 	if (!rst && !chk_off && !dead && qa >= 2 && qr >= 3) begin
@@ -409,8 +411,9 @@ always @(posedge clk) begin : slave
 		             bvalid || rvalid || w_in_burst))
 			`ERR($sformatf("idle with AXI outstanding: aw %0d w %0d b %0d ar %0d", awq_a.size(), wbq_d.size(), bq_due.size(), arq_a.size()))
 		if (idle && run_h[3:1] == 3'b111) `ERR("idle with run high")
-		if (!run && !dead && run_low_n > idle_bound(l_obs) && !idle)
-			`ERR($sformatf("idle not up %0d cycles after run fell (bound %0d, L %0d)", run_low_n, idle_bound(l_obs), l_obs))
+		if (!run && !dead && run_low_n > idle_bound(l_obs > cyc - prog_cyc ? l_obs : cyc - prog_cyc) && !idle)
+			`ERR($sformatf("idle not up %0d cycles after run fell (bound %0d, L %0d)", run_low_n,
+			     idle_bound(l_obs > cyc - prog_cyc ? l_obs : cyc - prog_cyc), l_obs > cyc - prog_cyc ? l_obs : cyc - prog_cyc))
 	end
 	if (run || rst) begin run_low_n = 0; idle_seen = 1'b0; end
 	else begin
@@ -602,8 +605,8 @@ endtask
 initial forever begin : watchdog
 	#(20000);
 	if (go && !dead && !stop_all) begin
-		if (cl1.busy && !c1_stop && !rst1 && $time - cl1.t_op > WD_NS) wd_fail($sformatf("ram1 client stuck in an operation since %0t", cl1.t_op));
-		if (cl2.busy && !c2_stop && !rst2 && $time - cl2.t_op > WD_NS) wd_fail($sformatf("ram2 client stuck in an operation since %0t", cl2.t_op));
+		if (cl1.busy && !c1_stop && !rst1 && !kx[0] && $time - cl1.t_op > WD_NS) wd_fail($sformatf("ram1 client stuck in an operation since %0t", cl1.t_op));
+		if (cl2.busy && !c2_stop && !rst2 && !kx[1] && $time - cl2.t_op > WD_NS) wd_fail($sformatf("ram2 client stuck in an operation since %0t", cl2.t_op));
 		if (cl3.busy && !rst && $time - cl3.t_op > WD_NS) wd_fail($sformatf("vbuf client stuck in an operation since %0t", cl3.t_op));
 	end
 end
@@ -620,7 +623,8 @@ task wait_clients_idle;
 	integer n;
 	begin
 		n = 0;
-		while ((!c1_stop && (cl1.busy || cl1.pend_n())) || (!c2_stop && (cl2.busy || cl2.pend_n())) || cl3.busy || cl3.pend_n()) begin
+		while ((!c1_stop && !kx[0] && (cl1.busy || cl1.pend_n())) || (!c2_stop && !kx[1] && (cl2.busy || cl2.pend_n())) ||
+		       cl3.busy || cl3.pend_n()) begin
 			@(posedge clk); n = n + 1;
 			if (n > 200000) wd_fail($sformatf("clients did not drain: owed %0d %0d %0d words", cl1.pend_n(), cl2.pend_n(), cl3.pend_n()));
 		end
@@ -704,6 +708,7 @@ initial forever begin #(3000 + srnd(10) * 1000); if (knobs_on && !fixed) knobs; 
 // ---------------------------------------------------------------- phases
 integer total_bursts;
 integer tmask = 7;             // the clients traffic() drives
+integer reuse10 = 3;           // tenths of a client's bursts that reuse its last burst's bytes
 task traffic(input integer nb);
 	begin
 		cl1.target = cl1.nbursts + (tmask[0] ? nb : 0); cl2.target = cl2.nbursts + (tmask[1] ? nb : 0);
@@ -759,6 +764,11 @@ function integer port_clean(input integer c);
 	             (!dut.p_vbuf.in_b && !dut.p_vbuf.term);
 endfunction
 
+// both sides of the port are open (a closed port holds its client by design)
+function integer port_open(input integer c);
+	port_open = (c == 0) ? (dut.p_ram1.c_open && dut.p_ram1.k_open) : (c == 1) ? (dut.p_ram2.c_open && dut.p_ram2.k_open) : 1;
+endfunction
+
 task dump_port(input integer c);
 	begin
 		case (c)
@@ -786,7 +796,7 @@ task deposit(input integer k);
 		dut.run_r = k; dut.idle = k >> 1; dut.oob = r; dut.rerr = k;
 		dut.m_awvalid = k; dut.m_awaddr = r; dut.m_awlen = k * 37; dut.m_arvalid = k >> 1; dut.m_araddr = ~r; dut.m_arlen = k * 53;
 		dut.wq_c = r; dut.wq_n = r >> 8; dut.wq_wp = k; dut.wq_wr = k >> 1; dut.wq_bp = k * 3; dut.wbeat = (k & 1) ? 8'hFF : k * 7;
-		dut.wcnt0 = k; dut.wcnt1 = k + 3; dut.wcnt2 = k + 5; dut.wage0 = k; dut.wage1 = k + 1;
+		dut.wq_a = ~r; dut.wage0 = k; dut.wage1 = k + 1;
 		dut.rq_c = ~r; dut.rq_n = r >> 16; dut.rq_wp = k + 2; dut.rq_rp = k; dut.rbeat = (k & 2) ? 8'hFF : k * 11;
 		dut.rcnt0 = k + 1; dut.rcnt1 = k + 2; dut.rcnt2 = k; dut.rage0 = k + 4; dut.rage1 = k;
 		dep_port1(k, r); dep_port2(k, ~r); dep_port3(k, r >> 3);
@@ -813,6 +823,8 @@ task deposit_sync(input integer k);
 		dut.p_ram1.g_hs.ddrh_c_lwx = k; dut.p_ram1.g_hs.ddrh_k_lwx = k >> 1; dut.p_ram1.g_hs.hk_d = k >> 2;
 		dut.p_ram1.g_hs.hc_d = k >> 3; dut.p_ram2.g_hs.ddrh_c_lwx = ~k; dut.p_ram2.g_hs.ddrh_k_lwx = k;
 		dut.p_ram2.g_hs.hk_d = k; dut.p_ram2.g_hs.hc_d = ~k; dut.p_ram1.g_hs.c2k.lws1_q = k; dut.p_ram2.g_hs.k2c.lws0_q = k;
+		dut.p_ram1.g_hs.cp = k; dut.p_ram1.g_hs.kp = k >> 1; dut.p_ram1.g_hs.cdl = k; dut.p_ram1.g_hs.kdl = k >> 2;
+		dut.p_ram2.g_hs.cp = ~k; dut.p_ram2.g_hs.kp = k; dut.p_ram2.g_hs.cdl = k >> 1; dut.p_ram2.g_hs.kdl = ~k;
 		dut.p_ram1.f_cmd.g_x.ddrf_w_lwgray = k; dut.p_ram1.f_cmd.g_x.ddrf_r_lwgray = ~k;
 		dut.p_ram1.f_wr.g_x.ddrf_w_lwgray = k * 3; dut.p_ram1.f_rd.g_x.ddrf_r_lwgray = k * 5;
 		dut.p_ram2.f_wr.g_x.w_sync.lws0_q = k; dut.p_ram2.f_wr.g_x.w_sync.lws1_q = ~k;
@@ -924,10 +936,90 @@ endtask
 // the clock returns. Meanwhile its port must stay closed and the other two be served exactly.
 reg [1:0] kmon = 2'b00;
 always @(posedge clk) if (!rst) begin
-	if (kmon[0] && (dut.p_ram1.k_open || dut.gw[0] || dut.gr[0])) `ERR("K: ram1's port served with its clock stopped through the reset")
-	if (kmon[1] && (dut.p_ram2.k_open || dut.gw[1] || dut.gr[1])) `ERR("K: ram2's port served with its clock stopped through the reset")
+	if (kmon[0] && (dut.p_ram1.k_open || dut.gw[0] || dut.gr[0])) `ERR("K/O: ram1's port served while it must be closed")
+	if (kmon[1] && (dut.p_ram2.k_open || dut.gw[1] || dut.gr[1])) `ERR("K/O: ram2's port served while it must be closed")
 end
 integer n_kmid = 0;
+
+// arm O: one side of open cross-clock ports reset alone, mid-traffic, every clock running. which 0/1: ram1's or
+// ram2's c side; 2: the clk side (both cross ports at once). The port must close and stay closed (after the
+// bursts it had granted complete) until its other side's reset; the others stay exact and idle still rises.
+integer n_omid = 0;
+task oside(input integer which);
+	integer n;
+	begin
+		tmask = 7; mode = 0;
+		cl1.target = 1 << 30; cl2.target = 1 << 30; cl3.target = 1 << 30; pause = 1'b0;
+		repeat (1000 + srnd(10000)) @(posedge clk);
+		n = 0;
+		while (n < 4000 && !(w_in_burst || arq_a.size() > 0)) begin @(posedge clk); n = n + 1; end
+		if (w_in_burst || arq_a.size() > 0) n_omid = n_omid + 1;
+		pause = 1'b1;
+		if (which == 0) begin @(posedge c1); rst1 <= 1'b1; repeat (1 + srnd(6)) @(posedge c1); rst1 <= 1'b0; end
+		else if (which == 1) begin @(posedge c2); rst2 <= 1'b1; repeat (1 + srnd(6)) @(posedge c2); rst2 <= 1'b0; end
+		else begin
+			kx = 2'b11;
+			run <= 1'b0;                                 // RUN is the HPS's register: reset with it
+			rst <= 1'b1; chk_off = 1'b1; dead = 1'b1;
+			repeat (2 + srnd(6)) @(posedge clk);
+			slave_clear;
+			rst <= 1'b0;
+			repeat (2) @(posedge clk);
+			chk_off = 1'b0; dead = 1'b0;
+			cl1.oob_n = 0; cl2.oob_n = 0; cl3.oob_n = 0;
+		end
+		$display("O t=%0t: %0s reset alone%0s", $time, which == 0 ? "ram1's c side" : which == 1 ? "ram2's c side" : "the clk side",
+		         (w_in_burst || arq_a.size() > 0) ? ", a transaction in flight" : "");
+		tmask = (which == 0) ? 6 : (which == 1) ? 5 : 4;
+		wait_clients_idle;
+		wait_quiet(200);       // the bursts the closed port had granted complete
+		kmon = (which == 0) ? 2'b01 : (which == 1) ? 2'b10 : 2'b11;
+		resync;
+		@(posedge clk) run <= 1'b1;
+		traffic(nb_target / 16 + 2);
+		wait_quiet(200);
+		final_compare("a port closed by a lone reset");
+		check_idle_falls;
+		if ((which != 1 && (dut.p_ram1.c_open || dut.p_ram1.k_open)) || (which != 0 && (dut.p_ram2.c_open || dut.p_ram2.k_open)))
+			`ERR("O: a side of the closed port reads open")
+		kmon = 2'b00;
+		// the other side's reset: the clk side for a c side reset alone (and so ram2's c side too, or it closes);
+		// both c sides for the clk side's
+		chk_off = 1'b1; dead = 1'b1;
+		if (which == 2) begin
+			fork
+				begin @(posedge c1); rst1 <= 1'b1; repeat (3) @(posedge c1); rst1 <= 1'b0; end
+				begin @(posedge c2); rst2 <= 1'b1; repeat (3) @(posedge c2); rst2 <= 1'b0; end
+			join
+		end
+		else begin
+			rst <= 1'b1;
+			if (which == 0) rst2 <= 1'b1; else rst1 <= 1'b1;
+			repeat (40) @(posedge clk);
+			slave_clear;
+			fork
+				begin @(posedge clk); rst <= 1'b0; end
+				begin if (which == 0) begin @(posedge c2); rst2 <= 1'b0; end else begin @(posedge c1); rst1 <= 1'b0; end end
+			join
+		end
+		kx = 2'b00;
+		repeat (4) @(posedge clk);
+		chk_off = 1'b0; dead = 1'b0;
+		if (which != 2) begin cl1.oob_n = 0; cl2.oob_n = 0; cl3.oob_n = 0; end
+		n = 0;
+		while (!(dut.p_ram1.k_open && dut.p_ram1.c_open && dut.p_ram2.k_open && dut.p_ram2.c_open)) begin
+			@(posedge clk); n = n + 1; if (n > 2000) wd_fail("O: a port did not open after its other side's reset");
+		end
+		wait_clients_idle;
+		resync;
+		tmask = 7;
+		@(posedge clk) run <= 1'b1;
+		traffic(nb_target / 16 + 2);
+		wait_quiet(200);
+		final_compare("the port reopened");
+	end
+endtask
+
 task kstop(input integer which, input integer t);
 	integer n;
 	begin
@@ -976,6 +1068,68 @@ task kstop(input integer which, input integer t);
 		traffic(nb_target / 16 + 2);
 		wait_quiet(200);
 		final_compare("the port reopened");
+	end
+endtask
+
+// arm H: the order rule by directed pairs. One pair on port c: a write then a read of the bytes given (op 1),
+// or a read then a write (op 2), back to back; the client checks every word against the reference.
+integer n_pair = 0;
+task hpair(input integer c, input integer op, input [31:0] wba, input integer wn, input [31:0] rba, input integer rn,
+           input integer be);
+	begin
+		case (c)
+			0: begin cl1.pr_wba = wba; cl1.pr_wn = wn; cl1.pr_rba = rba; cl1.pr_rn = rn; cl1.pr_be = be; cl1.pr_op = op; end
+			1: begin cl2.pr_wba = wba; cl2.pr_wn = wn; cl2.pr_rba = rba; cl2.pr_rn = rn; cl2.pr_be = be; cl2.pr_op = op; end
+			default: begin cl3.pr_wba = wba; cl3.pr_wn = wn; cl3.pr_rba = rba; cl3.pr_rn = rn; cl3.pr_be = be; cl3.pr_op = op; end
+		endcase
+		while (cl1.pr_op || cl2.pr_op || cl3.pr_op) @(posedge clk);
+		n_pair = n_pair + 1;
+	end
+endtask
+// the slave profiles: 0 random knobs; 1 writes land only at their B, late, and reads are sampled at AR (a read
+// that overtakes an overlapping write reads the old bytes); 2 reads are sampled at their beats, slowly, and
+// writes land at once (a write that overtakes an overlapping read shows its bytes); 3, 4 exactly L = 1, 32 late
+task hprof(input integer pf);
+	begin
+		lfix = 1'b0; fixed = 1'b0;
+		knobs;
+		case (pf)
+			1: begin late_mode = 1; snap_mode = 1; lat_b = 120; p_b = 30; lat_r = 2; p_r = 90; p_ar = 90; end
+			2: begin late_mode = 0; snap_mode = 0; lat_r = 120; p_r = 20; lat_b = 2; p_b = 90; p_aw = 90; p_w = 90; end
+			3: begin lfix = 1'b1; fixed = 1'b1; fix_lat = 1; end
+			4: begin lfix = 1'b1; fixed = 1'b1; fix_lat = 32; end
+			default: begin late_mode = 2; snap_mode = 2; end
+		endcase
+	end
+endtask
+// one directed shape on port c (word size b): 0 the read starts on the write's last word, 1 it ends on the
+// write's first, 2 it starts just after the write, 3 it ends just before, 4 the same words, 5 the write crosses
+// 4 KiB and the read covers only its far side, 6 as 0 with one byte of the shared word written
+task hshape(input integer c, input integer op, input integer sh);
+	integer b, wn, rn, be;
+	reg [31:0] a0, pb, kb;
+	begin
+		b = (c == 2) ? 16 : 8;
+		wn = (srnd(3) == 0) ? 1 + srnd(2) : 1 + srnd(40);
+		rn = (srnd(3) == 0) ? 1 + srnd(2) : 1 + srnd(40);
+		pb = part_base(c, srnd(3));
+		a0 = pb + 4096 + srnd(12) * 4096 + srnd(4096 / b) * b;
+		be = 0;
+		case (sh)
+			0: kb = a0 + (wn - 1) * b;
+			1: kb = a0 - (rn - 1) * b;
+			2: kb = a0 + wn * b;
+			3: kb = a0 - rn * b;
+			4: begin kb = a0; rn = wn; end
+			5: begin
+				a0 = (a0 & ~32'hFFF) + 4096 - (1 + srnd(8)) * b;
+				if (a0 + wn * b <= (a0 | 32'hFFF) + 1) wn = ((a0 | 32'hFFF) + 1 - a0) / b + 1 + srnd(8);
+				kb = (a0 | 32'hFFF) + 1;
+				if (kb + rn * b > a0 + wn * b + 64) rn = 1 + srnd(4);
+			end
+			default: begin kb = a0 + (wn - 1) * b; be = 1 << srnd(b); end
+		endcase
+		hpair(c, op, a0, wn, kb, rn, be);
 	end
 endtask
 
@@ -1113,7 +1267,7 @@ initial begin : main
 	pause = 1'b1;
 	hold_resets;
 	t_rst_rel = $time;
-	repeat (4) @(posedge clk);
+	repeat (300) @(posedge clk);   // the ports' handshakes publish their pointers
 `ifdef DDR_TB_XSTART
 	if (dut.tb_x !== 1'b0) `ERR("a register is still X after reset")
 	else $display("X: no register X after reset");
@@ -1206,6 +1360,39 @@ initial begin : main
 		for (k = 0; k < 8; k = k + 1) kstop(k & 1, k);
 		$display("K: %0d resets with a client clock stopped (%0d of them mid write burst); the port stayed closed, the others served",
 		         k, n_kmid);
+		tmask = 7;
+		traffic(nb_target / 8);
+		wait_quiet(300);
+		final_compare("final");
+		check_idle_falls;
+	end
+	else if (arm == "H") begin
+		// the read-after-write and write-after-read order, directed, then random traffic biased toward reuse
+		knobs_on = 1'b0;
+		@(posedge clk) run <= 1'b1;
+		for (k = 0; k < 5; k = k + 1) begin
+			hprof(k);
+			for (i = 0; i < 3; i = i + 1)
+				for (nx = 0; nx < 7; nx = nx + 1) begin
+					hshape(i, 1, nx); hshape(i, 1, nx);
+					if (nx == 0 || nx == 1 || nx == 4) hshape(i, 2, nx);
+				end
+			wait_clients_idle;
+			wait_quiet(100);
+			final_compare("directed pairs");
+		end
+		lfix = 1'b0; fixed = 1'b0; knobs_on = 1'b1; reuse10 = 7;
+		traffic(nb_target / 2);
+		wait_quiet(300);
+		final_compare("final");
+		check_idle_falls;
+		$display("H: %0d directed pairs over 5 slave profiles (RAW at, across and next to the write's ends, WAR), then reuse 70%%", n_pair);
+	end
+	else if (arm == "O") begin
+		@(posedge clk) run <= 1'b1;
+		for (k = 0; k < 9; k = k + 1) oside(k % 3);
+		$display("O: %0d lone resets of one side of an open port (%0d with a transaction in flight): closed until the other side's reset",
+		         k, n_omid);
 		tmask = 7;
 		traffic(nb_target / 8);
 		wait_quiet(300);
@@ -1340,6 +1527,7 @@ initial begin : main
 		// a corrupted splitter: open with no beats left (never issued, never a 256-beat burst)
 		for (k = 0; k < 4; k = k + 1) begin
 			nx = n_aw + n_ar;
+			@(negedge clk);      // between edges, so the next edge sees the deposited state whole
 			if (k < 2) begin
 				dut.p_vbuf.sp_open = 1; dut.p_vbuf.sp_w = k; dut.p_vbuf.sp_ok = 1; dut.p_vbuf.hd_left = 0;
 				dut.p_vbuf.hd_a = (HI - 64) >> 5; dut.p_vbuf.hd_first = 1;
@@ -1473,6 +1661,8 @@ localparam [31:0] LO = 32'h1E00_0000, HI = 32'h4000_0000, PS = 32'h1_0000;
 integer s = 1;
 integer nbursts = 0, target = 0, oob_n = 0, n_rst = 0, n_rst_mid = 0, n_zero = 0, n_val = 0, n_rzero = 0, n_owed = 0;
 integer en = 1, force_op = 0, last_n = 0, dir_op = 0, dir_n = 1, dir_oob = 0;
+integer pr_op = 0, pr_wn = 1, pr_rn = 1, pr_be = 0;   // arm H: 1 a write then a read, 2 a read then a write
+reg [31:0] pr_wba = 0, pr_rba = 0;
 reg [31:0] dir_ba = 0;
 reg [31:0] last_ba = 0, last_pb = 0;
 reg     busy = 1'b0, in_wb = 1'b0;
@@ -1508,7 +1698,10 @@ always @(posedge clk) begin : rd_check
 	reg [CW-1:0] d;
 	integer k, i, t, j, ok;
 	if (!hrst && ddr_axi4_tb.go && (readdatavalid === 1'bx || waitrequest === 1'bx)) `ERR($sformatf("client %0d: X on readdatavalid/waitrequest", CID))
-	if (readdatavalid === 1'b1 && !hrst && !ddr_axi4_tb.chk_off && (CID == 2 || !ddr_axi4_tb.real_cl)) begin
+	// arm O: after the clk side's lone reset the words still delivered must be the owed ones, in order (the
+	// rest of what was owed is lost and flushed at the client's own reset)
+	if (readdatavalid === 1'b1 && !hrst && (!ddr_axi4_tb.chk_off || (CID < 2 && ddr_axi4_tb.kx[CID % 2])) &&
+	    (CID == 2 || !ddr_axi4_tb.real_cl)) begin
 		if (eq_d.size() == 0) `ERR($sformatf("client %0d: readdatavalid with no read owed", CID))
 		else begin
 			d = eq_d.pop_front(); k = eq_k.pop_front(); i = eq_i.pop_front(); t = eq_t.pop_front();
@@ -1542,7 +1735,7 @@ integer hold = 0, since_rst = 0;   // client cycles since its own reset request:
 always @(posedge clk) begin
 	since_rst = rst ? 0 : since_rst + 1;
 	if ((read || write) && waitrequest && !rst && !hrst && ddr_axi4_tb.idle_seen && eq_d.size() == 0 && since_rst > 300 &&
-	    ddr_axi4_tb.port_clean(CID) &&
+	    ddr_axi4_tb.port_clean(CID) && ddr_axi4_tb.port_open(CID) &&
 	    ddr_axi4_tb.tm_mode[CID] == 0) begin
 		hold = hold + 1;
 		if (hold > ddr_axi4_tb.max_hold_run0) ddr_axi4_tb.max_hold_run0 = hold;
@@ -1596,7 +1789,7 @@ task pick(output [31:0] ba, output integer n, output integer oob);
 				default: ba = 32'hFFFF_FFFF - k * B + 1;             // wraps
 			endcase
 		end
-		else if (last_n > 0 && rnd(10) < 3) begin
+		else if (last_n > 0 && rnd(10) < ddr_axi4_tb.reuse10) begin
 			// the last burst's bytes again: a read after a write, a write after a read, overlapping
 			ba = last_ba + (rnd(2) ? 0 : rnd(last_n) * B);
 			pb = last_pb;
@@ -1632,13 +1825,15 @@ task do_write(input [31:0] ba, input integer n, input integer oob);
 		in_wb = 1'b1;
 		for (i = 0; i < n && !aborted; i = i + 1) begin
 			if (i > 0 && rnd(100) < 4) begin write <= 1'b0; repeat (1 + rnd(4)) @(posedge clk); end
-			if (i > 0 && rnd(1000) < 4 && ddr_axi4_tb.rst_ok[CID] && ddr_axi4_tb.tm_mode[CID] == 0 && force_op == 0 && dir_op == 0) begin
+			if (i > 0 && rnd(1000) < 4 && ddr_axi4_tb.rst_ok[CID] && ddr_axi4_tb.tm_mode[CID] == 0 && force_op == 0 && dir_op == 0 &&
+			    pr_op == 0) begin
 				do_reset(1);
 				aborted = 1'b1;
 			end
 			else begin
 				d = rdata_nz(0);
 				be = (rnd(10) < 6) ? {B{1'b1}} : rnd(1 << B);
+				if (pr_op != 0) be = (i == n - 1 && pr_be != 0) ? pr_be : {B{1'b1}};
 				if (i == 0 || rnd(10) < 7) begin address <= ba[31:LB0]; burstcount <= n; end
 				else begin address <= rnd(1 << 20); burstcount <= rnd(256); end   // ignored after the first beat
 				writedata <= d; byteenable <= be; write <= 1'b1;
@@ -1713,7 +1908,15 @@ initial begin : main
 	s = ddr_axi4_tb.seed * 104729 + CID * 7717 + 1;
 	wait (ddr_axi4_tb.go);
 	while (!ddr_axi4_tb.stop_all) begin
-		if (hrst || !(force_op != 0 || dir_op != 0 || (en && (ddr_axi4_tb.tm_mode[CID] != 0 || (!ddr_axi4_tb.pause && nbursts < target))))) begin
+		if (pr_op != 0 && !hrst) begin
+			busy = 1'b1; t_op = $time;
+			if (pr_op == 1) begin do_write(pr_wba, pr_wn, 0); do_read(pr_rba, pr_rn, 0); end
+			else begin do_read(pr_rba, pr_rn, 0); do_write(pr_wba, pr_wn, 0); end
+			nbursts = nbursts + 2;
+			pr_op = 0;
+			busy = 1'b0;
+		end
+		else if (hrst || !(force_op != 0 || dir_op != 0 || (en && (ddr_axi4_tb.tm_mode[CID] != 0 || (!ddr_axi4_tb.pause && nbursts < target))))) begin
 			busy = 1'b0; read <= 1'b0; write <= 1'b0;
 			@(posedge clk);
 		end

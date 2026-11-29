@@ -9,7 +9,8 @@
 # D8 one run at clk 50 MHz; W warm reset inside a W and an R burst; R1/R4 run storms; L1/L4 storms against a slave exactly L late (8, 16),
 # asserting the closed-form idle bound; E/EW/ER SLVERR pages on both, writes only, reads only; J a stray B, a stray R, an early RLAST,
 # RID 1, BID 1, each from rerr 0; N the slave stops answering; X every register starts X (DDR_TB_XSTART); F deposited states then reset;
-# K a warm reboot with a client clock stopped, started later; Q ram1's clock never runs; S the real clients (ddr_svc on ram2, a ddram-pattern
+# H1/H4 the order rule: directed read-after-write and write-after-read pairs at, across and beside a write's ends,
+# then reuse-biased traffic; K a warm reboot with a client clock stopped, started later; O one side of an open cross-clock port reset alone; Q ram1's clock never runs; S the real clients (ddr_svc on ram2, a ddram-pattern
 # client on ram1) with reset requests on their pending reads; T throughput figures at RD_OUT/WR_OUT 1 and 4, alone and contended.
 # Icarus 12 or later; without it here, the run moves into the r513-vl:local container.
 set -u
@@ -23,7 +24,7 @@ SEEDS=${DDR_TB_SEEDS:-1 2 3}
 NB=${DDR_TB_NB:-3500}
 JOBS=${DDR_TB_JOBS:-8}
 RTL=${DDR_TB_RTL:-sys/de25/ddr_axi4.sv}
-ARMS=${*:-A D1 D4 D8 R1 R4 L1 L4 E EW ER J N X F W K Q S}
+ARMS=${*:-A H1 H4 D1 D4 D8 R1 R4 L1 L4 E EW ER J N X F W K O Q S}
 mkdir -p "$O"
 # sys/ddr_svc.sv (arm S's ram2 client) assigns its output ram_bcnt in an always block, which Quartus takes and Icarus
 # does not: the bench builds a copy with that one port declared reg, and nothing else changed.
@@ -51,7 +52,9 @@ n=0
 for a in $ARMS; do
 	x=""
 	case $a in
-		D1|R1|E|EW|ER|J|N|F|A|W|K|Q|S) v=o1; build o1 "-DTB_RD_OUT=1 -DTB_WR_OUT=1 -DTB_MAXB=16" || exit 1 ;;
+		D1|R1|E|EW|ER|J|N|F|A|W|K|O|Q|S) v=o1; build o1 "-DTB_RD_OUT=1 -DTB_WR_OUT=1 -DTB_MAXB=16" || exit 1 ;;
+		H1) v=o1; build o1 "-DTB_RD_OUT=1 -DTB_WR_OUT=1 -DTB_MAXB=16" || exit 1 ;;
+		H4) v=o4; build o4 "-DTB_RD_OUT=4 -DTB_WR_OUT=4 -DTB_MAXB=32" || exit 1 ;;
 		D4|R4) v=o4; build o4 "-DTB_RD_OUT=4 -DTB_WR_OUT=4 -DTB_MAXB=32" || exit 1 ;;
 		D8) v=o1; x="+clkp=20000"; build o1 "-DTB_RD_OUT=1 -DTB_WR_OUT=1 -DTB_MAXB=16" || exit 1 ;;
 		L1) v=o1; x="+lat=8"; build o1 "-DTB_RD_OUT=1 -DTB_WR_OUT=1 -DTB_MAXB=16" || exit 1 ;;

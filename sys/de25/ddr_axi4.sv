@@ -65,17 +65,21 @@
 //    read is high and write low), so a read presented during a completion is held, not lost.
 //  * Shape. INCR bursts of full-width beats (AxSIZE 5), none crossing 4 KiB, at most MAXB beats; client words
 //    are packed into 32-byte beats within a burst and placed by WSTRB; reads pick the lanes. Order per client is
-//    the Avalon order: a client's read is issued only after its earlier writes have their B, its write only after
-//    its earlier reads have their last R. Up to WR_OUT writes and RD_OUT reads (each 1..4) are in flight at once.
+//    the Avalon order for every byte: a client's read waits only for its earlier writes it could overtake, those
+//    whose 32-byte beats overlap its own and whose B has not come (at most WR_OUT; the `hazard` block says why
+//    that set is complete); its write waits for all its earlier reads' last R (AXI orders neither way between
+//    the channels, and the scaler reads its words before it writes). Clients are not ordered against each other.
+//    Up to WR_OUT writes and RD_OUT reads (each 1..4) are in flight at once.
 //  * Arbitration per direction: vbuf, then ram2, then ram1; a ready ram1 or ram2 passed over AGE times wins the
 //    next grant (an aged ram1 first), so ram1 waits at most AGE grants of its direction.
 //  * Throughput, a slave answering L clk after each AW/AR/WLAST and ready otherwise (measured, bench arm T, at
 //    L 8/32/64). Alone, vbuf 16-word reads back to back: 1422/611/346 MB/s with RD_OUT 1, 1600/1600/1224 with
-//    RD_OUT 4. The scaler's pattern (one 16-word read outstanding, a 16-word write after each read's words) with
-//    ram1 single-word reads each waiting for its word, at L 32/64: RD_OUT 1, scaler reads 195/112 MB/s, its worst
-//    read 118/213 clk, ram1's worst 78/142 clk; RD_OUT 4, 226/144 MB/s, 95/159 clk, ram1 63/93 clk. The per-port
-//    order rule (a read waits for the port's earlier writes' B) limits the scaler: its reads alone at one
-//    outstanding reach 451/288 MB/s, with the write between them 226/144. 1080p60 needs 373 MB/s (24 bpp).
+//    RD_OUT 4. The scaler's pattern (one 16-word read outstanding, a 16-word write after each read's words, the
+//    next read elsewhere) with ram1 single-word reads each waiting for its word, at L 32/64: RD_OUT 1, scaler
+//    reads 333/182 MB/s, worst read 60/124 clk, ram1's worst 82/142 clk; RD_OUT 4, 343/242 MB/s, 56/89 clk, ram1
+//    62/91 clk. With the order rule of e5744d2..33d7da3 (a read waited for every earlier write's B) the same
+//    runs gave 195/112 and 226/144 MB/s. Its reads alone at one outstanding reach 451/288 MB/s: the remaining
+//    limit is the pattern's own one read in flight and the time of its writes. 1080p60 needs 373 MB/s (24 bpp).
 //  * `rerr` is sticky until reset: a non-OKAY B or R, a misplaced RLAST, a non-zero ID, a stray B or R. Read
 //    beats answered non-OKAY are delivered as zeros.
 //  * Resets. rst (clk; also vbuf's), rst_ram1 (ram1_clk), rst_ram2 (ram2_clk): synchronous, every register of
@@ -84,7 +88,11 @@
 //    A cross-clock port opens only once both its sides have come out of reset (a handshake through the crossing),
 //    so a client clock stopped through the reset, started later, or never running (the Template ties DDRAM_CLK to
 //    0) leaves that port closed (waitrequest high, nothing issued, no pointer trusted) and the other two served.
-//    A reset of one side alone while the port is open leaves the port closed until the other side's reset. While
+//    A reset of one side alone while the port is open (every clock running) closes the port until the other
+//    side's reset: the open side finishes the bursts it has granted (idle still rises), grants nothing more, and
+//    its client is held by waitrequest; a c side reset alone loses the words its client was owed, a clk side reset
+//    alone abandons the AXI side as below. Each side's published FIFO pointers hold from its reset until it has
+//    seen the other side fresh, so the open side never reads a pointer the reset moved (the g_hs block). While
 //    a domain is in reset its port holds waitrequest and the AXI valids are low from the first clk edge of rst:
 //    the slave sees the burst in flight abandoned, AWVALID/ARVALID/WVALID falling mid-burst with no WLAST and the
 //    B and R owed never taken. That is safe only because the HPS is resetting with it; any other reset must follow
@@ -315,7 +323,7 @@ reg  [7:0] wq_c `DDR_IV;            // 4 x 2 bits
 reg [31:0] wq_n `DDR_IV;            // 4 x 8 bits
 reg  [2:0] wq_wp `DDR_IV, wq_wr `DDR_IV, wq_bp `DDR_IV;
 reg  [7:0] wbeat `DDR_IV;
-reg  [2:0] wcnt0 `DDR_IV, wcnt1 `DDR_IV, wcnt2 `DDR_IV;   // real writes in flight, per port
+reg [107:0] wq_a `DDR_IV;           // 4 x 27 bits: each write's first beat, core byte address [31:5]
 reg  [2:0] wage0 `DDR_IV, wage1 `DDR_IV;
 
 // real reads in grant order, {port, beats}
@@ -328,7 +336,28 @@ reg  [2:0] rage0 `DDR_IV, rage1 `DDR_IV;
 
 wire [2:0] wr_out = wq_wp - wq_bp;
 wire [2:0] rd_out = rq_wp - rq_rp;
-wire [2:0] wcnt_z = {wcnt2 == 3'd0, wcnt1 == 3'd0, wcnt0 == 3'd0};
+
+// The read hazard. A read split of port p waits while a real write of port p whose beats overlap the split's
+// beats is unanswered (AW granted, B not yet taken): the wq entries from wq_bp, wr_out of them, at most WR_OUT.
+// That set holds every earlier write of p the read could overtake: p's commands leave its FIFO in order through
+// one splitter, so a read is offered only once every earlier write of p has been granted, and a granted write is
+// in wq until its B (a dropped write writes nothing). The compare is on 32-byte beats, so a read sharing even one
+// byte with such a write shares its beat; it errs only toward waiting.
+function automatic ovl(input [26:0] a1, input [7:0] n1, input [26:0] a2, input [7:0] n2);
+	ovl = {1'b0, a1} < {1'b0, a2} + {20'd0, n2} && {1'b0, a2} < {1'b0, a1} + {20'd0, n1};
+endfunction
+reg [2:0] hz;
+always @(*) begin : hazard
+	integer p, k;
+	reg [1:0] e;
+	hz = 3'd0;
+	for (p = 0; p < 3; p = p + 1)
+		for (k = 0; k < 4; k = k + 1) begin
+			e = wq_bp[1:0] + k[1:0];
+			if (k < wr_out && wq_c[e * 2 +: 2] == p[1:0] && ovl(wq_a[e * 27 +: 27], wq_n[e * 8 +: 8], sp_a[p], sp_n[p]))
+				hz[p] = 1'b1;
+		end
+end
 wire [2:0] rcnt_z = {rcnt2 == 3'd0, rcnt1 == 3'd0, rcnt0 == 3'd0};
 
 wire       aw_ok   = !m_awvalid && wr_out < WR_OUT;
@@ -349,12 +378,11 @@ assign m_wlast  = wh_last;
 wire       wgo     = m_wvalid & m_wready;
 assign m_bready = 1'b1;
 wire       b_take  = m_bvalid && wr_out != 3'd0;
-wire [1:0] bh_c    = wq_c[wq_bp[1:0] * 2 +: 2];
 
 /////////////////////////////// reads /////////////////////////////////////
 
 wire       ar_ok   = !m_arvalid && rd_out < RD_OUT;
-wire [2:0] rcand   = sp_v & ~sp_w & sp_rdy & wcnt_z & (~real_c | {3{ar_ok}});
+wire [2:0] rcand   = sp_v & ~sp_w & sp_rdy & ~hz & (~real_c | {3{ar_ok}});
 wire [2:0] gr      = pick(rcand, rage0 == AGE, rage1 == AGE);
 wire [1:0] gri     = idx(gr);
 wire       gr_any  = |gr;
@@ -387,7 +415,7 @@ always @(posedge clk) begin
 		m_awvalid <= 1'b0; m_awaddr <= 40'd0; m_awlen <= 8'd0;
 		m_arvalid <= 1'b0; m_araddr <= 40'd0; m_arlen <= 8'd0;
 		wq_c <= 8'd0; wq_n <= 32'd0; wq_wp <= 3'd0; wq_wr <= 3'd0; wq_bp <= 3'd0; wbeat <= 8'd0;
-		wcnt0 <= 3'd0; wcnt1 <= 3'd0; wcnt2 <= 3'd0; wage0 <= 3'd0; wage1 <= 3'd0;
+		wq_a <= 108'd0; wage0 <= 3'd0; wage1 <= 3'd0;
 		rq_c <= 8'd0; rq_n <= 32'd0; rq_wp <= 3'd0; rq_rp <= 3'd0; rbeat <= 8'd0;
 		rcnt0 <= 3'd0; rcnt1 <= 3'd0; rcnt2 <= 3'd0; rage0 <= 3'd0; rage1 <= 3'd0;
 	end
@@ -398,6 +426,7 @@ always @(posedge clk) begin
 		if (gw_real) begin
 			wq_c[wq_wp[1:0] * 2 +: 2] <= gwi;
 			wq_n[wq_wp[1:0] * 8 +: 8] <= sp_n[gwi];
+			wq_a[wq_wp[1:0] * 27 +: 27] <= sp_a[gwi];
 			wq_wp     <= wq_wp + 3'd1;
 			m_awvalid <= 1'b1;
 			m_awaddr  <= {8'd0, DDR_OFS + {sp_a[gwi], 5'd0}};
@@ -412,9 +441,6 @@ always @(posedge clk) begin
 			if (wh_last) wq_wr <= wq_wr + 3'd1;
 		end
 		if (b_take) wq_bp <= wq_bp + 3'd1;
-		wcnt0 <= wcnt0 + ((gw_real && gwi == 2'd0) ? 3'd1 : 3'd0) - ((b_take && bh_c == 2'd0) ? 3'd1 : 3'd0);
-		wcnt1 <= wcnt1 + ((gw_real && gwi == 2'd1) ? 3'd1 : 3'd0) - ((b_take && bh_c == 2'd1) ? 3'd1 : 3'd0);
-		wcnt2 <= wcnt2 + ((gw_real && gwi == 2'd2) ? 3'd1 : 3'd0) - ((b_take && bh_c == 2'd2) ? 3'd1 : 3'd0);
 		if (m_bvalid && (wr_out == 3'd0 || m_bresp != 2'b00 || m_bid != 5'd0)) rerr <= 1'b1;
 
 		// read grant
@@ -447,7 +473,7 @@ end
 
 `ifdef DDR_TB_XSTART
 wire tb_x = (^{run_r, idle, oob, rerr, m_awvalid, m_awaddr, m_awlen, m_arvalid, m_araddr, m_arlen, wq_c, wq_n,
-               wq_wp, wq_wr, wq_bp, wbeat, wcnt0, wcnt1, wcnt2, wage0, wage1, rq_c, rq_n, rq_wp, rq_rp, rbeat,
+               wq_wp, wq_wr, wq_bp, wbeat, wq_a, wage0, wage1, rq_c, rq_n, rq_wp, rq_rp, rbeat,
                rcnt0, rcnt1, rcnt2, rage0, rage1} === 1'bx) || p_ram1.tb_x || p_ram2.tb_x || p_vbuf.tb_x;
 `endif
 
@@ -596,20 +622,20 @@ wire [261:0] r_d;
 
 ddr_afifo #(.W(42), .A(CA), .XCLK(XCLK)) f_cmd
 (
-	.w_clk(c_clk), .w_rst(c_rst), .w_push(first | rd_acc), .w_d({c_req, c_write, bc, ba}), .w_full(cf_full), .w_used(),
-	.r_clk(clk), .r_rst(rst), .r_pop(ld), .r_q(cq), .r_v(cq_v), .r_count()
+	.w_clk(c_clk), .w_rst(c_rst), .w_pub(c_pub), .w_push(first | rd_acc), .w_d({c_req, c_write, bc, ba}), .w_full(cf_full),
+	.w_used(), .r_clk(clk), .r_rst(rst), .r_pub(k_pub), .r_trust(k_trust), .r_pop(ld), .r_q(cq), .r_v(cq_v), .r_count()
 );
 
 ddr_afifo #(.W(288), .A(DA), .XCLK(XCLK)) f_wr
 (
-	.w_clk(c_clk), .w_rst(c_rst), .w_push(wpush), .w_d({m_s, m_d}), .w_full(wf_full), .w_used(),
-	.r_clk(clk), .r_rst(rst), .r_pop(wpop_all), .r_q(w_q), .r_v(w_v), .r_count(w_cnt)
+	.w_clk(c_clk), .w_rst(c_rst), .w_pub(c_pub), .w_push(wpush), .w_d({m_s, m_d}), .w_full(wf_full), .w_used(),
+	.r_clk(clk), .r_rst(rst), .r_pub(k_pub), .r_trust(k_trust), .r_pop(wpop_all), .r_q(w_q), .r_v(w_v), .r_count(w_cnt)
 );
 
 ddr_afifo #(.W(262), .A(DA), .XCLK(XCLK)) f_rd
 (
-	.w_clk(clk), .w_rst(rst), .w_push(rpush_all), .w_d(r_d), .w_full(), .w_used(r_used),
-	.r_clk(c_clk), .r_rst(c_rst), .r_pop(rpop), .r_q(rq), .r_v(rq_f), .r_count()
+	.w_clk(clk), .w_rst(rst), .w_pub(k_pub), .w_push(rpush_all), .w_d(r_d), .w_full(), .w_used(r_used),
+	.r_clk(c_clk), .r_rst(c_rst), .r_pub(c_pub), .r_trust(c_trust), .r_pop(rpop), .r_q(rq), .r_v(rq_f), .r_count()
 );
 
 /////////////////////////////// clk ///////////////////////////////////////
@@ -655,7 +681,7 @@ wire   [15:0] e_n = sp_n, e_wcnt = w_cnt, e_wclaim = wclaim, e_rused = r_used, e
 wire          ws_room = (ws_wp - ws_rp) != 3'd4;
 wire          rs_room = (rs_wp - rs_rp) != 3'd4;
 assign        sp_rdy = sp_w ? (ws_room && e_wcnt - e_wclaim >= e_n) : (rs_room && e_rused + e_rresv + e_n <= DEPTH);
-assign        sp_v  = sp_open & (hd_left != 8'd0);
+assign        sp_v  = sp_open & (hd_left != 8'd0) & k_open;
 assign        ld    = k_open & cq_v & (~sp_v | (take & sp_l));
 assign        oob_p = ld & ~q_ok & ~q_nx;
 
@@ -728,11 +754,18 @@ always @(posedge clk) begin
 	end
 end
 
-// The opening handshake of a cross-clock port. Each side starts closed at its own reset and publishes a state:
-// c side 00 in reset, 01 out of it and waiting, 11 open; clk side 00 in reset, 01 having seen the c side's 01
-// after its own reset, 11 open. The c side opens on the clk side's 01, the clk side on the c side's 11; each code
-// is taken only when two successive samples agree. Until it opens a side moves no pointer and trusts none, so a
-// side whose clock was stopped through the other's reset, or never runs, keeps the port closed.
+// The opening handshake of a cross-clock port. Each side publishes a state: 00 in reset, 01 after it (the c side:
+// waiting; the clk side: it has seen the c side's 01 after its own reset), 11 open, 10 closed for good (it saw the
+// other side leave the open code: that side was reset alone). A code counts only once two successive samples
+// agree. The c side opens on the clk side's 01, the clk side on the c side's 11; either side, open, closes on any
+// other steady code and stays closed until its own reset. Each side's published FIFO pointers (the Gray
+// registers) hold their value from its reset until it has seen the other side fresh (the c side: the clk side's
+// 01; the clk side: the c side's 01), then follow its pointers, a few cycles before it shows its next code. So a
+// side reset alone never moves the pointers the other side reads: the open side finishes the bursts it has
+// granted from FIFO entries it already holds, grants nothing more, and the port stays closed until the other
+// side's reset; a side whose clock is stopped through a reset, or never runs, keeps the port closed.
+wire c_pub, k_pub;        // the side publishes its pointers
+wire c_trust, k_trust;    // the side trusts the far pointers it reads: open, or closed after being open
 `ifdef DDR_TB_XSTART
 wire htb_x;
 `endif
@@ -741,47 +774,62 @@ generate
 		(* preserve *) reg [1:0] ddrh_c_lwx `DDR_IV;   // c_clk
 		(* preserve *) reg [1:0] ddrh_k_lwx `DDR_IV;   // clk
 		reg  [1:0] hk_d `DDR_IV, hc_d `DDR_IV;
+		reg        cp `DDR_IV, kp `DDR_IV;
+		reg  [1:0] cdl `DDR_IV, kdl `DDR_IV;
 		wire [1:0] hk_s, hc_s;
 		lw_sync #(.W(2)) k2c (.clk(c_clk), .d(ddrh_k_lwx), .q(hk_s));
 		lw_sync #(.W(2)) c2k (.clk(clk), .d(ddrh_c_lwx), .q(hc_s));
+		wire k_st = hk_s == hk_d;
+		wire c_st = hc_s == hc_d;
 		always @(posedge c_clk) begin
 			if (c_rst) begin
-				ddrh_c_lwx <= 2'b00;
-				hk_d       <= 2'b00;
+				ddrh_c_lwx <= 2'b00; hk_d <= 2'b00; cp <= 1'b0; cdl <= 2'd0;
 			end
 			else begin
 				hk_d <= hk_s;
-				if (ddrh_c_lwx == 2'b01) begin
-					if (hk_s == 2'b01 && hk_d == 2'b01) ddrh_c_lwx <= 2'b11;
-				end
-				else if (ddrh_c_lwx != 2'b11) ddrh_c_lwx <= 2'b01;
+				case (ddrh_c_lwx)
+					2'b00: ddrh_c_lwx <= 2'b01;
+					2'b01: if (!cp) cp <= k_st && hk_s == 2'b01;
+					       else if (cdl != 2'd3) cdl <= cdl + 2'd1;
+					       else ddrh_c_lwx <= 2'b11;
+					2'b11: if (k_st && hk_s != 2'b01 && hk_s != 2'b11) ddrh_c_lwx <= 2'b10;
+					default: ;
+				endcase
 			end
 		end
 		always @(posedge clk) begin
 			if (rst) begin
-				ddrh_k_lwx <= 2'b00;
-				hc_d       <= 2'b00;
+				ddrh_k_lwx <= 2'b00; hc_d <= 2'b00; kp <= 1'b0; kdl <= 2'd0;
 			end
 			else begin
 				hc_d <= hc_s;
-				if (ddrh_k_lwx == 2'b00) begin
-					if (hc_s == 2'b01 && hc_d == 2'b01) ddrh_k_lwx <= 2'b01;
-				end
-				else if (ddrh_k_lwx == 2'b01) begin
-					if (hc_s == 2'b11 && hc_d == 2'b11) ddrh_k_lwx <= 2'b11;
-				end
-				else if (ddrh_k_lwx != 2'b11) ddrh_k_lwx <= 2'b00;
+				case (ddrh_k_lwx)
+					2'b00: if (!kp) kp <= c_st && hc_s == 2'b01;
+					       else if (kdl != 2'd3) kdl <= kdl + 2'd1;
+					       else ddrh_k_lwx <= 2'b01;
+					2'b01: if (c_st && hc_s == 2'b11) ddrh_k_lwx <= 2'b11;
+					2'b11: if (c_st && hc_s != 2'b11) ddrh_k_lwx <= 2'b10;
+					default: ;
+				endcase
 			end
 		end
-		assign c_open = ddrh_c_lwx == 2'b11;
-		assign k_open = ddrh_k_lwx == 2'b11;
+		assign c_open  = ddrh_c_lwx == 2'b11;
+		assign k_open  = ddrh_k_lwx == 2'b11;
+		assign c_pub   = cp;
+		assign k_pub   = kp;
+		assign c_trust = ddrh_c_lwx[1];
+		assign k_trust = ddrh_k_lwx[1];
 `ifdef DDR_TB_XSTART
-		assign htb_x = (^{ddrh_c_lwx, ddrh_k_lwx, hk_d, hc_d}) === 1'bx;
+		assign htb_x = (^{ddrh_c_lwx, ddrh_k_lwx, hk_d, hc_d, cp, kp, cdl, kdl}) === 1'bx;
 `endif
 	end
 	else begin : g_nhs
-		assign c_open = 1'b1;
-		assign k_open = 1'b1;
+		assign c_open  = 1'b1;
+		assign k_open  = 1'b1;
+		assign c_pub   = 1'b1;
+		assign k_pub   = 1'b1;
+		assign c_trust = 1'b1;
+		assign k_trust = 1'b1;
 `ifdef DDR_TB_XSTART
 		assign htb_x = 1'b0;
 `endif
@@ -807,6 +855,7 @@ module ddr_afifo #(parameter W = 8, parameter A = 2, parameter XCLK = 1)
 (
 	input wire          w_clk,
 	input wire          w_rst,
+	input wire          w_pub,      // publish wp to the reader (else its Gray register holds)
 	input wire          w_push,     // ignored while w_full
 	input wire  [W-1:0] w_d,
 	output wire         w_full,
@@ -814,6 +863,8 @@ module ddr_afifo #(parameter W = 8, parameter A = 2, parameter XCLK = 1)
 
 	input wire          r_clk,
 	input wire          r_rst,
+	input wire          r_pub,      // publish rp to the writer
+	input wire          r_trust,    // the writer's pointer may be read: r_v is 0 until then
 	input wire          r_pop,      // ignored while !r_v
 	output reg  [W-1:0] r_q,        // data only, qualified by r_v
 	output reg          r_v `DDR_IV,
@@ -867,7 +918,7 @@ always @(posedge r_clk) begin
 	end
 	else begin
 		rp  <= rp_n;
-		r_v <= rp_n != wp_r;
+		r_v <= r_trust && rp_n != wp_r;
 	end
 end
 
@@ -876,8 +927,8 @@ generate
 		(* preserve *) reg [A:0] ddrf_w_lwgray `DDR_IV;   // w_clk
 		(* preserve *) reg [A:0] ddrf_r_lwgray `DDR_IV;   // r_clk
 		wire [A:0] wg_s, rg_s;
-		always @(posedge w_clk) ddrf_w_lwgray <= wp ^ (wp >> 1);   // reset through wp
-		always @(posedge r_clk) ddrf_r_lwgray <= rp ^ (rp >> 1);
+		always @(posedge w_clk) if (w_pub) ddrf_w_lwgray <= wp ^ (wp >> 1);   // held through a reset until published
+		always @(posedge r_clk) if (r_pub) ddrf_r_lwgray <= rp ^ (rp >> 1);
 		lw_sync #(.W(A + 1), .GRAY(1)) w_sync (.clk(r_clk), .d(ddrf_w_lwgray), .q(wg_s));
 		lw_sync #(.W(A + 1), .GRAY(1)) r_sync (.clk(w_clk), .d(ddrf_r_lwgray), .q(rg_s));
 		assign wp_r  = g2b(wg_s);
