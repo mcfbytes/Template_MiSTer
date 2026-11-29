@@ -46,8 +46,9 @@ SEEDS=${LW_TB_SEEDS:-1 2 3}
 if [ -z "${A5_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]'; then
   if [ -n "${LW_TB_IMAGE:-}" ]; then
     mkdir -p "$O"; OA=$(cd "$O" && pwd)
-    case $OA in "$PWD"/*) V="";; *) V="-v $OA:$OA";; esac
-    exec docker run --rm -u "$(id -u):$(id -g)" $V -e A5_TB_ARMS="$ARMS" -e A5_TB_OUT="$OA" -e A5_SRC="$SRC" \
+    # under the repository the directory is already in the /w mount: name it there; elsewhere mount it as itself
+    case $OA in "$PWD") V=""; OI=/w;; "$PWD"/*) V=""; OI=/w/${OA#"$PWD"/};; *) V="-v $OA:$OA"; OI=$OA;; esac
+    exec docker run --rm -u "$(id -u):$(id -g)" $V -e A5_TB_ARMS="$ARMS" -e A5_TB_OUT="$OI" -e A5_SRC="$SRC" \
       -e A5_JOBS="$JOBS" -e LW_TB_SEEDS="$SEEDS" -e A5_QUICK="${A5_QUICK:-}" -e A5_FAULTS="${A5_FAULTS:-}" -e A5_INNER=1 -v "$PWD:/w" -w /w \
       "$LW_TB_IMAGE" sh tb/de25/run.sh
   fi
