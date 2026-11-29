@@ -150,7 +150,12 @@ endfunction
 
 localparam DEPTH = 1 << AW;
 
-(* ramstyle = "M10K" *) reg [45:0] fram [0:DEPTH-1];   // {type[1:0], index[11:0], data[31:0]}
+`ifdef MISTER_DE25
+(* ramstyle = "M20K" *)
+`else
+(* ramstyle = "M10K" *)
+`endif
+reg [45:0] fram [0:DEPTH-1];   // {type[1:0], index[11:0], data[31:0]}
 
 reg  [AW:0] wspec = 0;              // the next entry
 reg  [AW:0] wcom  = 0;              // past the last committed entry

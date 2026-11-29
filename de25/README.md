@@ -121,9 +121,9 @@ releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
 - F: `Template.sv` `old_rd`, `old_btn` at module scope. G: `Template.sv` `clk_sys` declared before `hps_io`.
 - H: `sys/hps_io.sv` the PS/2 devices' nets (`kbd_*`, `mouse_*`) at module scope, the generate block's own
   declarations kept for the DE10; with `PS2DIV` = 0 the two `*_data_host` wires are tied to 0.
-- Not edited, listed: `(* ramstyle = "M10K" *)` in `sys/lw_pad.sv`, `lw_sector.sv`, `lw_lane.sv` and `lw_osd.sv`
-  is ignored on this family (it has no M10K; Quartus builds such arrays from what it has), a cost in size and
-  timing, not correctness. `rtl/lfsr.v` (the Template core's) is a free-running `lcell` ring oscillator: it runs
+- I: `(* ramstyle = "M10K" *)` in `sys/lw_pad.sv` (2), `lw_sector.sv`, `lw_lane.sv` (2) and `lw_osd.sv` reads
+  `"M20K"`: this family has no M10K, and Quartus Pro rejects the value (272006), not ignores it.
+- Not edited, listed: `rtl/lfsr.v` (the Template core's) is a free-running `lcell` ring oscillator: it runs
   from configuration, before the release, which the gates cannot stop; it is the core's text, not the shell's.
 
 ## Porting a core

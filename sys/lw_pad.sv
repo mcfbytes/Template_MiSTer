@@ -121,13 +121,23 @@ wire       st_s = st && wspn;
 `ifdef MISTER_LW_KBM
 // one M10K: the level slots at their source (0-29), the event FIFO {opcode, word} at 32-47: a spinner's word
 // {16'd0, index, data[7:0]}, a key frame's its data, a mouse store's {7'd0, index[0], data[23:0]}
-(* ramstyle = "M10K" *) reg [39:0] pram [0:63];
+`ifdef MISTER_DE25
+(* ramstyle = "M20K" *)
+`else
+(* ramstyle = "M10K" *)
+`endif
+reg [39:0] pram [0:63];
 reg [39:0] pq;
 reg [31:0] dirty = 0;               // by source; only the 30 level sources are ever set
 wire [31:0] ewd = (wop == 8'h1A) ? {16'd0, widx, wdata[7:0]} : (wop == 8'h04) ? {7'd0, widx[0], wdata[23:0]} : wdata;
 `else
 // one M10K: the level slots at their source (0-29), the spinner FIFO {index, data[7:0]} at 32-47
-(* ramstyle = "M10K" *) reg [31:0] pram [0:63];
+`ifdef MISTER_DE25
+(* ramstyle = "M20K" *)
+`else
+(* ramstyle = "M10K" *)
+`endif
+reg [31:0] pram [0:63];
 reg [31:0] pq;
 reg [31:0] dirty = 0;               // by source; only the 24 level sources are ever set
 `endif

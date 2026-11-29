@@ -73,7 +73,12 @@ function automatic [AW:0] g2b(input [AW:0] g);
 endfunction
 
 // {be[3:0], word[10:0], data[31:0]}, written on clk_100m, read on clk_sys
-(* ramstyle = "M10K" *) reg [46:0] fram [0:DEPTH-1];
+`ifdef MISTER_DE25
+(* ramstyle = "M20K" *)
+`else
+(* ramstyle = "M10K" *)
+`endif
+reg [46:0] fram [0:DEPTH-1];
 
 /////////////////////////////// clk_100m //////////////////////////////////
 

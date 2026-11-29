@@ -111,9 +111,19 @@ function automatic [RAW:0] g2r(input [RAW:0] g);
 endfunction
 
 // {kind[1:0], sel[1:0], data[15:0]}
-(* ramstyle = "M10K" *) reg [19:0] fram [0:DEPTH-1];
+`ifdef MISTER_DE25
+(* ramstyle = "M20K" *)
+`else
+(* ramstyle = "M10K" *)
+`endif
+reg [19:0] fram [0:DEPTH-1];
 // reply words, written on clk_sys, read on clk_100m
-(* ramstyle = "M10K" *) reg [15:0] rram [0:RDEPTH-1];
+`ifdef MISTER_DE25
+(* ramstyle = "M20K" *)
+`else
+(* ramstyle = "M10K" *)
+`endif
+reg [15:0] rram [0:RDEPTH-1];
 
 /////////////////////////////// clk_100m //////////////////////////////////
 
