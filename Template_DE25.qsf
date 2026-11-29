@@ -40,6 +40,8 @@ set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
 # Not on this board in this revision: MISTER_OCRAM* (the build stops, naming de25_builds_no_OCRAM_tier),
 # MISTER_DUAL_SDRAM. The framework's other LW macros (Template.qsf) apply as they do there.
 
+# the shell's clock gate (de25/ip/make-ip.sh writes the variant, quartus_ipgenerate its RTL); a qip may not list it
+set_global_assignment -name IP_FILE de25/ip/de25_clkgate.ip
 # the framework, then the core
 set_global_assignment -name QIP_FILE de25/de25.qip
 set_global_assignment -name QIP_FILE de25/files_de25.qip

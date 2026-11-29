@@ -13,8 +13,8 @@ set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) .
 set_global_assignment -name SOURCE_FILE        [file join $::quartus(qip_path) ../sys/de25/de25_map.vh ]
 # sys/de25's files include "de25_map.vh" by its bare name
 set_global_assignment -name SEARCH_PATH        [file join $::quartus(qip_path) ../sys/de25 ]
-# the shell's clock gate (de25/ip/make-ip.sh writes the variant, quartus_ipgenerate its RTL)
-set_global_assignment -name IP_FILE            [file join $::quartus(qip_path) ip/de25_clkgate.ip ]
+# the shell's clock gate is listed in Template_DE25.qsf: Quartus Pro refuses IP_FILE inside a qip (125091),
+# and that Tcl error drops every line after it
 # the shared sys/ files, unchanged
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/hps_io.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_cdc.sv ]
