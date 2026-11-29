@@ -157,6 +157,9 @@ def scan(f):
     arrays = set()
     for ln, s in stmts(text):
         st = s.strip()
+        # a block label (`begin : name`, `end : name`) heads the next statement: drop it
+        mL = re.match(r':\s*\w+\s*', st)
+        if mL: ln, st = ln + mL.group(0).count('\n'), st[mL.end():]
         if not st: continue
         mA = re.search(r'\b(always\w*|initial)\b', st)
         if not inproc and mA:
