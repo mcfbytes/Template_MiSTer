@@ -61,4 +61,49 @@ module lcell(input wire in, output wire out);
 assign out = 1'b0;
 endmodule
 
+// The IOPLLs of de25/ip/make-ip.sh, as models: outclk_0 at the nominal frequency from the first refclk edge after
+// rst falls, locked LOCK_NS later; both stop at once while rst is high (an IOPLL in reset has no output). The core's
+// de25_pll_core passes refclk through, so every bench of the core keeps the clock it had with the pass-through pll.
+module de25_iopll_model #(parameter real HALF_NS = 5.0, parameter real LOCK_NS = 200.0)
+(
+	input  wire refclk,
+	input  wire rst,
+	output reg  outclk_0 = 1'b0,
+	output reg  locked = 1'b0
+);
+reg run = 1'b0;
+always @(posedge refclk or posedge rst) begin
+	if (rst) run <= 1'b0;
+	else run <= 1'b1;
+end
+`ifdef VERILATOR
+// top.sh's lint (--no-timing) reads the ports only: the clock is the reference's
+always @* begin outclk_0 = refclk & run; locked = run; end
+`else
+always @(posedge rst) begin locked <= 1'b0; outclk_0 <= 1'b0; end
+initial forever begin
+	wait (run === 1'b1);
+	#(HALF_NS) if (run === 1'b1) outclk_0 = ~outclk_0; else outclk_0 = 1'b0;
+end
+always @(posedge run) begin
+	#(LOCK_NS) if (run === 1'b1) locked <= 1'b1;
+end
+`endif
+endmodule
+
+module de25_pll_ddr(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
+de25_iopll_model #(.HALF_NS(5.0)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
+endmodule
+module de25_pll_pix(input wire refclk, input wire rst, output wire outclk_0, output wire outclk_1, output wire locked);
+de25_iopll_model #(.HALF_NS(3.367)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
+assign outclk_1 = ~outclk_0 & locked;
+endmodule
+module de25_pll_audio(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
+de25_iopll_model #(.HALF_NS(20.345)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
+endmodule
+module de25_pll_core(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
+assign outclk_0 = refclk;
+assign locked   = 1'b1;
+endmodule
+
 `default_nettype wire

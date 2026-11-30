@@ -6,23 +6,36 @@
 #   z50   50 MHz with the reset cells and the stage-2 gate's enable starting at 0 (DE25_TB_RS0), the rest at X:
 #         with x50, no reset rests on a flop's power-up value while its clock is stopped
 #   i50   50 MHz with the declaration initial values, as Quartus builds it
-#   v50   x50 with the scan-out block built (MISTER_DE25_VIDEO, which compile 1 leaves off)
+#   v50   x50 with the video macro (MISTER_DE25_VIDEO, Template_DE25.qsf's): ascal (sys/ascal.vhd as GHDL's netlist,
+#         N_BURST 256 as the Template builds it), ddr_axi4 against the bench's F2SDRAM slave, the scan-out block,
+#         de25_hdmi_out and audio_out, the PLL models of de25_stubs.sv; a small video mode set by the bench
+#   v100  v50 at 100 MHz
 #   lint  verilator --lint-only -Wall over the same design, without and with the video macro: any %Error, and any
 #         implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus implicit-net warning
 #   F     (tb/de25/top.sh F) fault injection: each mutant of tb/de25/top_faults.txt is built into a scratch copy of
-#         the tree and its run must FAIL; a mutation that does not change its file fails the arm too
+#         the tree and its run must FAIL; a mutation that does not change its file fails the arm too; DE25_TB_JOBS
+#         (default 4, at most 8) mutants run at a time
 # rtl/cos.sv is replaced by de25_stubs.sv's constant (Icarus cannot read its table), as arm E of tb/run.sh does.
 # usage: tb/de25/top.sh [F]
 # env:   DE25_TB_OUT    logs and build products (default tb/out/de25)
 #        DE25_TB_IMAGE  an image with Icarus Verilog >= 12 and verilator, when the host has none (docker run)
+# The video arms need sys/ascal.vhd as Verilog: GHDL (>= 4, on the host, outside the image) synthesises it to
+# $O/ascal_nl.v with the build's generics; without GHDL and without that file the arms are DID NOT RUN (exit 2).
 set -eu
 cd "$(dirname "$0")/../.."
 O=${DE25_TB_OUT:-tb/out/de25}
 ARM=${1:-}
+mkdir -p "$O"
+if [ -z "${DE25_TB_INNER:-}" ] && command -v ghdl >/dev/null && { [ ! -f "$O/ascal_nl.v" ] || [ sys/ascal.vhd -nt "$O/ascal_nl.v" ]; }; then
+	# RAMBASE 0x1E000000, RAMSIZE 0x00800000, N_BURST 256, N_DW 128, N_AW 28, FRAC 8, PALETTE2 false
+	ghdl --synth --std=08 -frelaxed -Wno-hide --out=verilog -gRAMBASE=00011110000000000000000000000000 \
+		-gRAMSIZE=00000000100000000000000000000000 -gN_BURST=256 -gN_AW=28 -gN_DW=128 -gFRAC=8 -gPALETTE2=false \
+		sys/ascal.vhd -e ascal > "$O/ascal_nl.v.tmp" 2> "$O/ascal_nl.err" && mv "$O/ascal_nl.v.tmp" "$O/ascal_nl.v"
+fi
 
 if [ -z "${DE25_TB_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]'; then
 	[ -n "${DE25_TB_IMAGE:-}" ] || { echo "tb/de25/top.sh: needs Icarus Verilog >= 12, or DE25_TB_IMAGE" >&2; exit 2; }
-	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" \
+	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -e DE25_TB_JOBS="${DE25_TB_JOBS:-4}" \
 		-v "$PWD:/w" -w /w "$DE25_TB_IMAGE" sh tb/de25/top.sh $ARM
 fi
 
@@ -38,8 +51,30 @@ printf '`define BUILD_DATE "000000"' > "$O/build_id.v"
 python3 -I - "$O/xcheck.vh" de25/de25_top.sv sys/de25/sys_top_de25.sv <<'PYEOF'
 import re, sys
 dst, top, sysf = sys.argv[1:4]
+BASE = {'MISTER_DE25', 'MISTER_LW', 'MISTER_LW_PAD', 'MISTER_LW_EVT'}   # top.sh's DEFS
+def pre(src, defs):
+    # the `ifdef/`ifndef/`elsif/`else/`endif lines, evaluated against defs (only these decide what is kept)
+    out, stack = [], []   # stack: (this branch live, some branch taken, parent live)
+    live = True
+    for l in src.split('\n'):
+        m = re.match(r'\s*`(ifdef|ifndef|elsif|else|endif)\b\s*(\w*)', l)
+        if not m: out.append(l if live else ''); continue
+        k, name = m.groups()
+        if k in ('ifdef', 'ifndef'):
+            c = (name in defs) == (k == 'ifdef')
+            stack.append((live and c, c, live)); live = live and c
+        elif k == 'elsif':
+            a, taken, par = stack.pop(); c = (not taken) and name in defs
+            stack.append((par and c, taken or c, par)); live = par and c
+        elif k == 'else':
+            a, taken, par = stack.pop(); stack.append((par and not taken, True, par)); live = par and not taken
+        else:
+            a, taken, par = stack.pop(); live = par
+        out.append('')
+    return '\n'.join(out)
+DEFS = BASE
 def body(path, module):
-    src = re.sub(r'//[^\n]*', '', open(path).read())
+    src = pre(re.sub(r'//[^\n]*', '', open(path).read()), DEFS)
     return re.search(r'\bmodule\s+%s\b(.*?)\bendmodule\b' % module, src, re.S).group(1)
 def domains(text):
     regs = set(re.findall(r'\breg\b\s*(?:\[[^\]]*\]\s*)?(\w+)\s*`DE25_I', text))
@@ -63,21 +98,28 @@ def domains(text):
         sys.exit('top.sh: registers with no clocked always block: ' + ', '.join(sorted(left)))
     return dom
 RST = {'clk_br': 'rst_br', 'clk_lw': 'rst_lw', 'clk50': 'rst_50', 'clk_sys': 'rst_sys', 'clk_vid': 'rst_vid', 'ram_clk': 'rst_ram',
-       'clk': 'rst'}
-groups = []   # (reset net, [registers])
-for clk, regs in domains(body(top, 'de25_top')).items():
-    groups.append(('dut.' + RST[clk], ['dut.' + r for r in sorted(regs)]))
-for clk, regs in domains(body(sysf, 'sys_top_de25')).items():
-    groups.append(('dut.sys_top.' + RST[clk], ['dut.sys_top.' + r for r in sorted(regs)]))
-for inst in ('sync_v', 'sync_h'):
-    for clk, regs in domains(body(sysf, 'de25_sync_fix')).items():
-        p = 'dut.sys_top.%s.' % inst
-        groups.append((p + RST[clk], [p + r for r in sorted(regs)]))
-n = sum(len(g[1]) for g in groups)
+       'clk': 'rst', 'clk_f2s': 'rst_f2s', 'clk_ddr': 'rst_ddr', 'clk_hdmi': 'rst_hdmi', 'clk_audio': 'rst_aud'}
+def collect():
+    groups = []   # (reset net, [registers])
+    for clk, regs in domains(body(top, 'de25_top')).items():
+        groups.append(('dut.' + RST[clk], ['dut.' + r for r in sorted(regs)]))
+    for clk, regs in domains(body(sysf, 'sys_top_de25')).items():
+        groups.append(('dut.sys_top.' + RST[clk], ['dut.sys_top.' + r for r in sorted(regs)]))
+    for inst in ('sync_v', 'sync_h'):
+        for clk, regs in domains(body(sysf, 'de25_sync_fix')).items():
+            p = 'dut.sys_top.%s.' % inst
+            groups.append((p + RST[clk], [p + r for r in sorted(regs)]))
+    return groups
+DEFS = BASE; plain = collect()
+DEFS = BASE | {'MISTER_DE25_VIDEO'}; video = collect()
+# each group once: in both builds, or under the video macro, or without it
+allg = [(g, 'both' if g in video else 'plain') for g in plain] + [(g, 'video') for g in video if g not in plain]
+n = sum(len(g[1]) for g, w in allg)
 with open(dst, 'w') as f:
-    f.write('// generated by tb/de25/top.sh: %d registers in %d domain groups\n' % (n, len(groups)))
+    f.write('// generated by tb/de25/top.sh: %d registers in %d domain groups (both builds together)\n' % (n, len(allg)))
     f.write('task automatic xcheck_run;\n\tbegin\n\t\tfork\n')
-    for k, (rst, regs) in enumerate(groups):
+    for k, ((rst, regs), which) in enumerate(allg):
+        if which != 'both': f.write('`ifdef MISTER_DE25_VIDEO\n' if which == 'video' else '`ifndef MISTER_DE25_VIDEO\n')
         f.write('\t\tbegin : xd%d\n\t\t\tinteger t;\n\t\t\twait (dut.ninit_done === 1\'b0);\n\t\t\tt = 0;\n' % k)
         f.write('\t\t\twhile (%s !== 1\'b0 && t < 400000) begin #0.5; t = t + 1; end\n' % rst)
         f.write('\t\t\tif (%s !== 1\'b0) $display("  -- xcheck: %s never ends (its clock does not run): %d registers '
@@ -86,8 +128,9 @@ with open(dst, 'w') as f:
             f.write('\t\t\t\txn = xn + 1;\n\t\t\t\tif ((^%s) === 1\'bx) begin $display("FAIL X after the reset: %s"); '
                     'xbad = xbad + 1; end\n' % (r, r))
         f.write('\t\t\tend\n\t\tend\n')
+        if which != 'both': f.write('`endif\n')
     f.write('\t\tjoin\n\t\txdone = 1\'b1;\n\tend\nendtask\n')
-print('top.sh: xcheck over %d registers in %d groups' % (n, len(groups)))
+print('top.sh: xcheck over %d registers in %d groups (both builds)' % (n, len(allg)))
 PYEOF
 
 SRC="tb/de25/top_tb.sv tb/de25/hps_subsys_bfm.sv tb/de25/de25_stubs.sv de25/de25_top.sv sys/de25/sys_top_de25.sv
@@ -97,13 +140,74 @@ SRC="tb/de25/top_tb.sv tb/de25/hps_subsys_bfm.sv tb/de25/de25_stubs.sv de25/de25
  Template.sv rtl/lfsr.v rtl/mycore.v de25/rtl/pll.sv"
 DEFS="-DMISTER_DE25=1 -DMISTER_LW=1 -DMISTER_LW_PAD=1 -DMISTER_LW_EVT=1"
 VIDEO="-DMISTER_DE25_VIDEO=1"
+VSRC="sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/scanlines.v sys/shadowmask.sv
+ $O/osd_tb.v sys/math.sv $O/ddr_svc_tb.sv tb/de25/audio_out_stub.sv
+ $O/ascal_wrap.sv $O/ascal_nl.v"
+# sys/ddr_svc.sv assigns its output ram_bcnt in an always block, which Quartus takes and Icarus does not: the bench
+# builds a copy with that one port declared reg, nothing else changed (as tb/de25/run_ddr.sh does)
+sed 's/^\(\toutput\)  \[7:0\] ram_bcnt,/\1 reg [7:0] ram_bcnt,/' sys/ddr_svc.sv > "$O/ddr_svc_tb.sv"
+[ "$(diff sys/ddr_svc.sv "$O/ddr_svc_tb.sv" | grep -c '^[<>]')" = 2 ] || { echo "tb/de25/top.sh: the ddr_svc copy is not the one-line change" >&2; exit 1; }
+# sys/osd.v (upstream's) relies on the device's power-up 0 in about forty registers with no initial value or reset
+# (its pixel-enable divider among them), which Icarus holds at X forever: the bench builds a copy in which every
+# register declared without a value is given 0, nothing else changed
+python3 -I - sys/osd.v "$O/osd_tb.v" <<'PYEOF'
+import re, sys
+src, dst = sys.argv[1:3]
+def z(m):
+    names = [n.strip() for n in m.group(3).split(',')]
+    if any('=' in n or '[' in n for n in names): return m.group(0)
+    return m.group(1) + m.group(2) + ', '.join(n + ' = 0' for n in names) + ';'
+out = re.sub(r'^(\s*(?:\(\*[^*]*\*\)\s*)?reg\s+)((?:\[[^\]]+\]\s*)?)([\w\s,]+);', z, open(src).read(), flags=re.M)
+open(dst, 'w').write(out)
+PYEOF
+[ -f "$O/ascal_nl.v" ] || { echo "tb/de25/top.sh: DID NOT RUN: no $O/ascal_nl.v (GHDL on the host makes it)" >&2; exit 2; }
+# the netlist under the name ascal_nl, and an `ascal` taking sys_top_de25's generics, checking them against it
+python3 -I - "$O/ascal_nl.v" "$O/ascal_wrap.sv" <<'PYEOF'
+import re, sys
+nl, wrap = sys.argv[1:3]
+s = open(nl).read()
+if re.search(r'^module ascal\b', s, re.M):
+    # every register and memory of the netlist starts at 0, as the device's registers and M20K blocks power up and
+    # as the VHDL's integer signals start (their range's left bound); GHDL writes them uninitialised, which Icarus
+    # holds at X forever (tb/de25/ascal_ddr.sh's Verilator runs use --x-initial 0 for the same thing)
+    s = re.sub(r'^module ascal\b', 'module ascal_nl', s, count=1, flags=re.M)
+    s = re.sub(r'^(\s*reg\s+(?:\[[^\]]+\]\s*)?\w+)\s*;', r'\1 = 0;', s, flags=re.M)
+    # GHDL's don't-cares (N'bX) are 0, as Verilator's --x-assign 0 makes them
+    s = re.sub(r"(\d+)'b[Xx]\b", r"\1'b0", s)
+    mems = re.findall(r'reg\s+\[[^\]]+\]\s+(\w+)\[(\d+):0\]\s*;\s*// memory', s)
+    init = ''.join('  integer zi_%s;\n  initial for (zi_%s = 0; zi_%s <= %s; zi_%s = zi_%s + 1) %s[zi_%s] = 0;\n'
+                   % ((m,) * 3 + (n,) + (m,) * 2 + (m, m)) for m, n in mems)
+    s = re.sub(r'^endmodule', init + 'endmodule', s, count=1, flags=re.M)
+    open(nl, 'w').write(s)
+hdr = re.search(r'^module ascal_nl\s*\((.*?)\);', s, re.M | re.S).group(1)
+ports = [(m.group(1), m.group(2) or '', m.group(3)) for m in re.finditer(r'(input|output)\s+(\[[^]]+\])?\s*(\w+)', hdr)]
+w = ['// generated by tb/de25/top.sh from %s' % nl, '`timescale 1ns/1ps',
+     'module ascal #(parameter RAMBASE = 0, RAMSIZE = 0, PALETTE2 = "", ADAPTIVE = "", DOWNSCALE_NN = "",',
+     '  DOWNSCALE = "", FRAC = 0, N_BURST = 0, N_DW = 0, N_AW = 0) (']
+w.append(',\n'.join('  %s wire %s %s' % (d, r, n) for d, r, n in ports))
+w.append(');')
+w.append('initial if (RAMBASE != 32\'h1E000000 || RAMSIZE != 32\'h00800000 || N_BURST != 256 || N_DW != 128 || N_AW != 28 ||')
+w.append('  FRAC != 8) $display("FAIL ascal: sys_top_de25 generics differ from the netlist\'s (%h %h %0d %0d %0d %0d)",')
+w.append('  RAMBASE, RAMSIZE, N_BURST, N_DW, N_AW, FRAC);')
+# every input reaches the netlist with X read as 0: in the XSTART arms reset_na (~reset_req) and the core's
+# video are X until their domains' first edges, and one X cycle on a hold mux would leave the netlist's
+# never-reset registers X for the rest of the run, where the device has some defined value (reset_na X
+# read as 0 is the reset asserted); the netlist is upstream's ascal, not what the XSTART arms test
+w.append('function automatic [127:0] d0(input [127:0] v); integer i; begin')
+w.append('  for (i = 0; i < 128; i = i + 1) d0[i] = (v[i] === 1\'b1); end endfunction')
+for d, r, n in ports:
+    if d == 'input': w.append('wire %s x0_%s = d0(%s);' % (r, n, n))
+w.append('ascal_nl nl(%s);' % ', '.join('.%s(%s%s)' % (n, 'x0_' if d == 'input' else '', n) for d, r, n in ports))
+w.append('endmodule')
+open(wrap, 'w').write('\n'.join(w) + '\n')
+PYEOF
 
 run() {   # root name half_ps extra-defines [quiet]: 0 when the run passes
 	r=$1 n=$2 o=$1/$O
 	mkdir -p "$o"
 	# shellcheck disable=SC2086
 	if ! (cd "$r" && iverilog -g2012 -Wimplicit $DEFS $4 -I . -I "$O" -I sys/de25 -I sys -s top_tb \
-			-Ptop_tb.BR_HALF_PS=$3 -o "$O/top_$n.vvp" $SRC) > "$o/top_$n.err" 2>&1; then
+			-Ptop_tb.BR_HALF_PS=$3 -o "$O/top_$n.vvp" $SRC ${XSRC:-}) > "$o/top_$n.err" 2>&1; then
 		[ -n "${5:-}" ] || { echo "FAIL top $n: compile ($o/top_$n.err)"; tail -20 "$o/top_$n.err"; }
 		return 1
 	fi
@@ -126,46 +230,69 @@ arg() {   # the run of a name: half_ps defines
 		z50) echo "10000 -DDE25_TB_XSTART -DDE25_TB_RS0";;
 		i50) echo "10000";;
 		v50) echo "10000 -DDE25_TB_XSTART $VIDEO";;
+		v100) echo "5000 -DDE25_TB_XSTART $VIDEO";;
 	esac
 }
 
 fail=0
 if [ "$ARM" = F ]; then
-	# arm F: every mutant must turn its run red
-	nm=0 bad=0
-	while IFS='|' read -r name rn file sedscr; do
-		case $name in ''|'#'*) continue;; esac
-		nm=$((nm + 1))
+	# arm F: every mutant must turn its run red; DE25_TB_JOBS (default 4, at most 8) mutants at a time
+	J=${DE25_TB_JOBS:-4}
+	[ "$J" -ge 1 ] && [ "$J" -le 8 ] || { echo "tb/de25/top.sh: DE25_TB_JOBS must be 1..8" >&2; exit 2; }
+	mut_one() {   # name run file sedscript: one mutant; its verdict line in $O/mut/<name>.res
+		name=$1 rn=$2 file=$3 sedscr=$4
 		m=$O/mut/$name
 		rm -rf "$m" && mkdir -p "$m/tb"
 		cp -R de25 sys rtl Template.sv "$m/" && cp -R tb/de25 "$m/tb/"
 		rm -rf "$m/de25/baseline"
-		mkdir -p "$m/$O" && cp "$O/xcheck.vh" "$O/build_id.v" "$m/$O/"
+		mkdir -p "$m/$O" && cp "$O/xcheck.vh" "$O/build_id.v" "$O/ascal_nl.v" "$O/ascal_wrap.sv" "$O/ddr_svc_tb.sv" "$O/osd_tb.v" "$m/$O/"
 		sed -e "$sedscr" "$file" > "$m/$file"
-		if cmp -s "$file" "$m/$file"; then echo "FAIL F $name: the mutation does not change $file"; bad=$((bad + 1)); continue; fi
+		if cmp -s "$file" "$m/$file"; then echo "FAIL F $name: the mutation does not change $file" > "$m.res"; return; fi
 		set -- $(arg "$rn")
 		hp=$1; shift
+		XSRC=; case $rn in v*) XSRC=$VSRC;; esac
 		if run "$m" "$rn" "$hp" "$*" quiet; then
-			echo "FAIL F $name: run $rn stays green with the mutant"; bad=$((bad + 1))
+			echo "FAIL F $name: run $rn stays green with the mutant" > "$m.res"
 		else
 			why=$(grep -h -m1 '^FAIL\|implicit definition\|error' "$m/$O/top_$rn.log" "$m/$O/top_$rn.err" 2>/dev/null | head -1)
-			echo "ok   F $name: run $rn red ($why)"
+			echo "ok   F $name: run $rn red ($why)" > "$m.res"
 		fi
 		rm -rf "$m"
+	}
+	rm -rf "$O/mut" && mkdir -p "$O/mut"
+	nm=0 nj=0
+	while IFS='|' read -r name rn file sedscr; do
+		case $name in ''|'#'*) continue;; esac
+		nm=$((nm + 1))
+		mut_one "$name" "$rn" "$file" "$sedscr" &
+		nj=$((nj + 1))
+		[ $nj -lt "$J" ] || { wait; nj=0; }
+	done < tb/de25/top_faults.txt
+	wait
+	bad=0
+	while IFS='|' read -r name rn file sedscr; do
+		case $name in ''|'#'*) continue;; esac
+		if [ -f "$O/mut/$name.res" ]; then cat "$O/mut/$name.res"; grep -q '^ok ' "$O/mut/$name.res" || bad=$((bad + 1))
+		else echo "FAIL F $name: no verdict"; bad=$((bad + 1)); fi
 	done < tb/de25/top_faults.txt
 	[ $bad -eq 0 ] && echo "PASS tb/de25/top.sh F: $nm mutants, every one red" || { echo "FAIL tb/de25/top.sh F: $bad of $nm"; exit 1; }
 	exit 0
 fi
 
-for rn in x50 x100 z50 i50 v50; do
+for rn in x50 x100 z50 i50 v50 v100; do
 	set -- $(arg "$rn")
 	hp=$1; shift
+	XSRC=; case $rn in v*) XSRC=$VSRC;; esac
 	run . "$rn" "$hp" "$*" || fail=1
 done
 
 if command -v verilator >/dev/null; then
 	for v in plain video; do
-		vd=; [ $v = video ] && vd=$VIDEO
+		vd=; vs=; [ $v = video ] && { vd=$VIDEO; vs=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|"); }
+		# sys/osd.v (upstream's) declares cnt = 0 inside an always block, which Verilator reads as a blocking write
+		# beside the block's non-blocking ones (an error it does not support); lint-a5.sh lists the site (rule 1)
+		[ $v = video ] && { printf '`verilator_config\nlint_off -rule BLKANDNBLK -file "*sys/osd.v"\n' > "$O/lint_osd.vlt"
+			vs="$O/lint_osd.vlt $vs"; }
 		# shellcheck disable=SC2086
 		verilator --lint-only --no-timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
 			-Wno-PINCONNECTEMPTY $DEFS $vd -I. -I"$O" -Isys/de25 -Isys --top-module de25_top \
@@ -173,9 +300,9 @@ if command -v verilator >/dev/null; then
 			sys/de25/de25_rst_sync.sv sys/de25/de25_fb_regs.sv sys/de25/hps_lw_bridge_a5.sv sys/de25/axi4_answer_all.sv \
 			sys/de25/lw_gp.sv sys/lw_cdc.sv sys/lw_sys_window.sv sys/lw_pad.sv sys/lw_evt.sv sys/lw_sector.sv \
 			sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv Template.sv rtl/lfsr.v rtl/mycore.v \
-			de25/rtl/pll.sv > "$O/lint_$v.log" 2>&1 || true
+			de25/rtl/pll.sv $vs > "$O/lint_$v.log" 2>&1 || true
 		errs=$(grep -E '^%Error|^%Warning-IMPLICIT' "$O/lint_$v.log" || true)
-		ours=$(grep -E '^%Warning' "$O/lint_$v.log" | grep -E 'de25/de25_top.sv|sys/de25/(sys_top_de25|de25_rst_sync|de25_fb_regs).sv|de25/rtl/pll.sv' || true)
+		ours=$(grep -E '^%Warning' "$O/lint_$v.log" | grep -E 'de25/de25_top.sv|sys/de25/(sys_top_de25|de25_rst_sync|de25_fb_regs|de25_fb_scan|de25_hdmi_out).sv|de25/rtl/pll.sv' || true)
 		echo "lint $v: verilator -Wall: $(grep -c '^%Warning' "$O/lint_$v.log" || true) warnings, $(grep -c '^%Error' "$O/lint_$v.log" || true) errors"
 		if [ -n "$errs" ]; then echo "FAIL lint $v: errors or implicit nets:"; echo "$errs" | sed 's/^/  /'; fail=1; fi
 		if [ -n "$ours" ]; then echo "  warnings in the shell's files (listed):"; echo "$ours" | sed 's/^/    /'; fi

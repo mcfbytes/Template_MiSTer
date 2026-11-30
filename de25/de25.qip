@@ -8,8 +8,11 @@ set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) .
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/axi4_answer_all.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/lw_gp.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_rst_sync.sv ]
-# the scan-out block: instantiated only under MISTER_DE25_VIDEO (off in this revision)
+# the video, audio and DDR path: instantiated only under MISTER_DE25_VIDEO (Template_DE25.qsf sets it)
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_fb_regs.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_fb_scan.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_hdmi_out.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/ddr_axi4.sv ]
 set_global_assignment -name SOURCE_FILE        [file join $::quartus(qip_path) ../sys/de25/de25_map.vh ]
 # sys/de25's files include "de25_map.vh" by its bare name
 set_global_assignment -name SEARCH_PATH        [file join $::quartus(qip_path) ../sys/de25 ]
@@ -26,6 +29,17 @@ set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) .
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_osd.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_blk_mux.sv ]
 set_global_assignment -name SOURCE_FILE        [file join $::quartus(qip_path) ../sys/emu_ports.vh ]
+set_global_assignment -name VHDL_FILE          [file join $::quartus(qip_path) ../sys/ascal.vhd ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/scanlines.v ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/shadowmask.sv ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/osd.v ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/math.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ddr_svc.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/audio_out.sv ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/i2s.v ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/spdif.v ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/sigma_delta_dac.v ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/iir_filter.v ]
 # Timing: the clocks and the shell's own constraints, the LW crossings (hierarchy-free patterns, read unchanged),
 # then the DE25 crossings and the asynchronous clock groups, LAST.
 set_global_assignment -name SDC_FILE           [file join $::quartus(qip_path) de25.sdc ]

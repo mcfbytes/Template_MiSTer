@@ -3,8 +3,9 @@
 
 The same `emu` a DE10-Nano core has, built for the Terasic DE25-Nano with Quartus Prime Pro 26.3. The core's
 link to the HPS is the LW bridge: a register pair (GPO/GPI) and the LW window, behind a firewall that answers
-every access in fixed cycles. This revision has no video, audio, DDR or on-board SDRAM yet (the `VIDEO:`, `AUDIO:`
-and `DDR:` places in `sys/de25/sys_top_de25.sv`).
+every access in fixed cycles. With `MISTER_DE25_VIDEO` (set in `Template_DE25.qsf`) it has the DE10's HDMI picture
+(`ascal` on `ddr_axi4`, the osd, the shadow mask, `de25_hdmi_out`), I2S audio and the core's DDRAM; without it, the
+compile-1 shape (no picture, no DDR master). No on-board SDRAM, no ALSA, no analog or S/PDIF output.
 
 ## Files
 
@@ -14,17 +15,21 @@ and `DDR:` places in `sys/de25/sys_top_de25.sv`).
 | `de25/de25.qip` | the framework: `de25_top.sv`, `sys/de25/*`, the shared `sys/` files this build reads, the SDCs |
 | `de25/files_de25.qip` | the core's files (the Template's, with `de25/rtl/pll.sv` for its Cyclone V PLL) |
 | `de25/de25_top.sv` | the board top: pins, Altera's `hps_subsys`, the clock gates and resets, `sys_top_de25` |
-| `de25/de25_pins.tcl` | the fabric pins: V16, keys, switches, LEDs (each checked against the manual and the baseline) |
-| `de25/de25_banks.txt` | each of those pins' bank and VCCIO and the baseline's signal there, from the baseline's .pin |
+| `de25/de25_pins.tcl` | the fabric pins: V16, keys, switches, LEDs, the ADV7513's (each checked against the manual and a .pin) |
+| `de25/de25_banks.txt` | each of those pins' bank and VCCIO and the baseline's signal there (the baseline's .pin; HDMI: ours) |
 | `de25/de25.sdc`, `de25/de25_lw.sdc` | clocks and the shell's constraints; the crossings' bounds are `sys/lw_bridge.sdc`'s |
-| `de25/ip/make-ip.sh` | writes the shell's IP variants (the clock gate `de25_clkgate`) with `ip-deploy`; the script is their source |
+| `de25/ip/make-ip.sh` | writes the shell's IP variants with `ip-deploy` (the clock gate, the four IOPLLs); the script is their source |
+| `sys/de25/de25_fb_scan.sv` | the scan-out block's words to `ascal`'s framebuffer nets at a frame boundary; STATUS's inputs |
+| `sys/de25/de25_hdmi_out.sv` | the ADV7513: its init table over I2C, the pixel bus registers, the forwarded clock |
+| `sys/de25/ddr_axi4.sv` | the one fabric master into HPS DDR: ram1, ram2, vbuf onto F2SDRAM (FB's) |
+| `tb/de25/ascal_ddr.sh` | the real `ascal` (GHDL's netlist) on `ddr_axi4`: throughput, latency, the picture against its truth |
 | `de25/tools/fetch-baseline.sh` | fetches Altera's baseline at the pinned commit, writes `de25/baseline_hps.tcl` |
 | `de25/tools/lint-a5.sh` | the Agilex 5 traps over the build's file list, and the bank check of the pins |
 | `de25/tools/build.sh` | the build: ipgen, compile, asm, pfg, the HPS IO hash and its offset, the manifest |
 | `de25/tools/{powerup,clock-ip,manifest}.py` | build.sh's power-up report, clock-IP list and manifest (schema 1) |
 | `de25/manifest.example.json` | the manifest fixture: manifest.py's output on the baseline's own reports |
 | `tb/de25/manifest.sh` | the fixture reproduced from the baseline's outputs, the schema check and its negatives |
-| `tb/de25/top.sh` | the top-level bench: `de25_top` and the Template against a bench HPS |
+| `tb/de25/top.sh` | the top-level bench: `de25_top` and the Template against a bench HPS; its `v` arms the video path (below) |
 | `tb/de25/de10_same.sh` | the DE10 build of every shared file this branch edits is the base revision's token stream |
 
 Nothing of Altera's is committed: `de25/baseline/` and `de25/baseline_hps.tcl` are fetched and generated.
@@ -108,10 +113,54 @@ releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
   asynchronous sources' paths into the cells' presets (and `fab_clk_en`'s clear) are cut, as the baseline cuts its
   own reset synchronisers' sources; the cut names the cells' `de25rs_q` flops, and a pattern that matches nothing
   is reported.
-- hps_io's `clk_100` slot (`HPS_BUS[43]`) is tied to 0 while there is no `pll_ddr`, never V16: the video-timing
-  counts the host reads stay 0 ("no video"), never a number at the wrong scale. FC2 puts `clk_ddr` there.
-- The scan-out block (`sys/de25/de25_fb_regs.sv`, LW `0x1_2000`, DESIGN.md 2.6) is built only under
-  `MISTER_DE25_VIDEO`, off in this revision; `SHELL_CAPS` bit 2 follows the macro.
+- hps_io's `clk_100` slot (`HPS_BUS[43]`) is `clk_ddr` (pll_ddr's 100 MHz). Without the video macro there is no
+  `pll_ddr` and the slot is tied to 0, never V16: the counts the host reads stay 0 ("no video").
+- The PLLs (`de25/ip/make-ip.sh`, all Integer-N from V16 at `refclk_hz`): `pll_ddr` 100 MHz (`clk_ddr`: `ddr_axi4`,
+  the F2SDRAM port, `ascal`'s Avalon side), `pll_pix` 148.5 MHz and 148.5 at 180 degrees (`clk_hdmi`, and
+  `HDMI_TX_CLK` forwarded from the PLL), `pll_audio` 24.576 MHz (`clk_audio`: `audio_out`, `ddr_svc`, the ADV7513's
+  MCLK and its I2C walk), and the core's `pll` (`de25/rtl/pll.sv` around `de25_pll_core`, the core's frequencies,
+  20 MHz for the Template). Ours take the raw pin and are held in reset by stage 2's reset (`rst_lw`), so a warm
+  reboot stops their clocks; each domain's reset holds until its PLL locks again. The core's `pll` takes `CLK_50M`
+  (gated): it is held in reset from configuration until 15 reference cycles after the release by its own counter,
+  and keeps running through a warm reboot (emu has no stage-2 reset port; the Template ties its `rst` to 0). Each
+  has a location assignment in the qsf outside bank 3A; the qsf has no `CLOCK_SPINE` line. Integer-N cannot make
+  24.576 MHz exactly from 50: the IP's achieved frequencies are in its `.ip` after ipgen.
+- The scan-out block (`sys/de25/de25_fb_regs.sv`, LW `0x1_2000`, DESIGN.md 2.6) is built under
+  `MISTER_DE25_VIDEO` with `SHELL_CAPS` bits 1 (DDR), 2 (scan-out, HDMI) and 3 (audio).
+
+## The video path (`MISTER_DE25_VIDEO`)
+
+- `ascal` is upstream's file, unedited: scratch at core `0x1E00_0000` (CPU `0x9E00_0000`), `RAMSIZE` 8 MiB, so it
+  uses `[0x9E00_0000, 0x9F80_0000)` (three buffers; `tb/de25/ascal_ddr_tb.sv` and the top bench's F2SDRAM model
+  assert every write inside it). A larger `RAMSIZE` needs that much more of BR's `mister-scaler` region below
+  `0xA000_0000`: 3 x `RAMSIZE` from `0x9E00_0000` must stay below the framebuffer and inside `ddr_axi4`'s window.
+  `N_BURST` is `sys_top_de25`'s one parameter `ASCAL_BURST`, as upstream's text sets it: 2048 under `MENU_CORE`,
+  256 otherwise (DESIGN.md 2.5; the measurement: `logs/FC2/ASCAL-DDR.md`).
+- The scan-out block is the framebuffer's only writer: command 0x2F is accepted and ignored (its `LFB_*` reach emu,
+  never `ascal`); the PLL words of 0x20 likewise (`pll_pix` is fixed), and there is no direct video. `CTRL`,
+  `BASE` (CPU address; `ascal` gets `BASE - 0x8000_0000`), `WIDTH`, `HEIGHT`, `STRIDE` are latched at a frame
+  boundary (the HDMI vsync) by `de25_fb_scan` and cross to `ascal`'s framebuffer nets on `clk_sys`, format
+  XRGB8888. A setting outside WIDTH 1-1920, HEIGHT 1-1080, STRIDE < 16384 and >= WIDTH x 4, or BASE below
+  `0x8000_0000` or above 4 GiB, with `CTRL` set, shows black and is not accepted. The output window is the largest
+  one of the framebuffer's aspect, centred. STATUS: frames (31:16), the ADV7513 walk done (7) and NACKed (8), scale
+  0 (6:4), accepted (3), idle (2: set only after a whole interval between two frame boundaries in which `vbuf` took
+  no read outside `ascal`'s scratch, so the framebuffer reads have stopped), read error (1: `ddr_axi4`'s `rerr`, or
+  its `oob` count moving, e.g. a frame past the window), underrun (0: never set). The scan-out latch is new logic
+  on `clk_lw` (V16).
+- The ADV7513 is initialised once after the pixel domain's reset from `de25_hdmi_out`'s table (Buildroot's
+  `de25_adv7513_init.v`, GPL, plus Main_MiSTer's I2S audio registers): RGB 4:4:4, HDMI mode, I2S 16-bit 48 kHz.
+  Nothing else writes it. Register `0xBA` (table entry 38) is the input clock delay, the knob if the picture
+  sparkles. `HDMI_TX_CLK` is DJ24 at 1.1 V in bank 2A_T, not the manual's 3.3 V: our pin report (the bank's
+  supply), the vendor's project qsf and Buildroot's `docs/de25-base-image.md` agree (unverified on a board).
+- The top bench's `v50`/`v100` arms run `ascal` as GHDL's netlist with every register, memory and input X read as 0
+  (as Verilator's `--x-initial 0`; the device powers up at 0), and `sys/osd.v` from a copy whose registers without
+  an initial value get 0; nothing else of either file changes. They check the frame boundary, BASE's offset, idle,
+  the R/B order on the pins, black for an invalid setting, 0x2F ignored, `HDMI_TX_CLK` at 180 degrees, RUN, and the
+  scratch rule, each with a mutant in `tb/de25/top_faults.txt`; the ADV7513 is absent (its walk ends NACKed).
+- `ddr_axi4` (FB's) has `RD_OUT` 4, `WR_OUT` 4, `MAXB` 16 (its hazard compares, 12 at `WR_OUT` 4, are a timing item
+  for compile 2); ram1 is the core's `DDRAM_*` on `DDRAM_CLK`, ram2 `ddr_svc` on `clk_audio` (the framebuffer
+  palette; ALSA is not built: the DE10's rides the HPS SPI master this HPS subsystem does not export), vbuf
+  `ascal`. `DDR_CTRL.RUN` and `SHELL_STAT.ddr_idle` cross between `clk_br` and `clk_ddr` through `lw_cdc` cells.
 
 ## Shared-file sites (each under `MISTER_DE25`; `tb/de25/de10_same.sh` proves the DE10 text unchanged)
 

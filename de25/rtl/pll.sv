@@ -19,13 +19,14 @@
 `default_nettype none
 
 // CONTRACT. The module Template.sv instantiates as `pll` (rtl/pll.v on the DE10, a Cyclone V PLL), with its ports,
-// so Template.sv builds unchanged. On the DE25 in this revision it is a PASS-THROUGH: outclk_0 IS refclk, the
-// core's CLK_50M, and `locked` is high. There is no PLL and no register here.
-// The release needs nothing more here: refclk is CLK_50M, de25_top's stage-2 clock (V16 through the gate that
-// fab_clk_en opens on the first FABRIC_CTRL.RELEASE), so outclk_0 has no edge before the release, and the core's
-// registers keep their configured values until then. `rst` is ignored (Template.sv ties it to 0).
-// A real IOPLL wrapper (FC2's) derives its reset inside the wrapper from the gated reference, generated for
-// refclk_hz (de25/ip/make-ip.sh's one parameter); no emu port and no Template edit carry it.
+// so Template.sv builds unchanged. On the DE25 it wraps de25_pll_core, an IOPLL made by de25/ip/make-ip.sh for the
+// core's own frequencies (Template: 20 MHz) from refclk_hz.
+// Its reset: refclk is CLK_50M, de25_top's stage-2 clock (V16 through the gate that fab_clk_en opens on the first
+// FABRIC_CTRL.RELEASE), so it has no edge before the release. `por` starts at its configuration value (all ones)
+// and counts down on refclk, so the IOPLL is held in reset from configuration until 15 reference cycles after the
+// release, and locks to a running reference. Template.sv ties `rst` to 0 and emu has no stage-2 reset port, so a
+// warm reboot (stage 2 reset with its clocks running) does not reset this PLL: it keeps running, as the DE10's does.
+// `por` has no reset input by design: it is this clock's power-on reset.
 
 module pll
 (
@@ -35,8 +36,10 @@ module pll
 	output wire locked
 );
 
-assign outclk_0 = refclk;
-assign locked   = 1'b1;
+reg [3:0] por = 4'hF;
+always @(posedge refclk) if (por != 4'd0) por <= por - 4'd1;
+
+de25_pll_core pll_core(.refclk(refclk), .rst(rst | (por != 4'd0)), .outclk_0(outclk_0), .locked(locked));
 
 endmodule
 

@@ -40,8 +40,8 @@
 //   Altera's baseline feeds them a synchronised reset, never the raw level.
 // - A warm reboot (h2f_reset, the fabric image kept) resets the shell and ALL of stage 2 with stage 2's clocks
 //   still running: RELEASE reads 0, and the core is HELD IN RESET until a host releases the fabric again.
-// - lwhps2fpga: the firewall in sys_top_de25. hps2fpga: axi4_answer_all, which answers every access. f2sdram: idle
-//   in this revision (sys_top_de25's DDR: places). fpga2hps: idle; its outputs feed a kept register, since a
+// - lwhps2fpga: the firewall in sys_top_de25. hps2fpga: axi4_answer_all, which answers every access. f2sdram: ddr_axi4
+//   on clk_ddr with the video macro, else idle on clk_br. fpga2hps: idle; its outputs feed a kept register, since a
 //   fpga2hps port whose outputs all reach nothing stops the fitter (errors 129015/24265, as a third-party port of
 //   this board recorded); the f2sdram port's outputs are kept the same way while its master is idle.
 // - f2h_irq0/1: sys_top_de25's 64 lines, the DE10's map. The warm-reset handshake is looped, as the baseline does.
@@ -73,6 +73,20 @@ module de25_top
 	input  wire   [1:0] KEY,
 	input  wire   [3:0] SW,
 	output wire   [7:0] LED,
+
+	// the ADV7513 (manual table 3-14), 3.3 V: sys_top_de25 drives them with the video macro, else they idle
+	output wire         HDMI_TX_CLK,
+	output wire  [23:0] HDMI_TX_D,
+	output wire         HDMI_TX_DE,
+	output wire         HDMI_TX_HS,
+	output wire         HDMI_TX_VS,
+	input  wire         HDMI_TX_INT,
+	inout  wire         HDMI_I2C_SCL,
+	inout  wire         HDMI_I2C_SDA,
+	output wire         HDMI_MCLK,
+	output wire         HDMI_SCLK,
+	output wire         HDMI_LRCLK,
+	output wire         HDMI_I2S,
 
 	// the HPS EMIF, under the baseline's names
 	input  wire         emif_hps_emif_ref_clk_0_clk,
@@ -145,6 +159,7 @@ wire        rst_br;              // rst_shell: clk_br, from ninit_done | h2f_res
 wire        h2f_reset;           // hps_subsys: the HPS's fabric reset, active high, asynchronous
 wire        warm_reset_req;
 wire [63:0] f2h_irq;
+wire        clk_f2s, rst_f2s;    // sys_top_de25: the F2SDRAM port's clock and reset (clk_ddr with the video macro)
 
 // the lightweight HPS-to-FPGA bridge (to the firewall)
 wire [3:0]     h2f_lw_awid;
@@ -372,8 +387,8 @@ hps_subsys hps
 	.f2sdram_arregion(f2s_arregion),
 	.f2sdram_ruser(f2s_ruser),
 	.f2sdram_awregion(f2s_awregion),
-	.f2sdram_clk_clk(clk_br),
-	.f2sdram_rst_reset(rst_br),
+	.f2sdram_clk_clk(clk_f2s),
+	.f2sdram_rst_reset(rst_f2s),
 	.fpga2hps_awid('0),
 	.fpga2hps_awaddr('0),
 	.fpga2hps_awdomain('0),
@@ -594,20 +609,19 @@ axi4_answer_all #(.DW(128), .AW(38), .IW(4)) h2f_answer
 	.rready(h2f_rready)
 );
 
-// The idle ports' outputs, kept (see the contract): one register each, reset by rst_br, read by nothing.
+// The idle ports' outputs, kept (see the contract): one register each, reset by its port's reset, read by nothing.
+// f2s_keep is on the F2SDRAM port's own clock (clk_ddr with the video macro, where it also keeps BUSER and RUSER).
 (* noprune *) reg f2h_keep `DE25_I(1'b0);
 (* noprune *) reg f2s_keep `DE25_I(1'b0);
 always @(posedge clk_br) begin
-	if (rst_br) begin
-		f2h_keep <= 1'b0;
-		f2s_keep <= 1'b0;
-	end
-	else begin
-		f2h_keep <= ^f2h_awready ^ ^f2h_wready ^ ^f2h_bid ^ ^f2h_bresp ^ ^f2h_bvalid ^ ^f2h_arready ^ ^f2h_rid
-		          ^ ^f2h_rdata ^ ^f2h_rresp ^ ^f2h_rlast ^ ^f2h_rvalid ^ ^f2h_buser ^ ^f2h_ruser;
-		f2s_keep <= ^f2s_awready ^ ^f2s_wready ^ ^f2s_bid ^ ^f2s_bresp ^ ^f2s_buser ^ ^f2s_bvalid ^ ^f2s_arready
-		          ^ ^f2s_rid ^ ^f2s_rdata ^ ^f2s_rresp ^ ^f2s_ruser ^ ^f2s_rlast ^ ^f2s_rvalid;
-	end
+	if (rst_br) f2h_keep <= 1'b0;
+	else f2h_keep <= ^f2h_awready ^ ^f2h_wready ^ ^f2h_bid ^ ^f2h_bresp ^ ^f2h_bvalid ^ ^f2h_arready ^ ^f2h_rid
+	               ^ ^f2h_rdata ^ ^f2h_rresp ^ ^f2h_rlast ^ ^f2h_rvalid ^ ^f2h_buser ^ ^f2h_ruser;
+end
+always @(posedge clk_f2s) begin
+	if (rst_f2s) f2s_keep <= 1'b0;
+	else f2s_keep <= ^f2s_awready ^ ^f2s_wready ^ ^f2s_bid ^ ^f2s_bresp ^ ^f2s_buser ^ ^f2s_bvalid ^ ^f2s_arready
+	               ^ ^f2s_rid ^ ^f2s_rdata ^ ^f2s_rresp ^ ^f2s_ruser ^ ^f2s_rlast ^ ^f2s_rvalid;
 end
 
 /////////////////////////  The framework and the core  ////////////////////////////////
@@ -621,6 +635,9 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.clk_lw(clk_lw),
 	.clk50(clk50),
 	.hps_rst_n(~h2f_reset),
+	.refclk(CLOCK1_50),
+	.clk_f2s(clk_f2s),
+	.rst_f2s(rst_f2s),
 
 	.h2f_lw_awid(h2f_lw_awid),
 	.h2f_lw_awaddr(h2f_lw_awaddr),
@@ -707,7 +724,20 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 
 	.KEY(KEY),
 	.SW(SW),
-	.LED(LED)
+	.LED(LED),
+
+	.HDMI_TX_CLK(HDMI_TX_CLK),
+	.HDMI_TX_D(HDMI_TX_D),
+	.HDMI_TX_DE(HDMI_TX_DE),
+	.HDMI_TX_HS(HDMI_TX_HS),
+	.HDMI_TX_VS(HDMI_TX_VS),
+	.HDMI_TX_INT(HDMI_TX_INT),
+	.HDMI_I2C_SCL(HDMI_I2C_SCL),
+	.HDMI_I2C_SDA(HDMI_I2C_SDA),
+	.HDMI_MCLK(HDMI_MCLK),
+	.HDMI_SCLK(HDMI_SCLK),
+	.HDMI_LRCLK(HDMI_LRCLK),
+	.HDMI_I2S(HDMI_I2S)
 );
 
 endmodule

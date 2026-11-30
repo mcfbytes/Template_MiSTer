@@ -13,4 +13,11 @@ fab_clk_en_cleared_by_h2f|x50|de25/de25_top.sv|s@if (ninit_done) fab_clk_en <= 1
 fab_rst_without_release|z50|sys/de25/sys_top_de25.sv|s@wire fab_src = ninit_done | ~hps_rst_n | ~fabric_release;@wire fab_src = ninit_done | ~hps_rst_n;@
 latch_never_releases|x50|sys/de25/sys_top_de25.sv|s@if(resetd==2 && resetd2==0) reset_req <= 0;@@
 clk_100_on_v16|x50|sys/de25/sys_top_de25.sv|s@wire        clk_100_bus = 1'b0;@wire        clk_100_bus = clk_lw;@
-fb_caps_bit_off|v50|sys/de25/sys_top_de25.sv|s@(32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_HDMI)@(32'd1 << `DE25_CAP_PAIR)@
+fb_caps_bit_off|v50|sys/de25/sys_top_de25.sv|s@ | (32'd1 << `DE25_CAP_HDMI)@@
+scan_latch_every_cycle|v50|sys/de25/de25_fb_scan.sv|s@^\t\tif (edge_f) begin@\t\tif (1'b1) begin@
+scan_base_not_offset|v50|sys/de25/de25_fb_scan.sv|s@1'b0, fb_base\[30:8\]@fb_base[31:8]@
+scan_idle_unmeasured|v50|sys/de25/de25_fb_scan.sv|s@rep    <= seen | fb_rd;@rep    <= 1'b0;@
+fb_no_rb_swap|v50|sys/de25/sys_top_de25.sv|s@FB_FMT    <= 6'b010110;@FB_FMT    <= 6'b000110;@
+fb_lfb_reaches_ascal|v50|sys/de25/sys_top_de25.sv|s@FB_EN <= scan_en | fb_en;@FB_EN <= scan_en | LFB_EN | fb_en;@
+ddr_run_tied_1|v50|sys/de25/sys_top_de25.sv|s@\.run(ddr_run_d),@.run(1'b1),@
+hdmi_tx_clk_in_phase|v50|sys/de25/de25_hdmi_out.sv|s@assign HDMI_TX_CLK = pclk_tx;@assign HDMI_TX_CLK = pclk;@

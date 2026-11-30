@@ -12,8 +12,10 @@
 #                     EMIF assignments are proven equal to it, and our pins' banks and baseline signals read from it
 #                     (without it, from de25/de25_banks.txt)
 #   --fit-report F    this build's fit report (default output_files/Template_DE25.fit.rpt if present): every PLL and
-#                     clock-control cell is printed with its site and its bank (the nearest placed pin's: a hint), and
-#                     a PLL of ours without a location assignment in the qsf is an error; a design with no PLL passes
+#                     clock-control cell is printed with its site, its bank (the nearest placed pin's: a hint) and its
+#                     output frequencies; a PLL of ours without a location assignment in the qsf, or fitted elsewhere,
+#                     is an error; a design with no PLL passes
+#   (a .pin older than de25/de25_pins.tcl lists, not fails, a port added since whose pin it shows unused)
 #   --manual F        the board manual as text: each assigned pin's line in it is printed beside the pin
 #
 # The file list is the build's: every SYSTEMVERILOG_FILE, VERILOG_FILE and SOURCE_FILE of de25/de25.qip and
@@ -339,6 +341,8 @@ for l in open(os.path.join(root, 'de25/de25_banks.txt')):
     if f[0] == 'hps-emif-banks': forbidden.update(f[1:])
     else: table[f[0]] = {'bank': f[1], 'vcc': f[2], 'sig': f[3], 'ours': f[4]}
 def rel(x): return os.path.relpath(x, root) if os.path.abspath(x).startswith(root) else x
+# a .pin written before the pin script's last change cannot name a port added since; it still gives each pin's bank
+stale_pin = ours_rows is not None and os.path.getmtime(own) < os.path.getmtime(os.path.join(root, 'de25/de25_pins.tcl'))
 if ours_rows is not None:
     forbidden = set(r['bank'] for r in ours_rows.values() if is_hps(r['sig']))
     src = 'PROOF from this build\'s .pin, %s' % rel(own)
@@ -365,7 +369,11 @@ for port, p in sorted(pins.items(), key=lambda x: x[1]):
                                               std_of(port), ref))
     if row is None: err('(B) %s (PIN_%s): bank unknown in %s' % (port, p, src)); continue
     if ours_rows is not None and row['sig'] != port:
-        err('(B) %s (PIN_%s): this build\'s .pin has %s there' % (port, p, row['sig']))
+        if stale_pin and re.match(r'(RESERVED|GND)', row['sig']):
+            note('(B) %s (PIN_%s): unused in %s, which is older than de25/de25_pins.tcl (its bank and VCCIO stand; '
+                 'the next compile\'s .pin proves the port is there)' % (port, p, rel(own)))
+        else:
+            err('(B) %s (PIN_%s): this build\'s .pin has %s there' % (port, p, row['sig']))
     if row['bank'] in forbidden: err('(B) %s (PIN_%s) is in bank %s, an HPS or EMIF bank' % (port, p, row['bank']))
     if sig != '-':
         if t is None or t['ours'] != port or t['sig'] != sig:
@@ -414,6 +422,8 @@ if os.path.exists(fit):
         elif name and len(r) > 1 and r[0].startswith('-- IOPLL Location'): plls[-1]['site'] = r[1]
         elif name and len(r) > 1 and r[0].startswith('-- IOPLL Type'): plls[-1]['type'] = r[1]
         elif name and len(r) > 1 and r[0].startswith('-- IOPLL Reference Clock Frequency'): plls[-1]['ref'] = r[1]
+        elif name and len(r) > 1 and r[0].startswith('-- Output Clock Frequency'): plls[-1].setdefault('outs', []).append([r[1], '?'])
+        elif name and len(r) > 1 and r[0].startswith('-- Phase Shift') and plls[-1].get('outs'): plls[-1]['outs'][-1][1] = r[1] + ' ps'
     # the location assignments of the project (the qsf and the pin script it sources), as (site, target)
     import fnmatch
     plocs = []
@@ -433,6 +443,10 @@ if os.path.exists(fit):
             q['name'], q.get('site', '?'), b, dist or -1, q.get('type', '?'), q.get('ref', '?'),
             ('ours, location assigned %s' % ' '.join(la) if la else 'ours, NO location assignment') if mine
             else 'the HPS/EMIF IP\'s own (exempt)'))
+        # the achieved output frequencies (148.5 MHz and 24.576 MHz are exact only if the fitter says so)
+        print('      outputs %s' % (', '.join('%s at %s' % (f_, ph) for f_, ph in q.get('outs', [])) or '(not reported)'))
+        if mine and la and q.get('site') not in la:
+            err('(P) PLL %s fitted at %s, not at its location assignment %s' % (q['name'], q.get('site', '?'), ' '.join(la)))
         if mine and not la:
             err('(P) PLL %s (fitted at %s) has no location assignment in the qsf (DESIGN.md 2.2: every PLL of ours is '
                 'placed outside the HPS I/O banks)' % (q['name'], q.get('site', '?')))

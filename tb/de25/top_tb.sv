@@ -60,12 +60,28 @@ reg  [1:0] KEY = 2'b11;
 reg  [3:0] SW  = 4'd0;
 wire [7:0] LED;
 
+wire        hdmi_scl, hdmi_sda, hdmi_tx_clk;
+pullup(hdmi_scl);
+pullup(hdmi_sda);
+
 de25_top #(.INIT_HOLD(INIT_HOLD)) dut
 (
 	.CLOCK1_50(CLOCK1_50),
 	.KEY(KEY),
 	.SW(SW),
-	.LED(LED)
+	.LED(LED),
+	.HDMI_TX_CLK(hdmi_tx_clk),
+	.HDMI_TX_D(),
+	.HDMI_TX_DE(),
+	.HDMI_TX_HS(),
+	.HDMI_TX_VS(),
+	.HDMI_TX_INT(1'b1),
+	.HDMI_I2C_SCL(hdmi_scl),
+	.HDMI_I2C_SDA(hdmi_sda),
+	.HDMI_MCLK(),
+	.HDMI_SCLK(),
+	.HDMI_LRCLK(),
+	.HDMI_I2S()
 );
 
 // The Template leaves hps_io's ioctl_wait and EXT_BUS (hps_ext's) unconnected; synthesis ties an undriven input
@@ -129,6 +145,177 @@ reg [8*4096-1:0] cs;
 integer strlen, k, bad, cyc, n0, n1, n2;
 realtime rt0, rt1;
 
+`ifdef MISTER_DE25_VIDEO
+// ---- the video path (MISTER_DE25_VIDEO): ascal, the scan-out block, ddr_axi4, de25_hdmi_out ----
+localparam [28:0] DDRC = 29'h1_0010;
+// The Template's mycore has no reset on its video counters and ce_pix (a toggle): on the device they power up 0,
+// in Icarus at X forever. They are deposited 0 once (not forced) so the core's picture is defined for ascal.
+initial begin
+	#0.5;
+	dut.sys_top.emu.mycore.ce_pix = 1'b0; dut.sys_top.emu.mycore.hc = 0; dut.sys_top.emu.mycore.vc = 0;
+	dut.sys_top.emu.mycore.vvc = 0; dut.sys_top.emu.mycore.HBlank = 0; dut.sys_top.emu.mycore.VBlank = 0;
+	dut.sys_top.emu.mycore.HSync = 0; dut.sys_top.emu.mycore.VSync = 0;
+end
+// the I2C walk fast enough to finish in the bench (no ADV7513 here: the pulled-up SDA reads as a NACK)
+defparam dut.sys_top.hdmi_out.WAIT_CY = 64;
+defparam dut.sys_top.hdmi_out.I2C_HZ  = 2_000_000;
+
+// the HDMI pins, on the pixel clock: per frame, the DE pixels by colour
+integer hd_px = 0, hd_c0 = 0, hd_c1 = 0, hd_sw = 0, hd_zero = 0, hd_other = 0;
+always @(posedge dut.sys_top.clk_hdmi) if (dut.HDMI_TX_DE === 1'b1) begin
+	hd_px = hd_px + 1;
+	case (dut.HDMI_TX_D)
+		24'h336699: hd_c0 = hd_c0 + 1;
+		24'h112233: hd_c1 = hd_c1 + 1;
+		24'h996633, 24'h332211: hd_sw = hd_sw + 1;
+		24'h000000: hd_zero = hd_zero + 1;
+		default: hd_other = hd_other + 1;
+	endcase
+end
+// HDMI_TX_CLK is the pixel clock at 180 degrees (the PLL's second output): low just after each pixel-clock rising edge
+integer hd_txclk_hi = 0, hd_txclk_n = 0;
+always @(posedge dut.sys_top.clk_hdmi) if (dut.sys_top.pix_locked === 1'b1) begin
+	#0.5;   // just after the edge, clear of the delta-cycle order between the two outputs
+	hd_txclk_n = hd_txclk_n + 1;
+	if (hdmi_tx_clk !== 1'b0) hd_txclk_hi = hd_txclk_hi + 1;
+end
+task automatic hd_clear; begin hd_px = 0; hd_c0 = 0; hd_c1 = 0; hd_sw = 0; hd_zero = 0; hd_other = 0; end endtask
+
+// wait for n frame boundaries of the scan-out block (STATUS 31:16)
+task automatic frames(input integer n);
+	reg [31:0] s0, s1;
+	integer w;
+	begin
+		rd(FB + 'h24, s0);
+		w = 0; s1 = s0;
+		while (((s1[31:16] - s0[31:16]) & 16'hFFFF) < n && w <= 2000) begin
+			#2000; rd(FB + 'h24, s1); w = w + 1;
+			if (w > 2000) begin $display("FAIL video: no frame boundary (STATUS 0x%08h)", s1); fails = fails + 1; end
+		end
+	end
+endtask
+
+task automatic cmd(input [15:0] c, input integer n, input [16*10-1:0] w);
+	integer k;
+	begin
+		spi_w(IOVIEW | UIO, c, r);
+		for (k = 0; k < n; k = k + 1) spi_w(IOVIEW | UIO, w[16*(n-1-k) +: 16], r);
+		wr(GPO, IOVIEW);
+	end
+endtask
+
+task automatic video_path;
+	integer a0, f0, w;
+	begin
+		$display("top_tb: the video path");
+		rd(CAPS, d);         expect32("SHELL_CAPS with the video macro (pair, DDR, HDMI, audio)", d, 32'hF);
+		// a small mode on pll_pix's clock (0x20, words 0-7): 64x32 active in 88x40, 23.7 us a frame
+		cmd(16'h0020, 8, {32'd0, 16'd64, 16'd8, 16'd8, 16'd8, 16'd32, 16'd2, 16'd2, 16'd4});
+		cmd(16'h0001, 1, {144'd0, 16'h0000});   // the config word (Main's first command), which starts ascal's output
+		cmd(16'h001E, 8, {32'd0, 128'd0});      // the core's status, 0, as Main sends it (the core's aspect ratio follows)
+		wr(DDRC, 32'd1);
+		// a 16x8 framebuffer at BASE's reset value, stride 256
+		wr(FB + 'h14, 32'd16); wr(FB + 'h18, 32'd8); wr(FB + 'h1C, 32'd256);
+		dut.hps.fb_lo = 40'h00_A000_1000; dut.hps.fb_stride = 256; dut.hps.fb_h = 8;
+		frames(2);
+		rd(FB + 'h24, d);    expect1("FB STATUS idle before CTRL (ascal reads its scratch only)", d[2], 1'b1);
+		expect32("no framebuffer read before CTRL", dut.hps.n_ar_fb, 32'd0);
+		wr(FB + 'h08, 32'd1);
+		rd(FB + 'h24, d);    expect1("FB STATUS still idle until the frame boundary", d[2], 1'b1);
+		frames(1);
+		rd(FB + 'h24, d);
+		expect1("FB STATUS accepted after the boundary", d[3], 1'b1);
+		expect1("FB STATUS not idle after the boundary", d[2], 1'b0);
+		expect32("FB STATUS scale", {29'd0, d[6:4]}, 32'd0);
+		frames(4);
+		hd_clear; frames(2);
+		if (dut.hps.n_ar_fb > 0 && dut.hps.ar_fb_min == 40'h00_A000_1000)
+			$display("  ok the framebuffer stream reaches F2SDRAM at the CPU address BASE names (%0d reads, first 0x%010h)",
+			         dut.hps.n_ar_fb, dut.hps.ar_fb_min);
+		else begin $display("FAIL framebuffer reads %0d, lowest 0x%010h (BASE 0x00A0001000)", dut.hps.n_ar_fb, dut.hps.ar_fb_min); fails = fails + 1; end
+		if (hd_c0 > 0 && hd_c1 > 0 && hd_sw == 0 && hd_other == 0)
+			$display("  ok the HDMI pins show the framebuffer (XRGB8888, R in 23:16): %0d + %0d of %0d DE pixels, none swapped",
+			         hd_c0, hd_c1, hd_px);
+		else begin
+			$display("FAIL HDMI pixels: %0d DE, %0d c0, %0d c1, %0d R/B-swapped, %0d black, %0d other", hd_px, hd_c0, hd_c1,
+			         hd_sw, hd_zero, hd_other);
+			fails = fails + 1;
+		end
+		// CTRL 0: idle only once the framebuffer reads have stopped, and none after
+		wr(FB + 'h08, 32'd0);
+		w = 0; d = 0;
+		while (!d[2] && w < 40) begin frames(1); rd(FB + 'h24, d); w = w + 1; end
+		a0 = dut.hps.n_ar_fb;
+		frames(3);
+		if (d[2] && dut.hps.n_ar_fb == a0 && dut.hps.t_ar_fb < $realtime)
+			$display("  ok FB STATUS idle %0d frames after CTRL 0, and no framebuffer read after it", w);
+		else begin $display("FAIL idle %b after %0d frames; framebuffer reads %0d then %0d", d[2], w, a0, dut.hps.n_ar_fb); fails = fails + 1; end
+		// 0x2F (SetFbuf) is accepted and ignored: LFB_EN set, no framebuffer
+		cmd(16'h002F, 10, {16'h8016, 16'h1000, 16'hA000, 16'd16, 16'd8, 16'd0, 16'd63, 16'd0, 16'd31, 16'd256});
+		frames(3);
+		expect32("0x2F ignored: no framebuffer read", dut.hps.n_ar_fb, a0);
+		expect1("0x2F ignored: ascal's FB_EN", dut.sys_top.FB_EN, 1'b0);
+		// an invalid setting with CTRL 1 (STRIDE below WIDTH x 4): not accepted, black, and no framebuffer read
+		wr(FB + 'h1C, 32'd0); wr(FB + 'h08, 32'd1);
+		frames(2); hd_clear; frames(2);
+		rd(FB + 'h24, d);
+		expect1("an invalid setting: not accepted", d[3], 1'b0);
+		expect1("an invalid setting: idle", d[2], 1'b1);
+		if (hd_px > 0 && hd_zero == hd_px) $display("  ok an invalid setting shows black (%0d DE pixels)", hd_px);
+		else begin $display("FAIL an invalid setting: %0d DE pixels, %0d black", hd_px, hd_zero); fails = fails + 1; end
+		expect32("an invalid setting: no framebuffer read", dut.hps.n_ar_fb, a0);
+		// a frame past ddr_axi4's window (BASE 0xBFFF_FF00): its reads past 0xC000_0000 are dropped (the part in the
+		// window is the framebuffer's, for the scratch rule), STATUS bit 1 sets, W1C clears it
+		wr(FB + 'h1C, 32'd256); wr(FB + 'h0C, 32'hBFFF_FF00); dut.hps.fb_alt = 40'h00_BFFF_FF00;
+		frames(4);
+		rd(FB + 'h24, d);    expect1("a frame past the window: STATUS read error (bit 1)", d[1], 1'b1);
+		wr(FB + 'h24, 32'd2); frames(1);
+		wr(FB + 'h0C, 32'hA000_1000); frames(3); dut.hps.fb_alt = 40'd0;
+		wr(FB + 'h24, 32'd2);
+		rd(FB + 'h24, d);    expect1("STATUS bit 1 after its W1C", d[1], 1'b0);
+		// RUN 0 with the stream on: SHELL_STAT.ddr_idle, then nothing reaches F2SDRAM
+		a0 = dut.hps.n_ar_fb; frames(2);
+		if (dut.hps.n_ar_fb > a0) $display("  ok the stream is back (%0d reads)", dut.hps.n_ar_fb - a0);
+		else begin $display("FAIL the stream did not come back"); fails = fails + 1; end
+		rd(STAT, d);         expect1("SHELL_STAT.ddr_idle while RUN", d[1], 1'b0);
+		wr(DDRC, 32'd0);
+		w = 0; d = 0;
+		while (!d[1] && w < 200) begin rd(STAT, d); w = w + 1; end
+		expect1("SHELL_STAT.ddr_idle after RUN 0", d[1], 1'b1);
+		a0 = dut.hps.n_ar; f0 = dut.hps.n_aw;
+		frames(3);
+		if (dut.hps.n_ar == a0 && dut.hps.n_aw == f0) $display("  ok RUN 0: no AR and no AW after idle (%0d reads)", w);
+		else begin $display("FAIL RUN 0: %0d AR and %0d AW after idle", dut.hps.n_ar - a0, dut.hps.n_aw - f0); fails = fails + 1; end
+		wr(DDRC, 32'd1);
+		frames(2);
+		if (dut.hps.n_ar > a0) $display("  ok RUN 1 again: the stream resumes");
+		else begin $display("FAIL RUN 1 again: no read"); fails = fails + 1; end
+		// the scratch rule: every write in ascal's scratch, every read in it or in the framebuffer (+ one line); the
+		// Template core's frame (about 6.7 ms) is longer than the bench, so ascal writes little, and reads its scratch
+		if (dut.hps.n_aw_bad == 0 && dut.hps.n_ar_bad == 0 && dut.hps.n_ar_scr > 0)
+			$display("  ok every F2SDRAM write in the scratch region (%0d) and every read in it or the framebuffer (%0d + %0d)",
+			         dut.hps.n_aw_scr, dut.hps.n_ar_scr, dut.hps.n_ar_fb);
+		else begin
+			$display("FAIL the scratch rule: %0d writes and %0d reads outside, %0d writes and %0d reads in the scratch",
+			         dut.hps.n_aw_bad, dut.hps.n_ar_bad, dut.hps.n_aw_scr, dut.hps.n_ar_scr);
+			fails = fails + 1;
+		end
+		// the transmitter's table walk, with no ADV7513 on the bench: done, and NACKed
+		w = 0; d = 0;
+		while (!d[7] && w < 400) begin #2000; rd(FB + 'h24, d); w = w + 1; end
+		expect1("FB STATUS 7: the ADV7513 table walked", d[7], 1'b1);
+		expect1("FB STATUS 8: NACKed (no ADV7513 on the bench)", d[8], 1'b1);
+		// hps_io's clk_100 slot is clk_ddr
+		if (clk100_edges > 0) $display("  ok hps_io's clk_100 slot (HPS_BUS[43]) is clk_ddr (%0d edges)", clk100_edges);
+		else begin $display("FAIL hps_io's clk_100 slot does not run"); fails = fails + 1; end
+		expect1("pll_pix locked (LED)", dut.sys_top.led_locked, 1'b1);
+		if (hd_txclk_n > 0 && hd_txclk_hi == 0)
+			$display("  ok HDMI_TX_CLK is low at every pixel-clock rising edge (%0d edges): the clock at 180 degrees", hd_txclk_n);
+		else begin $display("FAIL HDMI_TX_CLK: high at %0d of %0d pixel-clock rising edges", hd_txclk_hi, hd_txclk_n); fails = fails + 1; end
+	end
+endtask
+`endif
+
 // steps 5 and 7: the I/O view, then CONF_STR read whole over the handshake
 task automatic io_view_and_conf_str(input string pass);
 	begin
@@ -191,7 +378,7 @@ initial begin
 	end
 end
 
-// hps_io's clk_100 slot (HPS_BUS[43]) is tied low: it never rises (the counts it would clock read 0 below)
+// hps_io's clk_100 slot (HPS_BUS[43]): tied low without the video macro (the counts read 0 below), clk_ddr with it
 integer clk100_edges = 0;
 always @(posedge dut.sys_top.emu.hps_io.HPS_BUS[43]) clk100_edges = clk100_edges + 1;
 
@@ -267,7 +454,7 @@ task automatic fb_words(input string pass);
 		rd(FB + 'h1C, d); expect32({pass, "FB STRIDE keeps bits 15:8"}, d, 32'h0000_1F00);
 		wr(FB + 'h08, 32'd1);
 		rd(FB + 'h08, d); expect32({pass, "FB CTRL set"}, d, 32'd1);
-		rd(FB + 'h24, d); expect1({pass, "FB STATUS not idle while CTRL is 1"}, d[2], 1'b0);
+		rd(FB + 'h24, d); expect1({pass, "FB STATUS still idle: CTRL takes effect at a frame boundary (none: ascal in reset)"}, d[2], 1'b1);
 		expect1({pass, "fb_show follows CTRL"}, dut.sys_top.fbr_show, 1'b1);
 		expect32({pass, "fb_base"}, dut.sys_top.fbr_base[31:0], 32'hB123_4500);
 		wr(FB + 'h0C, 32'hA000_1000);
@@ -375,6 +562,11 @@ initial begin
 	h2f_check("after the release: ");
 	dut.hps.warm_handshake(cyc);
 	$display("  ok the warm-reset handshake acknowledged in %0d bridge cycles", cyc);
+`ifdef MISTER_DE25_VIDEO
+	video_path;
+	wr(FB + 'h08, 32'd1);   // the stream on through the warm reboot below
+	frames(3);
+`endif
 
 	// 11: a warm reboot of the HPS, the fabric image kept
 	$display("top_tb: warm reboot (h2f_reset pulsed) at %0t ps", $time);
@@ -389,6 +581,14 @@ initial begin
 	         {27'd0, dut.sys_top.rst_lw, dut.sys_top.rst_50, dut.sys_top.rst_sys, dut.sys_top.rst_vid,
 	          dut.sys_top.rst_ram}, 32'h1F);
 	expect1("the core's RESET asserted", dut.sys_top.reset, 1'b1);
+`ifdef MISTER_DE25_VIDEO
+	expect32("the video path's resets asserted (rst_ddr rst_hdmi rst_aud)",
+	         {29'd0, dut.sys_top.rst_ddr, dut.sys_top.rst_hdmi, dut.sys_top.rst_aud}, 32'h7);
+	n0 = dut.hps.n_ar; n1 = dut.hps.n_aw;
+	repeat (200) @(posedge CLOCK1_50);
+	if (dut.hps.n_ar == n0 && dut.hps.n_aw == n1) $display("  ok a warm reboot stops the F2SDRAM stream (no AR, no AW in 200 cycles)");
+	else begin $display("FAIL a warm reboot: %0d AR, %0d AW during it", dut.hps.n_ar - n0, dut.hps.n_aw - n1); fails = fails + 1; end
+`endif
 	dut.hps.hrst = 1'b0;
 	repeat (10) @(posedge CLOCK1_50);
 	rd(SH + 0, d);      expect32("after the reboot: SHELL_MAGIC", d, 32'h41355348);
@@ -418,12 +618,14 @@ initial begin
 	end
 	else $display("  ok GPI[24] is the firewall's idle_w in every cycle (busy in %0d)", gpi24_busy);
 
+`ifndef MISTER_DE25_VIDEO
 	// hps_io's clk_100 slot is tied low: the video-timing counts the host reads stay 0
 	expect32("hps_io vid_htime (clk_100 tied low)", dut.sys_top.emu.hps_io.video_calc.vid_htime, 32'd0);
 	expect32("hps_io vid_vtime (clk_100 tied low)", dut.sys_top.emu.hps_io.video_calc.vid_vtime, 32'd0);
 	expect32("hps_io vid_pix (clk_100 tied low)", dut.sys_top.emu.hps_io.video_calc.vid_pix, 32'd0);
 	expect32("hps_io clk_100 (HPS_BUS[43]) edges", clk100_edges, 32'd0);
 	// (vid_vtime_hdmi, the fourth count, has no initial value in hps_io: with no clock it holds its power-up value)
+`endif
 
 `ifdef MISTER_DE25_VIDEO
 	// a warm reboot returns the scan-out block to its reset state (CTRL 0)
@@ -449,7 +651,7 @@ initial begin
 `endif
 	        );
 `ifdef MISTER_DE25_VIDEO
-	$display("top_tb: with the scan-out block (MISTER_DE25_VIDEO)");
+	$display("top_tb: with the video path (MISTER_DE25_VIDEO)");
 `endif
 	$finish(0);
 end

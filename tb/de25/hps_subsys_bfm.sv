@@ -306,6 +306,106 @@ assign emif_hps_emif_mem_0_mem_cke = '0;
 assign emif_hps_emif_mem_ck_0_mem_ck_t = '0;
 assign emif_hps_emif_mem_ck_0_mem_ck_c = '0;
 assign emif_hps_emif_mem_reset_n_mem_reset_n = '0;
+assign f2sdram_buser = '0;
+assign f2sdram_ruser = '0;
+`ifdef MISTER_DE25_VIDEO
+// The F2SDRAM slave (the video arms): ready on AW, W and AR; each AR's beats from F2S_LAT cycles after it, back to
+// back, in order; each B F2S_LAT cycles after its WLAST. Read data is a picture by address: a 32-bit word in
+// [fb_lo, fb_lo + fb_stride * fb_h) is XRGB 0x00336699 on even framebuffer lines and 0x00112233 on odd ones, and
+// every other word 0. Writes are counted and dropped. The counters and address bounds are the bench's evidence:
+// every AR and AW is classified as scratch (ascal's region, CPU [0x9E00_0000, 0x9F80_0000)), framebuffer
+// ([fb_lo, fb_lo + fb_stride * (fb_h + 1) + 256): ascal reads up to one line and one burst past a frame; the same
+// span at fb_alt too while the bench moves BASE, as the frame in flight still reads the old one), or other.
+localparam integer F2S_LAT = 8;
+reg [39:0] fb_lo = 40'h00_A000_1000;
+reg [39:0] fb_alt = 40'd0;   // 0: none
+integer    fb_stride = 256, fb_h = 8;
+integer    n_ar = 0, n_aw = 0, n_ar_fb = 0, n_ar_scr = 0, n_ar_bad = 0, n_aw_scr = 0, n_aw_bad = 0;
+reg [39:0] ar_fb_min = {40{1'b1}};
+realtime   t_ar_fb = 0;
+longint unsigned f2s_now = 0;
+longint unsigned arq_t [$];
+reg [39:0] arq_a [$];
+integer    arq_n [$];
+longint unsigned bq_t [$];
+integer    rbeat = 0;
+reg        r_v = 1'b0, r_l = 1'b0, b_v = 1'b0;
+reg [255:0] r_d = '0;
+function automatic [255:0] f2s_beat(input [39:0] a);
+	integer k;
+	reg [39:0] p;
+	begin
+		for (k = 0; k < 8; k = k + 1) begin
+			p = {a[39:5], 5'd0} + k * 4;
+			if (p >= fb_lo && p < fb_lo + fb_stride * fb_h)
+				f2s_beat[k*32 +: 32] = ((((p - fb_lo) / fb_stride) % 2) == 0) ? 32'h0033_6699 : 32'h0011_2233;
+			else f2s_beat[k*32 +: 32] = 32'd0;
+		end
+	end
+endfunction
+function automatic integer f2s_class(input [39:0] a);   // 0 scratch, 1 framebuffer, 2 other
+	if (a >= 40'h00_9E00_0000 && a < 40'h00_9F80_0000) f2s_class = 0;
+	else if (a >= fb_lo && a < fb_lo + fb_stride * (fb_h + 1) + 256) f2s_class = 1;
+	else if (fb_alt != 0 && a >= fb_alt && a < fb_alt + fb_stride * (fb_h + 1) + 256) f2s_class = 1;
+	else f2s_class = 2;
+endfunction
+always @(posedge f2sdram_clk_clk) begin
+	f2s_now = f2s_now + 1;
+	if (f2sdram_rst_reset) begin
+		arq_t.delete(); arq_a.delete(); arq_n.delete(); bq_t.delete(); rbeat = 0;
+		r_v <= 0; r_l <= 0; b_v <= 0;
+	end
+	else begin
+		if (f2sdram_arvalid) begin
+			n_ar = n_ar + 1;
+			case (f2s_class(f2sdram_araddr))
+				0: n_ar_scr = n_ar_scr + 1;
+				1: begin
+					n_ar_fb = n_ar_fb + 1; t_ar_fb = $realtime;
+					if (f2sdram_araddr < ar_fb_min) ar_fb_min = f2sdram_araddr;
+				end
+				default: begin
+					n_ar_bad = n_ar_bad + 1;
+					if (n_ar_bad <= 4) $display("  -- f2s: AR outside the scratch and the framebuffer: 0x%010h", f2sdram_araddr);
+				end
+			endcase
+			arq_t.push_back(f2s_now + F2S_LAT); arq_a.push_back(f2sdram_araddr); arq_n.push_back(f2sdram_arlen + 1);
+		end
+		if (f2sdram_awvalid) begin
+			n_aw = n_aw + 1;
+			if (f2s_class(f2sdram_awaddr) == 0) n_aw_scr = n_aw_scr + 1;
+			else begin
+				n_aw_bad = n_aw_bad + 1;
+				if (n_aw_bad <= 4) $display("  -- f2s: AW outside the scratch region: 0x%010h", f2sdram_awaddr);
+			end
+		end
+		if (f2sdram_wvalid && f2sdram_wlast) bq_t.push_back(f2s_now + F2S_LAT);
+		if (!(r_v && !f2sdram_rready)) begin
+			if (arq_t.size() > 0 && arq_t[0] <= f2s_now) begin
+				r_v <= 1; r_d <= f2s_beat(arq_a[0] + rbeat * 32); r_l <= (rbeat + 1 == arq_n[0]);
+				rbeat = rbeat + 1;
+				if (rbeat == arq_n[0]) begin rbeat = 0; void'(arq_t.pop_front()); void'(arq_a.pop_front()); void'(arq_n.pop_front()); end
+			end
+			else r_v <= 0;
+		end
+		if (!(b_v && !f2sdram_bready)) begin
+			if (bq_t.size() > 0 && bq_t[0] <= f2s_now) begin b_v <= 1; void'(bq_t.pop_front()); end
+			else b_v <= 0;
+		end
+	end
+end
+assign f2sdram_arready = 1'b1;
+assign f2sdram_awready = 1'b1;
+assign f2sdram_wready  = 1'b1;
+assign f2sdram_bid     = '0;
+assign f2sdram_bresp   = '0;
+assign f2sdram_bvalid  = b_v;
+assign f2sdram_rdata   = r_d;
+assign f2sdram_rid     = '0;
+assign f2sdram_rlast   = r_l;
+assign f2sdram_rresp   = '0;
+assign f2sdram_rvalid  = r_v;
+`else
 assign f2sdram_arready = '1;
 assign f2sdram_awready = '1;
 assign f2sdram_bid = '0;
@@ -317,8 +417,7 @@ assign f2sdram_rlast = '0;
 assign f2sdram_rresp = '0;
 assign f2sdram_rvalid = '0;
 assign f2sdram_wready = '1;
-assign f2sdram_buser = '0;
-assign f2sdram_ruser = '0;
+`endif
 assign fpga2hps_awready = '1;
 assign fpga2hps_wready = '1;
 assign fpga2hps_bid = '0;

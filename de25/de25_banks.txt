@@ -22,4 +22,41 @@ DN25 2A_T 1.1V fpga_user_leds[4] LED[4]
 DP25 2A_T 1.1V fpga_user_leds[5] LED[5]
 DJ27 2A_T 1.1V fpga_user_leds[6] LED[6]
 DP30 2A_T 1.1V fpga_user_leds[7] LED[7]
+# the ADV7513's pins (manual tables 3-7, 3-13): bank and VCCIO from OUR compile 1 pin report (output_files/
+# Template_DE25.pin, where each is unused); '-': the baseline's tree assigns none of them
+AV19 6E 3.3V - HDMI_TX_D[0]
+AT11 6E 3.3V - HDMI_TX_D[1]
+BE11 6E 3.3V - HDMI_TX_D[2]
+AV14 6E 3.3V - HDMI_TX_D[3]
+AT19 6E 3.3V - HDMI_TX_D[4]
+AT14 6E 3.3V - HDMI_TX_D[5]
+AV16 6E 3.3V - HDMI_TX_D[6]
+AV11 6E 3.3V - HDMI_TX_D[7]
+BH11 6E 3.3V - HDMI_TX_D[8]
+BE14 6E 3.3V - HDMI_TX_D[9]
+BE19 6E 3.3V - HDMI_TX_D[10]
+BH14 6E 3.3V - HDMI_TX_D[11]
+BV6 6F 3.3V - HDMI_TX_D[12]
+BJ23 6E 3.3V - HDMI_TX_D[13]
+BV4 6F 3.3V - HDMI_TX_D[14]
+BU23 6E 3.3V - HDMI_TX_D[15]
+BH16 6E 3.3V - HDMI_TX_D[16]
+DA1 6F 3.3V - HDMI_TX_D[17]
+BH19 6E 3.3V - HDMI_TX_D[18]
+CP2 6F 3.3V - HDMI_TX_D[19]
+CM1 6F 3.3V - HDMI_TX_D[20]
+DA2 6F 3.3V - HDMI_TX_D[21]
+CP1 6F 3.3V - HDMI_TX_D[22]
+CU2 6F 3.3V - HDMI_TX_D[23]
+CJ2 6F 3.3V - HDMI_TX_DE
+BR11 6E 3.3V - HDMI_TX_HS
+BR14 6E 3.3V - HDMI_TX_VS
+CF2 6F 3.3V - HDMI_TX_INT
+CB2 6F 3.3V - HDMI_I2S
+CF1 6F 3.3V - HDMI_MCLK
+BR6 6F 3.3V - HDMI_LRCLK
+BW1 6F 3.3V - HDMI_SCLK
+BT1 6F 3.3V - HDMI_I2C_SCL
+BW2 6F 3.3V - HDMI_I2C_SDA
+DJ24 2A_T 1.1V - HDMI_TX_CLK
 hps-emif-banks 3A_B 3A_T HPS

@@ -29,10 +29,11 @@
 // AXI4 port is answered at every address by hps_lw_bridge_a5, clk_br is a board clock pin with no PLL, and the
 // core's reset is held after the fabric's release for INIT_HOLD clk_lw cycles (at least 20 ms whether V16 runs at
 // 50 or 100 MHz: the count only lengthens a hold that has no upper bound), as sysmem holds it on the DE10.
-// Without video, audio, DDR and the on-board SDRAM (this revision): the places a later revision fills are marked
-// "VIDEO:", "AUDIO:" and "DDR:". Until then the HDMI vsync the link's 0x30 command waits for is the core's own
-// vsync, the core's DDRAM port answers every read with zeros, the F2SDRAM master is idle, and the core's SDRAM_*
-// ports reach no pin.
+// Video, audio and DDR are built under MISTER_DE25_VIDEO (SHELL_CAPS bits 1-3 with it): ascal on ddr_axi4's vbuf,
+// the scan-out block as its framebuffer source, de25_hdmi_out, audio_out's I2S, ddr_axi4 onto F2SDRAM, and the
+// three PLLs of ours. Without it (compile 1's shape) the HDMI vsync the link's 0x30 command waits for is the core's
+// own vsync, the core's DDRAM port answers every read with zeros, the F2SDRAM master is idle, the HDMI pins idle.
+// The on-board SDRAM is not in this revision: the core's SDRAM_* ports reach no pin.
 // Two stages (DESIGN.md 2.2). Stage 1, the shell: the firewall and lw_gp's bridge side, on clk_br, reset by rst_br
 // (rst_shell). Stage 2, everything else here: the LW window's bridge side (clk_lw), the scan-out block, the keys
 // (clk50, the core's CLK_50M), the core's clk_sys, clk_vid and DDRAM_CLK (which derive from clk50). Its clocks have
@@ -57,7 +58,12 @@
 
 module sys_top_de25
 #(
-	parameter [20:0] INIT_HOLD = 21'd1999999   // clk_lw cycles of core reset after the release, less one
+	parameter [20:0] INIT_HOLD = 21'd1999999,  // clk_lw cycles of core reset after the release, less one
+`ifdef MENU_CORE
+	parameter        ASCAL_BURST = 2048       // ascal's N_BURST, as upstream's text sets it (DESIGN.md 2.5)
+`else
+	parameter        ASCAL_BURST = 256
+`endif
 )
 (
 	input  wire         clk_br,       // stage 1: the bridge clock, V16 through a gate from ~ninit_done; 50 or 100 MHz
@@ -67,6 +73,9 @@ module sys_top_de25
 	input  wire         clk_lw,       // stage 2: the LW window's bridge side, V16 through de25_top's second gate
 	input  wire         clk50,        // stage 2: CLK_50M and the key debouncer, the same gated clock as clk_lw
 	input  wire         hps_rst_n,    // the HPS's fabric reset (hps_subsys h2f_reset, inverted), asynchronous
+	input  wire         refclk,       // V16 (CLOCK1_50) itself, ungated: pll_ddr's, pll_pix's and pll_audio's reference
+	output wire         clk_f2s,      // the F2SDRAM port's clock: clk_ddr with the video macro, else clk_br
+	output wire         rst_f2s,      // its reset, synchronous to it
 
 	// the lightweight HPS-to-FPGA bridge (hps_subsys lwhps2fpga_*), AXI4 slave, clk_br
 	input  wire [3:0]     h2f_lw_awid,
@@ -104,7 +113,7 @@ module sys_top_de25
 	output wire           h2f_lw_rlast,
 	output wire           h2f_lw_rvalid,
 	input  wire           h2f_lw_rready,
-	// DDR: the FPGA-to-SDRAM port (hps_subsys f2sdram_*), AXI4 master, clk_br; idle in this revision
+	// the FPGA-to-SDRAM port (hps_subsys f2sdram_*), AXI4 master on clk_f2s: ddr_axi4 with the video macro, else idle
 	output wire [39:0]    f2s_araddr,
 	output wire [1:0]     f2s_arburst,
 	output wire [3:0]     f2s_arcache,
@@ -155,7 +164,21 @@ module sys_top_de25
 	// board
 	input  wire   [1:0] KEY,          // active low: KEY[0] the OSD button, KEY[1] the user button
 	input  wire   [3:0] SW,
-	output wire   [7:0] LED
+	output wire   [7:0] LED,
+
+	// the ADV7513 (manual table 3-14; 3.3 V pins): driven with the video macro, else idle (low, the I2C released)
+	output wire         HDMI_TX_CLK,
+	output wire  [23:0] HDMI_TX_D,
+	output wire         HDMI_TX_DE,
+	output wire         HDMI_TX_HS,
+	output wire         HDMI_TX_VS,
+	input  wire         HDMI_TX_INT,  // low = interrupt
+	inout  wire         HDMI_I2C_SCL,
+	inout  wire         HDMI_I2C_SDA,
+	output wire         HDMI_MCLK,
+	output wire         HDMI_SCLK,
+	output wire         HDMI_LRCLK,
+	output wire         HDMI_I2S
 );
 
 // The DE25 build always defines MISTER_LW (the link is the LW pair); the OCRAM tiers and the DE10's board
@@ -203,10 +226,15 @@ wire        osd_status;
 wire        reset;
 wire        ram_clk;
 // HPS_BUS's clk_100 slot (HPS_BUS[43]): hps_io counts its video timing (vid_htime, vid_vtime, vid_pix,
-// vid_vtime_hdmi) in this clock's cycles and the host divides them as 100 MHz ticks. V16 is not known to be
-// 100 MHz, so it never goes here: with no pll_ddr (this revision) the slot is tied to 0, the counts stay 0, and the
-// host reads "no video" from a build that has none. FC2 routes clk_ddr (100 MHz) here.
+// vid_vtime_hdmi) in this clock's cycles and the host divides them as 100 MHz ticks. It is clk_ddr, pll_ddr's
+// 100 MHz. V16 is not known to be 100 MHz, so it never goes here: a build without the video macro (no pll_ddr) ties
+// the slot to 0, the counts stay 0, and the host reads "no video" from a build that has none.
+`ifdef MISTER_DE25_VIDEO
+wire        clk_ddr;             // pll_ddr: ddr_axi4, the F2SDRAM port, ascal's Avalon side
+wire        clk_100_bus = clk_ddr;
+`else
 wire        clk_100_bus = 1'b0;
+`endif
 
 wire        released;            // RELEASE as stage 2 sees it: lw_gp's register, once rst_lw has ended
 wire        rst_lw, rst_50, rst_sys, rst_vid, rst_ram;   // each stage-2 domain's reset (rst_fab)
@@ -226,8 +254,12 @@ reg         vs_wait `DE25_I(1'b0);
 wire        lw_present, lw_idle, lw_idle_w, lw_held;
 wire  [2:0] lw_lines;
 
-wire        hdmi_tx_vs;          // VIDEO: the HDMI transmitter's vsync; this revision has none
-wire        hdmi_tx_int_n = 1'b1; // VIDEO: the ADV7513's interrupt pin (low = interrupt); this revision has none
+wire        hdmi_tx_vs;          // the HDMI vsync: the output's with the video macro, else the core's own
+`ifdef MISTER_DE25_VIDEO
+wire        hdmi_tx_int_n = HDMI_TX_INT;
+`else
+wire        hdmi_tx_int_n = 1'b1;
+`endif
 reg         video_sync `DE25_I(1'b0);
 
 wire        fb_en;
@@ -236,6 +268,31 @@ wire [11:0] fb_width;
 wire [11:0] fb_height;
 wire [31:0] fb_base;
 wire [13:0] fb_stride;
+
+`ifdef MISTER_DE25_VIDEO
+// the video, audio and DDR path (DESIGN.md 2.5, 2.6): declared here, used from the command arms on
+wire        clk_hdmi, clk_hdmi_tx, clk_audio;   // clk_hdmi_tx: pll_pix's 180-degree output, HDMI_TX_CLK
+wire        ddr_locked, pix_locked, aud_locked;
+wire        rst_ddr, rst_hdmi, rst_aud;
+wire        scan_en;             // the scan-out block's framebuffer, as clk_sys holds it
+wire [31:0] scan_base;
+wire [11:0] scan_width, scan_height;
+wire [13:0] scan_stride;
+wire  [27:0] vbuf_address;
+wire   [7:0] vbuf_burstcount;
+wire         vbuf_waitrequest, vbuf_readdatavalid, vbuf_read, vbuf_write;
+wire [127:0] vbuf_readdata, vbuf_writedata;
+wire  [15:0] vbuf_byteenable;
+wire        ddr_rerr;
+wire [15:0] ddr_oob;
+wire        hdmi_init_done, hdmi_init_nack;
+reg  [15:0] shadowmask_data `DE25_I(16'd0);
+reg         shadowmask_wr   `DE25_I(1'b0);
+reg   [7:0] fb_crc          `DE25_I(8'd0);
+reg  [11:0] arx  `DE25_I(12'd0);
+reg  [11:0] ary  `DE25_I(12'd0);
+reg         arxy `DE25_I(1'b0);
+`endif
 
 /////////////////////////  Resets  ////////////////////////////////
 // clk_br's reset (rst_shell) comes from de25_top. Stage 2's (rst_fab) are made here, one de25_rst_sync per
@@ -252,12 +309,28 @@ de25_rst_sync rst50_sync(.clk(clk50), .src(fab_src), .q(rst_50));
 de25_rst_sync rstsys_sync(.clk(clk_sys), .src(fab_src), .q(rst_sys));
 de25_rst_sync rstvid_sync(.clk(clk_vid), .src(fab_src), .q(rst_vid));
 de25_rst_sync rstram_sync(.clk(ram_clk), .src(fab_src), .q(rst_ram));
+`ifdef MISTER_DE25_VIDEO
+// pll_ddr, pll_pix and pll_audio are held in reset by rst_lw (asserted asynchronously with fab_src), so stage 2's
+// reset stops their clocks too; each domain's reset holds until its PLL has locked again.
+de25_rst_sync rstddr_sync(.clk(clk_ddr), .src(fab_src | ~ddr_locked), .q(rst_ddr));
+de25_rst_sync rsthdmi_sync(.clk(clk_hdmi), .src(fab_src | ~pix_locked), .q(rst_hdmi));
+de25_rst_sync rstaud_sync(.clk(clk_audio), .src(fab_src | ~aud_locked), .q(rst_aud));
+assign clk_f2s = clk_ddr;
+assign rst_f2s = rst_ddr;
+`else
+assign clk_f2s = clk_br;
+assign rst_f2s = rst_br;
+`endif
 
 //////////////////////  LEDs/Buttons  ///////////////////////////////////
 
 reg [7:0] led_overtake `DE25_I(8'd0);
 reg [7:0] led_state    `DE25_I(8'd0);
-wire      led_locked   = 1'b0;   // VIDEO: the pixel PLL's lock
+`ifdef MISTER_DE25_VIDEO
+wire      led_locked   = pix_locked;
+`else
+wire      led_locked   = 1'b0;   // no pixel PLL without the video macro
+`endif
 
 wire led_p =  led_power[1] ? ~led_power[0] : 1'b0;
 wire led_d =  led_disk[1]  ? ~led_disk[0]  : ~(led_disk[0] | gp_out[29]);
@@ -367,11 +440,15 @@ wire [31:0] core_magic = {24'h5CA623, core_type};
 
 reg [15:0] cfg     `DE25_I(16'd0);
 reg        cfg_set `DE25_I(1'b0);
-wire       vga_fb       = 0;     // VIDEO: cfg[12] | vga_force_scaler with the scaler
-wire       direct_video = 1;     // VIDEO: cfg[10] with the scaler
+wire       vga_fb       = 0;     // no analog output on this board
+`ifdef MISTER_DE25_VIDEO
+wire       direct_video = 0;     // the pixel clock is pll_pix's fixed 148.5 MHz: the HDMI picture is always the scaler's
+`else
+wire       direct_video = 1;     // no scaler
+`endif
 wire       audio_96k    = cfg[6];
 wire       csync_en     = cfg[3];
-wire       lowlat       = 1'b0;  // VIDEO: command 0x20's word 8+ with the scaler
+wire       lowlat       = 1'b0;  // command 0x20's PLL words are accepted and ignored: no low-latency tuning
 
 // UIO_SET_VIDEO (0x20) reply: bit 0 pixel repetition, bit 1 VRR, bits 2+ a scaler feature compiled out.
 `ifdef MISTER_DISABLE_DOWNSCALE
@@ -505,9 +582,22 @@ always@(posedge clk_sys) begin
 		arc1y <= 0;
 		arc2x <= 0;
 		arc2y <= 0;
+`ifdef MISTER_DE25_VIDEO
+		shadowmask_wr <= 0;
+		shadowmask_data <= 0;
+		fb_crc <= 0;
+`endif
 	end
 	else begin
 		coef_wr <= 0;
+`ifdef MISTER_DE25_VIDEO
+		shadowmask_wr <= 0;
+		fb_crc <= {scan_en, FB_EN, FB_FMT}
+				^ FB_WIDTH[7:0]  ^ FB_WIDTH[11:8]
+				^ FB_HEIGHT[7:0] ^ FB_HEIGHT[11:8]
+				^ arx[7:0] ^ arx[11:8] ^ arxy
+				^ ary[7:0] ^ ary[11:8];
+`endif
 		sl_r <= FB_EN ? 2'b00 : scanlines;
 
 		if(~io_uio) begin
@@ -552,6 +642,9 @@ always@(posedge clk_sys) begin
 `endif
 				if(io_din[7:0] == 'h2F) io_dout_sys <= 1;
 				if(io_din[7:0] == 'h3E) io_dout_sys <= 1;
+`ifdef MISTER_DE25_VIDEO
+				if(io_din[7:0] == 'h40) io_dout_sys <= fb_crc;
+`endif
 				if(io_din[7:0] == 'h42) io_dout_sys <= {1'b1, frame_cnt};
 				if(io_din[7:0] == 'h44) io_dout_sys <= 1;
 			end
@@ -576,7 +669,7 @@ always@(posedge clk_sys) begin
 							7: VBP    <= io_din[11:0];
 						endcase
 					end
-					// VIDEO: words 8+ (the PLL words, lowlat, cfg_done) are accepted and ignored in this revision
+					// words 8+ (the PLL words, lowlat, cfg_done) are accepted and ignored: pll_pix is fixed
 				end
 				if(cmd == 'h2F) begin
 					case(cnt[3:0])
@@ -629,7 +722,15 @@ always@(posedge clk_sys) begin
 						 3: arc2y <= io_din[12:0];
 					endcase
 				end
-				// VIDEO: 0x3E (the shadow mask) and 0x40 (the scaler's state) with the scaler
+`ifdef MISTER_DE25_VIDEO
+				if(cmd == 'h3E) {shadowmask_wr,shadowmask_data} <= {1'b1, io_din};
+				if(cmd == 'h40) begin
+					case(cnt[3:0])
+						0: io_dout_sys <= {arxy, arx};
+						1: io_dout_sys <= {arxy, ary};
+					endcase
+				end
+`endif
 			end
 		end
 
@@ -666,6 +767,17 @@ always @(posedge clk_sys) begin
 		FB_STRIDE <= 0;
 	end
 	else begin
+`ifdef MISTER_DE25_VIDEO
+		// the scan-out block is the one writer (DESIGN.md 2.6): 0x2F's LFB_* reach emu, never ascal
+		FB_EN <= scan_en | fb_en;
+		if(scan_en) begin
+			FB_FMT    <= 6'b010110;  // XRGB8888: 32 bpp, R in bits 23:16 (ascal's R/B swap)
+			FB_WIDTH  <= scan_width;
+			FB_HEIGHT <= scan_height;
+			FB_BASE   <= scan_base;
+			FB_STRIDE <= scan_stride;
+		end
+`else
 		FB_EN <= LFB_EN | fb_en;
 		if(LFB_EN) begin
 			FB_FMT    <= LFB_FMT;
@@ -674,6 +786,7 @@ always @(posedge clk_sys) begin
 			FB_BASE   <= LFB_BASE;
 			FB_STRIDE <= LFB_STRIDE;
 		end
+`endif
 		else begin
 			FB_FMT    <= fb_fmt;
 			FB_WIDTH  <= fb_width;
@@ -756,7 +869,8 @@ wire        sysw_write, sysw_wburst; // the stores lw_sys_window takes
 // block, under MISTER_DE25_VIDEO; everything else is lw_sys_window's. Without the macro the page is the window's,
 // which answers 0xDEADBEEF there, and SHELL_CAPS bit 2 is 0.
 `ifdef MISTER_DE25_VIDEO
-localparam [31:0] DE25_CAPS = (32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_HDMI);
+localparam [31:0] DE25_CAPS = (32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_DDR) | (32'd1 << `DE25_CAP_HDMI) |
+                              (32'd1 << `DE25_CAP_AUDIO);
 wire        fbr_rsel = (lw_raddr[20:12] == `DE25_FB_PAGE);
 wire        fbr_wsel = (lw_waddr[20:12] == `DE25_FB_PAGE);
 wire [31:0] fbr_rdata;
@@ -768,8 +882,41 @@ assign win_rdata   = fbr_rsel ? fbr_rdata : sysw_rdata;
 assign sysw_write  = win_write  & ~fbr_wsel;
 assign sysw_wburst = win_wburst & ~fbr_wsel;
 
-// VIDEO: FC2 drives ascal's framebuffer mode from the outputs and STATUS from the scan-out path. Until then STATUS
-// is idle while CTRL is 0, and nothing else.
+wire [15:0] scan_frames;
+wire        scan_accepted, scan_idle, scan_black, scan_rd_err, hdmi_done_lw, hdmi_nack_lw;
+lw_sync #(.W(2)) hdmi_st_sync(.clk(clk_lw), .d({hdmi_init_done, hdmi_init_nack}), .q({hdmi_done_lw, hdmi_nack_lw}));
+
+de25_fb_scan fb_scan
+(
+	.clk(clk_lw),
+	.rst(rst_lw),
+	.fb_show(fbr_show),
+	.fb_base(fbr_base),
+	.fb_width(fbr_width),
+	.fb_height(fbr_height),
+	.fb_stride(fbr_stride),
+	.vs(hdmi_tx_vs),
+	.frames(scan_frames),
+	.accepted(scan_accepted),
+	.idle(scan_idle),
+	.black(scan_black),
+	.rd_err(scan_rd_err),
+	.clk_sys(clk_sys),
+	.rst_sys(rst_sys),
+	.sys_en(scan_en),
+	.sys_base(scan_base),
+	.sys_width(scan_width),
+	.sys_height(scan_height),
+	.sys_stride(scan_stride),
+	.clk_ddr(clk_ddr),
+	.rst_ddr(rst_ddr),
+	.vbuf_address(vbuf_address),
+	.vbuf_read(vbuf_read),
+	.vbuf_waitrequest(vbuf_waitrequest),
+	.rerr(ddr_rerr),
+	.oob(ddr_oob)
+);
+
 de25_fb_regs fb_regs
 (
 	.clk(clk_lw),
@@ -785,14 +932,14 @@ de25_fb_regs fb_regs
 	.fb_width(fbr_width),
 	.fb_height(fbr_height),
 	.fb_stride(fbr_stride),
-	.st_frames(16'd0),
-	.st_nack(1'b0),
-	.st_done(1'b0),
-	.st_scale(3'd0),
-	.st_accepted(1'b0),
-	.st_idle(~fbr_show),
-	.ev_rd_err(1'b0),
-	.ev_underrun(1'b0)
+	.st_frames(scan_frames),
+	.st_nack(hdmi_nack_lw),
+	.st_done(hdmi_done_lw),
+	.st_scale(3'd0),             // the scaler scales
+	.st_accepted(scan_accepted),
+	.st_idle(scan_idle),
+	.ev_rd_err(scan_rd_err),
+	.ev_underrun(1'b0)           // never set here (ascal has no underrun output)
 );
 `else
 localparam [31:0] DE25_CAPS = 32'd1 << `DE25_CAP_PAIR;
@@ -801,7 +948,14 @@ assign sysw_write  = win_write;
 assign sysw_wburst = win_wburst;
 `endif
 wire        ddr_run;
-wire        ddr_idle = 1'b1;     // DDR: ddr_axi4's idle, crossed from clk_ddr; no master in this revision
+`ifdef MISTER_DE25_VIDEO
+wire        ddr_run_d, ddr_idle_d;   // ddr_axi4's run and idle (clk_ddr) and their clk_br crossings
+wire        ddr_idle;
+lw_sync #(.W(1)) ddr_run_sync(.clk(clk_ddr), .d(ddr_run), .q(ddr_run_d));
+lw_sync #(.W(1)) ddr_idle_sync(.clk(clk_br), .d(ddr_idle_d), .q(ddr_idle));
+`else
+wire        ddr_idle = 1'b1;     // no DDR master without the video macro
+`endif
 
 
 hps_lw_bridge_a5 hps_lw_bridge
@@ -1002,7 +1156,7 @@ localparam        LW_LANE_EN   = 0;
 `endif
 
 `ifdef DE25_OSD_PORTS
-// VIDEO: the OSDBUF writer's bytes to the HDMI osd's osd_buffer port; no osd in this revision
+// the OSDBUF writer's bytes to the HDMI osd's osd_buffer port (with the video macro; else no osd takes them)
 wire        lw_osd_we;
 wire [12:0] lw_osd_addr;
 wire  [7:0] lw_osd_byte;
@@ -1112,19 +1266,21 @@ lw_link lw_link
 // [0] the HDMI vsync, as on the DE10.
 assign f2h_irq = {53'd0, lw_lines, 6'd0, video_sync, hdmi_tx_vs};
 
-///////////////////////////  VIDEO (stand-ins of this revision)  ///////////////////////////
-// VIDEO: ascal, the osd, the HDMI output and the pixel PLL. Until then the HDMI vsync is the core's own, so the
-// link's 0x30 (wait for vsync) completes, and the HPS_BUS video lines carry the core's raw picture.
+///////////////////////////  VIDEO: the sync fix and video_sync, both builds  ///////////////////////////
+// Without the video macro there is no scaler: the HDMI vsync is the core's own, so the link's 0x30 (wait for
+// vsync) completes, and the HPS_BUS video lines carry the core's raw picture.
 
 de25_sync_fix sync_v(.clk(clk_vid), .rst(rst_vid), .sync_in(vs_emu), .sync_out(vs_fix));
 de25_sync_fix sync_h(.clk(clk_vid), .rst(rst_vid), .sync_in(hs_emu), .sync_out(hs_fix));
 
+`ifndef MISTER_DE25_VIDEO
 assign hdmi_tx_vs = vs_fix;
 assign clk_ihdmi  = clk_vid;
 assign ce_hpix    = ce_pix;
 assign hde_emu    = de_emu;
 assign hhs_fix    = hs_fix;
 assign hvs_fix    = vs_fix;
+`endif
 
 reg [11:0] line_cnt  `DE25_I(12'd0);
 reg [11:0] sync_line `DE25_I(12'd0);
@@ -1158,18 +1314,30 @@ always @(posedge clk_vid) begin
 	end
 end
 
-assign osd_status = 1'b0;        // VIDEO: the HDMI osd's status
+`ifdef MISTER_DE25_VIDEO
+
+///////////////////////////  VIDEO, AUDIO, DDR (MISTER_DE25_VIDEO)  ///////////////////////////
+// sys_top.v's HDMI path with the DE10's command arms: the core's picture through scanlines into ascal, ascal's
+// output through the shadow mask and the osd to de25_hdmi_out, on pll_pix's fixed 148.5 MHz (no PLL
+// reconfiguration: the PLL words are ignored; no direct video). ascal's Avalon side is ddr_axi4's vbuf; the core's
+// DDRAM is ram1, ddr_svc (the framebuffer palette) is ram2 on clk_audio. No ALSA (the DE10's ALSA rides the HPS's
+// SPI master, which this HPS subsystem does not export), no analog or S/PDIF output, no YC.
 
 `ifdef MISTER_FB
 	`ifdef MISTER_FB_PALETTE
 		wire        fb_pal_clk;
 		wire  [7:0] fb_pal_a;
 		wire [23:0] fb_pal_d;
-		wire [23:0] fb_pal_q = 24'd0;   // VIDEO: ascal's second palette
+		wire [23:0] fb_pal_q;
 		wire        fb_pal_wr;
 	`endif
 	wire   fb_force_blank;
-	wire   fb_vbl = 1'b0;              // VIDEO: ascal's o_vbl on clk_vid
+	wire   hdmi_vbl_v;              // ascal's o_vbl (clk_hdmi), read on clk_vid as sys_top.v reads it
+	reg    fb_vbl `DE25_I(1'b0);
+	always @(posedge clk_vid) begin
+		if(rst_vid) fb_vbl <= 0;
+		else fb_vbl <= hdmi_vbl_v;
+	end
 `else
 	assign fb_en = 0;
 	assign fb_fmt = 0;
@@ -1179,13 +1347,596 @@ assign osd_status = 1'b0;        // VIDEO: the HDMI osd's status
 	assign fb_stride = 0;
 `endif
 
+// pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh) on V16, held in reset by stage 2's reset
+de25_pll_ddr   pll_ddr  (.refclk(refclk), .rst(rst_lw), .outclk_0(clk_ddr),   .locked(ddr_locked));
+de25_pll_pix   pll_pix  (.refclk(refclk), .rst(rst_lw), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
+                         .locked(pix_locked));
+de25_pll_audio pll_audio(.refclk(refclk), .rst(rst_lw), .outclk_0(clk_audio), .locked(aud_locked));
+
+wire [23:0] vga_data_sl;
+wire        vga_de_sl, vga_ce_sl, vga_vs_sl, vga_hs_sl;
+scanlines #(0) VGA_scanlines
+(
+	.clk(clk_vid),
+	.scanlines(scanlines),
+	.din(de_emu ? {r_out, g_out, b_out} : 24'd0),
+	.hs_in(hs_fix),
+	.vs_in(vs_fix),
+	.de_in(de_emu),
+	.ce_in(ce_pix),
+	.dout(vga_data_sl),
+	.hs_out(vga_hs_sl),
+	.vs_out(vga_vs_sl),
+	.de_out(vga_de_sl),
+	.ce_out(vga_ce_sl)
+);
+
+assign clk_ihdmi = clk_vid;
+assign ce_hpix   = vga_ce_sl;
+assign hde_emu   = vga_de_sl;
+assign hhs_fix   = vga_hs_sl;
+assign hvs_fix   = vga_vs_sl;
+
+// ram2: ddr_svc's palette channel (sys_top.v's pal loader); its ALSA channel is idle
+wire [28:0] ram2_address;
+wire  [7:0] ram2_burstcount;
+wire  [7:0] ram2_byteenable;
+wire        ram2_waitrequest;
+wire [63:0] ram2_readdata;
+wire [63:0] ram2_writedata;
+wire        ram2_readdatavalid;
+wire        ram2_read;
+wire        ram2_write;
+wire  [7:0] ram2_bcnt;
+wire [63:0] pal_data;
+wire [47:0] pal_d = {pal_data[55:32], pal_data[23:0]};
+wire  [6:0] pal_a = ram2_bcnt[6:0];
+wire        pal_wr;
+reg  [28:0] pal_addr  `DE25_I(29'd0);
+reg         pal_req   `DE25_I(1'b0);
+reg         pal_vs1   `DE25_I(1'b0);
+reg         pal_vs2   `DE25_I(1'b0);
+
+ddr_svc ddr_svc
+(
+	.clk(clk_audio),
+	.ram_waitrequest(ram2_waitrequest),
+	.ram_burstcnt(ram2_burstcount),
+	.ram_addr(ram2_address),
+	.ram_readdata(ram2_readdata),
+	.ram_read_ready(ram2_readdatavalid),
+	.ram_read(ram2_read),
+	.ram_writedata(ram2_writedata),
+	.ram_byteenable(ram2_byteenable),
+	.ram_write(ram2_write),
+	.ram_bcnt(ram2_bcnt),
+	.ch0_addr(29'd0),
+	.ch0_burst(8'd1),
+	.ch0_data(),
+	.ch0_req(1'b0),
+	.ch0_ready(),
+	.ch1_addr(pal_addr),
+	.ch1_burst(8'd128),
+	.ch1_data(pal_data),
+	.ch1_req(pal_req),
+	.ch1_ready(pal_wr)
+);
+
+wire [23:0] hdmi_data;
+wire        hdmi_vs, hdmi_hs, hdmi_de, hdmi_vbl, hdmi_brd;
+`ifdef MISTER_FB
+assign hdmi_vbl_v = hdmi_vbl;
+`endif
+
+always @(posedge clk_audio) begin
+	if(rst_aud) begin
+		pal_addr <= 0;
+		pal_req  <= 0;
+		pal_vs1  <= 0;
+		pal_vs2  <= 0;
+	end
+	else begin
+		pal_addr <= LFB_BASE[31:3] - 29'd512;
+		pal_vs1 <= hdmi_vs;
+		pal_vs2 <= pal_vs1;
+		if(~pal_vs2 & pal_vs1 & ~FB_FMT[2] & FB_FMT[1] & FB_FMT[0] & FB_EN) pal_req <= ~pal_req;
+	end
+end
+
+// the output window (sys_top.v's): with the scan-out block's framebuffer shown, the largest window of the
+// framebuffer's own aspect, centred; else the core's aspect, as on the DE10
+reg [11:0] hmin `DE25_I(12'd0);
+reg [11:0] hmax `DE25_I(12'd0);
+reg [11:0] vmin `DE25_I(12'd0);
+reg [11:0] vmax `DE25_I(12'd0);
+reg [11:0] hdmi_height `DE25_I(12'd0);
+reg [11:0] hdmi_width  `DE25_I(12'd0);
+reg [11:0] hmini  `DE25_I(12'd0);
+reg [11:0] hmaxi  `DE25_I(12'd0);
+reg [11:0] vmini  `DE25_I(12'd0);
+reg [11:0] vmaxi  `DE25_I(12'd0);
+reg [11:0] wcalc  `DE25_I(12'd0);
+reg [11:0] videow `DE25_I(12'd0);
+reg [11:0] hcalc  `DE25_I(12'd0);
+reg [11:0] videoh `DE25_I(12'd0);
+reg  [2:0] ar_state `DE25_I(3'd0);
+reg        ar_md_start `DE25_I(1'b0);
+reg [11:0] ar_md_mul1  `DE25_I(12'd0);
+reg [11:0] ar_md_mul2  `DE25_I(12'd0);
+reg [11:0] ar_md_div   `DE25_I(12'd0);
+wire       ar_md_busy;
+wire [11:0] ar_md_res;
+
+sys_umuldiv #(12,12,12) ar_muldiv
+(
+	.clk(clk_vid),
+	.start(ar_md_start),
+	.busy(ar_md_busy),
+	.mul1(ar_md_mul1),
+	.mul2(ar_md_mul2),
+	.div(ar_md_div),
+	.result(ar_md_res)
+);
+
+always @(posedge clk_vid) begin
+	if(rst_vid) begin
+		{hmin, hmax, vmin, vmax, hdmi_height, hdmi_width} <= 0;
+		{hmini, hmaxi, vmini, vmaxi, wcalc, videow, hcalc, videoh} <= 0;
+		{arx, ary, arxy} <= 0;
+		ar_state <= 0;
+		{ar_md_start, ar_md_mul1, ar_md_mul2, ar_md_div} <= 0;
+	end
+	else begin
+		hdmi_height <= (VSET && (VSET < HEIGHT)) ? VSET : HEIGHT;
+		hdmi_width  <= (HSET && (HSET < WIDTH))  ? HSET << HDMI_PR : WIDTH << HDMI_PR;
+
+		if(scan_en) begin
+			arx  <= FB_WIDTH;
+			ary  <= FB_HEIGHT;
+			arxy <= 0;
+		end
+		else if(!ARY) begin
+			if(ARX == 1) begin
+				arx  <= arc1x[11:0];
+				ary  <= arc1y[11:0];
+				arxy <= arc1x[12] | arc1y[12];
+			end
+			else if(ARX == 2) begin
+				arx  <= arc2x[11:0];
+				ary  <= arc2y[11:0];
+				arxy <= arc2x[12] | arc2y[12];
+			end
+			else begin
+				arx  <= 0;
+				ary  <= 0;
+				arxy <= 0;
+			end
+		end
+		else begin
+			arx  <= ARX[11:0];
+			ary  <= ARY[11:0];
+			arxy <= ARX[12] | ARY[12];
+		end
+
+		ar_md_start <= 0;
+		ar_state <= ar_state + 1'd1;
+		case(ar_state)
+			0: if((FREESCALE & ~scan_en) || !arx || !ary) begin
+					wcalc <= hdmi_width;
+					hcalc <= hdmi_height;
+					ar_state <= 6;
+				end
+				else if(arxy) begin
+					wcalc <= arx;
+					hcalc <= ary;
+					ar_state <= 6;
+				end
+			1: begin
+					ar_md_mul1 <= hdmi_height;
+					ar_md_mul2 <= arx;
+					ar_md_div  <= ary;
+					ar_md_start<= 1;
+				end
+			2: begin
+					wcalc <= ar_md_res;
+					if(ar_md_start | ar_md_busy) ar_state <= 2;
+				end
+			3: begin
+					ar_md_mul1 <= hdmi_width;
+					ar_md_mul2 <= ary;
+					ar_md_div  <= arx;
+					ar_md_start<= 1;
+				end
+			4: begin
+					hcalc <= ar_md_res;
+					if(ar_md_start | ar_md_busy) ar_state <= 4;
+				end
+			6: begin
+					videow <= (wcalc > hdmi_width)  ? (hdmi_width >> HDMI_PR)  : (wcalc[11:0] >> HDMI_PR);
+					videoh <= (hcalc > hdmi_height) ? hdmi_height : hcalc[11:0];
+				end
+			7: begin
+					hmini <= ((WIDTH  - videow)>>1);
+					hmaxi <= ((WIDTH  - videow)>>1) + videow - 1'd1;
+					vmini <= ((HEIGHT - videoh)>>1);
+					vmaxi <= ((HEIGHT - videoh)>>1) + videoh - 1'd1;
+				end
+			default: ;
+		endcase
+
+		hmin <= hmini;
+		hmax <= hmaxi;
+		vmin <= vmini;
+		vmax <= vmaxi;
+	end
+end
+
+// ascal, upstream's file: its scratch at core address 0x1E00_0000 (CPU 0x9E00_0000, BR's mister-scaler region),
+// the burst one named parameter (ASCAL_BURST), the DE10's other generics
+ascal
+#(
+	.RAMBASE(32'h1E000000),
+	.RAMSIZE(32'h00800000),
+`ifndef MISTER_FB
+	.PALETTE2("false"),
+`else
+	`ifndef MISTER_FB_PALETTE
+	.PALETTE2("false"),
+	`endif
+`endif
+`ifdef MISTER_DISABLE_ADAPTIVE
+	.ADAPTIVE("false"),
+`endif
+`ifdef MISTER_DOWNSCALE_NN
+	.DOWNSCALE_NN("true"),
+`endif
+`ifdef MISTER_DISABLE_DOWNSCALE
+	.DOWNSCALE("false"),
+`endif
+	.FRAC(8),
+	.N_BURST(ASCAL_BURST),
+	.N_DW(128),
+	.N_AW(28)
+)
+ascal
+(
+	.reset_na   (~reset_req),
+	.run        (1'b1),
+	.freeze     (freeze),
+	.bob_deint  (bob_deint),
+
+	.i_clk    (clk_ihdmi),
+	.i_ce     (ce_hpix),
+	.i_r      (vga_data_sl[23:16]),
+	.i_g      (vga_data_sl[15:8]),
+	.i_b      (vga_data_sl[7:0]),
+	.i_hs     (hhs_fix),
+	.i_vs     (hvs_fix),
+	.i_fl     (f1),
+	.i_de     (hde_emu),
+	.iauto    (1'b1),
+	.himin    (12'd0),
+	.himax    (12'd0),
+	.vimin    (12'd0),
+	.vimax    (12'd0),
+
+	.o_clk    (clk_hdmi),
+	.o_ce     (scaler_out),
+	.o_r      (hdmi_data[23:16]),
+	.o_g      (hdmi_data[15:8]),
+	.o_b      (hdmi_data[7:0]),
+	.o_hs     (hdmi_hs),
+	.o_vs     (hdmi_vs),
+	.o_de     (hdmi_de),
+	.o_vbl    (hdmi_vbl),
+	.o_brd    (hdmi_brd),
+	.o_lltune (),
+	.htotal   (WIDTH + HFP + HBP + HS[11:0]),
+	.hsstart  (WIDTH + HFP),
+	.hsend    (WIDTH + HFP + HS[11:0]),
+	.hdisp    (WIDTH),
+	.hmin     (hmin),
+	.hmax     (hmax),
+	.vtotal   (HEIGHT + VFP + VBP + VS[11:0]),
+	.vsstart  (HEIGHT + VFP),
+	.vsend    (HEIGHT + VFP + VS[11:0]),
+	.vdisp    (HEIGHT),
+	.vmin     (vmin),
+	.vmax     (vmax),
+	.vrr      (vrr_mode),
+	.vrrmax   (HEIGHT + VBP + VS[11:0] + 12'd1),
+	.swblack  (hdmi_blackout),
+
+	.mode     ({1'b0, ~lowlat, scan_en ? 1'b0 : |scaler_flt, 2'b00}),
+	.format   (2'b01),
+	.o_border (24'd0),
+	.poly_clk (clk_sys),
+	.poly_a   (coef_addr),
+	.poly_dw  (coef_data),
+	.poly_wr  (coef_wr),
+
+	.pal1_clk (clk_audio),
+	.pal1_dw  (pal_d),
+	.pal1_a   (pal_a),
+	.pal1_wr  (pal_wr),
+
+`ifdef MISTER_FB
+	`ifdef MISTER_FB_PALETTE
+	.pal2_clk (fb_pal_clk),
+	.pal2_dw  (fb_pal_d),
+	.pal2_dr  (fb_pal_q),
+	.pal2_a   (fb_pal_a),
+	.pal2_wr  (fb_pal_wr),
+	.pal_n    (fb_en),
+	`else
+	.pal2_clk (1'b0),
+	.pal2_dw  (24'd0),
+	.pal2_a   (8'd0),
+	.pal2_wr  (1'b0),
+	.pal_n    (1'b0),
+	`endif
+`else
+	.pal2_clk (1'b0),
+	.pal2_dw  (24'd0),
+	.pal2_a   (8'd0),
+	.pal2_wr  (1'b0),
+	.pal_n    (1'b0),
+`endif
+
+	.o_fb_ena         (FB_EN),
+	.o_fb_hsize       (FB_WIDTH),
+	.o_fb_vsize       (FB_HEIGHT),
+	.o_fb_format      (FB_FMT),
+	.o_fb_base        (FB_BASE),
+	.o_fb_stride      (FB_STRIDE),
+
+	.avl_clk          (clk_ddr),
+	.avl_waitrequest  (vbuf_waitrequest),
+	.avl_readdata     (vbuf_readdata),
+	.avl_readdatavalid(vbuf_readdatavalid),
+	.avl_burstcount   (vbuf_burstcount),
+	.avl_writedata    (vbuf_writedata),
+	.avl_address      (vbuf_address),
+	.avl_write        (vbuf_write),
+	.avl_read         (vbuf_read),
+	.avl_byteenable   (vbuf_byteenable)
+);
+
+// the blanking: the core's FB_FORCE_BLANK (as the DE10) or an invalid scan-out setting with CTRL.show
+wire scan_black_h;
+lw_sync #(.W(1)) black_sync(.clk(clk_hdmi), .d(scan_black), .q(scan_black_h));
+`ifdef MISTER_FB
+reg dis_d   `DE25_I(1'b0);
+reg dis_out `DE25_I(1'b0);
+always @(posedge clk_hdmi) begin
+	if(rst_hdmi) {dis_d, dis_out} <= 0;
+	else begin
+		dis_d   <= fb_force_blank & ~scan_en;
+		dis_out <= dis_d | scan_black_h;
+	end
+end
+`else
+wire dis_out = scan_black_h;
+`endif
+
+wire [23:0] hdmi_data_mask;
+wire        hdmi_de_mask, hdmi_vs_mask, hdmi_hs_mask;
+shadowmask HDMI_shadowmask
+(
+	.clk(clk_hdmi),
+	.clk_sys(clk_sys),
+	.cmd_wr(shadowmask_wr),
+	.cmd_in(shadowmask_data),
+	.din(dis_out ? 24'd0 : hdmi_data),
+	.hs_in(hdmi_hs),
+	.vs_in(hdmi_vs),
+	.de_in(hdmi_de),
+	.brd_in(hdmi_brd),
+	.enable(~scan_en),
+	.dout(hdmi_data_mask),
+	.hs_out(hdmi_hs_mask),
+	.vs_out(hdmi_vs_mask),
+	.de_out(hdmi_de_mask)
+);
+
+wire [23:0] hdmi_data_osd;
+wire        hdmi_de_osd, hdmi_vs_osd, hdmi_hs_osd;
+osd hdmi_osd
+(
+	.clk_sys(clk_sys),
+	.io_osd(io_osd_hdmi),
+	.io_strobe(io_strobe),
+	.io_din(io_din),
+	.clk_video(clk_hdmi),
+	.din(hdmi_data_mask),
+	.hs_in(hdmi_hs_mask),
+	.vs_in(hdmi_vs_mask),
+	.de_in(hdmi_de_mask),
+	.dout(hdmi_data_osd),
+	.hs_out(hdmi_hs_osd),
+	.vs_out(hdmi_vs_osd),
+	.de_out(hdmi_de_osd),
+	.osd_status(osd_status)
+`ifdef DE25_OSD_PORTS
+	,
+	.lw_we(lw_osd_we),
+	.lw_addr(lw_osd_addr),
+	.lw_byte(lw_osd_byte)
+`endif
+);
+
+// the transmitter: initialised from its table on clk_audio (a known 24.576 MHz, so the I2C rate does not rest on V16)
+de25_hdmi_out #(.CLK_HZ(24_576_000)) hdmi_out
+(
+	.clk(clk_audio),
+	.rst(rst_aud),
+	.pclk(clk_hdmi),
+	.pclk_tx(clk_hdmi_tx),
+	.prst(rst_hdmi),
+	.d(hdmi_data_osd),
+	.hs(hdmi_hs_osd),
+	.vs(hdmi_vs_osd),
+	.de(hdmi_de_osd),
+	.HDMI_TX_CLK(HDMI_TX_CLK),
+	.HDMI_TX_D(HDMI_TX_D),
+	.HDMI_TX_DE(HDMI_TX_DE),
+	.HDMI_TX_HS(HDMI_TX_HS),
+	.HDMI_TX_VS(HDMI_TX_VS),
+	.HDMI_I2C_SCL(HDMI_I2C_SCL),
+	.HDMI_I2C_SDA(HDMI_I2C_SDA),
+	.init_done(hdmi_init_done),
+	.init_nack(hdmi_init_nack)
+);
+assign hdmi_tx_vs = HDMI_TX_VS;
+
+
 ///////////////////////////  AUDIO  ///////////////////////////
-// AUDIO: pll_audio (24.576 MHz), audio_out and its I2S to the ADV7513. CLK_AUDIO is 0 until then.
+// audio_out's I2S to the ADV7513 (I2S, 16-bit, 48 kHz in its table); MCLK is clk_audio, as on the DE10
+assign HDMI_MCLK = clk_audio;
+audio_out audio_out
+(
+	.reset(reset | areset),
+	.clk(clk_audio),
+	.att(vol_att),
+	.boost(vol_boost),
+	.mix(audio_mix),
+	.sample_rate(audio_96k),
+	.flt_rate(aflt_rate),
+	.cx(acx),
+	.cx0(acx0),
+	.cx1(acx1),
+	.cx2(acx2),
+	.cy0(acy0),
+	.cy1(acy1),
+	.cy2(acy2),
+	.is_signed(audio_s),
+	.core_l(audio_l),
+	.core_r(audio_r),
+	.alsa_l(16'd0),
+	.alsa_r(16'd0),
+	.i2s_bclk(HDMI_SCLK),
+	.i2s_lrclk(HDMI_LRCLK),
+	.i2s_data(HDMI_I2S),
+	.dac_l(),
+	.dac_r(),
+	.spdif()
+);
+
+///////////////////////////  DDR  ///////////////////////////
+// ddr_axi4 onto F2SDRAM on clk_ddr: ram1 the core's DDRAM (on its DDRAM_CLK), ram2 ddr_svc (clk_audio), vbuf ascal.
+// A client's reset request is the core's reset latch (reset_req, clk_lw) on the port's clock.
+wire [28:0] ram_address;
+wire  [7:0] ram_burstcount;
+wire        ram_waitrequest;
+wire [63:0] ram_readdata;
+wire        ram_readdatavalid;
+wire        ram_read;
+wire [63:0] ram_writedata;
+wire  [7:0] ram_byteenable;
+wire        ram_write;
+wire        rr_ram1, rr_ram2, rr_vbuf;
+lw_sync #(.W(1), .INIT(1'b1)) rr1_sync(.clk(ram_clk),   .d(reset_req), .q(rr_ram1));
+lw_sync #(.W(1), .INIT(1'b1)) rr2_sync(.clk(clk_audio), .d(reset_req), .q(rr_ram2));
+lw_sync #(.W(1), .INIT(1'b1)) rrv_sync(.clk(clk_ddr),   .d(reset_req), .q(rr_vbuf));
+
+ddr_axi4 #(.RD_OUT(4), .WR_OUT(4), .MAXB(16)) ddr_axi4
+(
+	.clk(clk_ddr),
+	.rst(rst_ddr),
+	.run(ddr_run_d),
+	.idle(ddr_idle_d),
+	.oob(ddr_oob),
+	.rerr(ddr_rerr),
+
+	.ram1_clk(ram_clk),
+	.rst_ram1(rst_ram),
+	.ram1_reset_req(rr_ram1),
+	.ram1_address(ram_address),
+	.ram1_burstcount(ram_burstcount),
+	.ram1_waitrequest(ram_waitrequest),
+	.ram1_readdata(ram_readdata),
+	.ram1_readdatavalid(ram_readdatavalid),
+	.ram1_read(ram_read),
+	.ram1_writedata(ram_writedata),
+	.ram1_byteenable(ram_byteenable),
+	.ram1_write(ram_write),
+
+	.ram2_clk(clk_audio),
+	.rst_ram2(rst_aud),
+	.ram2_reset_req(rr_ram2),
+	.ram2_address(ram2_address),
+	.ram2_burstcount(ram2_burstcount),
+	.ram2_waitrequest(ram2_waitrequest),
+	.ram2_readdata(ram2_readdata),
+	.ram2_readdatavalid(ram2_readdatavalid),
+	.ram2_read(ram2_read),
+	.ram2_writedata(ram2_writedata),
+	.ram2_byteenable(ram2_byteenable),
+	.ram2_write(ram2_write),
+
+	.vbuf_reset_req(rr_vbuf),
+	.vbuf_address(vbuf_address),
+	.vbuf_burstcount(vbuf_burstcount),
+	.vbuf_waitrequest(vbuf_waitrequest),
+	.vbuf_readdata(vbuf_readdata),
+	.vbuf_readdatavalid(vbuf_readdatavalid),
+	.vbuf_read(vbuf_read),
+	.vbuf_writedata(vbuf_writedata),
+	.vbuf_byteenable(vbuf_byteenable),
+	.vbuf_write(vbuf_write),
+
+	.m_awid(f2s_awid), .m_awaddr(f2s_awaddr), .m_awlen(f2s_awlen), .m_awsize(f2s_awsize), .m_awburst(f2s_awburst),
+	.m_awlock(f2s_awlock), .m_awcache(f2s_awcache), .m_awprot(f2s_awprot), .m_awqos(f2s_awqos),
+	.m_awuser(f2s_awuser), .m_awregion(f2s_awregion), .m_awvalid(f2s_awvalid), .m_awready(f2s_awready),
+	.m_wdata(f2s_wdata), .m_wstrb(f2s_wstrb), .m_wlast(f2s_wlast), .m_wuser(f2s_wuser), .m_wvalid(f2s_wvalid),
+	.m_wready(f2s_wready),
+	.m_bid(f2s_bid), .m_bresp(f2s_bresp), .m_bvalid(f2s_bvalid), .m_bready(f2s_bready),
+	.m_arid(f2s_arid), .m_araddr(f2s_araddr), .m_arlen(f2s_arlen), .m_arsize(f2s_arsize), .m_arburst(f2s_arburst),
+	.m_arlock(f2s_arlock), .m_arcache(f2s_arcache), .m_arprot(f2s_arprot), .m_arqos(f2s_arqos),
+	.m_aruser(f2s_aruser), .m_arregion(f2s_arregion), .m_arvalid(f2s_arvalid), .m_arready(f2s_arready),
+	.m_rid(f2s_rid), .m_rdata(f2s_rdata), .m_rresp(f2s_rresp), .m_rlast(f2s_rlast), .m_rvalid(f2s_rvalid),
+	.m_rready(f2s_rready)
+);
+
+`else
+
+// Without the video macro: no osd, no scaler, no PLL of ours; the HDMI pins idle.
+assign osd_status   = 1'b0;
+assign HDMI_TX_CLK  = 1'b0;
+assign HDMI_TX_D    = 24'd0;
+assign HDMI_TX_DE   = 1'b0;
+assign HDMI_TX_HS   = 1'b0;
+assign HDMI_TX_VS   = 1'b0;
+assign HDMI_I2C_SCL = 1'bz;
+assign HDMI_I2C_SDA = 1'bz;
+assign HDMI_MCLK    = 1'b0;
+assign HDMI_SCLK    = 1'b0;
+assign HDMI_LRCLK   = 1'b0;
+assign HDMI_I2S     = 1'b0;
+
+`ifdef MISTER_FB
+	`ifdef MISTER_FB_PALETTE
+		wire        fb_pal_clk;
+		wire  [7:0] fb_pal_a;
+		wire [23:0] fb_pal_d;
+		wire [23:0] fb_pal_q = 24'd0;   // no ascal: no second palette
+		wire        fb_pal_wr;
+	`endif
+	wire   fb_force_blank;
+	wire   fb_vbl = 1'b0;              // no ascal: no o_vbl
+`else
+	assign fb_en = 0;
+	assign fb_fmt = 0;
+	assign fb_width = 0;
+	assign fb_height = 0;
+	assign fb_base = 0;
+	assign fb_stride = 0;
+`endif
+
+// no pll_audio: CLK_AUDIO is 0
 wire clk_audio = 1'b0;
 
-///////////////////////////  DDR (stand-in of this revision)  ///////////////////////////
-// DDR: ddr_axi4 (the core's ram1 port, the audio's ram2 port, the scaler's vbuf port onto F2SDRAM, on clk_ddr from
-// a PLL, its run and idle crossed to clk_br). Until then the core's DDRAM port drops every write and returns zeros
+// No DDR master: the core's DDRAM port drops every write and returns zeros
 // for every beat of every read, one burst at a time: while a burst is returning (or in reset) it holds waitrequest,
 // so a second read is refused until the first is answered, never accepted and lost. The F2SDRAM master is idle.
 
@@ -1236,6 +1987,7 @@ assign f2s_awuser = '0;
 assign f2s_wuser = '0;
 assign f2s_arregion = '0;
 assign f2s_awregion = '0;
+`endif
 
 ///////////////////  User module connection ////////////////////////////
 
@@ -1270,8 +2022,13 @@ emu emu
 	.VGA_SCALER(vga_force_scaler),
 	.VGA_DISABLE(VGA_DISABLE),
 
-	.HDMI_WIDTH(12'd0),          // VIDEO: direct_video ? 0 : hdmi_width
-	.HDMI_HEIGHT(12'd0),         // VIDEO: direct_video ? 0 : hdmi_height
+`ifdef MISTER_DE25_VIDEO
+	.HDMI_WIDTH(hdmi_width),     // direct_video is 0 on this board
+	.HDMI_HEIGHT(hdmi_height),
+`else
+	.HDMI_WIDTH(12'd0),
+	.HDMI_HEIGHT(12'd0),
+`endif
 	.HDMI_FREEZE(freeze),
 	.HDMI_BLACKOUT(hdmi_blackout),
 	.HDMI_BOB_DEINT(bob_deint),
