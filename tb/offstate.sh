@@ -1,9 +1,10 @@
 #!/bin/sh
 # Off-state guard, arm S of tb/run.sh: a build without MISTER_LW reads upstream's text. Upstream is the
 # framework revision this branch was cut from ($UPSTREAM below). The checks:
-#   1. sys_top.v, hps_io.sv, osd.v, sysmem.sv and emu_ports.vh, preprocessed with MISTER_LW and every tier
-#      macro undefined, give upstream's token stream (comments and whitespace aside) with no macro, with each
-#      macro upstream's own text tests (read from those five files at upstream), alone, and with all of them.
+#   1. sys_top.v, hps_io.sv, osd.v, sysmem.sv, emu_ports.vh and ddr_svc.sv (the DE25's site J, under MISTER_DE25),
+#      preprocessed with MISTER_LW, MISTER_DE25 and every tier macro undefined, give upstream's token stream
+#      (comments and whitespace aside) with no macro, with each macro upstream's own text tests (read from those
+#      six files at upstream), alone, and with all of them.
 #   1b. osd.v with MISTER_LW and MISTER_LW_OSD, under each of those macro sets, gives upstream's token stream
 #      from its clk_video half (the pixel path, from ce_pix's declaration) to the end: the OSDBUF tier changes
 #      only its clk_sys write side.
@@ -68,7 +69,7 @@ command -v iverilog >/dev/null 2>&1 || { echo "FAILED: no iverilog on PATH"; exi
 exec python3 -I - "$UP" "$O" <<'EOF'
 import collections, difflib, os, re, subprocess, sys
 UP, O = sys.argv[1], sys.argv[2]
-STOCK = ['sys/sys_top.v', 'sys/hps_io.sv', 'sys/osd.v', 'sys/sysmem.sv', 'sys/emu_ports.vh']
+STOCK = ['sys/sys_top.v', 'sys/hps_io.sv', 'sys/osd.v', 'sys/sysmem.sv', 'sys/emu_ports.vh', 'sys/ddr_svc.sv']
 TIER = {'lw_pad.sv': 'MISTER_LW_PAD', 'lw_evt.sv': 'MISTER_LW_EVT', 'lw_sector.sv': 'MISTER_LW_SECTOR_SLOT',
         'lw_blk_mux.sv': 'MISTER_LW_SECTOR_SLOT', 'lw_lane.sv': 'MISTER_LW_LANE', 'lw_osd.sv': 'MISTER_LW_OSD'}
 # the OCRAM tiers: the floor's macro instead of MISTER_LW
@@ -130,7 +131,7 @@ def first_diff(a, b):
     n = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
     return n, ' '.join(a[max(0, n - 6):n + 6]), ' '.join(b[max(0, n - 6):n + 6])
 
-# the macro sets: every name upstream's five files test, none, each alone, all together
+# the macro sets: every name upstream's six files test, none, each alone, all together
 names = set()
 for f in STOCK:
     names |= set(re.findall(r'`(?:ifdef|ifndef|elsif)\s+(\w+)', open(os.path.join(UP, f)).read()))
