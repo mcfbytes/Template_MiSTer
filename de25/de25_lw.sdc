@@ -10,6 +10,16 @@ if {[get_collection_size [get_keepers -nowarn {*|lws0_*}]] == 0} {
 	post_message -type critical_warning "de25_lw.sdc: no lw_cdc.sv first stage (*|lws0_*) found; the LW crossings are unbounded"
 }
 
+# DDR_STAT's crossing sources (sys_top_de25, the video macro): the bits' clk_ddr register dstat_lwx (an *_lwx* net
+# for lw_bridge.sdc) and the oob count's lw_xfer hold register doob_xfer|lwsrc_d (*|lwsrc_*). Each one found or said.
+if {[get_collection_size [get_keepers -nowarn {*|ddr_axi4|*|lws0_*}]] > 0} {
+	foreach k {*|dstat_lwx* *|doob_xfer|lwsrc_d*} {
+		if {[get_collection_size [get_registers -nowarn $k]] == 0} {
+			post_message -type critical_warning "de25_lw.sdc: DDR_STAT's crossing source $k not found"
+		}
+	}
+}
+
 # ddr_axi4's twelve Gray pointer buses (its header): each bus its own set_max_skew of 5 ns, one group per bus, from
 # the pointer register to its first synchroniser stage; lw_bridge.sdc's *_lwgray* net delay (8 ns) and the false
 # path to *|lws0_* already cover them. A bus that matches nothing is reported (the video macro off, or a renamed cell).

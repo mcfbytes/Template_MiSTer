@@ -25,7 +25,7 @@
 // LwMapGeneration (this map; not the BuildGeneration of a manifest) and the shell's own version:
 // SHELL_GEN = {LwMapGeneration, version}.
 `define DE25_LW_MAP_GENERATION  16'd1
-`define DE25_SHELL_VERSION      16'd1
+`define DE25_SHELL_VERSION      16'd2
 
 // The bridge: 29 address bits (512 MiB) answered; the register bus behind the firewall decodes the low 2 MiB,
 // the span of the Linux node that maps it. At or above it a read returns DE25_LW_DEFAULT and a store is dropped.
@@ -45,6 +45,12 @@
 `define DE25_SH_DDR_CTRL        12'h010
 `define DE25_SH_FABRIC_CTRL     12'h014
 `define DE25_SH_TICKS           12'h018
+// DDR_STAT (from shell version 2; version 1 reads 0 here): 15:0 ddr_axi4's oob count (saturating), 16 its sticky
+// rerr, 17 ram1's port open, 18 ram2's port open, the rest 0. Read only; a store is dropped.
+`define DE25_SH_DDR_STAT        12'h01C
+`define DE25_DS_RERR            16
+`define DE25_DS_RAM1_OPEN       17
+`define DE25_DS_RAM2_OPEN       18
 // The pair page, LW 0x1_0100: F's words where F defines one. +0x0C and +0x10 read 0 and ignore stores.
 `define DE25_SH_GPO             12'h100
 `define DE25_SH_GPI             12'h104

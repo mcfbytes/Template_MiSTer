@@ -285,6 +285,7 @@ wire [127:0] vbuf_readdata, vbuf_writedata;
 wire  [15:0] vbuf_byteenable;
 wire        ddr_rerr;
 wire [15:0] ddr_oob;
+wire  [1:0] ddr_port_open;       // ddr_axi4's port_open (clk_ddr): {ram2, ram1}
 wire        hdmi_init_done, hdmi_init_nack;
 reg  [15:0] shadowmask_data `DE25_I(16'd0);
 reg         shadowmask_wr   `DE25_I(1'b0);
@@ -953,8 +954,20 @@ wire        ddr_run_d, ddr_idle_d;   // ddr_axi4's run and idle (clk_ddr) and th
 wire        ddr_idle;
 lw_sync #(.W(1)) ddr_run_sync(.clk(clk_ddr), .d(ddr_run), .q(ddr_run_d));
 lw_sync #(.W(1)) ddr_idle_sync(.clk(clk_br), .d(ddr_idle_d), .q(ddr_idle));
+// DDR_STAT (shell word 0x01C, from shell version 2) on clk_br: the three bits cross from their clk_ddr register
+// dstat_lwx through lw_sync, the oob count through one lw_xfer (its hold register lwsrc_d), so its 16 bits arrive
+// together. While clk_ddr is stopped (stage 2 held, pll_ddr in reset) the word holds its last value.
+reg   [2:0] dstat_lwx `DE25_I(3'd0);   // {ram2 open, ram1 open, rerr}: clk_ddr
+wire  [2:0] dstat_br;
+wire [15:0] doob_br;
+always @(posedge clk_ddr) dstat_lwx <= rst_ddr ? 3'd0 : {ddr_port_open, ddr_rerr};
+lw_sync #(.W(3)) dstat_sync(.clk(clk_br), .d(dstat_lwx), .q(dstat_br));
+lw_xfer #(.W(16)) doob_xfer(.s_clk(clk_ddr), .s_go(1'b1), .s_d(ddr_oob), .s_busy(), .d_clk(clk_br), .d_q(doob_br),
+                            .d_v());
+wire [31:0] ddr_stat = {13'd0, dstat_br, doob_br};
 `else
 wire        ddr_idle = 1'b1;     // no DDR master without the video macro
+wire [31:0] ddr_stat = 32'd0;    // nor its status
 `endif
 
 
@@ -1039,7 +1052,8 @@ lw_gp #(.CAPS(DE25_CAPS)) lw_gp
 	.gp_in_lw(gp_in_lw),
 	.core_magic(core_magic),
 	.ddr_run(ddr_run),
-	.ddr_idle(ddr_idle)
+	.ddr_idle(ddr_idle),
+	.ddr_stat(ddr_stat)
 );
 
 // GPO[31] = 0, the ID view or the core reset through GPO, as a clk_lw level: it clears the LW host enable and
@@ -1847,6 +1861,7 @@ ddr_axi4 #(.RD_OUT(4), .WR_OUT(4), .MAXB(16)) ddr_axi4
 	.idle(ddr_idle_d),
 	.oob(ddr_oob),
 	.rerr(ddr_rerr),
+	.port_open(ddr_port_open),
 
 	.ram1_clk(ram_clk),
 	.rst_ram1(rst_ram),

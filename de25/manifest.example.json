@@ -17,7 +17,7 @@
   },
   "refclk_hz": 50000000,
   "lw_map_generation": 1,
-  "shell_version": 1,
+  "shell_version": 2,
   "lw_map": {
     "shell": 65536,
     "pair": 65792,

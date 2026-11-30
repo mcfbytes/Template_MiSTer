@@ -161,6 +161,12 @@ releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
   for compile 2); ram1 is the core's `DDRAM_*` on `DDRAM_CLK`, ram2 `ddr_svc` on `clk_audio` (the framebuffer
   palette; ALSA is not built: the DE10's rides the HPS SPI master this HPS subsystem does not export), vbuf
   `ascal`. `DDR_CTRL.RUN` and `SHELL_STAT.ddr_idle` cross between `clk_br` and `clk_ddr` through `lw_cdc` cells.
+  Its client clocks (`DDRAM_CLK`, `clk_audio`) must stay at or below 160 MHz: its Gray buses' 5 ns skew groups.
+- `DDR_STAT` (shell word `0x01C`, from shell version 2, `SHELL_GEN` `0x0001_0002`; version 1 reads 0 there): read
+  only, stores dropped, 0 at reset and without the video macro. Bits 15:0 `ddr_axi4`'s `oob` count (saturating),
+  16 its sticky `rerr`, 17 ram1's cross-clock port open, 18 ram2's (`port_open`; the Template ties `DDRAM_CLK` to
+  0, so its ram1 stays closed). The bits cross from `dstat_lwx` (`clk_ddr`) through `lw_sync`, the count through one
+  `lw_xfer` (`doob_xfer`); while `clk_ddr` is stopped the word holds its last value.
 
 ## Shared-file sites (each under `MISTER_DE25`; `tb/de25/de10_same.sh` proves the DE10 text unchanged)
 

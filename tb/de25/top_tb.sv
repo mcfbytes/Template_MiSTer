@@ -156,6 +156,10 @@ initial begin
 	dut.sys_top.emu.mycore.vvc = 0; dut.sys_top.emu.mycore.HBlank = 0; dut.sys_top.emu.mycore.VBlank = 0;
 	dut.sys_top.emu.mycore.HSync = 0; dut.sys_top.emu.mycore.VSync = 0;
 end
+`ifdef DE25_TB_RAMCLK
+// the v100 arm: DDRAM_CLK runs (clk_sys), as a core with DDRAM would drive it, so ddr_axi4's ram1 port opens
+initial force dut.sys_top.ram_clk = dut.sys_top.clk_sys;
+`endif
 // the I2C walk fast enough to finish in the bench (no ADV7513 here: the pulled-up SDA reads as a NACK)
 defparam dut.sys_top.hdmi_out.WAIT_CY = 64;
 defparam dut.sys_top.hdmi_out.I2C_HZ  = 2_000_000;
@@ -214,6 +218,19 @@ task automatic video_path;
 		cmd(16'h0001, 1, {144'd0, 16'h0000});   // the config word (Main's first command), which starts ascal's output
 		cmd(16'h001E, 8, {32'd0, 128'd0});      // the core's status, 0, as Main sends it (the core's aspect ratio follows)
 		wr(DDRC, 32'd1);
+		// DDR_STAT: ram2 (ddr_svc on clk_audio) open; ram1 open only where DDRAM_CLK runs (DE25_TB_RAMCLK: v100), the
+		// Template ties it to 0; no rerr, no oob
+		frames(2);
+		rd(SH + 'h1C, d);
+		expect32("DDR_STAT after release: oob count", {16'd0, d[15:0]}, 32'd0);
+		expect1("DDR_STAT after release: rerr", d[16], 1'b0);
+`ifdef DE25_TB_RAMCLK
+		expect1("DDR_STAT after release: ram1 open (DDRAM_CLK running)", d[17], 1'b1);
+`else
+		expect1("DDR_STAT after release: ram1 closed (the Template ties DDRAM_CLK to 0)", d[17], 1'b0);
+`endif
+		expect1("DDR_STAT after release: ram2 open", d[18], 1'b1);
+		expect32("DDR_STAT: bits 31:19", {19'd0, d[31:19]}, 32'd0);
 		// a 16x8 framebuffer at BASE's reset value, stride 256
 		wr(FB + 'h14, 32'd16); wr(FB + 'h18, 32'd8); wr(FB + 'h1C, 32'd256);
 		dut.hps.fb_lo = 40'h00_A000_1000; dut.hps.fb_stride = 256; dut.hps.fb_h = 8;
@@ -287,6 +304,9 @@ task automatic video_path;
 		wr(FB + 'h0C, 32'hA000_1000); frames(3); dut.hps.fb_alt = 40'd0;
 		wr(FB + 'h24, 32'd2);
 		rd(FB + 'h24, d);    expect1("STATUS bit 1 after its W1C", d[1], 1'b0);
+		rd(SH + 'h1C, d);
+		if (d[15:0] != 16'd0 && !d[16]) $display("  ok DDR_STAT counts the frame past the window (oob %0d), no rerr", d[15:0]);
+		else begin $display("FAIL DDR_STAT after a frame past the window: 0x%08h", d); fails = fails + 1; end
 		// RUN 0 with the stream on: SHELL_STAT.ddr_idle, then nothing reaches F2SDRAM
 		a0 = dut.hps.n_ar_fb; frames(2);
 		if (dut.hps.n_ar_fb > a0) $display("  ok the stream is back (%0d reads)", dut.hps.n_ar_fb - a0);
@@ -487,9 +507,12 @@ initial begin
 
 	// 1
 	rd(SH + 0, d);  expect32("SHELL_MAGIC", d, 32'h41355348);
-	rd(SH + 4, d);  expect32("SHELL_GEN", d, 32'h0001_0001);
+	rd(SH + 4, d);  expect32("SHELL_GEN", d, 32'h0001_0002);
 	rd(PMAGIC, d);  expect32("PAIR_MAGIC", d, 32'h5CA623A4);
 	rd(GPI, d);     expect32("GPI in the ID view", d, 32'h5CA623A4);
+`ifndef MISTER_DE25_VIDEO
+	rd(SH + 'h1C, d); expect32("DDR_STAT without the video macro (no DDR master)", d, 32'd0);
+`endif
 
 	// 2: the host's clock is the bench's time; 2000 ns apart, the count must be the bridge cycles in it
 	rd(TICKS, t0); rt0 = $realtime;

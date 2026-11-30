@@ -450,6 +450,7 @@ localparam [28:0] SH = 29'h1_0000;
 localparam [28:0] A_GPO = SH + 29'h100, A_GPI = SH + 29'h104, A_PSTS = SH + 29'h108, A_PSTAT = SH + 29'h114;
 localparam [28:0] A_PMAG = SH + 29'h11C, A_STAT = SH + 29'h00C, A_DDR = SH + 29'h010;
 localparam [28:0] A_FAB = SH + 29'h014, A_TICK = SH + 29'h018;
+localparam [31:0] DSTAT = 32'h0006_8001;   // the DDR_STAT word the bench presents: open bits, rerr 0, oob 0x8001
 localparam [31:0] MAGIC = 32'h5CA623A4;
 localparam        DEPTH = 16, MIN_HOLD = 2;
 localparam [31:0] IOV = 32'h8000_0000, STB = 32'h0002_0000;
@@ -574,7 +575,7 @@ lw_gp #(.CAPS(32'hF), .DEPTH(DEPTH), .MIN_HOLD(MIN_HOLD)) gp
 	.lw_write(lw_write), .lw_wburst(lw_wburst), .lw_wdata(lw_wdata), .lw_be(lw_be), .win_write(win_write),
 	.win_wburst(win_wburst), .released(released), .fabric_release(fabric_release),
 	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(rst_sys), .gp_out_sys(gp_out_sys), .gp_in(gp_in),
-	.gp_in_lw(gp_in_lw), .core_magic(MAGIC), .ddr_run(ddr_run), .ddr_idle(1'b1)
+	.gp_in_lw(gp_in_lw), .core_magic(MAGIC), .ddr_run(ddr_run), .ddr_idle(1'b1), .ddr_stat(DSTAT)
 );
 
 function [15:0] f_up(input [15:0] w);  f_up = {w[7:0], w[15:8]} ^ 16'h5A3C; endfunction
@@ -797,7 +798,7 @@ initial begin : main
 	$display("-- C9: stage 1 alone, before the release (clk_sys has no edge)");
 	t = n_sys_edges;
 	rd(SH, r);          check(r == 32'h41355348, "before the release: SHELL_MAGIC");
-	rd(SH + 4, r);      check(r == 32'h00010001, "before the release: SHELL_GEN");
+	rd(SH + 4, r);      check(r == 32'h00010002, "before the release: SHELL_GEN");
 	rd(A_PMAG, r);      check(r == MAGIC, "before the release: PAIR_MAGIC");
 	rd(A_GPI, r);       check(r == MAGIC, "before the release: GPI's ID view");
 	rd(A_STAT, r);      check(r == 32'h00000002, "before the release: SHELL_STAT.released is 0");
@@ -835,7 +836,11 @@ initial begin : main
 	noalias("after, RUN and GPO set");
 	wr(A_DDR, 0); gpo(32'd0); quiet("F2 quiet after");
 	rd(SH, r);          check(r == 32'h41355348, "SHELL_MAGIC");
-	rd(SH + 4, r);      check(r == 32'h00010001, "SHELL_GEN");
+	rd(SH + 4, r);      check(r == 32'h00010002, "SHELL_GEN");
+	rd(SH + 29'h01C, r); check(r == DSTAT, "DDR_STAT reads ddr_stat");
+	wr(SH + 29'h01C, 32'hFFFF_FFFF); rd(SH + 29'h01C, r); check(r == DSTAT, "a store to DDR_STAT is dropped");
+	wr(29'h1001_001C, 32'hFFFF_FFFF); wr(29'h0011_001C, 32'hFFFF_FFFF); rd(SH + 29'h01C, r);
+	check(r == DSTAT, "stores aliased to DDR_STAT above 2 MiB and in another page are dropped");
 	rd(SH + 8, r);      check(r == 32'h0000000F, "SHELL_CAPS");
 	rd(A_STAT, r);      check(r == 32'h00000006, "SHELL_STAT");
 	rd(A_DDR, r);       check(r == 0 && !ddr_run, "DDR_CTRL starts 0");
@@ -1125,7 +1130,7 @@ lw_gp gp
 	.lw_wburst(lw_wburst), .lw_wdata(lw_wdata), .lw_be(lw_be), .win_write(win_write), .win_wburst(win_wburst),
 	.released(1'b0), .fabric_release(fabric_release),
 	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(1'b0), .gp_out_sys(gp_out_sys), .gp_in(gp_in),
-	.gp_in_lw(32'd0), .core_magic(32'h5CA6_2301), .ddr_run(ddr_run), .ddr_idle(1'b1)
+	.gp_in_lw(32'd0), .core_magic(32'h5CA6_2301), .ddr_run(ddr_run), .ddr_idle(1'b1), .ddr_stat(32'd0)
 );
 
 // every output port of the shell but lw_hrst (and the W payload passed through)
@@ -1283,7 +1288,7 @@ lw_gp #(.CAPS(32'h1), .DEPTH(DEPTH), .MIN_HOLD(2)) gp
 	.lw_waddr(lw_waddr), .lw_write(lw_write), .lw_wburst(lw_wburst), .lw_wdata(lw_wdata), .lw_be(lw_be),
 	.win_write(win_write), .win_wburst(win_wburst), .released(released), .fabric_release(fabric_release),
 	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(1'b0), .gp_out_sys(gp_out_sys), .gp_in(32'h0123_4567),
-	.gp_in_lw(32'd0), .core_magic(32'h5CA6_23A4), .ddr_run(ddr_run), .ddr_idle(1'b1)
+	.gp_in_lw(32'd0), .core_magic(32'h5CA6_23A4), .ddr_run(ddr_run), .ddr_idle(1'b1), .ddr_stat(32'h0005_A5C3)
 );
 
 // the model, on clk: compared first (the DUT's state after the last edge), then stepped from this cycle's inputs
@@ -1313,6 +1318,7 @@ function [31:0] m_word(input [20:0] a);
 		12'h010: m_word = {31'd0, m_run};
 		12'h014: m_word = {31'd0, m_rel};
 		12'h018: m_word = m_ticks;
+		12'h01C: m_word = 32'h0005_A5C3;
 		12'h100: m_word = m_gpo;
 		12'h114: m_word = {m_cnt, 3'd0, gp.level[4:0], 7'd0, m_ovf};
 		12'h11C: m_word = 32'h5CA6_23A4;

@@ -28,7 +28,8 @@
 //  are stage 2, clocked once RELEASE is first set and held in reset while it is clear.
 //   * The page (byte offsets; names in sys/de25/de25_map.vh): 0x000 SHELL_MAGIC "A5SH", 0x004 SHELL_GEN
 //     {LwMapGeneration, version}, 0x008 SHELL_CAPS (CAPS), 0x00C SHELL_STAT {29'd0, released, ddr_idle, 1'b0},
-//     0x010 DDR_CTRL {31'd0, RUN}, 0x014 FABRIC_CTRL {31'd0, RELEASE}, 0x018 TICKS; the pair, F's words where F
+//     0x010 DDR_CTRL {31'd0, RUN}, 0x014 FABRIC_CTRL {31'd0, RELEASE}, 0x018 TICKS, 0x01C DDR_STAT (ddr_stat, read
+//     only, from shell version 2; it read 0 in version 1); the pair, F's words where F
 //     defines one: 0x100 GPO, 0x104 GPI, 0x108 STATUS {30'd0, ~gp_in[31], gp_in[17]}, 0x114 PAIR_STAT
 //     {ovf_count[31:16], 3'd0, level[12:8], 7'd0, ovf}, 0x11C PAIR_MAGIC (the core magic).  Every other offset,
 //     0x10C and 0x110 among them, reads 0 and ignores stores.
@@ -119,7 +120,8 @@ module lw_gp #(
 	input wire  [31:0] core_magic,   // {24'h5CA623, core_type}, a constant
 
 	output wire        ddr_run,      // clk: DDR_CTRL.RUN
-	input wire         ddr_idle      // clk: the DDR master holds no transaction
+	input wire         ddr_idle,     // clk: the DDR master holds no transaction
+	input wire  [31:0] ddr_stat      // clk: DDR_STAT's word (the top crosses it from the DDR clock; 0 at idle)
 );
 
 `ifndef MISTER_LW
@@ -262,6 +264,7 @@ always @(*) begin
 		`DE25_SH_DDR_CTRL:    word = {31'd0, run_q};
 		`DE25_SH_FABRIC_CTRL: word = {31'd0, rel_q};
 		`DE25_SH_TICKS:       word = ticks;
+		`DE25_SH_DDR_STAT:    word = ddr_stat;
 		`DE25_SH_GPO:         word = gpo_q;
 		`DE25_SH_GPI:         word = gpi;
 		`DE25_SH_PAIR_STATUS: word = {30'd0, ~gpi_x[31], gpi_x[17]};

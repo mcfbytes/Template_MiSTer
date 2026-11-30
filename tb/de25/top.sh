@@ -9,7 +9,7 @@
 #   v50   x50 with the video macro (MISTER_DE25_VIDEO, Template_DE25.qsf's): ascal (sys/ascal.vhd as GHDL's netlist,
 #         N_BURST 256 as the Template builds it), ddr_axi4 against the bench's F2SDRAM slave, the scan-out block,
 #         de25_hdmi_out and audio_out, the PLL models of de25_stubs.sv; a small video mode set by the bench
-#   v100  v50 at 100 MHz
+#   v100  v50 at 100 MHz, and DDRAM_CLK running (clk_sys; DE25_TB_RAMCLK) so DDR_STAT shows ram1's port open
 #   lint  verilator --lint-only -Wall over the same design, without and with the video macro: any %Error, and any
 #         implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus implicit-net warning
 #   F     (tb/de25/top.sh F) fault injection: each mutant of tb/de25/top_faults.txt is built into a scratch copy of
@@ -230,7 +230,7 @@ arg() {   # the run of a name: half_ps defines
 		z50) echo "10000 -DDE25_TB_XSTART -DDE25_TB_RS0";;
 		i50) echo "10000";;
 		v50) echo "10000 -DDE25_TB_XSTART $VIDEO";;
-		v100) echo "5000 -DDE25_TB_XSTART $VIDEO";;
+		v100) echo "5000 -DDE25_TB_XSTART -DDE25_TB_RAMCLK $VIDEO";;
 	esac
 }
 

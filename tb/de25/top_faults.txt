@@ -19,5 +19,7 @@ scan_base_not_offset|v50|sys/de25/de25_fb_scan.sv|s@1'b0, fb_base\[30:8\]@fb_bas
 scan_idle_unmeasured|v50|sys/de25/de25_fb_scan.sv|s@rep    <= seen | fb_rd;@rep    <= 1'b0;@
 fb_no_rb_swap|v50|sys/de25/sys_top_de25.sv|s@FB_FMT    <= 6'b010110;@FB_FMT    <= 6'b000110;@
 fb_lfb_reaches_ascal|v50|sys/de25/sys_top_de25.sv|s@FB_EN <= scan_en | fb_en;@FB_EN <= scan_en | LFB_EN | fb_en;@
+ddr_stat_ram_bits_swapped|v50|sys/de25/sys_top_de25.sv|s@{13'd0, dstat_br, doob_br}@{13'd0, dstat_br[1], dstat_br[2], dstat_br[0], doob_br}@
+ddr_stat_oob_not_crossed|v50|sys/de25/sys_top_de25.sv|s@\.s_d(ddr_oob)@.s_d(16'd0)@
 ddr_run_tied_1|v50|sys/de25/sys_top_de25.sv|s@\.run(ddr_run_d),@.run(1'b1),@
 hdmi_tx_clk_in_phase|v50|sys/de25/de25_hdmi_out.sv|s@assign HDMI_TX_CLK = pclk_tx;@assign HDMI_TX_CLK = pclk;@
