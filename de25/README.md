@@ -29,7 +29,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/tools/fetch-baseline.sh` | fetches Altera's baseline at the pinned commit, writes `de25/baseline_hps.tcl` |
 | `de25/tools/lint-a5.sh` | the Agilex 5 traps over the build's file list, and the bank check of the pins |
 | `de25/tools/build.sh` | the build: ipgen, compile, asm, pfg, the HPS IO hash and its offset, the manifest |
-| `de25/tools/{powerup,clock-ip,manifest}.py` | build.sh's power-up report, clock-IP list and manifest (schema 1) |
+| `de25/tools/{powerup,clock-ip,manifest,stage1}.py` | build.sh's power-up report, clock-IP list, manifest (schema 1) and stage-1-at-10-ns line |
 | `de25/manifest.example.json` | the manifest fixture: manifest.py's output on the baseline's own reports |
 | `tb/de25/manifest.sh` | the fixture reproduced from the baseline's outputs, the schema check and its negatives |
 | `tb/de25/powerup.sh` | `powerup.py`'s stop on `pll.sv`'s `por`: each form that names it, and the near misses |
@@ -74,8 +74,13 @@ de25/tools/build.sh --detached        # prints the `docker run -d` form for a ru
 ```
 
 `DE25_REFCLK_MHZ` (default 50) picks the V16 frequency the image is built for (Clocks and resets, below). The
-detached form carries it into the container; that pass-through and the compile step's mismatch check are verified by
-`sh -n` only, and compile 3 (a 100 MHz variant through `--detached`) is their first proof.
+detached form carries it into the container only when the caller set it: unset, an ipgen inside makes the default and
+a later step reads the frequency `de25/ip` was generated for, so a `--from compile` after a 100 MHz ipgen is neither
+refused nor rebuilt at 50. That pass-through and the compile step's mismatch check are verified by `sh -n` only;
+compile 3 (a 100 MHz variant through `--detached`) is their first proof. The reports step also writes
+`<rev>.stage1.txt` (`de25/tools/stage1.py`): whether stage 1 (`clk_br`) meets 10 ns whatever the generation's
+V16, PASS or NOT SHOWN, repeated in the build's summary and never a stop; an image built for 50 MHz must still
+answer TICKS on a 100 MHz board, so the host can refuse it.
 
 It runs through the Buildroot tree's `fpga/de25-base/tools/quartus-run.sh` (`QUARTUS_RUN`) with the pinned image
 (`QUARTUS_IMAGE`, default `de25/quartus-pro:26.3.0.114-agilex5`; the `check` step refuses another Quartus build).
@@ -134,17 +139,29 @@ stages (DESIGN.md 2.2):
   (TF-A's reset manager) enables the bridges with a handshake: `fpgahsreq` until `fpgahsack`, the F2SDRAM port's
   flush request and acknowledge, then `fpgahsreq` low until `fpgahsack` falls, each step polled for 300 ms. The
   first and last are `hps_subsys`'s one handshake conduit, `h2f_warm_reset_handshake`, whose `reset_req` de25_top
-  loops to `reset_ack` combinationally, as Altera's baseline does; the flush is internal to the HPS and needs only
-  the port's clock. So `pll_ddr`'s reset is `ninit_done` alone, and its output `clk_ddr_f` is the port's clock,
+  loops to `reset_ack` combinationally, as Altera's baseline does. The flush is internal to the HPS; that it needs
+  only the port's clock is our reading of TF-A, an assumption until a board shows it (the bench models it as
+  port-clock edges only, not the port's reset level or RREADY). So `pll_ddr`'s reset is `ninit_done` alone, and its output `clk_ddr_f` is the port's clock,
   never gated. The port's reset is its own cell on that clock from `ninit_done | h2f_reset | ~locked`, without
   RELEASE: the port leaves reset at user mode. `ddr_axi4` and our blocks beside it (DDR_STAT's crossings, the
   client reset request's synchroniser, the scan-out block's `clk_ddr` side) run on `clk_ddr_f` too, held in reset
   by `rst_ddr` (stage 2's sources plus `~locked`) until the release, with RUN 0 behind it: before the release the
-  port is out of reset with every master VALID low. Their registers rest on that reset, never on an initial value
-  (the `v50`/`v100` arms start them at X). The shared text keeps its basis: `ascal`'s Avalon side and hps_io's
+  port is out of reset with every master VALID low. Their registers rest on that reset, never on an initial value.
+  The `v50`/`v100` arms start them at X and read: xcheck over the scan-out block's `clk_ddr` side, `dstat_lwx`
+  and `f2s_keep` once their reset ends; `ddr_axi4`'s own X flag (`tb_x`) at every port-clock edge once all of its
+  resets have ended, which only `v100` reaches (in `v50` DDRAM_CLK never runs, so ram1's side stays in reset). The shared text keeps its basis: `ascal`'s Avalon side and hps_io's
   `clk_100` slot take `clk_ddr`, `clk_ddr_f` through a third clock gate (`gate_ddr`, the shell's `de25_clkgate`)
   enabled with stage 2's, so they see no edge before the release. The free-to-gated boundary is `ddr_axi4`'s vbuf
-  port: one clock on two networks, its paths timed as same-clock paths.
+  port: one clock on two networks, its paths timed as same-clock paths. Stated limits:
+  - `ascal`'s Avalon reset is `~reset_req`, which rests on `reset_req`'s power-up value (1) for up to one `clk_lw`
+    period after the release, until `rst_lw` loads it; harmless, since `ddr_axi4` holds vbuf waiting until
+    `rst_ddr`, which waits for `rst_lw`, ends.
+  - `gate_ddr`'s enable (the stage-2 gate's) is asynchronous to `clk_ddr_f`: at the first release its negative
+    latch may resolve late once; any runt lands on logic still held in reset (`ascal` by `reset_req`, `ddr_axi4`
+    by `rst_ddr`) or on hps_io's video-timing counts, which the host reads only later.
+  - The bench's IOPLL model shows ordering only (reset against reference edges, lock against the domain resets):
+    it starts at its nominal frequency whatever its reference, and shows no lock time, no jitter and no stopped
+    reference.
 - hps_io's `clk_100` slot (`HPS_BUS[43]`) is `clk_ddr` (pll_ddr's 100 MHz, gated). Without the video macro there is no
   `pll_ddr` and the slot is tied to 0, never V16: the counts the host reads stay 0 ("no video").
 - The PLLs (`de25/ip/make-ip.sh`, all Integer-N from V16 at `refclk_hz`): `pll_ddr` 100 MHz (`clk_ddr_f`: the
