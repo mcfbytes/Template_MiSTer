@@ -5,7 +5,8 @@
 # sys/ascal.vhd, unedited, is translated to a Verilog netlist by GHDL's synthesis (ghdl --synth --out=verilog) with
 # the build's generics and N_BURST 2048 or 256; verilator builds it with ddr_axi4 (RD_OUT/WR_OUT/MAXB as the top
 # instantiates it) and the bench; each arm runs at port latencies 8 16 32 64 and, as its picture reference, 2.
-# A latency's picture is "ok" when every output line of the last frame equals the reference's; else the count of
+# fbd-*: ascal on a plain in-order Avalon memory, no bridge; fbj-*: the bridge against a slave whose latency per
+# burst is LAT plus 0..32. A latency's picture is "ok" when every output line of the last frame equals the reference's; else the count of
 # lines that differ. Prints one table, writes $O/table.txt.
 # env: ASCAL_DDR_OUT (default tb/out/ascal_ddr), ASCAL_DDR_JOBS (8), ASCAL_DDR_LATS ("8 16 32 64"),
 #      GHDL (ghdl on the host: the container has none), ASCAL_DDR_IMAGE (verilator, default r513-vl:local; the
@@ -28,6 +29,11 @@ poly3-256|256|+mode=12 +inp=nes +nframes=4
 fb-2048|2048|+mode=0 +fb=1 +inp=nes +nframes=2
 fb-256|256|+mode=0 +fb=1 +inp=nes +nframes=2
 fb-poly-2048|2048|+mode=12 +fb=1 +inp=nes +nframes=2
+fbd-2048|2048|+mode=0 +fb=1 +direct=1 +inp=nes +nframes=2
+fbj-2048|2048|+mode=0 +fb=1 +jit=32 +inp=nes +nframes=2
+fb-s8192-2048|2048|+mode=0 +fb=1 +stride=8192 +inp=nes +nframes=2
+fb640-2048|2048|+mode=0 +fb=1 +fbw=640 +fbh=480 +inp=nes +nframes=2
+fb640-s4096-2048|2048|+mode=0 +fb=1 +fbw=640 +fbh=480 +stride=4096 +inp=nes +nframes=2
 full-poly3-2048|2048|+mode=12 +inp=nes +full=1 +nframes=4
 hd-nn1-2048|2048|+mode=0 +inp=hd +nframes=3
 hd-poly3-2048|2048|+mode=12 +inp=hd +nframes=3
@@ -85,7 +91,7 @@ for a in $want; do
 		[ "${19}" = 0 ] || pic="$pic, ${19} OUT OF RANGE"
 		[ "${21}" = 0 ] || pic="$pic, rerr"
 		# the framebuffer arms carry their own ground truth: lines with a wrong pixel, against fb_pix
-		case $a in fb-*) [ "${29}" = 0 ] && pic="$pic; every pixel right" || pic="$pic; ${31} WRONG PIXELS on ${29} lines from line ${30}";; esac
+		case $a in fb*) [ "${29}" = 0 ] && pic="$pic; every pixel right" || pic="$pic; ${31} WRONG PIXELS on ${29} lines from line ${30}";; esac
 		lit=$(( ${27} * 100 / (${25} + 1) ))
 		printf '%-14s %4s %14s %8s %8s %4s %6s %6s %6s %5s %s\n' "$a" "$l" "$3/$2" "$8" "${10}" "${12}" "${13}" "${15}" "${17}" "$lit" "$pic"
 	done
