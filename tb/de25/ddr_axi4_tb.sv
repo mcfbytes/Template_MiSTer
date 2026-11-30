@@ -641,7 +641,9 @@ task wait_quiet(input integer m);
 	integer q, n;
 	begin
 		q = 0; n = 0;
-		while (q < m) begin
+		// quiet for m clk cycles plus three periods of the slowest client clock (4 * WSC clk is about one): a
+		// client's last word reaches the clk side only once its pointer is published, a client cycle after the push
+		while (q < m + 12 * WSC) begin
 			@(posedge clk); n = n + 1;
 			q = slave_quiet() ? q + 1 : 0;
 			if (n > 200000 * WSC) wd_fail("AXI did not go quiet");
@@ -652,6 +654,12 @@ endtask
 task final_compare(input [8*16-1:0] what);
 	integer i, nbad;
 	begin
+		// every word an open cross-clock port accepted is visible to its clk side: else the compare is early
+		if ((dut.p_ram1.k_open && dut.p_ram1.c_open && (dut.p_ram1.f_cmd.wp_r != dut.p_ram1.f_cmd.wp ||
+		                                                 dut.p_ram1.f_wr.wp_r != dut.p_ram1.f_wr.wp)) ||
+		    (dut.p_ram2.k_open && dut.p_ram2.c_open && (dut.p_ram2.f_cmd.wp_r != dut.p_ram2.f_cmd.wp ||
+		                                                 dut.p_ram2.f_wr.wp_r != dut.p_ram2.f_wr.wp)))
+			`ERR($sformatf("%0s: compared before a cross-clock port's accepted words reached clk", what))
 		nbad = 0;
 		for (i = 0; i < NB; i = i + 1) begin
 			if (mem[i] !== refm[i] || mcnt[i] !== rwcnt[i]) begin
@@ -1991,8 +1999,14 @@ task do_write(input [31:0] ba, input integer n, input integer oob);
 		aborted = 1'b0;
 		in_wb = 1'b1;
 		for (i = 0; i < n && !aborted && !op_hrst; i = i + 1) begin   // op_hrst: a reset inside a gap
-			if (i > 0 && rnd(100) < 4) begin write <= 1'b0; repeat (1 + rnd(4)) @(posedge clk); end
-			if (i > 0 && rnd(1000) < 4 && ddr_axi4_tb.rst_ok[CID] && ddr_axi4_tb.tm_mode[CID] == 0 && force_op == 0 && dir_op == 0 &&
+			if (i > 0 && rnd(100) < 4) begin
+				write <= 1'b0;
+				repeat (1 + rnd(4)) @(posedge clk);
+				// read here, not only by the op_hrst block: a reset whose one edge ends the gap races that block
+				if (hrst) op_hrst = 1'b1;
+			end
+			if (op_hrst) aborted = 1'b1;
+			else if (i > 0 && rnd(1000) < 4 && ddr_axi4_tb.rst_ok[CID] && ddr_axi4_tb.tm_mode[CID] == 0 && force_op == 0 && dir_op == 0 &&
 			    pr_op == 0) begin
 				do_reset(1);
 				aborted = 1'b1;
