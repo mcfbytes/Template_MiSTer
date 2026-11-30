@@ -95,7 +95,8 @@
 //    its code ddrh_*_lwx, its copy of the far code, its publish flag and delay) also takes that side's reset
 //    asynchronously, so a side whose clock has not run yet, or never runs, reads as reset (code 00) to the other
 //    side, never as its power-up value. Each reset input must therefore be a register output, free of glitches
-//    (the top's de25_rst_sync cells); its release stays synchronous to the side's clock. The three resets are the
+//    (the top's de25_rst_sync cells); its release stays synchronous to the side's clock. Flops with an
+//    asynchronous clear cannot become Hyper-Registers, which matters only for these few. The three resets are the
 //    configuration reset and the warm reboot (the HPS itself resetting); every domain is reset in each such
 //    episode, its reset taking effect when its clock runs. A cross-clock port opens only once both its sides have
 //    come out of reset (a handshake through the crossing), so a client clock stopped through the reset, started
