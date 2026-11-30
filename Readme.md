@@ -8,6 +8,12 @@ It's highly recommended to follow the notes to keep it standardized for easier m
 ## LW bridge framework (branch `lw-framework`)
 This branch adds an optional second path between the HPS and the core: a memory-mapped window on the HPS lightweight bridge, beside the SPI link that `hps_io` decodes. Pads, an OSD shadow, the status back-channel and (optionally) disk blocks travel as plain 32-bit stores and register reads, with two interrupt lines. `hps_io` keeps every SPI decode, so a host that ignores the window drives the core as before. It is opt-in: with none of `MISTER_LW`, `MISTER_OCRAM` and `MISTER_DISABLE_SPI_*` defined, `sys/` builds exactly as upstream. Adoption, register map and contracts: [docs/LW_BRIDGE.md](docs/LW_BRIDGE.md). Testbench: `tb/run.sh`.
 
+## DE25-Nano (Agilex 5)
+The framework also builds for the Terasic DE25-Nano: the files are in `de25/`, `sys/de25/` and `tb/de25/`, plus guarded
+edits in a few shared files that leave the DE10 build's text unchanged. [docs/DE25.md](docs/DE25.md) is the guide for
+porting a core and for writing HPS-side software against it; [de25/README.md](de25/README.md) is the builder's document
+(files, benches, clocks, video path, build). Nothing in it has run on a board yet.
+
 ## Source structure
 
 ### Legend:

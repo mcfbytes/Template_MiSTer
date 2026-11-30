@@ -167,6 +167,9 @@ OSD. Its guide has the menu, the cost estimates and the list of what is still un
 
 ## Discovery and safety
 
+On the DE25-Nano the bridge is the Agilex 5's, the link is a register pair behind it, a GPI read is an LW read and
+bit 24 covers only the write machine: see [DE25.md](DE25.md).
+
 An LW access the fabric does not answer **hangs the SoC**. Nothing here is probed, so the HPS must know the
 window exists before it touches it:
 
