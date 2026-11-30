@@ -254,7 +254,8 @@ if [ "$ARM" = F ]; then
 		if run "$m" "$rn" "$hp" "$*" quiet; then
 			echo "FAIL F $name: run $rn stays green with the mutant" > "$m.res"
 		else
-			why=$(grep -h -m1 '^FAIL\|implicit definition\|error' "$m/$O/top_$rn.log" "$m/$O/top_$rn.err" 2>/dev/null | head -1)
+			why=$(grep -h -m1 '^FAIL' "$m/$O/top_$rn.log" 2>/dev/null | head -1)
+			[ -n "$why" ] || why=$(grep -h -m1 'implicit definition\|error' "$m/$O/top_$rn.err" 2>/dev/null | head -1)
 			echo "ok   F $name: run $rn red ($why)" > "$m.res"
 		fi
 		rm -rf "$m"

@@ -241,8 +241,22 @@ task automatic video_path;
 			         hd_sw, hd_zero, hd_other);
 			fails = fails + 1;
 		end
-		// CTRL 0: idle only once the framebuffer reads have stopped, and none after
+		// CTRL 0: idle only once the framebuffer reads have stopped, and none after. First the reads are kept going
+		// (ascal's FB_EN held at 1, the frame still at BASE): idle is measured on vbuf, so it stays 0
+		force dut.sys_top.FB_EN = 1'b1;
 		wr(FB + 'h08, 32'd0);
+		a0 = dut.hps.n_ar_fb;
+		frames(6);
+		rd(FB + 'h24, d);
+		if (!d[2] && !d[3] && dut.hps.n_ar_fb > a0)
+			$display("  ok FB STATUS not idle while the framebuffer is still read (%0d reads in 6 frames after CTRL 0)",
+			         dut.hps.n_ar_fb - a0);
+		else begin
+			$display("FAIL FB STATUS while ascal still reads the framebuffer after CTRL 0: idle %b accepted %b, %0d reads",
+			         d[2], d[3], dut.hps.n_ar_fb - a0);
+			fails = fails + 1;
+		end
+		release dut.sys_top.FB_EN;
 		w = 0; d = 0;
 		while (!d[2] && w < 40) begin frames(1); rd(FB + 'h24, d); w = w + 1; end
 		a0 = dut.hps.n_ar_fb;
