@@ -225,6 +225,7 @@ releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
   declarations kept for the DE10; with `PS2DIV` = 0 the two `*_data_host` wires are tied to 0.
 - I: `(* ramstyle = "M10K" *)` in `sys/lw_pad.sv` (2), `lw_sector.sv`, `lw_lane.sv` (2) and `lw_osd.sv` reads
   `"M20K"`: this family has no M10K, and Quartus Pro rejects the value (272006), not ignores it.
+- J: `sys/ddr_svc.sv` `ram_bcnt` is `output reg`: Quartus Pro refuses a procedural assignment to a net (13386).
 - Not edited, listed: `rtl/lfsr.v` (the Template core's) is a free-running `lcell` ring oscillator: it runs
   from configuration, before the release, which the gates cannot stop; it is the core's text, not the shell's.
 

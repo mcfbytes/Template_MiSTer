@@ -56,6 +56,9 @@ set_location_assignment IOPLL_X106_Y53_N346 -to "sys_top|pll_ddr|de25_pll_ddr|te
 set_location_assignment IOPLL_X63_Y0_N84    -to "sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll"
 set_location_assignment IOPLL_X63_Y0_N0     -to "sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll"
 set_location_assignment IOPLL_X63_Y0_N91    -to "sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll"
+# Quartus Prime Pro reads .v strictly as Verilog-2001 (no [N] array ranges, 16959); the shared sys/ text and most
+# cores rely on the Standard edition's leniency, which SystemVerilog-2005 parsing gives back
+set_global_assignment -name VERILOG_INPUT_VERSION SYSTEMVERILOG_2005
 # the framework, then the core
 set_global_assignment -name QIP_FILE de25/de25.qip
 set_global_assignment -name QIP_FILE de25/files_de25.qip
