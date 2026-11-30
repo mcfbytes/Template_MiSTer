@@ -250,7 +250,7 @@ always @(posedge dut.sys_top.clk_ddr_f) begin
 		                               dut.hps.f2sdram_clk_clk, dut.hps.f2sdram_rst_reset, dut.sys_top.rst_port, $time);
 		f2s_rst_bad = f2s_rst_bad + 1;
 	end
-	if (dut.sys_top.released !== 1'b1 && dut.ninit_done === 1'b0 && dut.hps.hrst === 1'b0 &&
+	if (dut.sys_top.fabric_release !== 1'b1 && dut.ninit_done === 1'b0 && dut.hps.hrst === 1'b0 &&
 	    dut.hps.f2sdram_rst_reset === 1'b0) begin
 		pre_port_n = pre_port_n + 1;
 		if (dut.f2s_arvalid !== 1'b0 || dut.f2s_awvalid !== 1'b0 || dut.f2s_wvalid !== 1'b0 ||
@@ -262,6 +262,16 @@ always @(posedge dut.sys_top.clk_ddr_f) begin
 	end
 end
 // each video domain leaves reset only with its PLL locked
+// ddr_axi4 leaves reset only with its vbuf client's reset request up (reset_req established on clk_lw)
+integer rrv_rel_n = 0, rrv_rel_bad = 0;
+always @(negedge dut.sys_top.rst_ddr) begin
+	#0.001 rrv_rel_n = rrv_rel_n + 1;
+	if (dut.sys_top.rr_vbuf !== 1'b1 || dut.sys_top.rst_lw !== 1'b0) begin
+		$display("FAIL ddr_axi4 left reset with vbuf_reset_req %b, rst_lw %b at %0t ps", dut.sys_top.rr_vbuf,
+		         dut.sys_top.rst_lw, $time);
+		rrv_rel_bad = rrv_rel_bad + 1;
+	end
+end
 integer lock_bad = 0;
 always @(posedge dut.sys_top.clk_ddr_f) if ((dut.sys_top.rst_ddr === 1'b0 || dut.sys_top.rst_port === 1'b0) &&
                                             dut.sys_top.ddr_locked !== 1'b1) lock_bad = lock_bad + 1;
@@ -781,6 +791,14 @@ initial begin
 			    dut.sys_top.rst_ram}, dut.gate_br.ena, dut.gate_fab.ena);
 			pre_bad = pre_bad + 1;
 		end
+`ifdef MISTER_DE25_VIDEO
+		// pll_ddr's free clock: its two resets (the port's, ddr_axi4's) asserted and gate_ddr shut, whatever woke
+		if ({dut.sys_top.rst_port, dut.sys_top.rst_ddr} !== 2'b11 || dut.sys_top.gate_ddr.ena !== 1'b0) begin
+			if (pre_bad < 3) $display("FAIL before ninit_done falls (%0t ps): rst_port %b, rst_ddr %b, gate_ddr %b",
+			    $time, dut.sys_top.rst_port, dut.sys_top.rst_ddr, dut.sys_top.gate_ddr.ena);
+			pre_bad = pre_bad + 1;
+		end
+`endif
 		#7.3;
 	end
 end
@@ -1043,6 +1061,9 @@ initial begin
 		         dut.hps.n_ar - n0, dut.hps.n_aw - n1, bad, e_ddr - n2);
 		fails = fails + 1;
 	end
+	if (rrv_rel_n > 0 && rrv_rel_bad == 0)
+		$display("  ok ddr_axi4 left reset %0d times, each with vbuf_reset_req up and the window's domain running", rrv_rel_n);
+	else begin $display("FAIL ddr_axi4's reset release: %0d of %0d bad", rrv_rel_bad, rrv_rel_n); fails = fails + 1; end
 	if (lock_bad == 0) $display("  ok no video domain left its reset before its PLL locked");
 	else begin $display("FAIL %0d video-domain cycles out of reset with the PLL unlocked", lock_bad); fails = fails + 1; end
 `endif

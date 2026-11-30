@@ -88,10 +88,13 @@ def domains(text):
     dom = {}
     for m in re.finditer(r'always\s*@\s*\(\s*posedge\s+(\w+)\s*\)', text):
         i, depth, j = m.end(), 0, m.end()
-        for t in re.finditer(r'\b(begin|end)\b', text[i:]):
-            depth += 1 if t.group(1) == 'begin' else -1
-            if depth == 0:
-                j = i + t.end(); break
+        if not re.match(r'\s*begin\b', text[i:]):   # one statement, no begin: the block ends at its ';'
+            j = text.index(';', i) + 1
+        else:
+            for t in re.finditer(r'\b(begin|end)\b', text[i:]):
+                depth += 1 if t.group(1) == 'begin' else -1
+                if depth == 0:
+                    j = i + t.end(); break
         blk = text[i:j]
         names = set(re.findall(r'\b(\w+)\s*(?:\[[^\]]*\])*\s*<=', blk))
         for c in re.findall(r'\{([^}]*)\}\s*<=', blk):

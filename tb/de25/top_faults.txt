@@ -26,7 +26,7 @@ hdmi_tx_clk_in_phase|v50|sys/de25/de25_hdmi_out.sv|s@assign HDMI_TX_CLK = pclk_t
 pll_ddr_rst_lw|v50|sys/de25/sys_top_de25.sv|s@pll_ddr  (.refclk(refclk), .rst(ninit_done)@pll_ddr  (.refclk(refclk), .rst(rst_lw)@
 pll_pix_free|v50|sys/de25/sys_top_de25.sv|s@pll_pix  (.refclk(refclk), .rst(pll_rst)@pll_pix  (.refclk(refclk), .rst(1'b0)@
 pll_audio_free|v50|sys/de25/sys_top_de25.sv|s@pll_audio(.refclk(refclk), .rst(pll_rst)@pll_audio(.refclk(refclk), .rst(1'b0)@
-rstddr_no_fabsrc|v50|sys/de25/sys_top_de25.sv|s@\.src(fab_src | ~ddr_locked), \.q(rst_ddr)@.src(~ddr_locked), .q(rst_ddr)@
+rstddr_no_fabsrc|v50|sys/de25/sys_top_de25.sv|s@\.src(fab_src | rst_lw | ~ddr_locked), \.q(rst_ddr)@.src(~ddr_locked), .q(rst_ddr)@
 rsthdmi_no_lock|v50|sys/de25/sys_top_de25.sv|s@\.src(fab_src | ~pix_locked), \.q(rst_hdmi)@.src(fab_src), .q(rst_hdmi)@
 ddr_idle_unmasked|v50|sys/de25/sys_top_de25.sv|s@\.ddr_idle(ddr_idle | ~released),@.ddr_idle(ddr_idle),@
 f2s_port_rst_tied_0|v50|sys/de25/sys_top_de25.sv|s@^assign rst_f2s = rst_port;@assign rst_f2s = 1'b0;@
@@ -53,6 +53,7 @@ gpi_held_tied_0|x50|sys/lw_sys_window.sv|s@^assign held  = en_q;@assign held  = 
 lw_token_moved|x50|sys/emu_ports.vh|s@"AXI:40000:80000:LW,"@"AXI:40000:90000:LW,"@
 pll_ddr_held_to_release|v50|sys/de25/sys_top_de25.sv|s@pll_ddr  (.refclk(refclk), .rst(ninit_done)@pll_ddr  (.refclk(refclk), .rst(pll_rst)@
 port_rst_takes_release|v50|sys/de25/sys_top_de25.sv|s@\.src(ninit_done | ~hps_rst_n | ~ddr_locked), \.q(rst_port)@.src(fab_src | ~ddr_locked), .q(rst_port)@
-master_not_held|v50|sys/de25/sys_top_de25.sv|s@\.src(fab_src | ~ddr_locked), \.q(rst_ddr)@.src(ninit_done | ~hps_rst_n | ~ddr_locked), .q(rst_ddr)@
+master_not_held|v50|sys/de25/sys_top_de25.sv|s@\.src(fab_src | rst_lw | ~ddr_locked), \.q(rst_ddr)@.src(ninit_done | ~hps_rst_n | ~ddr_locked), .q(rst_ddr)@
 shared_clk_ungated|v50|sys/de25/sys_top_de25.sv|s@gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst)@gate_ddr (.inclk(clk_ddr_f), .ena(1'b1)@
 handshake_unanswered_v|v50|de25/de25_top.sv|s@\.h2f_warm_reset_handshake_reset_ack(warm_reset_req)@.h2f_warm_reset_handshake_reset_ack(1'b0)@
+rstddr_no_rstlw|v50|sys/de25/sys_top_de25.sv|s@\.src(fab_src | rst_lw | ~ddr_locked), \.q(rst_ddr)@.src(fab_src | ~ddr_locked), .q(rst_ddr)@
