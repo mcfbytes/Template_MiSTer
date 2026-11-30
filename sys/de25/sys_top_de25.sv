@@ -74,8 +74,8 @@ module sys_top_de25
 	input  wire         clk50,        // stage 2: CLK_50M and the key debouncer, the same gated clock as clk_lw
 	input  wire         hps_rst_n,    // the HPS's fabric reset (hps_subsys h2f_reset, inverted), asynchronous
 	input  wire         refclk,       // V16 (CLOCK1_50) itself, ungated: pll_ddr's, pll_pix's and pll_audio's reference
-	input  wire         pll_rst,      // their reset: ~fab_clk_en | ninit_done, from configuration to the first release
-	output wire         clk_f2s,      // the F2SDRAM port's clock: clk_ddr with the video macro, else clk_br
+	input  wire         pll_rst,      // ~fab_clk_en | ninit_done: pll_pix's, pll_audio's reset; gate_ddr's enable is ~it
+	output wire         clk_f2s,      // the F2SDRAM port's clock: clk_ddr_f with the video macro, else clk_br
 	output wire         rst_f2s,      // its reset, synchronous to it
 
 	// the lightweight HPS-to-FPGA bridge (hps_subsys lwhps2fpga_*), AXI4 slave, clk_br
@@ -236,10 +236,11 @@ wire        reset;
 wire        ram_clk;
 // HPS_BUS's clk_100 slot (HPS_BUS[43]): hps_io counts its video timing (vid_htime, vid_vtime, vid_pix,
 // vid_vtime_hdmi) in this clock's cycles and the host divides them as 100 MHz ticks. It is clk_ddr, pll_ddr's
-// 100 MHz. V16 is not known to be 100 MHz, so it never goes here: a build without the video macro (no pll_ddr) ties
+// 100 MHz through the stage-2 gate. V16 is not known to be 100 MHz, so it never goes here: a build without the video macro (no pll_ddr) ties
 // the slot to 0, the counts stay 0, and the host reads "no video" from a build that has none.
 `ifdef MISTER_DE25_VIDEO
-wire        clk_ddr;             // pll_ddr: ddr_axi4, the F2SDRAM port, ascal's Avalon side
+wire        clk_ddr_f;           // pll_ddr, running from user mode: the F2SDRAM port, ddr_axi4, our blocks beside it
+wire        clk_ddr;             // clk_ddr_f through gate_ddr (the stage-2 gate's enable): ascal's Avalon side
 wire        clk_100_bus = clk_ddr;
 `else
 wire        clk_100_bus = 1'b0;
@@ -294,7 +295,7 @@ wire [127:0] vbuf_readdata, vbuf_writedata;
 wire  [15:0] vbuf_byteenable;
 wire        ddr_rerr;
 wire [15:0] ddr_oob;
-wire  [1:0] ddr_port_open;       // ddr_axi4's port_open (clk_ddr): {ram2, ram1}
+wire  [1:0] ddr_port_open;       // ddr_axi4's port_open (clk_ddr_f): {ram2, ram1}
 wire        hdmi_init_done, hdmi_init_nack;
 reg  [15:0] shadowmask_data `DE25_I(16'd0);
 reg         shadowmask_wr   `DE25_I(1'b0);
@@ -320,14 +321,18 @@ de25_rst_sync rstsys_sync(.clk(clk_sys), .src(fab_src), .q(rst_sys));
 de25_rst_sync rstvid_sync(.clk(clk_vid), .src(fab_src), .q(rst_vid));
 de25_rst_sync rstram_sync(.clk(ram_clk), .src(fab_src), .q(rst_ram));
 `ifdef MISTER_DE25_VIDEO
-// pll_ddr, pll_pix and pll_audio are held in reset only from configuration until the first release (pll_rst, the
-// stage-2 gate's own enable), as the core's pll: a warm reboot resets these domains with their clocks running
-// (fab_src), and each domain's reset also holds until its PLL has locked.
-de25_rst_sync rstddr_sync(.clk(clk_ddr), .src(fab_src | ~ddr_locked), .q(rst_ddr));
+// pll_pix and pll_audio are held in reset from configuration until the first release (pll_rst, the stage-2 gate's
+// own enable), as the core's pll. pll_ddr runs from user mode (the F2SDRAM port needs its clock for the boot
+// firmware's handshake after every load): the port's reset ends at user mode and lock, ddr_axi4's and our blocks'
+// beside it (rst_ddr, on the same free clock) only at the release. A warm reboot resets every domain with its clock
+// running, and each domain's reset also holds until its PLL has locked.
+wire rst_port;
+de25_rst_sync rstport_sync(.clk(clk_ddr_f), .src(ninit_done | ~hps_rst_n | ~ddr_locked), .q(rst_port));
+de25_rst_sync rstddr_sync(.clk(clk_ddr_f), .src(fab_src | ~ddr_locked), .q(rst_ddr));
 de25_rst_sync rsthdmi_sync(.clk(clk_hdmi), .src(fab_src | ~pix_locked), .q(rst_hdmi));
 de25_rst_sync rstaud_sync(.clk(clk_audio), .src(fab_src | ~aud_locked), .q(rst_aud));
-assign clk_f2s = clk_ddr;
-assign rst_f2s = rst_ddr;
+assign clk_f2s = clk_ddr_f;
+assign rst_f2s = rst_port;
 `else
 assign clk_f2s = clk_br;
 assign rst_f2s = rst_br;
@@ -925,7 +930,7 @@ de25_fb_scan #(.SCR_LO(ASCAL_RAMBASE), .SCR_HI(ASCAL_RAMBASE + 3 * ASCAL_RAMSIZE
 	.sys_width(scan_width),
 	.sys_height(scan_height),
 	.sys_stride(scan_stride),
-	.clk_ddr(clk_ddr),
+	.clk_ddr(clk_ddr_f),
 	.rst_ddr(rst_ddr),
 	.vbuf_address(vbuf_address),
 	.vbuf_read(vbuf_read),
@@ -966,19 +971,19 @@ assign sysw_wburst = win_wburst;
 `endif
 wire        ddr_run;
 `ifdef MISTER_DE25_VIDEO
-wire        ddr_run_d, ddr_idle_d;   // ddr_axi4's run and idle (clk_ddr) and their clk_br crossings
+wire        ddr_run_d, ddr_idle_d;   // ddr_axi4's run and idle (clk_ddr_f) and their clk_br crossings
 wire        ddr_idle;
-lw_sync #(.W(1)) ddr_run_sync(.clk(clk_ddr), .d(ddr_run), .q(ddr_run_d));
+lw_sync #(.W(1)) ddr_run_sync(.clk(clk_ddr_f), .d(ddr_run), .q(ddr_run_d));
 lw_sync #(.W(1)) ddr_idle_sync(.clk(clk_br), .d(ddr_idle_d), .q(ddr_idle));
-// DDR_STAT (shell word 0x01C, from shell version 2) on clk_br: the three bits cross from their clk_ddr register
+// DDR_STAT (shell word 0x01C, from shell version 2) on clk_br: the three bits cross from their clk_ddr_f register
 // dstat_lwx through lw_sync, the oob count through one lw_xfer (its hold register lwsrc_d), so its 16 bits arrive
-// together. While clk_ddr is stopped (stage 2 held, pll_ddr in reset) the word holds its last value.
-reg   [2:0] dstat_lwx `DE25_I(3'd0);   // {ram2 open, ram1 open, rerr}: clk_ddr
+// together. Before the release rst_ddr holds them at 0.
+reg   [2:0] dstat_lwx `DE25_I(3'd0);   // {ram2 open, ram1 open, rerr}: clk_ddr_f
 wire  [2:0] dstat_br;
 wire [15:0] doob_br;
-always @(posedge clk_ddr) dstat_lwx <= rst_ddr ? 3'd0 : {ddr_port_open, ddr_rerr};
+always @(posedge clk_ddr_f) dstat_lwx <= rst_ddr ? 3'd0 : {ddr_port_open, ddr_rerr};
 lw_sync #(.W(3)) dstat_sync(.clk(clk_br), .d(dstat_lwx), .q(dstat_br));
-lw_xfer #(.W(16)) doob_xfer(.s_clk(clk_ddr), .s_go(1'b1), .s_d(ddr_oob), .s_busy(), .d_clk(clk_br), .d_q(doob_br),
+lw_xfer #(.W(16)) doob_xfer(.s_clk(clk_ddr_f), .s_go(1'b1), .s_d(ddr_oob), .s_busy(), .d_clk(clk_br), .d_q(doob_br),
                             .d_v());
 wire [31:0] ddr_stat = {13'd0, dstat_br, doob_br};
 `else
@@ -1377,8 +1382,11 @@ end
 	assign fb_stride = 0;
 `endif
 
-// pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh) on V16, held in reset until the first release
-de25_pll_ddr   pll_ddr  (.refclk(refclk), .rst(pll_rst), .outclk_0(clk_ddr),   .locked(ddr_locked));
+// pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh) on V16; pll_ddr from user mode, the others held in
+// reset until the first release. gate_ddr (de25_clkgate, the shell's gate entity) gives the shared text clk_ddr
+// with no edge before the release, as gate_fab does for the rest of stage 2.
+de25_pll_ddr   pll_ddr  (.refclk(refclk), .rst(ninit_done), .outclk_0(clk_ddr_f), .locked(ddr_locked));
+de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
 de25_pll_pix   pll_pix  (.refclk(refclk), .rst(pll_rst), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
                          .locked(pix_locked));
 de25_pll_audio pll_audio(.refclk(refclk), .rst(pll_rst), .outclk_0(clk_audio), .locked(aud_locked));
@@ -1853,7 +1861,8 @@ audio_out audio_out
 );
 
 ///////////////////////////  DDR  ///////////////////////////
-// ddr_axi4 onto F2SDRAM on clk_ddr: ram1 the core's DDRAM (on its DDRAM_CLK), ram2 ddr_svc (clk_audio), vbuf ascal.
+// ddr_axi4 onto F2SDRAM on clk_ddr_f: ram1 the core's DDRAM (on its DDRAM_CLK), ram2 ddr_svc (clk_audio), vbuf
+// ascal (its Avalon side on the gated copy clk_ddr: same-clock paths across the gate, timed).
 // A client's reset request is the core's reset latch (reset_req, clk_lw) on the port's clock.
 wire [28:0] ram_address;
 wire  [7:0] ram_burstcount;
@@ -1867,12 +1876,12 @@ wire        ram_write;
 wire        rr_ram1, rr_ram2, rr_vbuf;
 lw_sync #(.W(1), .INIT(1'b1)) rr1_sync(.clk(ram_clk),   .d(reset_req), .q(rr_ram1));
 lw_sync #(.W(1), .INIT(1'b1)) rr2_sync(.clk(clk_audio), .d(reset_req), .q(rr_ram2));
-lw_sync #(.W(1), .INIT(1'b1)) rrv_sync(.clk(clk_ddr),   .d(reset_req), .q(rr_vbuf));
+lw_sync #(.W(1), .INIT(1'b1)) rrv_sync(.clk(clk_ddr_f), .d(reset_req), .q(rr_vbuf));
 
 ddr_axi4 #(.DDR_LO(ASCAL_RAMBASE), .DDR_HI(DDR_WIN_HI), .DDR_OFS(DDR_WIN_OFS), .RD_OUT(4), .WR_OUT(4),
            .MAXB(16)) ddr_axi4
 (
-	.clk(clk_ddr),
+	.clk(clk_ddr_f),
 	.rst(rst_ddr),
 	.run(ddr_run_d),
 	.idle(ddr_idle_d),

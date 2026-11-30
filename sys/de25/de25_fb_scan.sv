@@ -51,8 +51,17 @@
 // - rd_err: one clk pulse per DDR master event: rerr rising, or the oob count changing (a framebuffer past the
 //   window). Both are clk_ddr registers; one toggle carries them.
 // Resets: rst (clk), rst_sys (clk_sys), rst_ddr (clk_ddr), synchronous, each its domain's; every register's
-// declaration initialiser is its reset value, so a domain whose clock has not started yet (clk_ddr before pll_ddr
-// locks) presents its reset values to the others; the lw_xfer cells have no reset (they converge from any state).
+// declaration initialiser is its reset value. clk_ddr (sys_top_de25's clk_ddr_f) runs from user mode, before the
+// release: its registers rest on rst_ddr, held until the release, not on their initialisers (DE25_I). The lw_sync
+// and lw_xfer cells have no reset (they converge from any state onto inputs that are held at their reset values).
+
+`ifndef DE25_I
+`ifdef DE25_TB_XSTART
+`define DE25_I(v)
+`else
+`define DE25_I(v) = v
+`endif
+`endif
 
 module de25_fb_scan #(
 	parameter [31:0] SCR_LO = 32'h1E00_0000,   // ascal's scratch, core byte addresses: RAMBASE ..
@@ -182,8 +191,10 @@ lw_sync #(.W(1)) own_sync(.clk(clk_ddr), .d(own_lwx), .q(own_s));
 wire fb_rd = own_s && vbuf_read && !vbuf_waitrequest &&
              ({vbuf_address, 4'd0} < SCR_LO || {vbuf_address, 4'd0} >= SCR_HI);
 
-reg        seen = 1'b0, rep = 1'b0, ack_go = 1'b0, ev_t = 1'b0, rerr_q = 1'b0;
-reg [15:0] oob_q = 16'd0;
+// clk_ddr is pll_ddr's free clock, running before the release: these registers rest on rst_ddr alone (their
+// initialiser is DE25_I, which the top bench's XSTART arms remove)
+reg        seen `DE25_I(1'b0), rep `DE25_I(1'b0), ack_go `DE25_I(1'b0), ev_t `DE25_I(1'b0), rerr_q `DE25_I(1'b0);
+reg [15:0] oob_q `DE25_I(16'd0);
 wire       ack_busy;
 always @(posedge clk_ddr) begin
 	if (rst_ddr) begin
