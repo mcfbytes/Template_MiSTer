@@ -636,6 +636,7 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.clk50(clk50),
 	.hps_rst_n(~h2f_reset),
 	.refclk(CLOCK1_50),
+	.pll_rst(~fab_clk_en | ninit_done),
 	.clk_f2s(clk_f2s),
 	.rst_f2s(rst_f2s),
 

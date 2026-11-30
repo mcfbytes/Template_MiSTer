@@ -24,7 +24,8 @@
 
 // CONTRACT. The HDMI transmitter on the DE25-Nano (DESIGN.md 2.6): its I2C is on fabric pins, so the fabric
 // programs it, once after its reset, from a fixed table: 24-bit RGB 4:4:4 in with separate syncs, HDMI mode,
-// I2S audio 16-bit 48 kHz (N 6144, CTS 74250). Nothing else writes the chip (no host I2C on this board).
+// I2S audio 16-bit 48 kHz (N 6144; CTS measured by the chip, 0x0A bit 7 = 0). Nothing else writes the chip (no
+// host I2C on this board).
 // - The video is registered twice on pclk, as sys_top.v's HDMI output; the second stage is the I/O cell's register
 //   (FAST_OUTPUT_REGISTER in the pin script). HDMI_TX_CLK is pclk_tx, pll_pix's second output: pclk shifted 180
 //   degrees (the inverted pixel clock, as Buildroot's base image forwards it), from the PLL and not a LUT inversion.
@@ -98,7 +99,7 @@ function automatic [15:0] entry(input [5:0] i);
 		32: entry = 16'hA7_00; 33: entry = 16'hA8_00; 34: entry = 16'hA9_00; 35: entry = 16'hAA_00;
 		36: entry = 16'hAB_40; 37: entry = 16'hB9_00; 38: entry = 16'hBA_60; 39: entry = 16'hBB_00;
 		40: entry = 16'hDE_9C; 41: entry = 16'hE4_60;
-		// Main_MiSTer's hdmi_config_audio: I2S, standard format, 16-bit words, 48 kHz, N 6144, CTS 74250
+		// Main_MiSTer's hdmi_config_audio: I2S, standard format, 16-bit words, 48 kHz, N 6144, automatic CTS
 		42: entry = 16'h0A_00; 43: entry = 16'h0B_0E; 44: entry = 16'h0C_04; 45: entry = 16'h0D_10;
 		46: entry = 16'h14_02; 47: entry = 16'h01_00; 48: entry = 16'h02_18; 49: entry = 16'h03_00;
 		50: entry = 16'h07_01; 51: entry = 16'h08_22; 52: entry = 16'h09_0A;

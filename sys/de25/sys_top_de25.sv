@@ -74,6 +74,7 @@ module sys_top_de25
 	input  wire         clk50,        // stage 2: CLK_50M and the key debouncer, the same gated clock as clk_lw
 	input  wire         hps_rst_n,    // the HPS's fabric reset (hps_subsys h2f_reset, inverted), asynchronous
 	input  wire         refclk,       // V16 (CLOCK1_50) itself, ungated: pll_ddr's, pll_pix's and pll_audio's reference
+	input  wire         pll_rst,      // their reset: ~fab_clk_en | ninit_done, from configuration to the first release
 	output wire         clk_f2s,      // the F2SDRAM port's clock: clk_ddr with the video macro, else clk_br
 	output wire         rst_f2s,      // its reset, synchronous to it
 
@@ -180,6 +181,14 @@ module sys_top_de25
 	output wire         HDMI_LRCLK,
 	output wire         HDMI_I2S
 );
+
+// ascal's scratch and ddr_axi4's window (core byte addresses; CPU = core + DDR_WIN_OFS): ascal uses three buffers
+// of ASCAL_RAMSIZE from ASCAL_RAMBASE; the scan-out block accepts a framebuffer only between the scratch's end and
+// the window's top, every byte ascal reads for it inside the window (de25_fb_scan's contract).
+localparam [31:0] ASCAL_RAMBASE = 32'h1E00_0000;
+localparam [31:0] ASCAL_RAMSIZE = 32'h0080_0000;
+localparam [31:0] DDR_WIN_HI    = 32'h4000_0000;
+localparam [31:0] DDR_WIN_OFS   = 32'h8000_0000;
 
 // The DE25 build always defines MISTER_LW (the link is the LW pair); the OCRAM tiers and the DE10's board
 // variants are not built on this board.
@@ -311,8 +320,9 @@ de25_rst_sync rstsys_sync(.clk(clk_sys), .src(fab_src), .q(rst_sys));
 de25_rst_sync rstvid_sync(.clk(clk_vid), .src(fab_src), .q(rst_vid));
 de25_rst_sync rstram_sync(.clk(ram_clk), .src(fab_src), .q(rst_ram));
 `ifdef MISTER_DE25_VIDEO
-// pll_ddr, pll_pix and pll_audio are held in reset by rst_lw (asserted asynchronously with fab_src), so stage 2's
-// reset stops their clocks too; each domain's reset holds until its PLL has locked again.
+// pll_ddr, pll_pix and pll_audio are held in reset only from configuration until the first release (pll_rst, the
+// stage-2 gate's own enable), as the core's pll: a warm reboot resets these domains with their clocks running
+// (fab_src), and each domain's reset also holds until its PLL has locked.
 de25_rst_sync rstddr_sync(.clk(clk_ddr), .src(fab_src | ~ddr_locked), .q(rst_ddr));
 de25_rst_sync rsthdmi_sync(.clk(clk_hdmi), .src(fab_src | ~pix_locked), .q(rst_hdmi));
 de25_rst_sync rstaud_sync(.clk(clk_audio), .src(fab_src | ~aud_locked), .q(rst_aud));
@@ -447,7 +457,11 @@ wire       direct_video = 0;     // the pixel clock is pll_pix's fixed 148.5 MHz
 `else
 wire       direct_video = 1;     // no scaler
 `endif
+`ifdef MISTER_DE25_VIDEO
+wire       audio_96k    = 1'b0;  // de25_hdmi_out's fixed ADV7513 table is 48 kHz (N 6144): no 96 kHz (README)
+`else
 wire       audio_96k    = cfg[6];
+`endif
 wire       csync_en     = cfg[3];
 wire       lowlat       = 1'b0;  // command 0x20's PLL words are accepted and ignored: no low-latency tuning
 
@@ -887,10 +901,12 @@ wire [15:0] scan_frames;
 wire        scan_accepted, scan_idle, scan_black, scan_rd_err, hdmi_done_lw, hdmi_nack_lw;
 lw_sync #(.W(2)) hdmi_st_sync(.clk(clk_lw), .d({hdmi_init_done, hdmi_init_nack}), .q({hdmi_done_lw, hdmi_nack_lw}));
 
-de25_fb_scan fb_scan
+de25_fb_scan #(.SCR_LO(ASCAL_RAMBASE), .SCR_HI(ASCAL_RAMBASE + 3 * ASCAL_RAMSIZE), .TOP(DDR_WIN_HI), .OFS(DDR_WIN_OFS),
+               .BURST(ASCAL_BURST)) fb_scan
 (
 	.clk(clk_lw),
 	.rst(rst_lw),
+	.wr(win_write & fbr_wsel),
 	.fb_show(fbr_show),
 	.fb_base(fbr_base),
 	.fb_width(fbr_width),
@@ -1052,7 +1068,7 @@ lw_gp #(.CAPS(DE25_CAPS)) lw_gp
 	.gp_in_lw(gp_in_lw),
 	.core_magic(core_magic),
 	.ddr_run(ddr_run),
-	.ddr_idle(ddr_idle),
+	.ddr_idle(ddr_idle | ~released),   // while stage 2 is held RUN is 0 and the master in reset: nothing outstanding
 	.ddr_stat(ddr_stat)
 );
 
@@ -1361,11 +1377,11 @@ end
 	assign fb_stride = 0;
 `endif
 
-// pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh) on V16, held in reset by stage 2's reset
-de25_pll_ddr   pll_ddr  (.refclk(refclk), .rst(rst_lw), .outclk_0(clk_ddr),   .locked(ddr_locked));
-de25_pll_pix   pll_pix  (.refclk(refclk), .rst(rst_lw), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
+// pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh) on V16, held in reset until the first release
+de25_pll_ddr   pll_ddr  (.refclk(refclk), .rst(pll_rst), .outclk_0(clk_ddr),   .locked(ddr_locked));
+de25_pll_pix   pll_pix  (.refclk(refclk), .rst(pll_rst), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
                          .locked(pix_locked));
-de25_pll_audio pll_audio(.refclk(refclk), .rst(rst_lw), .outclk_0(clk_audio), .locked(aud_locked));
+de25_pll_audio pll_audio(.refclk(refclk), .rst(pll_rst), .outclk_0(clk_audio), .locked(aud_locked));
 
 wire [23:0] vga_data_sl;
 wire        vga_de_sl, vga_ce_sl, vga_vs_sl, vga_hs_sl;
@@ -1589,8 +1605,8 @@ end
 // the burst one named parameter (ASCAL_BURST), the DE10's other generics
 ascal
 #(
-	.RAMBASE(32'h1E000000),
-	.RAMSIZE(32'h00800000),
+	.RAMBASE(ASCAL_RAMBASE),
+	.RAMSIZE(ASCAL_RAMSIZE),
 `ifndef MISTER_FB
 	.PALETTE2("false"),
 `else
@@ -1853,7 +1869,8 @@ lw_sync #(.W(1), .INIT(1'b1)) rr1_sync(.clk(ram_clk),   .d(reset_req), .q(rr_ram
 lw_sync #(.W(1), .INIT(1'b1)) rr2_sync(.clk(clk_audio), .d(reset_req), .q(rr_ram2));
 lw_sync #(.W(1), .INIT(1'b1)) rrv_sync(.clk(clk_ddr),   .d(reset_req), .q(rr_vbuf));
 
-ddr_axi4 #(.RD_OUT(4), .WR_OUT(4), .MAXB(16)) ddr_axi4
+ddr_axi4 #(.DDR_LO(ASCAL_RAMBASE), .DDR_HI(DDR_WIN_HI), .DDR_OFS(DDR_WIN_OFS), .RD_OUT(4), .WR_OUT(4),
+           .MAXB(16)) ddr_axi4
 (
 	.clk(clk_ddr),
 	.rst(rst_ddr),
