@@ -65,6 +65,33 @@ always @(posedge dut.clk_lw)          e_lw  = e_lw + 1;
 integer e_ddr = 0, e_hdmi = 0, e_aud = 0, e_ddrf = 0;   // our PLLs' clocks (clk_ddr: pll_ddr's gated copy)
 always @(posedge dut.sys_top.clk_ddr)   e_ddr  = e_ddr + 1;
 always @(posedge dut.sys_top.clk_ddr_f) e_ddrf = e_ddrf + 1;   // pll_ddr's free output: the F2SDRAM port's clock
+// pll_pix's and pll_audio's references (clk50, gated): no edge before the release; and each IOPLL's reset falls
+// only after its reference has run (at least 2 edges while held)
+integer e_pixref = 0, e_audref = 0, pixref_held = 0, audref_held = 0, pllref_rel_n = 0, pllref_rel_bad = 0;
+always @(posedge dut.sys_top.pll_pix.refclk) begin
+	e_pixref = e_pixref + 1;
+	if (dut.sys_top.pll_pix.rst === 1'b1) pixref_held = pixref_held + 1;
+end
+always @(posedge dut.sys_top.pll_audio.refclk) begin
+	e_audref = e_audref + 1;
+	if (dut.sys_top.pll_audio.rst === 1'b1) audref_held = audref_held + 1;
+end
+always @(posedge dut.sys_top.pll_pix.rst) pixref_held = 0;
+always @(posedge dut.sys_top.pll_audio.rst) audref_held = 0;
+always @(negedge dut.sys_top.pll_pix.rst) begin
+	pllref_rel_n = pllref_rel_n + 1;
+	if (pixref_held < 2) begin
+		$display("FAIL pll_pix left reset after %0d reference edges at %0t ps", pixref_held, $time);
+		pllref_rel_bad = pllref_rel_bad + 1;
+	end
+end
+always @(negedge dut.sys_top.pll_audio.rst) begin
+	pllref_rel_n = pllref_rel_n + 1;
+	if (audref_held < 2) begin
+		$display("FAIL pll_audio left reset after %0d reference edges at %0t ps", audref_held, $time);
+		pllref_rel_bad = pllref_rel_bad + 1;
+	end
+end
 always @(posedge dut.sys_top.clk_hdmi)  e_hdmi = e_hdmi + 1;
 always @(posedge dut.sys_top.clk_audio) e_aud  = e_aud + 1;
 `endif
@@ -923,6 +950,7 @@ initial begin
 	expect32("window clock edges before the release", e_lw, 0);
 `ifdef MISTER_DE25_VIDEO
 	expect32("clk_ddr (gated), clk_hdmi, clk_audio edges before the release", e_ddr + e_hdmi + e_aud, 0);
+	expect32("pll_pix's and pll_audio's reference edges before the release", e_pixref + e_audref, 0);
 	if (e_ddrf > 100) $display("  ok the F2SDRAM port's clock runs before the release (%0d edges)", e_ddrf);
 	else begin $display("FAIL the F2SDRAM port's clock before the release: %0d edges", e_ddrf); fails = fails + 1; end
 	expect1("the F2SDRAM port out of reset before the release", dut.hps.f2sdram_rst_reset, 1'b0);
@@ -1060,6 +1088,11 @@ initial begin
 		$display("FAIL a warm reboot: %0d AR, %0d AW, %0d V16 cycles with a VALID high, %0d clk_ddr edges",
 		         dut.hps.n_ar - n0, dut.hps.n_aw - n1, bad, e_ddr - n2);
 		fails = fails + 1;
+	end
+	if (pllref_rel_n == 2 && pllref_rel_bad == 0)
+		$display("  ok pll_pix and pll_audio left reset once each, each with its reference running");
+	else begin
+		$display("FAIL the reference PLLs' reset: %0d releases, %0d bad", pllref_rel_n, pllref_rel_bad); fails = fails + 1;
 	end
 	if (rrv_rel_n > 0 && rrv_rel_bad == 0)
 		$display("  ok ddr_axi4 left reset %0d times, each with vbuf_reset_req up and the window's domain running", rrv_rel_n);
