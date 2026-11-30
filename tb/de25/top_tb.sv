@@ -238,6 +238,16 @@ end
 integer x_act_busy = 0;
 always @(posedge dut.sys_top.clk_lw)
 	if (dut.sys_top.fb_scan.go === 1'b1 && dut.sys_top.fb_scan.x_act.s_busy === 1'b1) x_act_busy = x_act_busy + 1;
+// the F2SDRAM port's reset is rst_ddr itself, at every clk_ddr edge (and while clk_ddr has none, both asserted)
+integer f2s_rst_n = 0, f2s_rst_bad = 0;
+always @(posedge dut.sys_top.clk_ddr) begin
+	f2s_rst_n = f2s_rst_n + 1;
+	if (dut.hps.f2sdram_rst_reset !== dut.sys_top.rst_ddr) begin
+		if (f2s_rst_bad == 0) $display("FAIL f2sdram_rst_reset %b with rst_ddr %b at %0t ps", dut.hps.f2sdram_rst_reset,
+		                               dut.sys_top.rst_ddr, $time);
+		f2s_rst_bad = f2s_rst_bad + 1;
+	end
+end
 // each video domain leaves reset only with its PLL locked
 integer lock_bad = 0;
 always @(posedge dut.sys_top.clk_ddr)   if (dut.sys_top.rst_ddr === 1'b0 && dut.sys_top.ddr_locked !== 1'b1) lock_bad = lock_bad + 1;
@@ -529,6 +539,10 @@ task automatic video_path;
 		end
 		expect32("every taken boundary found the word's crossing free (x_act busy)", x_act_busy, 32'd0);
 		expect32("every vbuf cycle classified as the bench classifies it (fb_rd)", cls_bad, 32'd0);
+		if (f2s_rst_n > 1000 && f2s_rst_bad == 0)
+			$display("  ok f2sdram_rst_reset is rst_ddr at every clk_ddr edge (%0d)", f2s_rst_n);
+		else begin $display("FAIL f2sdram_rst_reset differs from rst_ddr at %0d of %0d clk_ddr edges", f2s_rst_bad,
+		                    f2s_rst_n); fails = fails + 1; end
 `ifdef DE25_TB_RAMCLK
 		// an out-of-window DDRAM read: oob counts it in DDR_STAT, and STATUS bit 1 (read error) sets, W1C clears it
 		wr(FB + 'h24, 32'd2);
@@ -864,6 +878,7 @@ initial begin
 `ifdef MISTER_DE25_VIDEO
 	expect32("clk_ddr, clk_hdmi, clk_audio edges before the release (our PLLs held)", e_ddr + e_hdmi + e_aud, 0);
 	expect1("rst_f2s asserted before the release", dut.rst_f2s, 1'b1);
+	expect1("f2sdram_rst_reset asserted before the release", dut.hps.f2sdram_rst_reset, 1'b1);
 `endif
 	rd(WIN + 'h00, d);  expect32("a window read before the release", d, 32'hDEADBEEF);
 	rd(WIN + 'h18, d);  expect32("ENABLE before the release", d, 32'hDEADBEEF);
