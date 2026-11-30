@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # de25/tools/build.sh's power-up report: every register whose initial or power-up value Quartus Prime Pro reports
 # ignored, don't-care or not implemented (Warning 16754 and its relatives), from the synthesis report and the
-# compile logs, to one text file. A register listed must not depend on its value (CORRECTIONS-r2 C2).
+# compile logs, to one text file. A register listed must not depend on its value (CORRECTIONS-r2 C2); the one that
+# does, de25/rtl/pll.sv's por, listed is a failure.
 # usage: python3 -I de25/tools/powerup.py DST REPORT...   (reports that do not exist are skipped)
 import os
 import re
@@ -48,3 +49,9 @@ print('build.sh: %s: %d lines%s' % (dst, len(rows), '' if not rows else
       ' (read them: a register listed here must not depend on its value, CORRECTIONS-r2 C2)'))
 if not srcs:
     print('build.sh: WARNING: no synthesis report or compile log was found for the power-up report')
+# the one register of ours that rests on its power-up value (de25/rtl/pll.sv's por, 4'hF: its clock has no edge
+# before the release): listed here, the core's PLL may never leave reset or never be held, so the build stops
+dep = [r for r in rows if re.search(r'(^|[|\s])pll\|por(\[|\b)', r)]
+if dep:
+    print('build.sh: FATAL: the power-up value of de25/rtl/pll.sv por is not implemented:\n  ' + '\n  '.join(dep))
+    sys.exit(1)
