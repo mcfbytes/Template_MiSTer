@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# de25/tools/build.sh's stage-1 check, after the fit: does stage 1 (clk_br, V16 through gate_br: the shell page, the
+# firewall, lw_gp's TICKS, the LW/H2F/F2H interfaces, and gate_fab's enable) meet 10 ns, whatever V16 frequency the
+# image was generated for? An image built for 50 MHz must still answer TICKS on a board whose V16 is 100 MHz, so the
+# host can measure it and refuse the image; stage 2 never runs there (the host never releases it).
+# It reads the timing analyser's report (<rev>.sta.rpt; else the summary, for the whole V16 domain only) and prints
+# one line, PASS or NOT SHOWN, to DST and to stdout. It never fails the build: exit 0 either way (2: no report).
+#   - clk_v16 constrained at 10 ns or less: PASS, the image is timed at 100 MHz.
+#   - Otherwise each reported setup and recovery path latched by clk_v16 is moved to 10 ns by its own relationship
+#     R (slack - R * (1 - 10 / period): a same-edge path loses period - 10 ns, a half-cycle path half that) and
+#     sorted into stage 1 (its launch clock path runs through gate_br, or through no gate: the pin's own latches)
+#     or stage 2 (through gate_fab or gate_ddr, or another clock). The report lists only the worst N paths of each
+#     kind; every unlisted path's slack is at least the last listed one's, so if that last one, moved by a whole
+#     period, still meets 10 ns, no unlisted path can fail. An estimate from the reported slack, not a re-timing:
+#     the clock uncertainty and on-chip variation at 10 ns are not recomputed.
+# usage: python3 -I de25/tools/stage1.py DST STA_RPT [STA_SUMMARY]
+import os
+import re
+import sys
+
+TARGET = 10.0
+dst, rpt = sys.argv[1], sys.argv[2]
+summ = sys.argv[3] if len(sys.argv) > 3 else ''
+TAG = 'stage 1 at 10 ns'
+
+
+def out(verdict, why):
+    line = '%s: %s: %s' % (TAG, verdict, why)
+    with open(dst, 'w') as f:
+        f.write(line + '\n')
+    print('build.sh: ' + line)
+    sys.exit(0)
+
+
+def num(s):
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def domain_only(text, period, how):
+    # the Setup Summary row of clk_v16: the whole V16 domain, both stages
+    m = re.search(r'^;\s*clk_v16\s*;\s*(-?[\d.]+)\s*;', text[text.find('Setup Summary'):], re.M) if 'Setup Summary' \
+        in text else None
+    if not m:
+        m = re.search(r"Type\s*:\s*Setup 'clk_v16'\s*\nSlack\s*:\s*(-?[\d.]+)", text)
+    if not m:
+        out('NOT SHOWN', '%s has no setup slack for clk_v16' % how)
+    s = float(m.group(1)) - (period - TARGET)
+    if s >= 0:
+        out('PASS', 'the whole V16 domain (both stages: %s does not separate them) keeps %.3f ns at 10 ns '
+                    '(setup %.3f at %.3f ns)' % (how, s, float(m.group(1)), period))
+    out('NOT SHOWN', 'the whole V16 domain (both stages: %s does not separate them) would be %.3f ns at 10 ns '
+                     '(setup %.3f at %.3f ns)' % (how, s, float(m.group(1)), period))
+
+
+if not os.path.exists(rpt):
+    if summ and os.path.exists(summ):
+        period = num(os.environ.get('DE25_STAGE1_PERIOD', ''))   # the summary names no period
+        if period is None:
+            out('NOT SHOWN', 'no %s, and %s names no period' % (rpt, summ))
+        if period <= TARGET + 1e-6:
+            out('PASS', 'clk_v16 is constrained at %.3f ns (the image is timed at 100 MHz or faster)' % period)
+        domain_only(open(summ, errors='replace').read(), period, summ)
+    print('build.sh: %s: no %s' % (TAG, rpt))
+    sys.exit(2)
+
+text = open(rpt, errors='replace').read()
+m = re.search(r'^;\s*clk_v16\s*;\s*Base\s*;\s*([\d.]+)\s*;', text, re.M)
+if not m:
+    out('NOT SHOWN', '%s has no clk_v16 in its Clocks table' % rpt)
+period = float(m.group(1))
+if period <= TARGET + 1e-6:
+    out('PASS', 'clk_v16 is constrained at %.3f ns (the image is timed at 100 MHz or faster)' % period)
+
+# the worst-case path panels latched by clk_v16: a Command Info naming -setup or -recovery and -to_clock clk_v16,
+# then its paths until the next Command Info
+blocks = re.split(r'^; Command Info ;\s*$', text, flags=re.M)[1:]
+paths, panels = [], []
+for b in blocks:
+    cmd = re.search(r'report_timing\s+(-setup|-recovery)\b[^\n]*-to_clock \[get_clocks \{clk_v16\}\][^\n]*-npaths '
+                    r'(\d+)', b)
+    if not cmd:
+        continue
+    kind, npaths = cmd.group(1)[1:], int(cmd.group(2))
+    found = re.search(r'Found (\d+) %s paths' % kind, b)
+    listed = []
+    for p in re.split(r'^Path #\d+: \w+ slack is ', b, flags=re.M)[1:]:
+        slack = num(p.split()[0])
+        rel = re.search(r'^; (?:Setup|Recovery) Relationship\s*;\s*(-?[\d.]+)', p, re.M)
+        frm = re.search(r'^; From Node\s*;\s*(.*?)\s*;\s*$', p, re.M)
+        arr = p[p.find('; Data Arrival Path'):]
+        clk = arr[:arr.find('; data path')] if '; data path' in arr else arr
+        if 'gate_fab|' in clk or 'gate_ddr|' in clk:
+            stage = 2
+        elif re.search(r'^; Launch Clock\s*;\s*clk_v16\s*;', p, re.M):
+            stage = 1   # through gate_br, or the pin itself
+        else:
+            stage = 2   # launched by another clock: not stage 1's own timing
+        if slack is None or not rel:
+            continue
+        r = float(rel.group(1))
+        listed.append((slack - r * (1 - TARGET / period), slack, r, stage, frm.group(1) if frm else '?'))
+    panels.append((kind, npaths, int(found.group(1)) if found else len(listed), listed))
+
+if not panels or not any(p[3] for p in panels):
+    domain_only(text, period, rpt + ' (no path panel for clk_v16)')
+
+worst1, unseen = None, []
+for kind, npaths, found, listed in panels:
+    for moved, slack, r, stage, frm in listed:
+        if stage == 1 and (worst1 is None or moved < worst1[0]):
+            worst1 = (moved, slack, r, kind, frm)
+    if found >= npaths and listed:
+        last = max(x[1] for x in listed)   # the panel is sorted worst first: its last path bounds the rest
+        bound = last - (period - TARGET)
+        if bound < 0:
+            unseen.append('%s beyond the %d listed (the last at %.3f ns would be %.3f at 10 ns)' %
+                          (kind, len(listed), last, bound))
+
+if worst1 is not None and worst1[0] < 0:
+    out('NOT SHOWN', 'a stage-1 %s path would have %.3f ns at 10 ns (%.3f at %.3f ns, relationship %.3f): from %s'
+        % (worst1[3], worst1[0], worst1[1], period, worst1[2], worst1[4]))
+if unseen:
+    out('NOT SHOWN', 'stage 1 is not separable: %s (listed stage-1 worst %s)' %
+        ('; '.join(unseen), 'none' if worst1 is None else '%.3f ns at 10 ns' % worst1[0]))
+out('PASS', 'every listed stage-1 setup/recovery path keeps slack at 10 ns (worst %s), and each panel\'s last path '
+            'bounds the unlisted ones (clk_v16 at %.3f ns; an estimate from the reported slack)' %
+    ('none listed' if worst1 is None else '%.3f ns, from %s' % (worst1[0], worst1[4]), period))
