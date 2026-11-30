@@ -615,7 +615,7 @@ axi4_answer_all #(.DW(128), .AW(38), .IW(4)) h2f_answer
 );
 
 // The idle ports' outputs, kept (see the contract): one register each, reset by its port's reset, read by nothing.
-// f2s_keep is on the F2SDRAM port's own clock (clk_ddr with the video macro, where it also keeps BUSER and RUSER).
+// f2s_keep is on the F2SDRAM port's own clock (clk_ddr_f with the video macro, where it also keeps BUSER and RUSER).
 (* noprune *) reg f2h_keep `DE25_I(1'b0);
 (* noprune *) reg f2s_keep `DE25_I(1'b0);
 always @(posedge clk_br) begin
