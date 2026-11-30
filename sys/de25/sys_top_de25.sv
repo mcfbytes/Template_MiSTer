@@ -1608,20 +1608,20 @@ ascal
 	.RAMBASE(ASCAL_RAMBASE),
 	.RAMSIZE(ASCAL_RAMSIZE),
 `ifndef MISTER_FB
-	.PALETTE2("false"),
+	.PALETTE2(1'b0),
 `else
 	`ifndef MISTER_FB_PALETTE
-	.PALETTE2("false"),
+	.PALETTE2(1'b0),
 	`endif
 `endif
 `ifdef MISTER_DISABLE_ADAPTIVE
-	.ADAPTIVE("false"),
+	.ADAPTIVE(1'b0),
 `endif
 `ifdef MISTER_DOWNSCALE_NN
-	.DOWNSCALE_NN("true"),
+	.DOWNSCALE_NN(1'b1),
 `endif
 `ifdef MISTER_DISABLE_DOWNSCALE
-	.DOWNSCALE("false"),
+	.DOWNSCALE(1'b0),
 `endif
 	.FRAC(8),
 	.N_BURST(ASCAL_BURST),
