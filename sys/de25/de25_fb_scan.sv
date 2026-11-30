@@ -22,18 +22,23 @@
 // drives on the DE10, here on clk_sys), and the block's STATUS inputs from the scan-out path (DESIGN.md 2.6).
 // - Frame boundary: a rising edge of the scaler's output vsync (vs, another clock's register), seen on clk, taken
 //   once no store (wr) has landed in the two cycles before it (so the region product below is the stored words'):
-//   at most two clk cycles late. At each one the words are judged: en = CTRL.show and the setting valid; frames
-//   counts the boundaries; accepted = en; black = CTRL.show and not valid. The word crosses to clk_sys (lw_xfer)
-//   at the boundary only, so ascal's o_fb_* change once per frame and a frame is never torn by a store (a boundary
-//   while the previous word still crosses, a clk_sys slower than one word a frame, keeps the previous word).
+//   two clk cycles after the last store at the latest, so a stream of stores postpones it. At each one the words
+//   are judged: en = CTRL.show and the setting valid; frames counts the boundaries; accepted = en; black =
+//   CTRL.show and not valid. The word crosses to clk_sys (lw_xfer) at the boundary only, so ascal's o_fb_* change
+//   once per frame and a frame is never torn by a store. A boundary while the previous word still crosses (two
+//   boundaries closer than a clk_sys round trip, or a stalled clk_sys) keeps the previous word on clk_sys: that
+//   setting shows one frame late, STATUS 3 meanwhile reporting the new one, and the next boundary repairs it.
 // - Valid: BASE_HI 0; WIDTH 1..1920, HEIGHT 1..1080, STRIDE < 16384 (ascal's 14 bits) and >= WIDTH x 4; and the
 //   region ascal reads inside [SCR_HI + OFS, TOP + OFS) (CPU addresses): from BASE, at or above the end of ascal's
 //   scratch, to BASE + (HEIGHT + 1) x STRIDE + ceil(WIDTH x 4 / BURST) x BURST, the end of line HEIGHT + 1 as ascal
 //   fetches it, in whole BURST-byte bursts from the line's start (sys/ascal.vhd: o_adrs = o_vacpt x o_stride +
 //   o_hbcpt x N_BURST, o_hbcpt below o_hburst = ceil(WIDTH x 4 / N_BURST)). o_vacpt starts each frame at 1 and the
 //   read on the window's last line follows ivsize + floor((vsize - 3 x ivsize) / (2 x vsize)) carries, so it reads
-//   line HEIGHT + 1 when the window is at least three times the frame's height, and never a later one. An invalid
-//   setting with CTRL.show is `black` (the caller blanks) and not accepted.
+//   line HEIGHT + 1 when the window is at least three times the frame's height, and never a later one. The bound
+//   holds while ascal keeps up: an underrunning ascal (a line shorter than its burst fetch) misses its vmin reset
+//   of o_vacpt and reads on past the frame, so oob can move for a frame at the top edge; ddr_axi4 drops those
+//   reads, STATUS bit 1 reports them, and they stay inside reserved memory. An invalid setting with CTRL.show is
+//   `black` (the caller blanks) and not accepted.
 // - idle: 1 only when the block's framebuffer reads have STOPPED, as measured on vbuf: a read outside ascal's
 //   scratch [SCR_LO, SCR_HI) while the block owns ascal's framebuffer mode (sys_en, synchronised to clk_ddr), so a
 //   core's own MISTER_FB framebuffer, read while CTRL is 0, is not the block's. At each boundary with en 0 a clear

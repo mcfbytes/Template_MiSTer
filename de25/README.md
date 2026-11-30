@@ -32,6 +32,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/tools/{powerup,clock-ip,manifest}.py` | build.sh's power-up report, clock-IP list and manifest (schema 1) |
 | `de25/manifest.example.json` | the manifest fixture: manifest.py's output on the baseline's own reports |
 | `tb/de25/manifest.sh` | the fixture reproduced from the baseline's outputs, the schema check and its negatives |
+| `tb/de25/powerup.sh` | `powerup.py`'s stop on `pll.sv`'s `por`: each form that names it, and the near misses |
 | `tb/de25/top.sh` | the top-level bench: `de25_top` and the Template against a bench HPS; its `v` arms the video path (below) |
 | `tb/de25/de10_same.sh` | the DE10 build of every shared file this branch edits is the base revision's token stream |
 
@@ -149,18 +150,19 @@ releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
 - The scan-out block is the framebuffer's only writer: command 0x2F is accepted and ignored (its `LFB_*` reach emu,
   never `ascal`); the PLL words of 0x20 likewise (`pll_pix` is fixed), and there is no direct video. `CTRL`,
   `BASE` (CPU address; `ascal` gets `BASE - 0x8000_0000`), `WIDTH`, `HEIGHT`, `STRIDE` are latched at a frame
-  boundary (the HDMI vsync, taken at most two `clk_lw` cycles late if a store just landed) by `de25_fb_scan` and
+  boundary (the HDMI vsync, taken two `clk_lw` cycles after the last store at the latest) by `de25_fb_scan` and
   cross to `ascal`'s framebuffer nets on `clk_sys` at the boundary only, format XRGB8888. Valid: BASE_HI 0, WIDTH
   1-1920, HEIGHT 1-1080, STRIDE < 16384 and >= WIDTH x 4, and the region `ascal` reads inside `[0x9F80_0000,
   0xC000_0000)`: from BASE (at or above the end of `ascal`'s scratch, both bounds from `sys_top_de25`'s
   `ASCAL_RAMBASE`, `ASCAL_RAMSIZE` and `DDR_WIN_*`) to BASE + (HEIGHT + 1) x STRIDE + ceil(WIDTH x 4 / `N_BURST`)
   x `N_BURST`: `ascal` reads two lines past the last when its window is at least three times the frame's height,
   each in whole `N_BURST`-byte bursts (`ascal.vhd`'s `o_adrs` and `o_vacpt`; the derivation is `de25_fb_scan`'s
-  contract). The bench's 4x frame ending exactly at `0xC000_0000` is read with `oob` unmoved. An invalid setting
-  with `CTRL` set shows black and is not accepted. The output window is the largest one of the framebuffer's aspect,
-  centred. STATUS: frames (31:16), the ADV7513 walk done (7) and NACKed (8), scale 0 (6:4), accepted (3), idle (2:
-  set only after a whole interval between
-  two frame boundaries in which `vbuf` took no read outside `ascal`'s scratch while the block owned `ascal`'s
+  contract). The bench's 4x frame ending exactly at `0xC000_0000` is read with `oob` unmoved. The bound holds while
+  `ascal` keeps up: an underrunning `ascal` (a line shorter than its burst fetch) reads on past the frame, so `oob`
+  can move at the top edge for an accepted frame; those reads are dropped, reported in STATUS bit 1, and stay inside
+  reserved memory. An invalid setting with `CTRL` set shows black and is not accepted. The output window is the
+  largest one of the framebuffer's aspect, centred. STATUS: frames (31:16), the ADV7513 walk done (7) and NACKed
+  (8), scale 0 (6:4), accepted (3), idle (2: set only after a whole interval between two frame boundaries in which `vbuf` took no read outside `ascal`'s scratch while the block owned `ascal`'s
   framebuffer mode, so the block's reads have stopped; a core's own `MISTER_FB` reads do not hold it), read error
   (1: `ddr_axi4`'s `rerr`, or its `oob` count moving, from any port), underrun (0: never set). The scan-out latch is
   new logic on `clk_lw` (V16).
@@ -183,7 +185,8 @@ releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
   palette; ALSA is not built: the DE10's rides the HPS SPI master this HPS subsystem does not export), vbuf
   `ascal`. `DDR_CTRL.RUN` and `SHELL_STAT.ddr_idle` cross between `clk_br` and `clk_ddr` through `lw_cdc` cells.
   `SHELL_STAT.ddr_idle` reads 1 while stage 2 is held (not released: RUN 0, the master in reset) and otherwise
-  follows `ddr_axi4`'s idle. Its client clocks (`DDRAM_CLK`, `clk_audio`) must stay at or below 160 MHz: its Gray
+  follows `ddr_axi4`'s idle, so it reads 0 from the release until `pll_ddr` locks and `rst_ddr` ends; that lock time
+  against the host's 5 ms idle bound is unmeasured (a board item). Its client clocks (`DDRAM_CLK`, `clk_audio`) must stay at or below 160 MHz: its Gray
   buses' 5 ns skew groups.
 - `DDR_STAT` (shell word `0x01C`, from shell version 2, `SHELL_GEN` `0x0001_0002`; version 1 reads 0 there): read
   only, stores dropped, 0 at reset and without the video macro. Bits 15:0 `ddr_axi4`'s `oob` count (saturating),
@@ -198,6 +201,7 @@ releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
 | `hdmi_audio_96k`, `dvi_mode`, `hdmi_limited` | not honoured: I2S at 48 kHz, HDMI mode, full range | the ADV7513 table is fixed in the fabric; no host I2C here |
 | scan-out STRIDE | 16384 and above refused (black, not accepted); BR accepts it | `ascal`'s stride has 14 bits |
 | scan-out BASE | below `0x9F80_0000` refused; BR's window starts at `0x8000_0000` | `ddr_axi4`'s window and `ascal`'s scratch: such a frame could not be read whole |
+| scan-out top end | a frame whose (HEIGHT + 1) x STRIDE + line fetch passes `0xC000_0000` refused (about the last 15 KB at 1080p); BR's HEIGHT x STRIDE + 256 accepts it | `ascal` reads line HEIGHT + 1 at 3x and above, past the window |
 | direct video, ALSA, analog, S/PDIF | none | the pixel clock is fixed; the HPS SPI master is not exported; no such outputs |
 
 ## Open items
