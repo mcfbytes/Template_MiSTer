@@ -85,11 +85,14 @@ integer e_avl = 0;   // the shared text's own clock port on pll_ddr: ascal's Ava
 always @(posedge dut.sys_top.ascal.avl_clk) e_avl = e_avl + 1;
 `ifdef DDR_TB_XSTART
 // ddr_axi4 started at X: no register X (its whole tb_x, every port) once every one of its resets has ended (rst_ddr,
-// ram1's, ram2's), sampled at each clk_ddr_f edge from then on; a run whose ram1 clock never starts (DDRAM_CLK tied
-// low) cannot read it
+// ram1's, ram2's) and both cross-clock ports have opened, sampled at each clk_ddr_f edge from then on. Until a side
+// publishes, its FIFOs' published Gray registers hold their value through the reset by design (power-up after
+// configuration, X here) and the far side does not trust them. A run whose ram1 clock never starts (DDRAM_CLK tied
+// low) cannot read it.
 integer axi_x_n = 0, axi_x_bad = 0;
 always @(posedge dut.sys_top.clk_ddr_f)
-	if (dut.sys_top.rst_ddr === 1'b0 && dut.sys_top.rst_ram === 1'b0 && dut.sys_top.rst_aud === 1'b0) begin
+	if (dut.sys_top.rst_ddr === 1'b0 && dut.sys_top.rst_ram === 1'b0 && dut.sys_top.rst_aud === 1'b0 &&
+	    dut.sys_top.ddr_port_open === 2'b11) begin
 		axi_x_n = axi_x_n + 1;
 		if (dut.sys_top.ddr_axi4.tb_x !== 1'b0) begin
 			if (axi_x_bad == 0)
@@ -1133,7 +1136,13 @@ initial begin
 		fails = fails + 1;
 	end
 `ifdef DDR_TB_XSTART
+`ifdef DE25_TB_RAMCLK
+	if (axi_x_n == 0) begin
+		$display("FAIL ddr_axi4's X read never ran: its resets never all ended with both ports open"); fails = fails + 1;
+	end
+`else
 	if (axi_x_n == 0) $display("  -- ddr_axi4's X read skipped: ram1's clock never runs here (rst_ram held)");
+`endif
 	else if (axi_x_bad == 0)
 		$display("  ok ddr_axi4 started at X: no X register after its resets (%0d edges)",
 		         axi_x_n);
