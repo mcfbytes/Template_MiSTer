@@ -93,15 +93,23 @@ After the fit, the `compile` step runs lint-a5.sh's post-fit mode (`<rev>.lint.t
 
 ## Clocks and resets
 
-The one clock pin is CLOCK1_50 (V16). The manual says 50 MHz, Altera's baseline 100 MHz: nothing depends on it, the
-SDC's 10 ns is the conservative constraint for either, and the host measures it (the shell's TICKS) before it
-releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
+The one clock pin is CLOCK1_50 (V16). The manual says 50 MHz, Altera's baseline 100 MHz. An image is built for one
+value, `DE25_REFCLK_MHZ` (default 50; `DE25_REFCLK_MHZ=100 de25/tools/build.sh` builds the other): make-ip.sh
+generates every PLL for it and writes it to `de25/ip/refclk_mhz`, `de25.sdc` constrains V16 at it (every IOPLL
+output clock is derived from that constraint by the PLL's own ratios, so it must be the generation's, never a
+faster "safe" value), the manifest records it as `refclk_hz`, and the host measures V16 (the shell's TICKS) before
+it releases the fabric and refuses a mismatch. The compile step refuses a `DE25_REFCLK_MHZ` other than the one
+`de25/ip` was generated for, and the detached form passes it into the container. What still runs at V16's own
+rate: the shell, the window and the core's `CLK_50M` (a core that clocks logic from `CLK_50M` directly sees 100 MHz
+in the 100 variant; the Template uses it only as its PLL's reference), and the key debouncer (a sample every
+100,001 cycles: 16 ms of samples at 50 MHz, 8 ms at 100, behind the board's own debounce). The fabric starts in two
+stages (DESIGN.md 2.2):
 
 - Stage 1, the shell (the firewall, the hps2fpga answer-all, `lw_gp`'s bridge side): `clk_br`, V16 through a clock
   gate whose enable is `~ninit_done` itself; reset `rst_shell` from `ninit_done | h2f_reset`. The four bridge
   resets of `hps_subsys` take this synchronised reset, as Altera's baseline feeds them one, never the raw level.
 - Stage 2, everything else (the LW window, the scan-out block, `sys_top_de25`'s logic, the shared sys/ modules, the
-  core, every PLL): V16 through a second gate, as `clk_lw` (the window's bridge side) and `clk50` (the core's
+  core, every PLL but `pll_ddr`): V16 through a second gate, as `clk_lw` (the window's bridge side) and `clk50` (the core's
   `CLK_50M`). Its enable, `fab_clk_en & ~ninit_done`, is set by the HPS's first store to `FABRIC_CTRL.RELEASE` and
   cleared only by `ninit_done`, asynchronously. Its resets, one per domain, come from `ninit_done | h2f_reset |
   ~RELEASE`. `SHELL_STAT.released` rises only once the window's domain is out of reset, so an access that follows
@@ -117,16 +125,31 @@ releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
   asynchronous sources' paths into the cells' presets (and `fab_clk_en`'s clear) are cut, as the baseline cuts its
   own reset synchronisers' sources; the cut names the cells' `de25rs_q` flops, and a pattern that matches nothing
   is reported.
-- hps_io's `clk_100` slot (`HPS_BUS[43]`) is `clk_ddr` (pll_ddr's 100 MHz). Without the video macro there is no
+- **The one exception: `pll_ddr` and the F2SDRAM port run from user mode.** After every load the boot firmware
+  (TF-A's reset manager) enables the bridges with a handshake: `fpgahsreq` until `fpgahsack`, the F2SDRAM port's
+  flush request and acknowledge, then `fpgahsreq` low until `fpgahsack` falls, each step polled for 300 ms. The
+  first and last are `hps_subsys`'s one handshake conduit, `h2f_warm_reset_handshake`, whose `reset_req` de25_top
+  loops to `reset_ack` combinationally, as Altera's baseline does; the flush is internal to the HPS and needs only
+  the port's clock. So `pll_ddr`'s reset is `ninit_done` alone, and its output `clk_ddr_f` is the port's clock,
+  never gated. The port's reset is its own cell on that clock from `ninit_done | h2f_reset | ~locked`, without
+  RELEASE: the port leaves reset at user mode. `ddr_axi4` and our blocks beside it (DDR_STAT's crossings, the
+  client reset request's synchroniser, the scan-out block's `clk_ddr` side) run on `clk_ddr_f` too, held in reset
+  by `rst_ddr` (stage 2's sources plus `~locked`) until the release, with RUN 0 behind it: before the release the
+  port is out of reset with every master VALID low. Their registers rest on that reset, never on an initial value
+  (the `v50`/`v100` arms start them at X). The shared text keeps its basis: `ascal`'s Avalon side and hps_io's
+  `clk_100` slot take `clk_ddr`, `clk_ddr_f` through a third clock gate (`gate_ddr`, the shell's `de25_clkgate`)
+  enabled with stage 2's, so they see no edge before the release. The free-to-gated boundary is `ddr_axi4`'s vbuf
+  port: one clock on two networks, its paths timed as same-clock paths.
+- hps_io's `clk_100` slot (`HPS_BUS[43]`) is `clk_ddr` (pll_ddr's 100 MHz, gated). Without the video macro there is no
   `pll_ddr` and the slot is tied to 0, never V16: the counts the host reads stay 0 ("no video").
-- The PLLs (`de25/ip/make-ip.sh`, all Integer-N from V16 at `refclk_hz`): `pll_ddr` 100 MHz (`clk_ddr`: `ddr_axi4`,
-  the F2SDRAM port, `ascal`'s Avalon side), `pll_pix` 148.5 MHz and 148.5 at 180 degrees (`clk_hdmi`, and
+- The PLLs (`de25/ip/make-ip.sh`, all Integer-N from V16 at `refclk_hz`): `pll_ddr` 100 MHz (`clk_ddr_f`: the
+  F2SDRAM port, `ddr_axi4`; `clk_ddr`, its gated copy: `ascal`'s Avalon side), `pll_pix` 148.5 MHz and 148.5 at 180 degrees (`clk_hdmi`, and
   `HDMI_TX_CLK` forwarded from the PLL), `pll_audio` 24.576 MHz (`clk_audio`: `audio_out`, `ddr_svc`, the ADV7513's
   MCLK and its I2C walk), and the core's `pll` (`de25/rtl/pll.sv` around `de25_pll_core`, the core's frequencies,
-  20 MHz for the Template). Ours take the raw pin and are held in reset from configuration until the first release
-  (`~fab_clk_en | ninit_done`, the stage-2 gate's enable), never by a warm reboot: stage 2's resets (`rst_ddr`,
-  `rst_hdmi`, `rst_aud`, each also held until its PLL locks) take effect with the clocks running, so the DDR master
-  and the F2SDRAM port are reset with edges. The core's `pll` takes `CLK_50M` (gated): it is held in reset from
+  20 MHz for the Template). Ours take the raw pin. `pll_pix` and `pll_audio` are held in reset from configuration
+  until the first release (`~fab_clk_en | ninit_done`, the stage-2 gate's enable), `pll_ddr` only until user mode;
+  none by a warm reboot: stage 2's resets (`rst_ddr`, `rst_hdmi`, `rst_aud`, and the port's, each also held until
+  its PLL locks) take effect with the clocks running, so the DDR master and the F2SDRAM port are reset with edges. The core's `pll` takes `CLK_50M` (gated): it is held in reset from
   configuration until 15 reference cycles after the release by its own counter `por`, and keeps running through a
   warm reboot (emu has no stage-2 reset port; the Template ties its `rst` to 0). `por` is the one reset in our files
   that rests on a power-up value (`4'hF`): its clock has no edge before the release, the shared text's own basis;
