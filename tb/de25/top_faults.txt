@@ -23,7 +23,7 @@ ddr_stat_ram_bits_swapped|v50|sys/de25/sys_top_de25.sv|s@{13'd0, dstat_br, doob_
 ddr_stat_oob_not_crossed|v100|sys/de25/sys_top_de25.sv|s@\.s_d(ddr_oob)@.s_d(16'd0)@
 ddr_run_tied_1|v50|sys/de25/sys_top_de25.sv|s@\.run(ddr_run_d),@.run(1'b1),@
 hdmi_tx_clk_in_phase|v50|sys/de25/de25_hdmi_out.sv|s@assign HDMI_TX_CLK = pclk_tx;@assign HDMI_TX_CLK = pclk;@
-pll_ddr_rst_lw|v50|sys/de25/sys_top_de25.sv|s@pll_ddr  (.refclk(refclk), .rst(ninit_done)@pll_ddr  (.refclk(refclk), .rst(rst_lw)@
+pll_ddr_rst_lw|v50|sys/de25/sys_top_de25.sv|s@pll_ddr  (.refclk(clk_br), .rst(rst_pllddr)@pll_ddr  (.refclk(clk_br), .rst(rst_lw)@
 pll_pix_free|v50|sys/de25/sys_top_de25.sv|s@pll_pix  (.refclk(clk50), .rst(rst_pllref)@pll_pix  (.refclk(clk50), .rst(1'b0)@
 pll_audio_free|v50|sys/de25/sys_top_de25.sv|s@pll_audio(.refclk(clk50), .rst(rst_pllref)@pll_audio(.refclk(clk50), .rst(1'b0)@
 rstddr_no_fabsrc|v50|sys/de25/sys_top_de25.sv|s@\.src(fab_src | rst_lw | ~ddr_locked), \.q(rst_ddr)@.src(~ddr_locked), .q(rst_ddr)@
@@ -51,16 +51,19 @@ pad_write_decode_moved|x50|sys/lw_sys_window.sv|s@^wire        w_pad  = has_pad 
 gpi_present_tied_0|x50|sys/de25/sys_top_de25.sv|s@{6'd0, lw_present, lw_idle_w,@{6'd0, 1'b0, lw_idle_w,@
 gpi_held_tied_0|x50|sys/lw_sys_window.sv|s@^assign held  = en_q;@assign held  = 1'b0;@
 lw_token_moved|x50|sys/emu_ports.vh|s@"AXI:40000:80000:LW,"@"AXI:40000:90000:LW,"@
-pll_ddr_held_to_release|v50|sys/de25/sys_top_de25.sv|s@pll_ddr  (.refclk(refclk), .rst(ninit_done)@pll_ddr  (.refclk(refclk), .rst(pll_rst)@
+pll_ddr_held_to_release|v50|sys/de25/sys_top_de25.sv|s@pll_ddr  (.refclk(clk_br), .rst(rst_pllddr)@pll_ddr  (.refclk(clk_br), .rst(pll_rst)@
 port_rst_takes_release|v50|sys/de25/sys_top_de25.sv|s@\.src(ninit_done | ~hps_rst_n | ~ddr_locked), \.q(rst_port)@.src(fab_src | ~ddr_locked), .q(rst_port)@
 master_not_held|v50|sys/de25/sys_top_de25.sv|s@\.src(fab_src | rst_lw | ~ddr_locked), \.q(rst_ddr)@.src(ninit_done | ~hps_rst_n | ~ddr_locked), .q(rst_ddr)@
 shared_clk_ungated|v50|sys/de25/sys_top_de25.sv|s@gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst)@gate_ddr (.inclk(clk_ddr_f), .ena(1'b1)@
 handshake_unanswered_v|v50|de25/de25_top.sv|s@\.h2f_warm_reset_handshake_reset_ack(warm_reset_req)@.h2f_warm_reset_handshake_reset_ack(1'b0)@
 rstddr_no_rstlw|v50|sys/de25/sys_top_de25.sv|s@\.src(fab_src | rst_lw | ~ddr_locked), \.q(rst_ddr)@.src(fab_src | ~ddr_locked), .q(rst_ddr)@
-pix_ref_pin|v50|sys/de25/sys_top_de25.sv|s@pll_pix  (.refclk(clk50)@pll_pix  (.refclk(refclk)@
-audio_ref_pin|v50|sys/de25/sys_top_de25.sv|s@pll_audio(.refclk(clk50)@pll_audio(.refclk(refclk)@
+pix_ref_pin|v50|sys/de25/sys_top_de25.sv|s@pll_pix  (.refclk(clk50)@pll_pix  (.refclk(top_tb.dut.CLOCK1_50)@
+audio_ref_pin|v50|sys/de25/sys_top_de25.sv|s@pll_audio(.refclk(clk50)@pll_audio(.refclk(top_tb.dut.CLOCK1_50)@
 pllref_rst_unsynced|v50|sys/de25/sys_top_de25.sv|s@pll_pix  (.refclk(clk50), .rst(rst_pllref)@pll_pix  (.refclk(clk50), .rst(pll_rst)@
 scan_on_port_rst|v50|sys/de25/sys_top_de25.sv|s@^\t\.rst_ddr(rst_ddr),@\t.rst_ddr(rst_port),@
 clk100_free|v50|sys/de25/sys_top_de25.sv|s@^wire        clk_100_bus = clk_ddr;@wire        clk_100_bus = clk_ddr_f;@
 ascal_avl_free|v50|sys/de25/sys_top_de25.sv|s@\.avl_clk          (clk_ddr),@.avl_clk          (clk_ddr_f),@
 axi_rage1_unreset|v100|sys/de25/ddr_axi4.sv|s@ rage0 <= 3'd0; rage1 <= 3'd0;@ rage0 <= 3'd0;@
+pllddr_rst_unsynced|v50|sys/de25/sys_top_de25.sv|s@pll_ddr  (.refclk(clk_br), .rst(rst_pllddr)@pll_ddr  (.refclk(clk_br), .rst(ninit_done)@
+pllddr_rst_hrst|v50|sys/de25/sys_top_de25.sv|s@rstpllddr_sync(\.clk(clk_br), \.src(ninit_done)@rstpllddr_sync(.clk(clk_br), .src(ninit_done | ~hps_rst_n)@
+pllddr_ref_pin|v50|sys/de25/sys_top_de25.sv|s@pll_ddr  (.refclk(clk_br)@pll_ddr  (.refclk(top_tb.dut.CLOCK1_50)@

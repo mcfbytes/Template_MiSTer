@@ -65,6 +65,22 @@ always @(posedge dut.clk_lw)          e_lw  = e_lw + 1;
 integer e_ddr = 0, e_hdmi = 0, e_aud = 0, e_ddrf = 0;   // our PLLs' clocks (clk_ddr: pll_ddr's gated copy)
 always @(posedge dut.sys_top.clk_ddr)   e_ddr  = e_ddr + 1;
 always @(posedge dut.sys_top.clk_ddr_f) e_ddrf = e_ddrf + 1;   // pll_ddr's free output: the F2SDRAM port's clock
+// pll_ddr's reference (clk_br): no edge before user mode; its reset falls once (never at a warm reboot), after at
+// least 2 reference edges while held
+integer e_ddrref = 0, ddrref_pre = 0, ddrref_held = 0, pllddr_rel_n = 0, pllddr_rel_bad = 0;
+always @(posedge dut.sys_top.pll_ddr.refclk) begin
+	e_ddrref = e_ddrref + 1;
+	if (dut.ninit_done !== 1'b0) ddrref_pre = ddrref_pre + 1;
+	if (dut.sys_top.pll_ddr.rst === 1'b1) ddrref_held = ddrref_held + 1;
+end
+always @(posedge dut.sys_top.pll_ddr.rst) ddrref_held = 0;
+always @(negedge dut.sys_top.pll_ddr.rst) begin
+	pllddr_rel_n = pllddr_rel_n + 1;
+	if (ddrref_held < 2) begin
+		$display("FAIL pll_ddr left reset after %0d reference edges at %0t ps", ddrref_held, $time);
+		pllddr_rel_bad = pllddr_rel_bad + 1;
+	end
+end
 integer e_avl = 0;   // the shared text's own clock port on pll_ddr: ascal's Avalon side (hps_io's: clk100_edges)
 always @(posedge dut.sys_top.ascal.avl_clk) e_avl = e_avl + 1;
 `ifdef DDR_TB_XSTART
@@ -1114,17 +1130,19 @@ initial begin
 	         {29'd0, dut.sys_top.rst_ddr, dut.sys_top.rst_hdmi, dut.sys_top.rst_aud}, 32'h7);
 	expect1("rst_f2s asserted with the warm reboot", dut.rst_f2s, 1'b1);
 	// the port's VALIDs sampled on the bench's free-running V16, and the port's clock running under its reset
-	n0 = dut.hps.n_ar; n1 = dut.hps.n_aw; n2 = e_ddr; bad = 0;
+	n0 = dut.hps.n_ar; n1 = dut.hps.n_aw; n2 = e_ddrf; k = e_ddrref; bad = 0;
 	repeat (200) begin
 		@(posedge CLOCK1_50);
-		if (dut.f2s_arvalid !== 1'b0 || dut.f2s_awvalid !== 1'b0 || dut.f2s_wvalid !== 1'b0) bad = bad + 1;
+		if (dut.f2s_arvalid !== 1'b0 || dut.f2s_awvalid !== 1'b0 || dut.f2s_wvalid !== 1'b0 ||
+		    dut.sys_top.pll_ddr.rst !== 1'b0) bad = bad + 1;
 	end
-	if (dut.hps.n_ar == n0 && dut.hps.n_aw == n1 && bad == 0 && e_ddr > n2 + 100)
-		$display("  ok a warm reboot resets the F2SDRAM master with its clock running (%0d clk_ddr edges, VALIDs low)",
-		         e_ddr - n2);
+	if (dut.hps.n_ar == n0 && dut.hps.n_aw == n1 && bad == 0 && e_ddrf > n2 + 100 && e_ddrref > k + 100)
+		$display("  ok a warm reboot resets the F2SDRAM master with its clock running (%0d port clock, %0d pll_ddr %s",
+		         e_ddrf - n2, e_ddrref - k, "reference edges; VALIDs low, pll_ddr not reset)");
 	else begin
-		$display("FAIL a warm reboot: %0d AR, %0d AW, %0d V16 cycles with a VALID high, %0d clk_ddr edges",
-		         dut.hps.n_ar - n0, dut.hps.n_aw - n1, bad, e_ddr - n2);
+		$display("FAIL a warm reboot: %0d AR, %0d AW, %0d V16 cycles with a VALID high or pll_ddr reset, %0d port %s %0d",
+		         dut.hps.n_ar - n0, dut.hps.n_aw - n1, bad, e_ddrf - n2, "clock edges, pll_ddr reference edges",
+		         e_ddrref - k);
 		fails = fails + 1;
 	end
 `ifdef DDR_TB_XSTART
@@ -1138,6 +1156,13 @@ initial begin
 		$display("FAIL ddr_axi4: an X register at %0d of %0d edges after its resets", axi_x_bad, axi_x_n); fails = fails + 1;
 	end
 `endif
+	if (ddrref_pre == 0 && pllddr_rel_n == 1 && pllddr_rel_bad == 0)
+		$display("  ok pll_ddr: no reference edge before user mode, one reset release after its reference ran");
+	else begin
+		$display("FAIL pll_ddr: %0d reference edges before user mode, %0d releases, %0d bad", ddrref_pre, pllddr_rel_n,
+		         pllddr_rel_bad);
+		fails = fails + 1;
+	end
 	if (pllref_rel_n == 2 && pllref_rel_bad == 0)
 		$display("  ok pll_pix and pll_audio left reset once each, each with its reference running");
 	else begin
