@@ -91,25 +91,29 @@
 //  * `rerr` is sticky until reset: a non-OKAY B or R, a misplaced RLAST, a non-zero ID, a stray B or R. Read
 //    beats answered non-OKAY are delivered as zeros.
 //  * Resets. rst (clk; also vbuf's), rst_ram1 (ram1_clk), rst_ram2 (ram2_clk): synchronous, every register of
-//    their domain, in any order and of any length. They are the configuration reset and the warm reboot (the HPS
-//    itself resetting); every domain is reset in each such episode, its reset taking effect when its clock runs.
-//    A cross-clock port opens only once both its sides have come out of reset (a handshake through the crossing),
-//    so a client clock stopped through the reset, started later, or never running (the Template ties DDRAM_CLK to
-//    0) leaves that port closed (waitrequest high, nothing issued, no pointer trusted) and the other two served.
-//    A reset of one side alone while the port is open (every clock running) closes the port until the other
-//    side's reset: the open side finishes the bursts it has granted (idle still rises), grants nothing more, and
-//    its client is held by waitrequest; a c side reset alone loses the words its client was owed, a clk side reset
-//    alone abandons the AXI side as below. Two write losses come with a lone reset, both silent to the client:
-//    after a c side's, the part of an accepted write not yet granted is never issued; after the clk side's, every
-//    word the c side accepted in the few client cycles before it saw the clk side leave (two synchroniser stages
-//    and two agreeing samples) is acknowledged and never written. A closed c side does not deliver the read words
-//    still in its FIFO either: a client with no reset of its own waits for its domain's reset. `port_open` shows
-//    the host which cross-clock ports are open. Each side's published FIFO pointers hold from its reset until it
-//    has seen the other side fresh, so the open side never reads a pointer the reset moved (the g_hs block). While
-//    a domain is in reset its port holds waitrequest and the AXI valids are low from the first clk edge of rst:
-//    the slave sees the burst in flight abandoned, AWVALID/ARVALID/WVALID falling mid-burst with no WLAST and the
-//    B and R owed never taken. That is safe only because the HPS is resetting with it; any other reset must follow
-//    a stop with idle read 1.
+//    their domain, in any order and of any length. The handshake codes are the one exception: each side's (g_hs:
+//    its code ddrh_*_lwx, its copy of the far code, its publish flag and delay) also takes that side's reset
+//    asynchronously, so a side whose clock has not run yet, or never runs, reads as reset (code 00) to the other
+//    side, never as its power-up value. Each reset input must therefore be a register output, free of glitches
+//    (the top's de25_rst_sync cells); its release stays synchronous to the side's clock. The three resets are the
+//    configuration reset and the warm reboot (the HPS itself resetting); every domain is reset in each such
+//    episode, its reset taking effect when its clock runs. A cross-clock port opens only once both its sides have
+//    come out of reset (a handshake through the crossing), so a client clock stopped through the reset, started
+//    later, or never running (the Template ties DDRAM_CLK to 0) leaves that port closed (waitrequest high, nothing
+//    issued, no pointer trusted) and the other two served. A reset of one side alone while the port is open (every
+//    clock running) closes the port until the other side's reset: the open side finishes the bursts it has granted
+//    (idle still rises), grants nothing more, and its client is held by waitrequest; a c side reset alone loses
+//    the words its client was owed, a clk side reset alone abandons the AXI side as below. Two write losses come
+//    with a lone reset, both silent to the client: after a c side's, the part of an accepted write not yet granted
+//    is never issued; after the clk side's, every word the c side accepted in the few client cycles before it saw
+//    the clk side leave (two synchroniser stages and two agreeing samples) is acknowledged and never written. A
+//    closed c side does not deliver the read words still in its FIFO either: a client with no reset of its own
+//    waits for its domain's reset. `port_open` shows the host which cross-clock ports are open. Each side's
+//    published FIFO pointers hold from its reset until it has seen the other side fresh, so the open side never
+//    reads a pointer the reset moved (the g_hs block). While a domain is in reset its port holds waitrequest and
+//    the AXI valids are low from the first clk edge of rst: the slave sees the burst in flight abandoned,
+//    AWVALID/ARVALID/WVALID falling mid-burst with no WLAST and the B and R owed never taken. That is safe only
+//    because the HPS is resetting with it; any other reset must follow a stop with idle read 1.
 // Clocks: clk is the DDR clock (clk_ddr, a 100 MHz PLL output), which also clocks vbuf, run and the status
 // outputs. ram1 and ram2 cross through dual-clock FIFOs whose Gray pointers cross through lw_sync (lw_cdc.sv), and
 // through a 2-bit opening handshake (two lw_sync bits, each code taken on two agreeing samples). A Gray pointer
@@ -806,7 +810,7 @@ generate
 		lw_sync #(.W(2)) c2k (.clk(clk), .d(ddrh_c_lwx), .q(hc_s));
 		wire k_st = hk_s == hk_d;
 		wire c_st = hc_s == hc_d;
-		always @(posedge c_clk) begin
+		always @(posedge c_clk or posedge c_rst) begin
 			if (c_rst) begin
 				ddrh_c_lwx <= 2'b00; hk_d <= 2'b00; cp <= 1'b0; cdl <= 2'd0;
 			end
@@ -822,7 +826,7 @@ generate
 				endcase
 			end
 		end
-		always @(posedge clk) begin
+		always @(posedge clk or posedge rst) begin
 			if (rst) begin
 				ddrh_k_lwx <= 2'b00; hc_d <= 2'b00; kp <= 1'b0; kdl <= 2'd0;
 			end
