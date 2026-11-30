@@ -148,15 +148,12 @@ stages (DESIGN.md 2.2):
   by `rst_ddr` (stage 2's sources plus `~locked`) until the release, with RUN 0 behind it: before the release the
   port is out of reset with every master VALID low. Their registers rest on that reset, never on an initial value.
   The `v50`/`v100` arms start them at X and read: xcheck over the scan-out block's `clk_ddr` side, `dstat_lwx`
-  and `f2s_keep` once their reset ends; `ddr_axi4`'s own registers and its vbuf and ram1 ports' X flags at every
+  and `f2s_keep` once their reset ends; all of `ddr_axi4`'s X flag (`tb_x`, every port) at every
   port-clock edge once all of its resets have ended, which only `v100` reaches (in `v50` DDRAM_CLK never runs, so
-  ram1's side stays in reset). The ram2 port's flag is reported, not failed: `rst_ddr` ends before `pll_audio`
-  locks, so its clk-side handshake samples the `clk_audio` side before that side's first edge, which rests on its
-  power-up value (0 on silicon, X in the bench) until then; on silicon ram1's side is in the same position when
-  the core's PLL locks after `rst_ddr` ends (the bench's core PLL is a pass-through). An open item: hold `rst_ddr` for `rst_aud` too, or
-  rule the power-up value of `ddr_axi4`'s client-side handshake as one the design rests on. The shared text keeps its basis: `ascal`'s Avalon side and hps_io's
-  `clk_100` slot take `clk_ddr`, `clk_ddr_f` through a third clock gate (`gate_ddr`, the shell's `de25_clkgate`)
-  enabled with stage 2's, so they see no edge before the release. The free-to-gated boundary is `ddr_axi4`'s vbuf
+  ram1's side stays in reset). `ddr_axi4` rests on no client side's power-up value: each side's handshake code
+  takes its reset asynchronously, so a side whose clock has not run reads as reset to the other.
+  The shared text keeps its basis: `ascal`'s Avalon side and hps_io's `clk_100` slot take `clk_ddr`, `clk_ddr_f`
+  through a third clock gate (`gate_ddr`, the shell's `de25_clkgate`) enabled with stage 2's, so they see no edge before the release. The free-to-gated boundary is `ddr_axi4`'s vbuf
   port: one clock on two networks, its paths timed as same-clock paths. Stated limits:
   - `ascal`'s Avalon reset is `~reset_req`, which rests on `reset_req`'s power-up value (1) for up to one `clk_lw`
     period after the release, until `rst_lw` loads it; harmless, since `ddr_axi4` holds vbuf waiting until
