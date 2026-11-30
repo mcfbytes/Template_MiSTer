@@ -6,6 +6,9 @@ link to the HPS is the LW bridge: a register pair (GPO/GPI) and the LW window, b
 every access in fixed cycles. With `MISTER_DE25_VIDEO` (set in `Template_DE25.qsf`) it has the DE10's HDMI picture
 (`ascal` on `ddr_axi4`, the osd, the shadow mask, `de25_hdmi_out`), I2S audio and the core's DDRAM; without it, the
 compile-1 shape (no picture, no DDR master). No on-board SDRAM, no ALSA, no analog or S/PDIF output.
+The pair's GPI runtime view (GPO bit 31 = 1) shows bits 25 (present) and 24 (write-idle) from configuration, not
+from the release: they say the firewall is in the bitstream and answers every LW address, true before the release
+too (the directory then reads `0xDEADBEEF` and a store is answered and dropped); the release is `SHELL_STAT.released`.
 
 ## Files
 

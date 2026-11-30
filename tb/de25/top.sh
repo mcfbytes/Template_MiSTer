@@ -6,6 +6,9 @@
 #   z50   50 MHz with the reset cells and the stage-2 gate's enable starting at 0 (DE25_TB_RS0), the rest at X:
 #         with x50, no reset rests on a flop's power-up value while its clock is stopped
 #   i50   50 MHz with the declaration initial values, as Quartus builds it
+#   every arm drives the PAD block as a host does (top_tb steps 3, 8, 10, 11): presence before the release, the
+#         enable and OPEN, pad stores reaching hps_io's joystick ports, a pad store beside a pair word, the enable
+#         gone after a warm reboot
 #   v50   x50 with the video macro (MISTER_DE25_VIDEO, Template_DE25.qsf's): ascal (sys/ascal.vhd as GHDL's netlist,
 #         N_BURST 256 as the Template builds it), ddr_axi4 against the bench's F2SDRAM slave, the scan-out block,
 #         de25_hdmi_out and audio_out, the PLL models of de25_stubs.sv; a small video mode set by the bench, an

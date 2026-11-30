@@ -26,19 +26,25 @@
 //   1  probe: SHELL_MAGIC, SHELL_GEN and PAIR_MAGIC; GPI in the ID view (GPO[31] = 0) reads the core magic
 //   2  measure: TICKS read twice a known time apart counts one per bridge cycle (the bench's V16 frequency)
 //   3  before the release: clk_sys, CLK_50M and the window's clock have had no edge; a window read is 0xDEADBEEF
-//      and a window store is dropped; FABRIC_CTRL and SHELL_STAT.released read 0
+//      and a window store is dropped; FABRIC_CTRL and SHELL_STAT.released read 0; GPI's runtime view already shows
+//      bits 25 and 24 (the firewall is in the bitstream), 22 and 31 clear; the directory reads 0xDEADBEEF and a pad
+//      store is answered and dropped
 //   4  RELEASE: a store of 1 to FABRIC_CTRL, then SHELL_STAT.released; a store of 0 leaves it set
 //   5  GPO = {1, 0, ...}: the I/O view, and the reset latch's release (GPO[31:30] 00 -> 10); STATUS bit 1
 //   6  GPI bits 25 (the firewall is present), 24 (its write machine idle), 19:18 (io_ver 1), 31 (0)
 //   7  the stock four-phase handshake (data, strobe up, ack up, strobe down, ack down, reply) on the UIO select:
 //      command 0x14, then one word per byte, the whole CONF_STR, compared with the Template's; PAIR_STAT shows no
 //      overflow (the acked discipline never fills the queue)
-//   8  the LW host enable: ENABLE quiet (the store of step 3 was dropped), the key stored, ENABLE.en and GPI bit 22
+//   8  the LW host enable: ENABLE quiet (the store of step 3 was dropped), OPEN 0, a pad store dropped (nothing at
+//      the core, ENABLE.stale), the key stored, OPEN polled for the PAD entry, ENABLE.en and GPI bit 22
 //   9  the directory: MAGIC, VERSION, LAYOUT, COUNT = 2, WIN_BASE, WIN_SIZE; entry 0 PAD, entry 1 EVT
-//  10  the core leaves reset INIT_HOLD window cycles after the release
+//  10  the core leaves reset INIT_HOLD window cycles after the release; the PAD block: a digital store reaches
+//      joystick_0 on clk_sys, a second replaces it, a stick store reaches joystick_l_analog_0, and a pad store
+//      between a pair word and its strobe: both complete, PAIR_STAT.ovf 0
 //  11  a warm reboot (h2f_reset pulsed): the shell answers after it; FABRIC_CTRL and SHELL_STAT.released read 0; the
 //      stage-2 clocks keep toggling; every stage-2 reset and the core's reset are asserted; a window read is
-//      0xDEADBEEF; a second RELEASE brings the link back (steps 5 and 7 again: CONF_STR readable)
+//      0xDEADBEEF; a second RELEASE brings the link back (steps 5 and 7 again: CONF_STR readable); the enable is
+//      gone (a pad store changes nothing) until the host enables again
 // Every LW access must be answered within the BFM's bound (no access waits on the core's clock).
 // Parameters: BR_HALF_PS (the bridge clock CLOCK1_50: 10000 = 50 MHz, 5000 = 100 MHz).
 
@@ -573,6 +579,100 @@ endtask
 `endif
 
 // steps 5 and 7: the I/O view, then CONF_STR read whole over the handshake
+// ---- the PAD block (docs/LW_BRIDGE.md; sys/lw_pad.sv): a store at PAD + (opcode << 10) + (index << 2) ----
+localparam [28:0] PAD = 29'h8_0000, OPEN = 29'h4_002C;   // the directory's entry 0 OFFSET 0x40000, window-relative
+function automatic [28:0] pad_a(input [7:0] op, input [7:0] idx); pad_a = PAD + {op, 10'd0} + {idx, 2'd0}; endfunction
+// hps_io's LW write arm, on clk_sys: each store that reaches the core
+integer n_padwe = 0, n_padwe_pre = 0;
+always @(posedge dut.sys_top.clk_sys) if (dut.sys_top.emu.hps_io.lw_we === 1'b1) n_padwe = n_padwe + 1;
+// the host enable as the host takes it: the key, then OPEN polled until the PAD entry's bit (0) is set
+task automatic host_enable(input string pass);
+	integer w;
+	begin
+		wr(WIN + 'h18, 32'h4C57_0001);
+		w = 0; d = 0;
+		while (!d[0] && w < 100) begin rd(OPEN, d); w = w + 1; end
+		expect1({pass, "OPEN bit 0 (PAD) after the key"}, d[0], 1'b1);
+		rd(WIN + 'h18, d); expect1({pass, "ENABLE.en after the key"}, d[31], 1'b1);
+		rd(GPI, d);        expect1({pass, "GPI[22] host enable held"}, d[22], 1'b1);
+	end
+endtask
+// a digital pad store that must reach joystick_0 on clk_sys, by one LW write arm pulse
+task automatic pad_lands(input string what, input [7:0] op, input [7:0] idx, input [31:0] v);
+	integer w, p0;
+	reg ok;
+	begin
+		p0 = n_padwe;
+		wr(pad_a(op, idx), v);
+		w = 0; ok = 0;
+		while (!ok && w < 2000) begin
+			@(posedge dut.sys_top.clk_sys); w = w + 1;
+			ok = (op == 8'h02) ? dut.sys_top.emu.hps_io.joystick_0 === v :
+			                     dut.sys_top.emu.hps_io.joystick_l_analog_0 === v[15:0];
+		end
+		repeat (50) @(posedge dut.sys_top.clk_sys);
+		if (ok && n_padwe == p0 + 1) $display("  ok %s: 0x%08h at the core in %0d clk_sys cycles, one store", what, v, w);
+		else begin
+			$display("FAIL %s: joystick_0 0x%08h, analog_l_0 0x%04h, %0d stores at hps_io (want 0x%08h, 1)", what,
+			         dut.sys_top.emu.hps_io.joystick_0, dut.sys_top.emu.hps_io.joystick_l_analog_0, n_padwe - p0, v);
+			fails = fails + 1;
+		end
+	end
+endtask
+// a pad store that must change nothing at the core
+task automatic pad_dropped(input string what, input [31:0] v);
+	integer p0;
+	reg [31:0] j0;
+	begin
+		p0 = n_padwe; j0 = dut.sys_top.emu.hps_io.joystick_0;
+		wr(pad_a(8'h02, 8'd0), v);
+		repeat (300) @(posedge CLOCK1_50);
+		if (n_padwe == p0 && dut.sys_top.emu.hps_io.joystick_0 === j0)
+			$display("  ok %s: answered, nothing reached the core", what);
+		else begin
+			$display("FAIL %s: %0d stores at hps_io, joystick_0 0x%08h (was 0x%08h)", what, n_padwe - p0,
+			         dut.sys_top.emu.hps_io.joystick_0, j0);
+			fails = fails + 1;
+		end
+	end
+endtask
+// the pads after the enable: two digital values, a stick, and a pad store between a pair word and its strobe
+task automatic pad_path;
+	reg [31:0] g;
+	integer n;
+	begin
+		$display("top_tb: the PAD block");
+		// joystick_0 values clear of bits 4 and 5 (the Template's "Colour" and "Read block" buttons)
+		pad_lands("a digital pad store (0x02, index 0)", 8'h02, 8'd0, 32'h0000_00C3);
+		pad_lands("a second value replaces it", 8'h02, 8'd0, 32'h0000_0A0C);
+		pad_lands("a left-stick store (0x1A, index 0) at joystick_l_analog_0", 8'h1A, 8'd0, 32'h0000_7F81);
+		// a pair word (CONF_STR's command 0x14) and a pad store in flight together
+		n0 = n_padwe;
+		wr(GPO, IOVIEW | UIO | 16'h0014);
+		wr(pad_a(8'h02, 8'd0), 32'h0000_C003);
+		wr(GPO, IOVIEW | UIO | 16'h0014 | STROBE);
+		n = 0; g = 0;
+		while (!g[17] && n <= 1000) begin rd(GPI, g); n = n + 1; end
+		wr(GPO, IOVIEW | UIO | 16'h0014);
+		while (g[17] && n <= 2000) begin rd(GPI, g); n = n + 1; end
+		spi_w(IOVIEW | UIO, 16'h0000, r);
+		wr(GPO, IOVIEW);
+		cs = dut.sys_top.emu.hps_io.CONF_STR; strlen = dut.sys_top.emu.hps_io.STRLEN;
+		repeat (50) @(posedge dut.sys_top.clk_sys);
+		if (n <= 2000 && r[7:0] === cs[(strlen - 1) * 8 +: 8] && dut.sys_top.emu.hps_io.joystick_0 === 32'h0000_C003 &&
+		    n_padwe == n0 + 1)
+			$display("  ok a pad store between a pair word and its strobe: both complete (CONF_STR byte 1 0x%02h)", r[7:0]);
+		else begin
+			$display("FAIL the pair word and the pad store together: %0d reads, byte 0x%02h, joystick_0 0x%08h, %0d stores",
+			         n, r[7:0], dut.sys_top.emu.hps_io.joystick_0, n_padwe - n0);
+			fails = fails + 1;
+		end
+		rd(PSTAT, d);
+		expect1("with the pad traffic: PAIR_STAT overflow", d[0], 1'b0);
+		expect32("with the pad traffic: PAIR_STAT overflow count", {16'd0, d[31:16]}, 32'd0);
+	end
+endtask
+
 task automatic io_view_and_conf_str(input string pass);
 	begin
 		wr(GPO, IOVIEW);
@@ -760,6 +860,16 @@ initial begin
 	rd(FCTRL, d);       expect32("FABRIC_CTRL before the release", d, 32'd0);
 	rd(STAT, d);        expect1("SHELL_STAT.released before the release", d[2], 1'b0);
 	expect1("SHELL_STAT.ddr_idle before the release", d[1], 1'b1);
+	// the runtime view before the release: the presence bits do not wait for it (DESIGN 2.3: the firewall is in the
+	// bitstream and answers every LW address), the enable is clear; the directory answers 0xDEADBEEF, a pad store
+	// is answered and dropped
+	wr(GPO, IOVIEW);
+	rd(GPI, d);
+	expect32("before the release, the runtime view: GPI bits 31, 25, 24, 22", {28'd0, d[31], d[25], d[24], d[22]},
+	         32'b0110);
+	rd(WIN + 'h00, d);  expect32("before the release: the directory's first word", d, 32'hDEADBEEF);
+	n_padwe_pre = n_padwe;
+	wr(pad_a(8'h02, 8'd0), 32'h0000_0081);
 	if (pre_checks > 100 && !pre_bad)
 		$display("  ok before ninit_done fell (%0d samples): rst_shell, every stage-2 reset asserted, both gates shut",
 		         pre_checks);
@@ -798,10 +908,12 @@ initial begin
 	expect32("GPI[19:18] io_ver", {30'd0, d[19:18]}, 32'd1);
 
 	// 8
-	rd(WIN + 'h18, d); expect1("ENABLE quiet before the key", d[30], 1'b1);
-	wr(WIN + 'h18, 32'h4C57_0001);
-	rd(WIN + 'h18, d); expect1("ENABLE.en after the key", d[31], 1'b1);
-	rd(GPI, d);        expect1("GPI[22] host enable held", d[22], 1'b1);
+	rd(WIN + 'h18, d); expect32("ENABLE before the key: quiet, nothing stale", d, 32'h4000_0000);
+	rd(OPEN, d);       expect32("OPEN before the key", d, 32'd0);
+	expect32("the pad store before the release reached no core", n_padwe - n_padwe_pre, 32'd0);
+	pad_dropped("a pad store after the release, before the enable", 32'h0000_0042);
+	rd(WIN + 'h18, d); expect1("ENABLE.stale after the dropped pad store", d[29], 1'b1);
+	host_enable("");
 
 	// 9
 	rd(WIN + 'h00, d); expect32("LWDR MAGIC", d, 32'h5244574C);
@@ -822,6 +934,7 @@ initial begin
 	cyc = 0;
 	while (dut.sys_top.reset !== 1'b0 && cyc < INIT_HOLD + 1000) begin @(posedge CLOCK1_50); cyc = cyc + 1; end
 	expect1("the core's RESET released", dut.sys_top.reset, 1'b0);
+	pad_path;
 	irq_map;
 	h2f_check("after the release: ");
 	dut.hps.warm_handshake(cyc);
@@ -892,6 +1005,12 @@ initial begin
 	while (dut.sys_top.reset !== 1'b0 && cyc < INIT_HOLD + 1000) begin @(posedge CLOCK1_50); cyc = cyc + 1; end
 	expect1("second: the core's RESET released", dut.sys_top.reset, 1'b0);
 	rd(WIN + 'h00, d); expect32("second: LWDR MAGIC", d, 32'h5244574C);
+	// after the warm reboot the enable is gone: a pad store changes nothing until the host enables again
+	rd(WIN + 'h18, d); expect1("second: ENABLE.en after the reboot", d[31], 1'b0);
+	rd(GPI, d);        expect1("second: GPI[22] after the reboot", d[22], 1'b0);
+	pad_dropped("second: a pad store after the reboot, before the enable", 32'h0000_0300);
+	host_enable("second ");
+	pad_lands("second: a pad store under the new enable", 8'h02, 8'd0, 32'h0000_0C00);
 `ifdef MISTER_DE25_VIDEO
 	wr(FB + 'h08, 32'd1);
 `endif

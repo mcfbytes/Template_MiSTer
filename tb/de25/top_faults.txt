@@ -46,3 +46,7 @@ region_height_only|v50|sys/de25/de25_fb_scan.sv|s@({1'b0, fb_height} + 13'd1)@{1
 hdmi_skip_mode_write|v50|sys/de25/de25_hdmi_out.sv|s#if (idx == N - 1) st <= S_DONE;#if (idx == N - 2) st <= S_DONE;#
 hdmi_one_stage|v50|sys/de25/de25_hdmi_out.sv|s#<= {d1, hs1, vs1, de1};#<= {d, hs, vs, de};#
 owned_always|v50|sys/de25/de25_fb_scan.sv|s@^wire fb_rd = own_s \&\&@wire fb_rd = 1'b1 \&\&@
+pad_enable_gate_removed|x50|sys/lw_sys_window.sv|s@^wire        wr      = lw_write \& en_q;@wire        wr      = lw_write;@
+pad_write_decode_moved|x50|sys/lw_sys_window.sv|s@^wire        w_pad  = has_pad \&\& lw_waddr\[20:18\] == PAD_A\[20:18\];@wire        w_pad  = has_pad \&\& lw_waddr[20:18] == PAD_A[20:18] + 3'd1;@
+gpi_present_tied_0|x50|sys/de25/sys_top_de25.sv|s@{6'd0, lw_present, lw_idle_w,@{6'd0, 1'b0, lw_idle_w,@
+gpi_held_tied_0|x50|sys/lw_sys_window.sv|s@^assign held  = en_q;@assign held  = 1'b0;@
