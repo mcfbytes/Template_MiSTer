@@ -40,19 +40,30 @@ def num(s):
 
 
 def domain_only(text, period, how):
-    # the Setup Summary row of clk_v16: the whole V16 domain, both stages
-    m = re.search(r'^;\s*clk_v16\s*;\s*(-?[\d.]+)\s*;', text[text.find('Setup Summary'):], re.M) if 'Setup Summary' \
-        in text else None
-    if not m:
-        m = re.search(r"Type\s*:\s*Setup 'clk_v16'\s*\nSlack\s*:\s*(-?[\d.]+)", text)
-    if not m:
+    # the Setup and Recovery Summary rows of clk_v16 (the timing report's tables, or the summary file's Type/Slack
+    # pairs): the whole V16 domain, both stages
+    got = {}
+    for kind in ('Setup', 'Recovery'):
+        m = None
+        k = text.find('; %s Summary' % kind)
+        if k >= 0:
+            m = re.search(r'^;\s*clk_v16\s*;\s*(-?[\d.]+)\s*;', text[k:k + 4000], re.M)
+        if not m:
+            m = re.search(r"Type\s*:\s*%s 'clk_v16'\s*\nSlack\s*:\s*(-?[\d.]+)" % kind, text)
+        if m:
+            got[kind] = float(m.group(1))
+    if 'Setup' not in got:
         out('NOT SHOWN', '%s has no setup slack for clk_v16' % how)
-    s = float(m.group(1)) - (period - TARGET)
-    if s >= 0:
-        out('PASS', 'the whole V16 domain (both stages: %s does not separate them) keeps %.3f ns at 10 ns '
-                    '(setup %.3f at %.3f ns)' % (how, s, float(m.group(1)), period))
-    out('NOT SHOWN', 'the whole V16 domain (both stages: %s does not separate them) would be %.3f ns at 10 ns '
-                     '(setup %.3f at %.3f ns)' % (how, s, float(m.group(1)), period))
+    moved = {k: v - (period - TARGET) for k, v in got.items()}
+    worst = min(moved, key=moved.get)
+    what = ', '.join('%s %.3f' % (k.lower(), got[k]) for k in got) + ' at %.3f ns' % period
+    if 'Recovery' not in got:
+        what += '; no recovery row for clk_v16'
+    if moved[worst] >= 0:
+        out('PASS', 'the whole V16 domain (both stages: %s does not separate them) keeps %.3f ns at 10 ns (%s)'
+            % (how, moved[worst], what))
+    out('NOT SHOWN', 'the whole V16 domain (both stages: %s does not separate them) would be %.3f ns at 10 ns in %s (%s)'
+        % (how, moved[worst], worst.lower(), what))
 
 
 if not os.path.exists(rpt):
@@ -99,6 +110,10 @@ for b in blocks:
         else:
             stage = 2   # launched by another clock: not stage 1's own timing
         if slack is None or not rel:
+            if stage == 1:
+                out('NOT SHOWN', 'a stage-1 %s path in %s did not parse (slack %s, relationship %s): from %s'
+                    % (kind, rpt, p.split()[0] if p.split() else '?', 'found' if rel else 'missing',
+                       frm.group(1) if frm else '?'))
             continue
         r = float(rel.group(1))
         listed.append((slack - r * (1 - TARGET / period), slack, r, stage, frm.group(1) if frm else '?'))
