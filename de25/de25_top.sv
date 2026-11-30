@@ -29,22 +29,26 @@
 //   sys_top_de25's own logic, the shared sys/ modules, emu and its clocks): clk_fab, V16 through gate_fab, enabled
 //   by fab_clk_en & ~ninit_done. fab_clk_en is set by the first store to FABRIC_CTRL.RELEASE and cleared only by
 //   ninit_done, asynchronously. clk_fab is two nets of one clock: clk_lw (the window's bridge side) and clk50 (the
-//   core's CLK_50M and every PLL's reference). Before the release no stage-2 register sees a clock edge; the shell
-//   answers, every address outside its page reads 0xDEADBEEF, and the host measures V16 (TICKS) first.
+//   core's CLK_50M and its pll's reference). Before the release no stage-2 register sees a clock edge; the shell
+//   answers, every address outside its page reads 0xDEADBEEF, and the host measures V16 (TICKS) first. The one
+//   exception (the video macro): pll_ddr runs from user mode, so the F2SDRAM port is clocked for the boot firmware's
+//   handshake; ddr_axi4 beside it is held in reset until the release, the shared text on a gated copy.
 // - No clock pin but V16 (CLOCK1_50), no PLL. V16 is 50 MHz by the board manual and 100 MHz by Altera's baseline;
-//   no RTL depends on it, and de25.sdc's 10 ns constraint is the conservative one for either value.
+//   an image is built for one (DE25_REFCLK_MHZ: the PLLs' generation, de25.sdc's constraint, the manifest's
+//   refclk_hz), and the host refuses it on a board whose V16 (TICKS) differs.
 // - Resets: every reset here and in sys_top_de25 is one de25_rst_sync cell: ASSERTED ASYNCHRONOUSLY by its sources
 //   (so while its clock is stopped, whatever its flops woke as) and released synchronously on the third edge of
 //   its clock. rst_br is rst_shell, from ninit_done | h2f_reset; sys_top_de25 makes each stage-2 domain's from
-//   ninit_done | h2f_reset | ~RELEASE. hps_subsys's four bridge resets take rst_br, the synchronised rst_shell, as
-//   Altera's baseline feeds them a synchronised reset, never the raw level.
+//   ninit_done | h2f_reset | ~RELEASE (the F2SDRAM port's without RELEASE). hps_subsys's four bridge resets take
+//   rst_br, the synchronised rst_shell, as Altera's baseline feeds them a synchronised reset, never the raw level.
 // - A warm reboot (h2f_reset, the fabric image kept) resets the shell and ALL of stage 2 with stage 2's clocks
 //   still running: RELEASE reads 0, and the core is HELD IN RESET until a host releases the fabric again.
 // - lwhps2fpga: the firewall in sys_top_de25. hps2fpga: axi4_answer_all, which answers every access. f2sdram: ddr_axi4
-//   on clk_ddr with the video macro, else idle on clk_br. fpga2hps: idle; its outputs feed a kept register, since a
+//   on clk_ddr_f with the video macro, else idle on clk_br. fpga2hps: idle; its outputs feed a kept register, since a
 //   fpga2hps port whose outputs all reach nothing stops the fitter (errors 129015/24265, as a third-party port of
 //   this board recorded); the f2sdram port's outputs are kept the same way while its master is idle.
-// - f2h_irq0/1: sys_top_de25's 64 lines, the DE10's map. The warm-reset handshake is looped, as the baseline does.
+// - f2h_irq0/1: sys_top_de25's 64 lines, the DE10's map. The warm-reset handshake (fpgahsreq/fpgahsack, hps_subsys's
+//   one handshake conduit) is looped combinationally, as the baseline does; the F2SDRAM flush is the HPS's own.
 // No register here depends on its power-up value: each is reset by rst_br or cleared by ninit_done.
 
 `ifndef DE25_FAB_I
@@ -152,14 +156,14 @@ wire        ninit_done;          // the reset-release IP: high until the whole f
 wire        clk_br;              // stage 1: V16 through gate_br, from ~ninit_done
 wire        clk_fab;             // stage 2: V16 through gate_fab, from fab_clk_en
 wire        clk_lw = clk_fab;    // the LW window's bridge side
-wire        clk50  = clk_fab;    // the core's CLK_50M and every PLL's reference
+wire        clk50  = clk_fab;    // the core's CLK_50M and its pll's reference
 wire        fabric_release;      // sys_top_de25 (lw_gp): FABRIC_CTRL.RELEASE, a clk_br register
 reg         fab_clk_en `DE25_FAB_I;   // the stage-2 gate's enable: set by the first RELEASE, cleared by ninit_done
 wire        rst_br;              // rst_shell: clk_br, from ninit_done | h2f_reset (the shell, RELEASE included)
 wire        h2f_reset;           // hps_subsys: the HPS's fabric reset, active high, asynchronous
 wire        warm_reset_req;
 wire [63:0] f2h_irq;
-wire        clk_f2s, rst_f2s;    // sys_top_de25: the F2SDRAM port's clock and reset (clk_ddr with the video macro)
+wire        clk_f2s, rst_f2s;    // sys_top_de25: the F2SDRAM port's clock and reset (clk_ddr_f with the video macro)
 
 // the lightweight HPS-to-FPGA bridge (to the firewall)
 wire [3:0]     h2f_lw_awid;

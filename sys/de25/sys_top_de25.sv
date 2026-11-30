@@ -236,8 +236,8 @@ wire        reset;
 wire        ram_clk;
 // HPS_BUS's clk_100 slot (HPS_BUS[43]): hps_io counts its video timing (vid_htime, vid_vtime, vid_pix,
 // vid_vtime_hdmi) in this clock's cycles and the host divides them as 100 MHz ticks. It is clk_ddr, pll_ddr's
-// 100 MHz through the stage-2 gate. V16 is not known to be 100 MHz, so it never goes here: a build without the video macro (no pll_ddr) ties
-// the slot to 0, the counts stay 0, and the host reads "no video" from a build that has none.
+// 100 MHz through gate_ddr. V16 is not known to be 100 MHz, so it never goes here: a build without the video macro
+// (no pll_ddr) ties the slot to 0, the counts stay 0, and the host reads "no video" from a build that has none.
 `ifdef MISTER_DE25_VIDEO
 wire        clk_ddr_f;           // pll_ddr, running from user mode: the F2SDRAM port, ddr_axi4, our blocks beside it
 wire        clk_ddr;             // clk_ddr_f through gate_ddr (the stage-2 gate's enable): ascal's Avalon side
@@ -328,7 +328,9 @@ de25_rst_sync rstram_sync(.clk(ram_clk), .src(fab_src), .q(rst_ram));
 // running, and each domain's reset also holds until its PLL has locked.
 wire rst_port;
 de25_rst_sync rstport_sync(.clk(clk_ddr_f), .src(ninit_done | ~hps_rst_n | ~ddr_locked), .q(rst_port));
-de25_rst_sync rstddr_sync(.clk(clk_ddr_f), .src(fab_src | ~ddr_locked), .q(rst_ddr));
+// rst_ddr also holds while rst_lw does: the clients' reset requests (reset_req, on clk_lw) are established, so
+// ddr_axi4 never leaves reset reading reset_req's power-up value through rrv_sync
+de25_rst_sync rstddr_sync(.clk(clk_ddr_f), .src(fab_src | rst_lw | ~ddr_locked), .q(rst_ddr));
 de25_rst_sync rsthdmi_sync(.clk(clk_hdmi), .src(fab_src | ~pix_locked), .q(rst_hdmi));
 de25_rst_sync rstaud_sync(.clk(clk_audio), .src(fab_src | ~aud_locked), .q(rst_aud));
 assign clk_f2s = clk_ddr_f;
