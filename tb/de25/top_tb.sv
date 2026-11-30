@@ -188,6 +188,8 @@ initial xcheck_run;
 reg [31:0] d, t0, t1;
 reg [15:0] r;
 reg [8*4096-1:0] cs;
+integer fld, f1n;
+reg [8*32-1:0] f1;
 integer strlen, k, bad, cyc, n0, n1, n2;
 realtime rt0, rt1;
 
@@ -681,9 +683,11 @@ task automatic io_view_and_conf_str(input string pass);
 		strlen = dut.sys_top.emu.hps_io.STRLEN;
 		cs = dut.sys_top.emu.hps_io.CONF_STR;
 		spi_w(IOVIEW | UIO, 16'h0014, r);
-		bad = 0;
+		bad = 0; fld = 0; f1 = 0; f1n = 0;
 		for (k = 1; k <= strlen + 1; k = k + 1) begin
 			spi_w(IOVIEW | UIO, 16'h0000, r);
+			if (r[7:0] == ";") fld = fld + 1;
+			else if (fld == 1 && f1n < 32) begin f1 = {f1[8*31-1:0], r[7:0]}; f1n = f1n + 1; end
 			if (r[7:0] !== (k <= strlen ? cs[(strlen - k) * 8 +: 8] : 8'h00)) begin
 				if (bad < 5) $display("FAIL %sCONF_STR byte %0d: 0x%02h, expected 0x%02h", pass, k, r[7:0],
 				                      k <= strlen ? cs[(strlen - k) * 8 +: 8] : 8'h00);
@@ -693,6 +697,13 @@ task automatic io_view_and_conf_str(input string pass);
 		wr(GPO, IOVIEW);
 		if (bad) fails = fails + 1;
 		else $display("  ok %sCONF_STR read whole over the handshake: %0d bytes, then 0", pass, strlen);
+		// the host's discovery token: field 1 (comma-separated) carries AXI:40000:80000:LW
+		if (f1n == 19 && f1[8*19-1:0] == "AXI:40000:80000:LW,")
+			$display("  ok %sCONF_STR field 1, as read: \"%0s\" (the LW window's token)", pass, f1[8*19-1:0]);
+		else begin
+			$display("FAIL %sCONF_STR field 1 as read (%0d bytes): \"%0s\", not AXI:40000:80000:LW,", pass, f1n, f1);
+			fails = fails + 1;
+		end
 		rd(PSTAT, d);
 		expect1({pass, "PAIR_STAT overflow"}, d[0], 1'b0);
 		expect32({pass, "PAIR_STAT overflow count"}, {16'd0, d[31:16]}, 32'd0);

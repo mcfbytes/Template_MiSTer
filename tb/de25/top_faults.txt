@@ -50,3 +50,4 @@ pad_enable_gate_removed|x50|sys/lw_sys_window.sv|s@^wire        wr      = lw_wri
 pad_write_decode_moved|x50|sys/lw_sys_window.sv|s@^wire        w_pad  = has_pad \&\& lw_waddr\[20:18\] == PAD_A\[20:18\];@wire        w_pad  = has_pad \&\& lw_waddr[20:18] == PAD_A[20:18] + 3'd1;@
 gpi_present_tied_0|x50|sys/de25/sys_top_de25.sv|s@{6'd0, lw_present, lw_idle_w,@{6'd0, 1'b0, lw_idle_w,@
 gpi_held_tied_0|x50|sys/lw_sys_window.sv|s@^assign held  = en_q;@assign held  = 1'b0;@
+lw_token_moved|x50|sys/emu_ports.vh|s@"AXI:40000:80000:LW,"@"AXI:40000:90000:LW,"@
