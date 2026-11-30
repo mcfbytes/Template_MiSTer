@@ -119,12 +119,19 @@ releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
   the F2SDRAM port, `ascal`'s Avalon side), `pll_pix` 148.5 MHz and 148.5 at 180 degrees (`clk_hdmi`, and
   `HDMI_TX_CLK` forwarded from the PLL), `pll_audio` 24.576 MHz (`clk_audio`: `audio_out`, `ddr_svc`, the ADV7513's
   MCLK and its I2C walk), and the core's `pll` (`de25/rtl/pll.sv` around `de25_pll_core`, the core's frequencies,
-  20 MHz for the Template). Ours take the raw pin and are held in reset by stage 2's reset (`rst_lw`), so a warm
-  reboot stops their clocks; each domain's reset holds until its PLL locks again. The core's `pll` takes `CLK_50M`
-  (gated): it is held in reset from configuration until 15 reference cycles after the release by its own counter,
-  and keeps running through a warm reboot (emu has no stage-2 reset port; the Template ties its `rst` to 0). Each
+  20 MHz for the Template). Ours take the raw pin and are held in reset from configuration until the first release
+  (`~fab_clk_en | ninit_done`, the stage-2 gate's enable), never by a warm reboot: stage 2's resets (`rst_ddr`,
+  `rst_hdmi`, `rst_aud`, each also held until its PLL locks) take effect with the clocks running, so the DDR master
+  and the F2SDRAM port are reset with edges. The core's `pll` takes `CLK_50M` (gated): it is held in reset from
+  configuration until 15 reference cycles after the release by its own counter `por`, and keeps running through a
+  warm reboot (emu has no stage-2 reset port; the Template ties its `rst` to 0). `por` is the one reset in our files
+  that rests on a power-up value (`4'hF`): its clock has no edge before the release, the shared text's own basis;
+  the compile's `powerup.txt` must not list it (`powerup.py` stops the build if it does). Each
   has a location assignment in the qsf outside bank 3A; the qsf has no `CLOCK_SPINE` line. Integer-N cannot make
-  24.576 MHz exactly from 50: the IP's achieved frequencies are in its `.ip` after ipgen.
+  24.576 MHz exactly from 50. ipgen's counters at a 50 MHz reference (VCO / C): `pll_ddr` 3200/32 = 100 MHz,
+  `pll_pix` 2970/20 = 148.5 MHz on both outputs with outclk1 at 3367 ps (180 degrees), `pll_audio` 2900/118 =
+  24.5763 MHz (+11 ppm), the core's `pll` 3200/160 = 20 MHz. Each IOPLL cell is `<instance>|de25_pll_<name>|
+  tennm_ph2_iopll`, the names the qsf's location assignments use.
 - The scan-out block (`sys/de25/de25_fb_regs.sv`, LW `0x1_2000`, DESIGN.md 2.6) is built under
   `MISTER_DE25_VIDEO` with `SHELL_CAPS` bits 1 (DDR), 2 (scan-out, HDMI) and 3 (audio).
 
@@ -139,14 +146,21 @@ releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
 - The scan-out block is the framebuffer's only writer: command 0x2F is accepted and ignored (its `LFB_*` reach emu,
   never `ascal`); the PLL words of 0x20 likewise (`pll_pix` is fixed), and there is no direct video. `CTRL`,
   `BASE` (CPU address; `ascal` gets `BASE - 0x8000_0000`), `WIDTH`, `HEIGHT`, `STRIDE` are latched at a frame
-  boundary (the HDMI vsync) by `de25_fb_scan` and cross to `ascal`'s framebuffer nets on `clk_sys`, format
-  XRGB8888. A setting outside WIDTH 1-1920, HEIGHT 1-1080, STRIDE < 16384 and >= WIDTH x 4, or BASE below
-  `0x8000_0000` or above 4 GiB, with `CTRL` set, shows black and is not accepted. The output window is the largest
-  one of the framebuffer's aspect, centred. STATUS: frames (31:16), the ADV7513 walk done (7) and NACKed (8), scale
-  0 (6:4), accepted (3), idle (2: set only after a whole interval between two frame boundaries in which `vbuf` took
-  no read outside `ascal`'s scratch, so the framebuffer reads have stopped), read error (1: `ddr_axi4`'s `rerr`, or
-  its `oob` count moving, e.g. a frame past the window), underrun (0: never set). The scan-out latch is new logic
-  on `clk_lw` (V16).
+  boundary (the HDMI vsync, taken at most two `clk_lw` cycles late if a store just landed) by `de25_fb_scan` and
+  cross to `ascal`'s framebuffer nets on `clk_sys` at the boundary only, format XRGB8888. Valid: BASE_HI 0, WIDTH
+  1-1920, HEIGHT 1-1080, STRIDE < 16384 and >= WIDTH x 4, and the region `ascal` reads inside `[0x9F80_0000,
+  0xC000_0000)`: from BASE (at or above the end of `ascal`'s scratch, both bounds from `sys_top_de25`'s
+  `ASCAL_RAMBASE`, `ASCAL_RAMSIZE` and `DDR_WIN_*`) to BASE + (HEIGHT + 1) x STRIDE + ceil(WIDTH x 4 / `N_BURST`)
+  x `N_BURST`: `ascal` reads two lines past the last when its window is at least three times the frame's height,
+  each in whole `N_BURST`-byte bursts (`ascal.vhd`'s `o_adrs` and `o_vacpt`; the derivation is `de25_fb_scan`'s
+  contract). The bench's 4x frame ending exactly at `0xC000_0000` is read with `oob` unmoved. An invalid setting
+  with `CTRL` set shows black and is not accepted. The output window is the largest one of the framebuffer's aspect,
+  centred. STATUS: frames (31:16), the ADV7513 walk done (7) and NACKed (8), scale 0 (6:4), accepted (3), idle (2:
+  set only after a whole interval between
+  two frame boundaries in which `vbuf` took no read outside `ascal`'s scratch while the block owned `ascal`'s
+  framebuffer mode, so the block's reads have stopped; a core's own `MISTER_FB` reads do not hold it), read error
+  (1: `ddr_axi4`'s `rerr`, or its `oob` count moving, from any port), underrun (0: never set). The scan-out latch is
+  new logic on `clk_lw` (V16).
 - The ADV7513 is initialised once after the pixel domain's reset from `de25_hdmi_out`'s table (Buildroot's
   `de25_adv7513_init.v`, GPL, plus Main_MiSTer's I2S audio registers): RGB 4:4:4, HDMI mode, I2S 16-bit 48 kHz.
   Nothing else writes it. Register `0xBA` (table entry 38) is the input clock delay, the knob if the picture
@@ -154,19 +168,45 @@ releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
   supply), the vendor's project qsf and Buildroot's `docs/de25-base-image.md` agree (unverified on a board).
 - The top bench's `v50`/`v100` arms run `ascal` as GHDL's netlist with every register, memory and input X read as 0
   (as Verilator's `--x-initial 0`; the device powers up at 0), and `sys/osd.v` from a copy whose registers without
-  an initial value get 0; nothing else of either file changes. They check the frame boundary, BASE's offset, idle,
-  the R/B order on the pins, black for an invalid setting, 0x2F ignored, `HDMI_TX_CLK` at 180 degrees, RUN, and the
-  scratch rule, each with a mutant in `tb/de25/top_faults.txt`; the ADV7513 is absent (its walk ends NACKed).
+  an initial value get 0; nothing else of either file changes. They check the frame boundary, BASE's offset, idle
+  (and a core's own framebuffer not holding it), the R/B order and two-clock latency on the pins, the core's picture
+  with `CTRL` 0, black for each refused setting, the region's top edge, 0x2F ignored, `HDMI_TX_CLK` at 180 degrees,
+  RUN, a SLVERR read, and the scratch rule, each with a mutant in `tb/de25/top_faults.txt`. `v50` has an ADV7513
+  model that ACKs and records the table; `v100` has none (the walk ends NACKed). The Template core's counters skip
+  to a 33 x 18 frame (its lfsr held at 0), and the bench's F2SDRAM slave keeps what is written to the scratch, so
+  the core's picture reaches the pins.
 - `ddr_axi4` (FB's) has `RD_OUT` 4, `WR_OUT` 4, `MAXB` 16 (its hazard compares, 12 at `WR_OUT` 4, are a timing item
   for compile 2); ram1 is the core's `DDRAM_*` on `DDRAM_CLK`, ram2 `ddr_svc` on `clk_audio` (the framebuffer
   palette; ALSA is not built: the DE10's rides the HPS SPI master this HPS subsystem does not export), vbuf
   `ascal`. `DDR_CTRL.RUN` and `SHELL_STAT.ddr_idle` cross between `clk_br` and `clk_ddr` through `lw_cdc` cells.
-  Its client clocks (`DDRAM_CLK`, `clk_audio`) must stay at or below 160 MHz: its Gray buses' 5 ns skew groups.
+  `SHELL_STAT.ddr_idle` reads 1 while stage 2 is held (not released: RUN 0, the master in reset) and otherwise
+  follows `ddr_axi4`'s idle. Its client clocks (`DDRAM_CLK`, `clk_audio`) must stay at or below 160 MHz: its Gray
+  buses' 5 ns skew groups.
 - `DDR_STAT` (shell word `0x01C`, from shell version 2, `SHELL_GEN` `0x0001_0002`; version 1 reads 0 there): read
   only, stores dropped, 0 at reset and without the video macro. Bits 15:0 `ddr_axi4`'s `oob` count (saturating),
   16 its sticky `rerr`, 17 ram1's cross-clock port open, 18 ram2's (`port_open`; the Template ties `DDRAM_CLK` to
   0, so its ram1 stays closed). The bits cross from `dstat_lwx` (`clk_ddr`) through `lw_sync`, the count through one
   `lw_xfer` (`doob_xfer`); while `clk_ddr` is stopped the word holds its last value.
+
+## Divergences (from the DE10 build and from BR's `docs/de25-base-image.md`)
+
+| what | here | why |
+|---|---|---|
+| `hdmi_audio_96k`, `dvi_mode`, `hdmi_limited` | not honoured: I2S at 48 kHz, HDMI mode, full range | the ADV7513 table is fixed in the fabric; no host I2C here |
+| scan-out STRIDE | 16384 and above refused (black, not accepted); BR accepts it | `ascal`'s stride has 14 bits |
+| scan-out BASE | below `0x9F80_0000` refused; BR's window starts at `0x8000_0000` | `ddr_axi4`'s window and `ascal`'s scratch: such a frame could not be read whole |
+| direct video, ALSA, analog, S/PDIF | none | the pixel clock is fixed; the HPS SPI master is not exported; no such outputs |
+
+## Open items
+
+- No write fence on `vbuf` (wave 1): the scaler's writes stay in its scratch by `ascal`'s arithmetic (the generics
+  check in the bench wrapper, `ascal_ddr`'s measurement, the top bench's scratch rule), not by construction;
+  `ddr_axi4`'s window reaches only tiles reserved from Linux.
+- The PLL sites are device sites: `IOPLL_X106_Y53_N346` (bank 6D) is where the baseline's own fit places its
+  fabric-feeding `sys_pll` on V16; `IOPLL_X63_Y0_N84/N0/N91` (bottom edge, not bank 3A) are sites the public DE25
+  port's projects use, with a reference in their own bank. Ours take V16 through the core clock network: compile 2's
+  plan stage proves or refuses them (fallback: a second clock pin); `lint-a5.sh --fit-report` checks each lands at its
+  assignment.
 
 ## Shared-file sites (each under `MISTER_DE25`; `tb/de25/de10_same.sh` proves the DE10 text unchanged)
 
