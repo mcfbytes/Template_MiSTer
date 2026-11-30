@@ -62,8 +62,9 @@ always @(posedge dut.sys_top.clk_sys) e_sys = e_sys + 1;
 always @(posedge dut.clk50)           e_50  = e_50 + 1;
 always @(posedge dut.clk_lw)          e_lw  = e_lw + 1;
 `ifdef MISTER_DE25_VIDEO
-integer e_ddr = 0, e_hdmi = 0, e_aud = 0;   // our PLLs' clocks
+integer e_ddr = 0, e_hdmi = 0, e_aud = 0, e_ddrf = 0;   // our PLLs' clocks (clk_ddr: pll_ddr's gated copy)
 always @(posedge dut.sys_top.clk_ddr)   e_ddr  = e_ddr + 1;
+always @(posedge dut.sys_top.clk_ddr_f) e_ddrf = e_ddrf + 1;   // pll_ddr's free output: the F2SDRAM port's clock
 always @(posedge dut.sys_top.clk_hdmi)  e_hdmi = e_hdmi + 1;
 always @(posedge dut.sys_top.clk_audio) e_aud  = e_aud + 1;
 `endif
@@ -238,19 +239,32 @@ end
 integer x_act_busy = 0;
 always @(posedge dut.sys_top.clk_lw)
 	if (dut.sys_top.fb_scan.go === 1'b1 && dut.sys_top.fb_scan.x_act.s_busy === 1'b1) x_act_busy = x_act_busy + 1;
-// the F2SDRAM port's reset is rst_ddr itself, at every clk_ddr edge (and while clk_ddr has none, both asserted)
-integer f2s_rst_n = 0, f2s_rst_bad = 0;
-always @(posedge dut.sys_top.clk_ddr) begin
+// the F2SDRAM port's reset is the port's own cell (ninit_done | h2f_reset | ~locked, not the release) at every edge
+// of its clock; the port's clock is pll_ddr's free output; before the release, with the port out of reset, every
+// master VALID is low and ddr_axi4 is held in reset with RUN 0
+integer f2s_rst_n = 0, f2s_rst_bad = 0, pre_port_n = 0, pre_port_bad = 0;
+always @(posedge dut.sys_top.clk_ddr_f) begin
 	f2s_rst_n = f2s_rst_n + 1;
-	if (dut.hps.f2sdram_rst_reset !== dut.sys_top.rst_ddr) begin
-		if (f2s_rst_bad == 0) $display("FAIL f2sdram_rst_reset %b with rst_ddr %b at %0t ps", dut.hps.f2sdram_rst_reset,
-		                               dut.sys_top.rst_ddr, $time);
+	if (dut.hps.f2sdram_clk_clk !== dut.sys_top.clk_ddr_f || dut.hps.f2sdram_rst_reset !== dut.sys_top.rst_port) begin
+		if (f2s_rst_bad == 0) $display("FAIL the F2SDRAM port: clock %b, reset %b with the port cell's %b at %0t ps",
+		                               dut.hps.f2sdram_clk_clk, dut.hps.f2sdram_rst_reset, dut.sys_top.rst_port, $time);
 		f2s_rst_bad = f2s_rst_bad + 1;
+	end
+	if (dut.sys_top.released !== 1'b1 && dut.ninit_done === 1'b0 && dut.hps.hrst === 1'b0 &&
+	    dut.hps.f2sdram_rst_reset === 1'b0) begin
+		pre_port_n = pre_port_n + 1;
+		if (dut.f2s_arvalid !== 1'b0 || dut.f2s_awvalid !== 1'b0 || dut.f2s_wvalid !== 1'b0 ||
+		    dut.sys_top.rst_ddr !== 1'b1 || dut.sys_top.ddr_run_d !== 1'b0) begin
+			if (pre_port_bad == 0) $display("FAIL before the release (%0t ps): VALIDs %b%b%b, rst_ddr %b, RUN %b", $time,
+			    dut.f2s_arvalid, dut.f2s_awvalid, dut.f2s_wvalid, dut.sys_top.rst_ddr, dut.sys_top.ddr_run_d);
+			pre_port_bad = pre_port_bad + 1;
+		end
 	end
 end
 // each video domain leaves reset only with its PLL locked
 integer lock_bad = 0;
-always @(posedge dut.sys_top.clk_ddr)   if (dut.sys_top.rst_ddr === 1'b0 && dut.sys_top.ddr_locked !== 1'b1) lock_bad = lock_bad + 1;
+always @(posedge dut.sys_top.clk_ddr_f) if ((dut.sys_top.rst_ddr === 1'b0 || dut.sys_top.rst_port === 1'b0) &&
+                                            dut.sys_top.ddr_locked !== 1'b1) lock_bad = lock_bad + 1;
 always @(posedge dut.sys_top.clk_hdmi)  if (dut.sys_top.rst_hdmi === 1'b0 && dut.sys_top.pix_locked !== 1'b1) lock_bad = lock_bad + 1;
 always @(posedge dut.sys_top.clk_audio) if (dut.sys_top.rst_aud === 1'b0 && dut.sys_top.aud_locked !== 1'b1) lock_bad = lock_bad + 1;
 `ifdef DE25_TB_RAMCLK
@@ -540,8 +554,8 @@ task automatic video_path;
 		expect32("every taken boundary found the word's crossing free (x_act busy)", x_act_busy, 32'd0);
 		expect32("every vbuf cycle classified as the bench classifies it (fb_rd)", cls_bad, 32'd0);
 		if (f2s_rst_n > 1000 && f2s_rst_bad == 0)
-			$display("  ok f2sdram_rst_reset is rst_ddr at every clk_ddr edge (%0d)", f2s_rst_n);
-		else begin $display("FAIL f2sdram_rst_reset differs from rst_ddr at %0d of %0d clk_ddr edges", f2s_rst_bad,
+			$display("  ok the F2SDRAM port: pll_ddr's free clock and its own reset cell at every edge (%0d)", f2s_rst_n);
+		else begin $display("FAIL the F2SDRAM port's clock or reset differs at %0d of %0d clk_ddr_f edges", f2s_rst_bad,
 		                    f2s_rst_n); fails = fails + 1; end
 `ifdef DE25_TB_RAMCLK
 		// an out-of-window DDRAM read: oob counts it in DDR_STAT, and STATUS bit 1 (read error) sets, W1C clears it
@@ -686,6 +700,18 @@ task automatic pad_path;
 		rd(PSTAT, d);
 		expect1("with the pad traffic: PAIR_STAT overflow", d[0], 1'b0);
 		expect32("with the pad traffic: PAIR_STAT overflow count", {16'd0, d[31:16]}, 32'd0);
+	end
+endtask
+
+// the boot firmware's bridge enable (hps_subsys_bfm's load_handshake): no timeout, the flush within its bound
+task automatic fw_handshake(input string pass);
+	integer to, fc;
+	begin
+		dut.hps.load_handshake(to, fc);
+		if (to == 0)
+			$display("  ok %sthe firmware's handshake (fpgahsreq/ack, the F2SDRAM flush, the deassert) completes, flush in %0d cycles",
+			         pass, fc);
+		else begin $display("FAIL %sthe firmware's handshake: %0d timeouts", pass, to); fails = fails + 1; end
 	end
 endtask
 
@@ -851,6 +877,8 @@ initial begin
 	wait (dut.ninit_done === 1'b0);
 	$display("top_tb: ninit_done fell at %0t ps, bridge clock %0d MHz", $time, 500000 / BR_HALF_PS);
 	repeat (40) @(posedge CLOCK1_50);
+	// 0a: the boot firmware's bridge enable after the load, before any release
+	fw_handshake("after the load, before the release: ");
 
 	// 1
 	rd(SH + 0, d);  expect32("SHELL_MAGIC", d, 32'h41355348);
@@ -876,9 +904,15 @@ initial begin
 	expect32("CLK_50M edges before the release", e_50, 0);
 	expect32("window clock edges before the release", e_lw, 0);
 `ifdef MISTER_DE25_VIDEO
-	expect32("clk_ddr, clk_hdmi, clk_audio edges before the release (our PLLs held)", e_ddr + e_hdmi + e_aud, 0);
-	expect1("rst_f2s asserted before the release", dut.rst_f2s, 1'b1);
-	expect1("f2sdram_rst_reset asserted before the release", dut.hps.f2sdram_rst_reset, 1'b1);
+	expect32("clk_ddr (gated), clk_hdmi, clk_audio edges before the release", e_ddr + e_hdmi + e_aud, 0);
+	if (e_ddrf > 100) $display("  ok the F2SDRAM port's clock runs before the release (%0d edges)", e_ddrf);
+	else begin $display("FAIL the F2SDRAM port's clock before the release: %0d edges", e_ddrf); fails = fails + 1; end
+	expect1("the F2SDRAM port out of reset before the release", dut.hps.f2sdram_rst_reset, 1'b0);
+	expect1("ddr_axi4 held in reset before the release", dut.sys_top.rst_ddr, 1'b1);
+	expect1("RUN 0 before the release", dut.sys_top.ddr_run_d, 1'b0);
+	if (pre_port_n > 100 && pre_port_bad == 0)
+		$display("  ok before the release (%0d port clock edges): VALIDs low, ddr_axi4 in reset, RUN 0", pre_port_n);
+	else begin $display("FAIL before the release: %0d of %0d port clock edges bad", pre_port_bad, pre_port_n); fails = fails + 1; end
 `endif
 	rd(WIN + 'h00, d);  expect32("a window read before the release", d, 32'hDEADBEEF);
 	rd(WIN + 'h18, d);  expect32("ENABLE before the release", d, 32'hDEADBEEF);
@@ -1014,6 +1048,7 @@ initial begin
 `endif
 	dut.hps.hrst = 1'b0;
 	repeat (10) @(posedge CLOCK1_50);
+	fw_handshake("after a warm reboot, before the release: ");
 	rd(SH + 0, d);      expect32("after the reboot: SHELL_MAGIC", d, 32'h41355348);
 	rd(PMAGIC, d);      expect32("after the reboot: PAIR_MAGIC", d, 32'h5CA623A4);
 	rd(FCTRL, d);       expect32("after the reboot: FABRIC_CTRL", d, 32'd0);

@@ -682,6 +682,41 @@ task automatic h2f_read(input [37:0] a, output [127:0] d);
 endtask
 
 // the warm-reset handshake: request, then the acknowledge within MAX_CYC bridge cycles, then release
+// The boot firmware's bridge enable after a load (TF-A's socfpga_reset_manager, as the image's maintainers read it):
+// fpgahsreq (this conduit's request) until fpgahsack, then the F2SDRAM port's flush request and its acknowledge,
+// which the HPS answers on the port's own clock (modelled: FLUSH_EDGES f2sdram_clk edges after the request), then
+// fpgahsreq low until fpgahsack falls. Each wait gives up after HS_BOUND bridge cycles (the firmware's 300 ms,
+// scaled): the firmware prints a timeout and carries on, so this task returns the timeouts instead of stopping.
+localparam integer HS_BOUND = 4000, FLUSH_EDGES = 8;
+integer f2s_edges = 0;
+always @(posedge f2sdram_clk_clk) f2s_edges = f2s_edges + 1;
+task automatic load_handshake(output integer timeouts, output integer flush_cyc);
+	integer c, e0;
+	begin
+		timeouts = 0;
+		@(posedge clk); #0.1;
+		wrst_req = 1'b1;
+		c = 0;
+		while (h2f_warm_reset_handshake_reset_ack !== 1'b1 && c < HS_BOUND) begin @(posedge clk); #0.1; c = c + 1; end
+		if (h2f_warm_reset_handshake_reset_ack !== 1'b1) begin
+			$display("  -- hps_subsys BFM: fpgahsack timeout"); timeouts = timeouts + 1;
+		end
+		e0 = f2s_edges; c = 0;
+		while (f2s_edges - e0 < FLUSH_EDGES && c < HS_BOUND) begin @(posedge clk); #0.1; c = c + 1; end
+		flush_cyc = c;
+		if (f2s_edges - e0 < FLUSH_EDGES) begin
+			$display("  -- hps_subsys BFM: F2SDRAM flush timeout (%0d port clock edges)", f2s_edges - e0);
+			timeouts = timeouts + 1;
+		end
+		wrst_req = 1'b0;
+		c = 0;
+		while (h2f_warm_reset_handshake_reset_ack !== 1'b0 && c < HS_BOUND) begin @(posedge clk); #0.1; c = c + 1; end
+		if (h2f_warm_reset_handshake_reset_ack !== 1'b0) begin
+			$display("  -- hps_subsys BFM: fpgahsack deassert timeout"); timeouts = timeouts + 1;
+		end
+	end
+endtask
+
 task automatic warm_handshake(output integer cyc);
 	begin
 		@(posedge clk); #0.1;

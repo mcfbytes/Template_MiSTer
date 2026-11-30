@@ -53,9 +53,9 @@ printf '`define BUILD_DATE "000000"' > "$O/build_id.v"
 # xcheck.vh: every register the shell's own files declare with `DE25_I, by clock domain (the always block that
 # assigns it), checked for X just after its domain's reset ends. A domain whose clock never runs (its reset never
 # ends, e.g. the DDR stand-in when the core ties DDRAM_CLK low) is reported and skipped.
-python3 -I - "$O/xcheck.vh" de25/de25_top.sv sys/de25/sys_top_de25.sv <<'PYEOF'
+python3 -I - "$O/xcheck.vh" de25/de25_top.sv sys/de25/sys_top_de25.sv sys/de25/de25_fb_scan.sv <<'PYEOF'
 import re, sys
-dst, top, sysf = sys.argv[1:4]
+dst, top, sysf, scanf = sys.argv[1:5]
 BASE = {'MISTER_DE25', 'MISTER_LW', 'MISTER_LW_PAD', 'MISTER_LW_EVT'}   # top.sh's DEFS
 def pre(src, defs):
     # the `ifdef/`ifndef/`elsif/`else/`endif lines, evaluated against defs (only these decide what is kept)
@@ -103,13 +103,17 @@ def domains(text):
         sys.exit('top.sh: registers with no clocked always block: ' + ', '.join(sorted(left)))
     return dom
 RST = {'clk_br': 'rst_br', 'clk_lw': 'rst_lw', 'clk50': 'rst_50', 'clk_sys': 'rst_sys', 'clk_vid': 'rst_vid', 'ram_clk': 'rst_ram',
-       'clk': 'rst', 'clk_f2s': 'rst_f2s', 'clk_ddr': 'rst_ddr', 'clk_hdmi': 'rst_hdmi', 'clk_audio': 'rst_aud'}
+       'clk': 'rst', 'clk_f2s': 'rst_f2s', 'clk_ddr': 'rst_ddr', 'clk_ddr_f': 'rst_ddr', 'clk_hdmi': 'rst_hdmi', 'clk_audio': 'rst_aud'}
 def collect():
     groups = []   # (reset net, [registers])
     for clk, regs in domains(body(top, 'de25_top')).items():
         groups.append(('dut.' + RST[clk], ['dut.' + r for r in sorted(regs)]))
     for clk, regs in domains(body(sysf, 'sys_top_de25')).items():
         groups.append(('dut.sys_top.' + RST[clk], ['dut.sys_top.' + r for r in sorted(regs)]))
+    if 'MISTER_DE25_VIDEO' in DEFS:   # the scan-out block's registers on pll_ddr's free clock (DE25_I)
+        for clk, regs in domains(body(scanf, 'de25_fb_scan')).items():
+            p = 'dut.sys_top.fb_scan.'
+            groups.append((p + RST[clk], [p + r for r in sorted(regs)]))
     for inst in ('sync_v', 'sync_h'):
         for clk, regs in domains(body(sysf, 'de25_sync_fix')).items():
             p = 'dut.sys_top.%s.' % inst
@@ -234,8 +238,8 @@ arg() {   # the run of a name: half_ps defines
 		x100) echo "5000 -DDE25_TB_XSTART";;
 		z50) echo "10000 -DDE25_TB_XSTART -DDE25_TB_RS0";;
 		i50) echo "10000";;
-		v50) echo "10000 -DDE25_TB_XSTART $VIDEO";;
-		v100) echo "5000 -DDE25_TB_XSTART -DDE25_TB_RAMCLK $VIDEO";;
+		v50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO";;
+		v100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO";;
 	esac
 }
 
