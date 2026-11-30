@@ -167,6 +167,7 @@ reg never1 = 1'b0;             // arm Q: ram1's clock never runs
 reg [1:0] khold = 2'b00;       // arm K: client clocks held stopped
 reg [1:0] kx = 2'b00;          // arm O: clients whose port is closed by the clk side's lone reset
 real P1 = 18.626, P2 = 40.690;
+real PMX = 60.0;   // hold_resets' unit: the slowest client period, at least 60 ns
 always #(clkp / 2000.0) clk = ~clk;
 always begin #(P1 / 2.0); if (!c1_stop || c1) c1 = ~c1; end
 always begin #(P2 / 2.0); if (!c2_stop || c2) c2 = ~c2; end
@@ -183,6 +184,7 @@ wire [127:0] wd3, rdd3;
 wire  [7:0] be1, be2;
 wire [15:0] be3;
 wire        idle, rerr;
+wire  [1:0] popen;
 wire [15:0] oob;
 
 wire  [4:0] awid, arid;
@@ -203,7 +205,7 @@ reg   [4:0] bid = 5'd0, rid = 5'd0;
 
 ddr_axi4 #(.RD_OUT(RD_OUT), .WR_OUT(WR_OUT), .MAXB(MAXB), .DA(DA)) dut
 (
-	.clk(clk), .rst(rst), .run(run), .idle(idle), .oob(oob), .rerr(rerr),
+	.clk(clk), .rst(rst), .run(run), .idle(idle), .oob(oob), .rerr(rerr), .port_open(popen),
 	.ram1_clk(c1), .rst_ram1(rst1), .ram1_reset_req(rq1), .ram1_address(a1), .ram1_burstcount(bc1),
 	.ram1_waitrequest(wq1), .ram1_readdata(rdd1), .ram1_readdatavalid(rv1), .ram1_read(rd1),
 	.ram1_writedata(wd1), .ram1_byteenable(be1), .ram1_write(wr1),
@@ -592,7 +594,8 @@ endtask
 // ---------------------------------------------------------------- watchdog
 // A hang fails the arm within a few milliseconds of simulated time: a client operation (a burst taken and its
 // words back, a ddr_svc request, a ddram request) that has not finished in WD_NS, or a drain that never comes.
-localparam integer WD_NS = 2_000_000;
+integer WD_NS = 2_000_000;      // scaled with the slowest client clock (main)
+integer WSC = 1;                // the same scale for the bench's own clk-counted waits
 task wd_fail(input string msg);
 	begin
 		errors = errors + 1;
@@ -626,7 +629,7 @@ task wait_clients_idle;
 		while ((!c1_stop && !kx[0] && (cl1.busy || cl1.pend_n())) || (!c2_stop && !kx[1] && (cl2.busy || cl2.pend_n())) ||
 		       cl3.busy || cl3.pend_n()) begin
 			@(posedge clk); n = n + 1;
-			if (n > 200000) wd_fail($sformatf("clients did not drain: owed %0d %0d %0d words", cl1.pend_n(), cl2.pend_n(), cl3.pend_n()));
+			if (n > 200000 * WSC) wd_fail($sformatf("clients did not drain: owed %0d %0d %0d words", cl1.pend_n(), cl2.pend_n(), cl3.pend_n()));
 		end
 	end
 endtask
@@ -638,7 +641,7 @@ task wait_quiet(input integer m);
 		while (q < m) begin
 			@(posedge clk); n = n + 1;
 			q = slave_quiet() ? q + 1 : 0;
-			if (n > 200000) wd_fail("AXI did not go quiet");
+			if (n > 200000 * WSC) wd_fail("AXI did not go quiet");
 		end
 	end
 endtask
@@ -675,9 +678,9 @@ endtask
 task hold_resets;
 	begin
 		rst <= 1'b1; rst1 <= 1'b1; rst2 <= 1'b1;
-		#(8 * 60.0 + 8 * clkp / 1000.0);
+		#(8 * PMX + 8 * clkp / 1000.0);
 		c1_stop = never1; c2_stop = 1'b0;
-		#(8 * 60.0);
+		#(8 * PMX);
 		release_resets;
 	end
 endtask
@@ -941,11 +944,63 @@ always @(posedge clk) if (!rst) begin
 end
 integer n_kmid = 0;
 
+reg fchk_off = 1'b0;   // arm F: deposited pointers, until the reset
+// Every cross-clock FIFO: the reader never takes an entry the writer did not write (ddr_fifo_chk). A pointer that
+// moved under the reader (a lone reset published through) shows as a take with nothing written.
+ddr_fifo_chk #(.NM("ram1 f_cmd")) chk_ram1_f_cmd (
+	.w_clk(dut.p_ram1.f_cmd.w_clk), .w_ev(dut.p_ram1.f_cmd.w_push && !dut.p_ram1.f_cmd.w_full && !dut.p_ram1.f_cmd.w_rst),
+	.r_clk(dut.p_ram1.f_cmd.r_clk), .r_rst(dut.p_ram1.f_cmd.r_rst), .r_ev(dut.p_ram1.f_cmd.r_pop && dut.p_ram1.f_cmd.r_v));
+ddr_fifo_chk #(.NM("ram1 f_wr")) chk_ram1_f_wr (
+	.w_clk(dut.p_ram1.f_wr.w_clk), .w_ev(dut.p_ram1.f_wr.w_push && !dut.p_ram1.f_wr.w_full && !dut.p_ram1.f_wr.w_rst),
+	.r_clk(dut.p_ram1.f_wr.r_clk), .r_rst(dut.p_ram1.f_wr.r_rst), .r_ev(dut.p_ram1.f_wr.r_pop && dut.p_ram1.f_wr.r_v));
+ddr_fifo_chk #(.NM("ram1 f_rd")) chk_ram1_f_rd (
+	.w_clk(dut.p_ram1.f_rd.w_clk), .w_ev(dut.p_ram1.f_rd.w_push && !dut.p_ram1.f_rd.w_full && !dut.p_ram1.f_rd.w_rst),
+	.r_clk(dut.p_ram1.f_rd.r_clk), .r_rst(dut.p_ram1.f_rd.r_rst), .r_ev(dut.p_ram1.f_rd.r_pop && dut.p_ram1.f_rd.r_v));
+ddr_fifo_chk #(.NM("ram2 f_cmd")) chk_ram2_f_cmd (
+	.w_clk(dut.p_ram2.f_cmd.w_clk), .w_ev(dut.p_ram2.f_cmd.w_push && !dut.p_ram2.f_cmd.w_full && !dut.p_ram2.f_cmd.w_rst),
+	.r_clk(dut.p_ram2.f_cmd.r_clk), .r_rst(dut.p_ram2.f_cmd.r_rst), .r_ev(dut.p_ram2.f_cmd.r_pop && dut.p_ram2.f_cmd.r_v));
+ddr_fifo_chk #(.NM("ram2 f_wr")) chk_ram2_f_wr (
+	.w_clk(dut.p_ram2.f_wr.w_clk), .w_ev(dut.p_ram2.f_wr.w_push && !dut.p_ram2.f_wr.w_full && !dut.p_ram2.f_wr.w_rst),
+	.r_clk(dut.p_ram2.f_wr.r_clk), .r_rst(dut.p_ram2.f_wr.r_rst), .r_ev(dut.p_ram2.f_wr.r_pop && dut.p_ram2.f_wr.r_v));
+ddr_fifo_chk #(.NM("ram2 f_rd")) chk_ram2_f_rd (
+	.w_clk(dut.p_ram2.f_rd.w_clk), .w_ev(dut.p_ram2.f_rd.w_push && !dut.p_ram2.f_rd.w_full && !dut.p_ram2.f_rd.w_rst),
+	.r_clk(dut.p_ram2.f_rd.r_clk), .r_rst(dut.p_ram2.f_rd.r_rst), .r_ev(dut.p_ram2.f_rd.r_pop && dut.p_ram2.f_rd.r_v));
+
+// A closed c side delivers nothing (the contract's ruling): readdatavalid only after a cycle the side read open.
+reg c1_open_d = 1'b0, c2_open_d = 1'b0;
+always @(posedge c1) begin
+	if (!rst1 && rv1 === 1'b1 && !c1_open_d) `ERR("ram1: a word delivered by a closed c side")
+	c1_open_d <= dut.p_ram1.c_open;
+end
+always @(posedge c2) begin
+	if (!rst2 && rv2 === 1'b1 && !c2_open_d) `ERR("ram2: a word delivered by a closed c side")
+	c2_open_d <= dut.p_ram2.c_open;
+end
+
 // arm O: one side of open cross-clock ports reset alone, mid-traffic, every clock running. which 0/1: ram1's or
 // ram2's c side; 2: the clk side (both cross ports at once). The port must close and stay closed (after the
 // bursts it had granted complete) until its other side's reset; the others stay exact and idle still rises.
 integer n_omid = 0;
-task oside(input integer which);
+// dly: the c side's reset code reaches the clk side late, its synchronised value held for longer than a moved
+// Gray pointer takes to cross, so the clk side is still open when any pointer the reset moved would arrive: the
+// c side's pointer hold through its reset is all that keeps a stale entry from being read.
+reg  [1:0] hold_hc;
+integer    n_odly = 0;
+task code_late(input integer which);
+	integer n;
+	begin
+		if (which == 0) begin hold_hc = dut.p_ram1.g_hs.hc_s; force dut.p_ram1.g_hs.hc_s = hold_hc; end
+		else begin hold_hc = dut.p_ram2.g_hs.hc_s; force dut.p_ram2.g_hs.hc_s = hold_hc; end
+		if ((which == 0 ? dut.p_ram1.f_cmd.rp : dut.p_ram2.f_cmd.rp) != 0 && (which == 0 ? `PORT_EMPTY(dut.p_ram1) : `PORT_EMPTY(dut.p_ram2)))
+			n_odly = n_odly + 1;
+		// the moved Gray could reach clk two c periods and three clk cycles after the reset is set
+		n = 8 + $rtoi(2.0 * ((which == 0) ? P1 : P2) * 1000.0 / clkp);
+		repeat (n) @(posedge clk);
+		if (which == 0) release dut.p_ram1.g_hs.hc_s; else release dut.p_ram2.g_hs.hc_s;
+	end
+endtask
+
+task oside(input integer which, input integer dly);
 	integer n;
 	begin
 		tmask = 7; mode = 0;
@@ -955,8 +1010,25 @@ task oside(input integer which);
 		while (n < 4000 && !(w_in_burst || arq_a.size() > 0)) begin @(posedge clk); n = n + 1; end
 		if (w_in_burst || arq_a.size() > 0) n_omid = n_omid + 1;
 		pause = 1'b1;
-		if (which == 0) begin @(posedge c1); rst1 <= 1'b1; repeat (1 + srnd(6)) @(posedge c1); rst1 <= 1'b0; end
-		else if (which == 1) begin @(posedge c2); rst2 <= 1'b1; repeat (1 + srnd(6)) @(posedge c2); rst2 <= 1'b0; end
+		// code-late: the port drained first, so its FIFOs are empty with non-zero pointers and only a moved
+		// pointer can make an entry visible
+		n = 0;
+		while (dly && n < 20000 * WSC && (which == 0 ? (cl1.busy || !`PORT_EMPTY(dut.p_ram1)) : (cl2.busy || !`PORT_EMPTY(dut.p_ram2))))
+			begin @(posedge clk); n = n + 1; end
+		if (which == 0) begin
+			@(posedge c1); rst1 <= 1'b1;
+			fork
+				if (dly) code_late(0);
+				begin repeat (1 + srnd(6)) @(posedge c1); rst1 <= 1'b0; end
+			join
+		end
+		else if (which == 1) begin
+			@(posedge c2); rst2 <= 1'b1;
+			fork
+				if (dly) code_late(1);
+				begin repeat (1 + srnd(6)) @(posedge c2); rst2 <= 1'b0; end
+			join
+		end
 		else begin
 			kx = 2'b11;
 			run <= 1'b0;                                 // RUN is the HPS's register: reset with it
@@ -968,8 +1040,15 @@ task oside(input integer which);
 			chk_off = 1'b0; dead = 1'b0;
 			cl1.oob_n = 0; cl2.oob_n = 0; cl3.oob_n = 0;
 		end
-		$display("O t=%0t: %0s reset alone%0s", $time, which == 0 ? "ram1's c side" : which == 1 ? "ram2's c side" : "the clk side",
-		         (w_in_burst || arq_a.size() > 0) ? ", a transaction in flight" : "");
+		$display("O t=%0t: %0s reset alone%0s%0s", $time, which == 0 ? "ram1's c side" : which == 1 ? "ram2's c side" : "the clk side",
+		         (w_in_burst || arq_a.size() > 0) ? ", a transaction in flight" : "", dly ? ", its code late" : "");
+		// the other side closes: at slow client clocks that takes microseconds, and the c side accepts until then
+		n = 0;
+		while ((which == 0 && dut.p_ram1.k_open) || (which == 1 && dut.p_ram2.k_open) ||
+		       (which == 2 && (dut.p_ram1.c_open || dut.p_ram2.c_open))) begin
+			@(posedge clk); n = n + 1; if (n > 2000 * WSC) wd_fail("O: the other side did not close after a lone reset");
+		end
+		if (popen !== ((which == 0) ? 2'b10 : (which == 1) ? 2'b01 : 2'b00)) `ERR($sformatf("O: port_open %b with a port closed", popen))
 		tmask = (which == 0) ? 6 : (which == 1) ? 5 : 4;
 		wait_clients_idle;
 		wait_quiet(200);       // the bursts the closed port had granted complete
@@ -1008,8 +1087,9 @@ task oside(input integer which);
 		if (which != 2) begin cl1.oob_n = 0; cl2.oob_n = 0; cl3.oob_n = 0; end
 		n = 0;
 		while (!(dut.p_ram1.k_open && dut.p_ram1.c_open && dut.p_ram2.k_open && dut.p_ram2.c_open)) begin
-			@(posedge clk); n = n + 1; if (n > 2000) wd_fail("O: a port did not open after its other side's reset");
+			@(posedge clk); n = n + 1; if (n > 2000 * WSC) wd_fail("O: a port did not open after its other side's reset");
 		end
+		if (popen !== 2'b11) `ERR($sformatf("O: port_open %b with both ports open", popen))
 		wait_clients_idle;
 		resync;
 		tmask = 7;
@@ -1060,7 +1140,7 @@ task kstop(input integer which, input integer t);
 		else begin repeat (2 + srnd(8)) @(posedge c1); rst1 <= 1'b0; end
 		n = 0;
 		while (!(which ? dut.p_ram2.k_open && dut.p_ram2.c_open : dut.p_ram1.k_open && dut.p_ram1.c_open)) begin
-			@(posedge clk); n = n + 1; if (n > 2000) wd_fail("K: the port did not open after its reset");
+			@(posedge clk); n = n + 1; if (n > 2000 * WSC) wd_fail("K: the port did not open after its reset");
 		end
 		wait_clients_idle;
 		tmask = 7;
@@ -1166,6 +1246,7 @@ endtask
 
 // arm S: the ddr_svc requester and checker, and the bench's reset requests
 integer sv_on = 0, sv_n = 0, sv_words = 0, sv_zero = 0, rq_on = 0;
+integer n_srq1w = 0;               // ram1 requests that fell inside the write burst they cut
 integer n_srq1 = 0, n_srq1p = 0, n_srq2 = 0, n_srq2p = 0, sv_t1 = 0;
 reg [63:0] sv_eq [$];
 integer    sv_ch [$];
@@ -1217,17 +1298,25 @@ initial begin : rq1_drv
 	forever begin
 		@(posedge c1);
 		if (rq_on) begin
-			if (srnd(2)) begin
+			h = srnd(3);
+			if (h == 0) begin
 				h = 0;
 				while (dd1.state != 3 && h < 5000) begin @(posedge c1); h = h + 1; end
 				repeat (srnd(4)) @(posedge c1);
+				h = 0;
+			end
+			else if (h == 1) begin                     // a short request inside a long write burst
+				h = 0;
+				while (!(dd1.state == 1 && dd1.burstcount > 12 && dd1.wi > 0) && h < 5000) begin @(posedge c1); h = h + 1; end
+				h = 1;
 			end
 			else repeat (srnd(300)) @(posedge c1);
 			if (dd1.state == 3) n_srq1p = n_srq1p + 1;
 			n_srq1 = n_srq1 + 1;
 			srq1 <= 1'b1;
-			repeat (1 + srnd(srnd(2) ? 4 : 60)) @(posedge c1);
+			repeat (1 + srnd((h == 1 || srnd(2)) ? 4 : 60)) @(posedge c1);
 			srq1 <= 1'b0;
+			if (dd1.state == 1) n_srq1w = n_srq1w + 1;
 			repeat (50 + srnd(400)) @(posedge c1);
 		end
 	end
@@ -1264,10 +1353,19 @@ initial begin : main
 	for (k = 0; k < 3; k = k + 1) begin tm_mode[k] = 0; tm_len[k] = 16; tm_words[k] = 0; tm_wwords[k] = 0; rst_ok[k] = 1; end
 	if (arm == "Q") begin never1 = 1'b1; c1_stop = 1'b1; end
 	if (seed > 1) begin P1 = 15.0 + srnd(2500) / 100.0; P2 = 30.0 + srnd(3000) / 100.0; end
+	// +p1ps/+p2ps: the client clock periods, ps (the slow- and fast-client runs)
+	if ($value$plusargs("p1ps=%d", k)) P1 = k / 1000.0;
+	if ($value$plusargs("p2ps=%d", k)) P2 = k / 1000.0;
+	// waits counted in clk scale with the slowest client against clk; the watchdog with the slowest client
+	if (P1 > PMX) PMX = P1;
+	if (P2 > PMX) PMX = P2;
+	WSC = 1 + $rtoi(((P1 > P2) ? P1 : P2) * 1000.0 / clkp / 4.0);
+	WD_NS = 2_000_000 * (1 + $rtoi(((P1 > P2) ? P1 : P2) / 50.0));
+	$display("clocks: clk %0d ps, ram1 %0.3f ns, ram2 %0.3f ns; wait scale %0d, watchdog %0d ns", clkp, P1, P2, WSC, WD_NS);
 	pause = 1'b1;
 	hold_resets;
 	t_rst_rel = $time;
-	repeat (300) @(posedge clk);   // the ports' handshakes publish their pointers
+	repeat (300 * WSC) @(posedge clk);   // the ports' handshakes publish their pointers and open
 `ifdef DDR_TB_XSTART
 	if (dut.tb_x !== 1'b0) `ERR("a register is still X after reset")
 	else $display("X: no register X after reset");
@@ -1390,9 +1488,10 @@ initial begin : main
 	end
 	else if (arm == "O") begin
 		@(posedge clk) run <= 1'b1;
-		for (k = 0; k < 9; k = k + 1) oside(k % 3);
-		$display("O: %0d lone resets of one side of an open port (%0d with a transaction in flight): closed until the other side's reset",
-		         k, n_omid);
+		for (k = 0; k < 9; k = k + 1) oside(k % 3, k >= 3 && k % 3 != 2);
+		$display("O: %0d lone resets of one side of an open port (%0d with a transaction in flight, %0d of 4 code-late on a drained port with a non-zero f_cmd read pointer): closed until the other side's reset",
+		         k, n_omid, n_odly);
+		if (n_odly == 0) `ERR("O: no code-late case on a drained port with a non-zero f_cmd read pointer")
 		tmask = 7;
 		traffic(nb_target / 8);
 		wait_quiet(300);
@@ -1417,6 +1516,7 @@ initial begin : main
 			final_compare("ram1 never clocked");
 			check_idle_falls;
 			if (dut.p_ram1.k_open || dut.p_ram1.ld) `ERR($sformatf("Q%0d: ram1's port opened with its clock never running", k))
+			if (popen !== 2'b10) `ERR($sformatf("Q%0d: port_open %b, ram1 never clocked", k, popen))
 		end
 		$display("Q: ram1 never clocked (its c-side handshake 00..11 and pointers deposited); ram2 %0d vbuf %0d bursts; idle rose each time",
 		         cl2.nbursts, cl3.nbursts);
@@ -1434,14 +1534,15 @@ initial begin : main
 		pause = 1'b1;
 		nx = 0;
 		while (dd1.state != 0 || svc.state != 0 || sv_eq.size() != 0 || srq1 || srq2) begin
-			@(posedge clk); nx = nx + 1; if (nx > 200000) wd_fail("S: the real clients did not finish");
+			@(posedge clk); nx = nx + 1; if (nx > 200000 * WSC) wd_fail("S: the real clients did not finish");
 		end
 		wait_clients_idle;
 		wait_quiet(300);
 		final_compare("final");
 		check_idle_falls;
-		$display("S: ddram %0d requests (%0d reads, %0d writes; %0d read words zero, %0d write beats empty, %0d dropped)",
-		         dd1.n_req, dd1.n_r, dd1.n_w, dd1.n_zero, dd1.n_wempty, dd1.n_wdrop);
+		$display("S: ddram %0d requests (%0d reads, %0d writes; %0d read words zero, %0d write beats empty, %0d dropped); %0d requests fell inside the burst they cut",
+		         dd1.n_req, dd1.n_r, dd1.n_w, dd1.n_zero, dd1.n_wempty, dd1.n_wdrop, n_srq1w);
+		if (n_srq1w == 0) `ERR("S: no reset request fell inside a write burst")
 		$display("S: ddr_svc %0d requests, %0d words (%0d zero); reset requests ram1 %0d (%0d on a pending read), ram2 %0d (%0d on a pending read)",
 		         sv_n, sv_words, sv_zero, n_srq1, n_srq1p, n_srq2, n_srq2p);
 		if (n_srq1p == 0 || n_srq2p == 0) `ERR("S: no reset request landed on a pending read")
@@ -1487,9 +1588,11 @@ initial begin : main
 			@(posedge clk) run <= 1'b0;
 			dead = 1'b1; chk_off = 1'b1;
 			repeat (3) @(posedge clk);
+			fchk_off = 1'b1;
 			deposit(k); deposit_sync(k);
 			repeat (40) @(posedge clk);
 			hold_resets;
+			fchk_off = 1'b0;
 			for (i = 0; i < 3; i = i + 1) @(posedge clk);
 			if (awvalid || wvalid || arvalid) `ERR($sformatf("trial %0d: an AXI valid high after reset", k))
 			slave_clear;
@@ -1823,7 +1926,7 @@ task do_write(input [31:0] ba, input integer n, input integer oob);
 	begin
 		aborted = 1'b0;
 		in_wb = 1'b1;
-		for (i = 0; i < n && !aborted; i = i + 1) begin
+		for (i = 0; i < n && !aborted && !op_hrst; i = i + 1) begin   // op_hrst: a reset inside a gap
 			if (i > 0 && rnd(100) < 4) begin write <= 1'b0; repeat (1 + rnd(4)) @(posedge clk); end
 			if (i > 0 && rnd(1000) < 4 && ddr_axi4_tb.rst_ok[CID] && ddr_axi4_tb.tm_mode[CID] == 0 && force_op == 0 && dir_op == 0 &&
 			    pr_op == 0) begin
@@ -2016,12 +2119,13 @@ always @(posedge clk) begin : fsm
 		write <= 1'b0;
 		case (state)
 			0: if (on && rnd(3) == 0) begin
-				ba = ddr_axi4_tb.part_base(0, rnd(3)) + rnd(32'h1_0000 / 8 - 16) * 8;
+				ba = ddr_axi4_tb.part_base(0, rnd(3)) + rnd(32'h1_0000 / 8 - 64) * 8;
 				address <= ba[31:3];
 				t_op = $time;
 				n_req = n_req + 1;
 				if (rnd(2)) begin
-					burstcount <= 1 + rnd(4); wi = 0; d = {ddr_axi4_tb.nz(rnd(256)), 56'h0} | rnd(32'h7FFF_FFFF) | 64'h0101_0101_0101_0101;
+					j = rnd(2) ? 64 : 4;                          // long bursts outlast a short request
+					burstcount <= 1 + rnd(j); wi = 0; d = {ddr_axi4_tb.nz(rnd(256)), 56'h0} | rnd(32'h7FFF_FFFF) | 64'h0101_0101_0101_0101;
 					writedata <= d; byteenable <= (rnd(4) == 0) ? rnd(256) : 8'hFF; write <= 1'b1; state = 1; n_w = n_w + 1;
 				end
 				else begin
@@ -2041,6 +2145,21 @@ end
 
 always @(posedge clk) if (state != 0 && $time - t_op > ddr_axi4_tb.WD_NS) ddr_axi4_tb.wd_fail("ddram client HUNG");
 
+endmodule
+
+// Counts a FIFO's entries written and taken; the reader's reset discards what is left unread.
+module ddr_fifo_chk #(parameter NM = "")
+(
+	input wire w_clk, w_ev, r_clk, r_rst, r_ev
+);
+integer np = 0, nq = 0;
+always @(posedge w_clk) if (w_ev) np = np + 1;
+always @(posedge r_clk)
+	if (r_rst) nq = np;
+	else if (r_ev) begin
+		if (nq >= np && !ddr_axi4_tb.fchk_off) `ERR($sformatf("%0s: an entry taken that was never written (%0d written, %0d taken)", NM, np, nq))
+		nq = nq + 1;
+	end
 endmodule
 
 `default_nettype wire
