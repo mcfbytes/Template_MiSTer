@@ -51,7 +51,10 @@ if not srcs:
     print('build.sh: WARNING: no synthesis report or compile log was found for the power-up report')
 # the one register of ours that rests on its power-up value (de25/rtl/pll.sv's por, 4'hF: its clock has no edge
 # before the release): listed here, the core's PLL may never leave reset or never be held, so the build stops
-dep = [r for r in rows if re.search(r'(^|[|\s])pll\|por(\[|\b)', r)]
+# named by its hierarchy (...|pll|por, ...|pll|por[3]) or by its own name beside its file ("por" ... pll.sv)
+POR_HIER = re.compile(r'(^|[|\s"])pll\|por(\[|\b)')
+POR_NAME = re.compile(r'(?<![\w|])por(\[\d+\])?(?![\w|])')
+dep = [r for r in rows if POR_HIER.search(r) or (POR_NAME.search(r) and re.search(r'\bpll\.sv\b', r))]
 if dep:
     print('build.sh: FATAL: the power-up value of de25/rtl/pll.sv por is not implemented:\n  ' + '\n  '.join(dep))
     sys.exit(1)
