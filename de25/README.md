@@ -212,7 +212,7 @@ releases the fabric. The fabric starts in two stages (DESIGN.md 2.2):
 - The PLL sites are device sites: `IOPLL_X106_Y53_N346` (bank 6D) is where the baseline's own fit places its
   fabric-feeding `sys_pll` on V16; `IOPLL_X63_Y0_N84/N0/N91` (bottom edge, not bank 3A) are sites the public DE25
   port's projects use, with a reference in their own bank. Ours take V16 through the core clock network: compile 2's
-  plan stage proves or refuses them (fallback: a second clock pin); `lint-a5.sh --fit-report` checks each lands at its
+  plan stage proves or refuses them; `lint-a5.sh --fit-report` checks each lands at its
   assignment.
 
 ## Shared-file sites (each under `MISTER_DE25`; `tb/de25/de10_same.sh` proves the DE10 text unchanged)
