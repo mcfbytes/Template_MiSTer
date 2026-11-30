@@ -154,7 +154,7 @@ module de25_top
 /////////////////////////  Declarations  ////////////////////////////////
 
 wire        ninit_done;          // the reset-release IP: high until the whole fabric is in user mode
-wire        clk_br;              // stage 1: V16 through gate_br, from ~ninit_done
+wire        clk_br;              // stage 1: V16 through gate_br, from ~ninit_done; also pll_ddr's reference
 wire        clk_fab;             // stage 2: V16 through gate_fab, from fab_clk_en
 wire        clk_lw = clk_fab;    // the LW window's bridge side
 wire        clk50  = clk_fab;    // the core's CLK_50M; the core's pll's, pll_pix's and pll_audio's reference
@@ -640,7 +640,6 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.clk_lw(clk_lw),
 	.clk50(clk50),
 	.hps_rst_n(~h2f_reset),
-	.refclk(CLOCK1_50),
 	.pll_rst(~fab_clk_en | ninit_done),
 	.clk_f2s(clk_f2s),
 	.rst_f2s(rst_f2s),

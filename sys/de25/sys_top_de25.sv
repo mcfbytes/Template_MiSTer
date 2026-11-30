@@ -66,14 +66,13 @@ module sys_top_de25
 `endif
 )
 (
-	input  wire         clk_br,       // stage 1: the bridge clock, V16 through a gate from ~ninit_done; 50 or 100 MHz
+	input  wire         clk_br,       // stage 1: the bridge clock, V16 through a gate from ~ninit_done; pll_ddr's reference
 	input  wire         rst_br,       // rst_shell: clk_br's reset (de25_top's de25_rst_sync on ninit_done | h2f_reset)
 	input  wire         ninit_done,   // the reset-release IP: high until the whole fabric is in user mode
 	output wire         fabric_release, // lw_gp's FABRIC_CTRL.RELEASE (clk_br): de25_top opens stage 2's gate on it
 	input  wire         clk_lw,       // stage 2: the LW window's bridge side, V16 through de25_top's second gate
 	input  wire         clk50,        // stage 2: CLK_50M, the key debouncer, pll_pix's and pll_audio's reference
 	input  wire         hps_rst_n,    // the HPS's fabric reset (hps_subsys h2f_reset, inverted), asynchronous
-	input  wire         refclk,       // V16 (CLOCK1_50) itself, ungated: pll_ddr's reference, at V16's own IOPLL
 	input  wire         pll_rst,      // ~fab_clk_en | ninit_done: pll_pix's, pll_audio's reset source; gate_ddr's ~enable
 	output wire         clk_f2s,      // the F2SDRAM port's clock: clk_ddr_f with the video macro, else clk_br
 	output wire         rst_f2s,      // its reset, synchronous to it
@@ -326,10 +325,13 @@ de25_rst_sync rstram_sync(.clk(ram_clk), .src(fab_src), .q(rst_ram));
 // leaves reset with its reference already running, as the core's pll does by its por count. pll_ddr runs from user
 // mode (the F2SDRAM port needs its clock for the boot firmware's handshake after every load): the port's reset ends
 // at user mode and lock, ddr_axi4's and our blocks' beside it (rst_ddr, on the same free clock) only at the release.
-// A warm reboot resets every domain with its clock running, and each domain's reset also holds until its PLL has
-// locked.
-wire rst_port, rst_pllref;
+// pll_ddr's reference is clk_br (stage 1's gated V16, open from user mode and through every warm reboot), and its
+// reset (rst_pllddr) is ninit_done through a de25_rst_sync on clk_br: the same rule as rst_pllref, and never
+// h2f_reset, so the port's clock runs through a warm reboot. A warm reboot resets every domain with its clock
+// running, and each domain's reset also holds until its PLL has locked.
+wire rst_port, rst_pllref, rst_pllddr;
 de25_rst_sync rstpll_sync(.clk(clk50), .src(pll_rst), .q(rst_pllref));
+de25_rst_sync rstpllddr_sync(.clk(clk_br), .src(ninit_done), .q(rst_pllddr));
 de25_rst_sync rstport_sync(.clk(clk_ddr_f), .src(ninit_done | ~hps_rst_n | ~ddr_locked), .q(rst_port));
 // rst_ddr also holds while rst_lw does: the clients' reset requests (reset_req, on clk_lw) are established, so
 // ddr_axi4 never leaves reset reading reset_req's power-up value through rrv_sync
@@ -1387,12 +1389,13 @@ end
 	assign fb_stride = 0;
 `endif
 
-// pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh). pll_ddr takes the pin V16 at V16's own IOPLL and runs
-// from user mode. pll_pix and pll_audio take clk50, V16 on the global network through gate_fab: their sites (the
-// bottom edge) are not IOPLLs V16's dedicated path reaches, which the fitter refuses for a pin reference, and gated,
-// they see no reference edge before the release. gate_ddr (de25_clkgate, the shell's gate entity) gives the shared
+// pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh), each on a gated global of V16. The V16 pad routes
+// to two clock loads, gate_br and gate_fab, not a third: pll_ddr (at V16's own IOPLL) takes clk_br, open from user
+// mode, so it runs before the release and through a warm reboot. pll_pix and pll_audio take clk50 (gate_fab): their
+// sites (the bottom edge) are not IOPLLs V16's dedicated path reaches, and gated, they see no reference edge before
+// the release. gate_ddr (de25_clkgate, the shell's gate entity) gives the shared
 // text clk_ddr with no edge before the release, as gate_fab does for the rest of stage 2.
-de25_pll_ddr   pll_ddr  (.refclk(refclk), .rst(ninit_done), .outclk_0(clk_ddr_f), .locked(ddr_locked));
+de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr), .outclk_0(clk_ddr_f), .locked(ddr_locked));
 de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
 de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
                          .locked(pix_locked));
