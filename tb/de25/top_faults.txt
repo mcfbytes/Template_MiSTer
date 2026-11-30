@@ -60,3 +60,7 @@ rstddr_no_rstlw|v50|sys/de25/sys_top_de25.sv|s@\.src(fab_src | rst_lw | ~ddr_loc
 pix_ref_pin|v50|sys/de25/sys_top_de25.sv|s@pll_pix  (.refclk(clk50)@pll_pix  (.refclk(refclk)@
 audio_ref_pin|v50|sys/de25/sys_top_de25.sv|s@pll_audio(.refclk(clk50)@pll_audio(.refclk(refclk)@
 pllref_rst_unsynced|v50|sys/de25/sys_top_de25.sv|s@pll_pix  (.refclk(clk50), .rst(rst_pllref)@pll_pix  (.refclk(clk50), .rst(pll_rst)@
+scan_on_port_rst|v50|sys/de25/sys_top_de25.sv|s@^\t\.rst_ddr(rst_ddr),@\t.rst_ddr(rst_port),@
+clk100_free|v50|sys/de25/sys_top_de25.sv|s@^wire        clk_100_bus = clk_ddr;@wire        clk_100_bus = clk_ddr_f;@
+ascal_avl_free|v50|sys/de25/sys_top_de25.sv|s@\.avl_clk          (clk_ddr),@.avl_clk          (clk_ddr_f),@
+axi_rage1_unreset|v100|sys/de25/ddr_axi4.sv|s@ rage0 <= 3'd0; rage1 <= 3'd0;@ rage0 <= 3'd0;@

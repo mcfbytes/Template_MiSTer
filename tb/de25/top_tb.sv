@@ -65,6 +65,21 @@ always @(posedge dut.clk_lw)          e_lw  = e_lw + 1;
 integer e_ddr = 0, e_hdmi = 0, e_aud = 0, e_ddrf = 0;   // our PLLs' clocks (clk_ddr: pll_ddr's gated copy)
 always @(posedge dut.sys_top.clk_ddr)   e_ddr  = e_ddr + 1;
 always @(posedge dut.sys_top.clk_ddr_f) e_ddrf = e_ddrf + 1;   // pll_ddr's free output: the F2SDRAM port's clock
+integer e_avl = 0;   // the shared text's own clock port on pll_ddr: ascal's Avalon side (hps_io's: clk100_edges)
+always @(posedge dut.sys_top.ascal.avl_clk) e_avl = e_avl + 1;
+`ifdef DDR_TB_XSTART
+// ddr_axi4 started at X: no register X once every one of its resets has ended (rst_ddr, ram1's, ram2's), sampled at
+// each clk_ddr_f edge from then on; a run whose ram1 clock never starts (DDRAM_CLK tied low) cannot read it
+integer axi_x_n = 0, axi_x_bad = 0;
+always @(posedge dut.sys_top.clk_ddr_f)
+	if (dut.sys_top.rst_ddr === 1'b0 && dut.sys_top.rst_ram === 1'b0 && dut.sys_top.rst_aud === 1'b0) begin
+		axi_x_n = axi_x_n + 1;
+		if (dut.sys_top.ddr_axi4.tb_x !== 1'b0) begin
+			if (axi_x_bad == 0) $display("FAIL ddr_axi4 holds an X register after its resets at %0t ps", $time);
+			axi_x_bad = axi_x_bad + 1;
+		end
+	end
+`endif
 // pll_pix's and pll_audio's references (clk50, gated): no edge before the release; and each IOPLL's reset falls
 // only after its reference has run (at least 2 edges while held)
 integer e_pixref = 0, e_audref = 0, pixref_held = 0, audref_held = 0, pllref_rel_n = 0, pllref_rel_bad = 0;
@@ -281,9 +296,12 @@ always @(posedge dut.sys_top.clk_ddr_f) begin
 	    dut.hps.f2sdram_rst_reset === 1'b0) begin
 		pre_port_n = pre_port_n + 1;
 		if (dut.f2s_arvalid !== 1'b0 || dut.f2s_awvalid !== 1'b0 || dut.f2s_wvalid !== 1'b0 ||
-		    dut.sys_top.rst_ddr !== 1'b1 || dut.sys_top.ddr_run_d !== 1'b0) begin
-			if (pre_port_bad == 0) $display("FAIL before the release (%0t ps): VALIDs %b%b%b, rst_ddr %b, RUN %b", $time,
-			    dut.f2s_arvalid, dut.f2s_awvalid, dut.f2s_wvalid, dut.sys_top.rst_ddr, dut.sys_top.ddr_run_d);
+		    dut.sys_top.rst_ddr !== 1'b1 || dut.sys_top.ddr_run_d !== 1'b0 || dut.sys_top.fb_scan.rst_ddr !== 1'b1 ||
+		    dut.sys_top.dstat_lwx !== 3'd0) begin
+			if (pre_port_bad == 0)
+				$display("FAIL before the release (%0t ps): VALIDs %b%b%b, rst_ddr %b, RUN %b, fb_scan rst_ddr %b, dstat %b",
+				         $time, dut.f2s_arvalid, dut.f2s_awvalid, dut.f2s_wvalid, dut.sys_top.rst_ddr,
+				         dut.sys_top.ddr_run_d, dut.sys_top.fb_scan.rst_ddr, dut.sys_top.dstat_lwx);
 			pre_port_bad = pre_port_bad + 1;
 		end
 	end
@@ -951,13 +969,16 @@ initial begin
 `ifdef MISTER_DE25_VIDEO
 	expect32("clk_ddr (gated), clk_hdmi, clk_audio edges before the release", e_ddr + e_hdmi + e_aud, 0);
 	expect32("pll_pix's and pll_audio's reference edges before the release", e_pixref + e_audref, 0);
+	expect32("the shared text's pll_ddr clock ports (hps_io clk_100, ascal avl_clk): edges before the release",
+	         clk100_edges + e_avl, 0);
 	if (e_ddrf > 100) $display("  ok the F2SDRAM port's clock runs before the release (%0d edges)", e_ddrf);
 	else begin $display("FAIL the F2SDRAM port's clock before the release: %0d edges", e_ddrf); fails = fails + 1; end
 	expect1("the F2SDRAM port out of reset before the release", dut.hps.f2sdram_rst_reset, 1'b0);
 	expect1("ddr_axi4 held in reset before the release", dut.sys_top.rst_ddr, 1'b1);
 	expect1("RUN 0 before the release", dut.sys_top.ddr_run_d, 1'b0);
 	if (pre_port_n > 100 && pre_port_bad == 0)
-		$display("  ok before the release (%0d port clock edges): VALIDs low, ddr_axi4 in reset, RUN 0", pre_port_n);
+		$display("  ok before the release (%0d port clock edges): VALIDs low, %s", pre_port_n,
+		         "ddr_axi4 and fb_scan's clk_ddr side in reset, RUN 0, DDR_STAT bits 0");
 	else begin $display("FAIL before the release: %0d of %0d port clock edges bad", pre_port_bad, pre_port_n); fails = fails + 1; end
 `endif
 	rd(WIN + 'h00, d);  expect32("a window read before the release", d, 32'hDEADBEEF);
@@ -1089,6 +1110,13 @@ initial begin
 		         dut.hps.n_ar - n0, dut.hps.n_aw - n1, bad, e_ddr - n2);
 		fails = fails + 1;
 	end
+`ifdef DDR_TB_XSTART
+	if (axi_x_n == 0) $display("  -- ddr_axi4's X read skipped: ram1's clock never runs here (rst_ram held)");
+	else if (axi_x_bad == 0) $display("  ok ddr_axi4 started at X: no X register after its resets (%0d edges)", axi_x_n);
+	else begin
+		$display("FAIL ddr_axi4: an X register at %0d of %0d edges after its resets", axi_x_bad, axi_x_n); fails = fails + 1;
+	end
+`endif
 	if (pllref_rel_n == 2 && pllref_rel_bad == 0)
 		$display("  ok pll_pix and pll_audio left reset once each, each with its reference running");
 	else begin
