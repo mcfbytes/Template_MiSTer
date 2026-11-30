@@ -73,6 +73,10 @@ de25/tools/build.sh --ipgen-only      # or --no-asm, --from STEP, --to STEP
 de25/tools/build.sh --detached        # prints the `docker run -d` form for a run that must outlive the shell
 ```
 
+`DE25_REFCLK_MHZ` (default 50) picks the V16 frequency the image is built for (Clocks and resets, below). The
+detached form carries it into the container; that pass-through and the compile step's mismatch check are verified by
+`sh -n` only, and compile 3 (a 100 MHz variant through `--detached`) is their first proof.
+
 It runs through the Buildroot tree's `fpga/de25-base/tools/quartus-run.sh` (`QUARTUS_RUN`) with the pinned image
 (`QUARTUS_IMAGE`, default `de25/quartus-pro:26.3.0.114-agilex5`; the `check` step refuses another Quartus build).
 Products in `output_files/`: the HPS-first core image (`<rev>.core.rbf`, or `<rev>.core.core.rbf` if 26.3 doubles
@@ -109,9 +113,10 @@ stages (DESIGN.md 2.2):
   gate whose enable is `~ninit_done` itself; reset `rst_shell` from `ninit_done | h2f_reset`. The four bridge
   resets of `hps_subsys` take this synchronised reset, as Altera's baseline feeds them one, never the raw level.
 - Stage 2, everything else (the LW window, the scan-out block, `sys_top_de25`'s logic, the shared sys/ modules, the
-  core, every PLL but `pll_ddr`): V16 through a second gate, as `clk_lw` (the window's bridge side) and `clk50` (the core's
-  `CLK_50M`). Its enable, `fab_clk_en & ~ninit_done`, is set by the HPS's first store to `FABRIC_CTRL.RELEASE` and
-  cleared only by `ninit_done`, asynchronously. Its resets, one per domain, come from `ninit_done | h2f_reset |
+  core, every PLL but `pll_ddr`): V16 through a second gate, as `clk_lw` (the window's bridge side) and `clk50` (the
+  core's `CLK_50M`, and the reference of `pll_pix`, `pll_audio` and the core's `pll`). Its enable, `fab_clk_en &
+  ~ninit_done`, is set by the HPS's first store to `FABRIC_CTRL.RELEASE` and cleared only by `ninit_done`,
+  asynchronously. Its resets, one per domain, come from `ninit_done | h2f_reset |
   ~RELEASE`. `SHELL_STAT.released` rises only once the window's domain is out of reset, so an access that follows
   it is served. While not released, every LW address outside the shell page reads `0xDEADBEEF`.
 - **A warm reboot HOLDS the core in reset.** `h2f_reset` clears RELEASE and resets the shell and ALL of stage 2 with
@@ -146,13 +151,20 @@ stages (DESIGN.md 2.2):
   F2SDRAM port, `ddr_axi4`; `clk_ddr`, its gated copy: `ascal`'s Avalon side), `pll_pix` 148.5 MHz and 148.5 at 180 degrees (`clk_hdmi`, and
   `HDMI_TX_CLK` forwarded from the PLL), `pll_audio` 24.576 MHz (`clk_audio`: `audio_out`, `ddr_svc`, the ADV7513's
   MCLK and its I2C walk), and the core's `pll` (`de25/rtl/pll.sv` around `de25_pll_core`, the core's frequencies,
-  20 MHz for the Template). Ours take the raw pin. `pll_pix` and `pll_audio` are held in reset from configuration
-  until the first release (`~fab_clk_en | ninit_done`, the stage-2 gate's enable), `pll_ddr` only until user mode;
-  none by a warm reboot: stage 2's resets (`rst_ddr`, `rst_hdmi`, `rst_aud`, and the port's, each also held until
-  its PLL locks) take effect with the clocks running, so the DDR master and the F2SDRAM port are reset with edges. The core's `pll` takes `CLK_50M` (gated): it is held in reset from
-  configuration until 15 reference cycles after the release by its own counter `por`, and keeps running through a
-  warm reboot (emu has no stage-2 reset port; the Template ties its `rst` to 0). `por` is the one reset in our files
-  that rests on a power-up value (`4'hF`): its clock has no edge before the release, the shared text's own basis;
+  20 MHz for the Template). Their references differ. `pll_ddr` takes the pin V16 itself at V16's own IOPLL
+  (`IOPLL_X106_Y53_N346`, where the baseline's own PLL on V16 sits): it must run from user mode, before stage 2's gate
+  opens. `pll_pix` and `pll_audio` take `clk50`, V16 through `gate_fab` on the global network, as the core's `pll`
+  does: their sites at the bottom edge are not IOPLLs that V16's dedicated pin path reaches (the fitter refuses a pin
+  reference there, "HVIO_IOPLL"), and gated, they see no reference edge before the release. Their reset, `rst_pllref`,
+  is the stage-2 gate's own enable (`~fab_clk_en | ninit_done`) through a `de25_rst_sync` on that reference: it falls
+  on the reference's third edge, so each leaves reset with its reference running (the bench checks at least two edges
+  while held), the core `pll`'s `por` rule without a power-up counter. `pll_ddr` is held only until user mode. None is
+  reset by a warm reboot: stage 2's resets (`rst_ddr`, `rst_hdmi`, `rst_aud`, and the port's, each also held until its
+  PLL locks) take effect with the clocks running, so the DDR master and the F2SDRAM port are reset with edges. The
+  core's `pll` takes `CLK_50M` (gated): it is held in reset from configuration until 15 reference cycles after the
+  release by its own counter `por`, and keeps running through a warm reboot (emu has no stage-2 reset port; the
+  Template ties its `rst` to 0). `por` is the one reset in our files that rests on a power-up value (`4'hF`): its
+  clock has no edge before the release, the shared text's own basis;
   the compile's `powerup.txt` must not list it (`powerup.py` stops the build if it does). Each
   has a location assignment in the qsf outside bank 3A; the qsf has no `CLOCK_SPINE` line. Integer-N cannot make
   24.576 MHz exactly from 50. ipgen's counters at a 50 MHz reference (VCO / C): `pll_ddr` 3200/32 = 100 MHz,
@@ -233,10 +245,11 @@ stages (DESIGN.md 2.2):
   check in the bench wrapper, `ascal_ddr`'s measurement, the top bench's scratch rule), not by construction;
   `ddr_axi4`'s window reaches only tiles reserved from Linux.
 - The PLL sites are device sites: `IOPLL_X106_Y53_N346` (bank 6D) is where the baseline's own fit places its
-  fabric-feeding `sys_pll` on V16; `IOPLL_X63_Y0_N84/N0/N91` (bottom edge, not bank 3A) are sites the public DE25
-  port's projects use, with a reference in their own bank. Ours take V16 through the core clock network: compile 2's
-  plan stage proves or refuses them (fallback: a second clock pin); `lint-a5.sh --fit-report` checks each lands at its
-  assignment.
+  fabric-feeding `sys_pll` on V16, and `pll_ddr` takes V16's dedicated path there; `IOPLL_X63_Y0_N84/N0/N91`
+  (bottom edge, not bank 3A) are sites the public DE25 port's projects use, with a reference in their own bank.
+  `pll_pix`, `pll_audio` and the core's `pll` take V16 through the global clock network there: the plan stage
+  proves or refuses that (fallback: ask the device for further V16-reachable sites, then a second clock pin);
+  `lint-a5.sh --fit-report` checks each lands at its assignment.
 
 ## Shared-file sites (each under `MISTER_DE25`; `tb/de25/de10_same.sh` proves the DE10 text unchanged)
 
