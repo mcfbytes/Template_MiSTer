@@ -29,8 +29,9 @@
 //   sys_top_de25's own logic, the shared sys/ modules, emu and its clocks): clk_fab, V16 through gate_fab, enabled
 //   by fab_clk_en & ~ninit_done. fab_clk_en is set by the first store to FABRIC_CTRL.RELEASE and cleared only by
 //   ninit_done, asynchronously. clk_fab is two nets of one clock: clk_lw (the window's bridge side) and clk50 (the
-//   core's CLK_50M and its pll's reference). Before the release no stage-2 register sees a clock edge; the shell
-//   answers, every address outside its page reads 0xDEADBEEF, and the host measures V16 (TICKS) first. The one
+//   core's CLK_50M, the reference of its pll, pll_pix and pll_audio). Before the release no stage-2 register sees a
+//   clock edge; the shell answers, every address outside its page reads 0xDEADBEEF, and the host measures V16
+//   (TICKS) first. The one
 //   exception (the video macro): pll_ddr runs from user mode, so the F2SDRAM port is clocked for the boot firmware's
 //   handshake; ddr_axi4 beside it is held in reset until the release, the shared text on a gated copy.
 // - No clock pin but V16 (CLOCK1_50), no PLL. V16 is 50 MHz by the board manual and 100 MHz by Altera's baseline;
@@ -156,7 +157,7 @@ wire        ninit_done;          // the reset-release IP: high until the whole f
 wire        clk_br;              // stage 1: V16 through gate_br, from ~ninit_done
 wire        clk_fab;             // stage 2: V16 through gate_fab, from fab_clk_en
 wire        clk_lw = clk_fab;    // the LW window's bridge side
-wire        clk50  = clk_fab;    // the core's CLK_50M and its pll's reference
+wire        clk50  = clk_fab;    // the core's CLK_50M; the core's pll's, pll_pix's and pll_audio's reference
 wire        fabric_release;      // sys_top_de25 (lw_gp): FABRIC_CTRL.RELEASE, a clk_br register
 reg         fab_clk_en `DE25_FAB_I;   // the stage-2 gate's enable: set by the first RELEASE, cleared by ninit_done
 wire        rst_br;              // rst_shell: clk_br, from ninit_done | h2f_reset (the shell, RELEASE included)
