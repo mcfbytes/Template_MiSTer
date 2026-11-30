@@ -114,8 +114,8 @@ in the 100 variant; the Template uses it only as its PLL's reference), and the k
 100,001 cycles: 16 ms of samples at 50 MHz, 8 ms at 100, behind the board's own debounce). The fabric starts in two
 stages (DESIGN.md 2.2):
 
-- Stage 1, the shell (the firewall, the hps2fpga answer-all, `lw_gp`'s bridge side): `clk_br`, V16 through a clock
-  gate whose enable is `~ninit_done` itself; reset `rst_shell` from `ninit_done | h2f_reset`. The four bridge
+- Stage 1, the shell (the firewall, the hps2fpga answer-all, `lw_gp`'s bridge side) and `pll_ddr`'s reference:
+  `clk_br`, V16 through a clock gate whose enable is `~ninit_done` itself; reset `rst_shell` from `ninit_done | h2f_reset`. The four bridge
   resets of `hps_subsys` take this synchronised reset, as Altera's baseline feeds them one, never the raw level.
 - Stage 2, everything else (the LW window, the scan-out block, `sys_top_de25`'s logic, the shared sys/ modules, the
   core, every PLL but `pll_ddr`): V16 through a second gate, as `clk_lw` (the window's bridge side) and `clk50` (the
@@ -141,8 +141,8 @@ stages (DESIGN.md 2.2):
   first and last are `hps_subsys`'s one handshake conduit, `h2f_warm_reset_handshake`, whose `reset_req` de25_top
   loops to `reset_ack` combinationally, as Altera's baseline does. The flush is internal to the HPS; that it needs
   only the port's clock is our reading of TF-A, an assumption until a board shows it (the bench models it as
-  port-clock edges only, not the port's reset level or RREADY). So `pll_ddr`'s reset is `ninit_done` alone, and its output `clk_ddr_f` is the port's clock,
-  never gated. The port's reset is its own cell on that clock from `ninit_done | h2f_reset | ~locked`, without
+  port-clock edges only, not the port's reset level or RREADY). So `pll_ddr` runs from user mode (its reference
+  and reset below), and its output `clk_ddr_f` is the port's clock, never gated. The port's reset is its own cell on that clock from `ninit_done | h2f_reset | ~locked`, without
   RELEASE: the port leaves reset at user mode. `ddr_axi4` and our blocks beside it (DDR_STAT's crossings, the
   client reset request's synchroniser, the scan-out block's `clk_ddr` side) run on `clk_ddr_f` too, held in reset
   by `rst_ddr` (stage 2's sources plus `~locked`) until the release, with RUN 0 behind it: before the release the
@@ -173,15 +173,20 @@ stages (DESIGN.md 2.2):
   F2SDRAM port, `ddr_axi4`; `clk_ddr`, its gated copy: `ascal`'s Avalon side), `pll_pix` 148.5 MHz and 148.5 at 180 degrees (`clk_hdmi`, and
   `HDMI_TX_CLK` forwarded from the PLL), `pll_audio` 24.576 MHz (`clk_audio`: `audio_out`, `ddr_svc`, the ADV7513's
   MCLK and its I2C walk), and the core's `pll` (`de25/rtl/pll.sv` around `de25_pll_core`, the core's frequencies,
-  20 MHz for the Template). Their references differ. `pll_ddr` takes the pin V16 itself at V16's own IOPLL
-  (`IOPLL_X106_Y53_N346`, where the baseline's own PLL on V16 sits): it must run from user mode, before stage 2's gate
-  opens. `pll_pix` and `pll_audio` take `clk50`, V16 through `gate_fab` on the global network, as the core's `pll`
+  20 MHz for the Template). Every one takes a gated global of V16, never the pin: the V16 pad routes to two clock
+  loads and not three (compile 3's first try failed with Error 24419 routing it at once to `pll_ddr`'s IOPLL,
+  `gate_fab` and `gate_br`; compile 1 routed it to the two gates). `pll_ddr` takes `clk_br` (`gate_br`, open from
+  user mode and through every warm reboot) at V16's own IOPLL (`IOPLL_X106_Y53_N346`, where the baseline's own PLL
+  on V16 sits): it must run from user mode, before stage 2's gate opens. Its reset, `rst_pllddr`, is `ninit_done`
+  through a `de25_rst_sync` on `clk_br`, released on the reference's third edge; never `h2f_reset`, so a warm reboot
+  neither resets it nor stops its reference. That an HVIO IOPLL accepts a global-network reference is unproven
+  until a fit. `pll_pix` and `pll_audio` take `clk50`, V16 through `gate_fab` on the global network, as the core's `pll`
   does: their sites at the bottom edge are not IOPLLs that V16's dedicated pin path reaches (the fitter refuses a pin
   reference there, "HVIO_IOPLL"), and gated, they see no reference edge before the release. Their reset, `rst_pllref`,
   is the stage-2 gate's own enable (`~fab_clk_en | ninit_done`) through a `de25_rst_sync` on that reference: it falls
   on the reference's third edge, so each leaves reset with its reference running (the bench checks at least two edges
-  while held), the core `pll`'s `por` rule without a power-up counter. `pll_ddr` is held only until user mode. None is
-  reset by a warm reboot: stage 2's resets (`rst_ddr`, `rst_hdmi`, `rst_aud`, and the port's, each also held until its
+  while held), the core `pll`'s `por` rule without a power-up counter. None is reset by a warm
+  reboot: stage 2's resets (`rst_ddr`, `rst_hdmi`, `rst_aud`, and the port's, each also held until its
   PLL locks) take effect with the clocks running, so the DDR master and the F2SDRAM port are reset with edges. The
   core's `pll` takes `CLK_50M` (gated): it is held in reset from configuration until 15 reference cycles after the
   release by its own counter `por`, and keeps running through a warm reboot (emu has no stage-2 reset port; the
@@ -242,8 +247,8 @@ stages (DESIGN.md 2.2):
   palette; ALSA is not built: the DE10's rides the HPS SPI master this HPS subsystem does not export), vbuf
   `ascal`. `DDR_CTRL.RUN` and `SHELL_STAT.ddr_idle` cross between `clk_br` and `clk_ddr` through `lw_cdc` cells.
   `SHELL_STAT.ddr_idle` reads 1 while stage 2 is held (not released: RUN 0, the master in reset) and otherwise
-  follows `ddr_axi4`'s idle, so it reads 0 from the release until `pll_ddr` locks and `rst_ddr` ends; that lock time
-  against the host's 5 ms idle bound is unmeasured (a board item). Its client clocks (`DDRAM_CLK`, `clk_audio`) must stay at or below 160 MHz: its Gray
+  follows `ddr_axi4`'s idle, so it reads 0 from the release until `rst_ddr` ends (a few cycles after the window's
+  domain leaves reset; `pll_ddr` has locked since user mode). Its client clocks (`DDRAM_CLK`, `clk_audio`) must stay at or below 160 MHz: its Gray
   buses' 5 ns skew groups.
 - `DDR_STAT` (shell word `0x01C`, from shell version 2, `SHELL_GEN` `0x0001_0002`; version 1 reads 0 there): read
   only, stores dropped, 0 at reset and without the video macro. Bits 15:0 `ddr_axi4`'s `oob` count (saturating),
@@ -267,10 +272,10 @@ stages (DESIGN.md 2.2):
   check in the bench wrapper, `ascal_ddr`'s measurement, the top bench's scratch rule), not by construction;
   `ddr_axi4`'s window reaches only tiles reserved from Linux.
 - The PLL sites are device sites: `IOPLL_X106_Y53_N346` (bank 6D) is where the baseline's own fit places its
-  fabric-feeding `sys_pll` on V16, and `pll_ddr` takes V16's dedicated path there; `IOPLL_X63_Y0_N84/N0/N91`
+  fabric-feeding `sys_pll` on V16 (from the pin); `pll_ddr` sits there on `clk_br`; `IOPLL_X63_Y0_N84/N0/N91`
   (bottom edge, not bank 3A) are sites the public DE25 port's projects use, with a reference in their own bank.
-  `pll_pix`, `pll_audio` and the core's `pll` take V16 through the global clock network there: the plan stage
-  proves or refuses that (fallback: ask the device for further V16-reachable sites, then a second clock pin);
+  `pll_pix`, `pll_audio` and the core's `pll` take V16 through the global clock network there, as `pll_ddr` does
+  at its site: the plan stage proves or refuses that (fallback: ask the device for further V16-reachable sites, then a second clock pin);
   `lint-a5.sh --fit-report` checks each lands at its assignment.
 
 ## Shared-file sites (each under `MISTER_DE25`; `tb/de25/de10_same.sh` proves the DE10 text unchanged)
