@@ -80,7 +80,9 @@ refused nor rebuilt at 50. That pass-through and the compile step's mismatch che
 compile 3 (a 100 MHz variant through `--detached`) is their first proof. The reports step also writes
 `<rev>.stage1.txt` (`de25/tools/stage1.py`): whether stage 1 (`clk_br`) meets 10 ns whatever the generation's
 V16, PASS or NOT SHOWN, repeated in the build's summary and never a stop; an image built for 50 MHz must still
-answer TICKS on a 100 MHz board, so the host can refuse it.
+answer TICKS on a 100 MHz board, so the host can refuse it. PASS covers `clk_br` only: on a board whose
+V16 is not the generation's frequency, the port's free domain also runs before the host refuses the image, with
+`pll_ddr` at twice its frequency (its reference is `clk_br`), and nothing times that.
 
 It runs through the Buildroot tree's `fpga/de25-base/tools/quartus-run.sh` (`QUARTUS_RUN`) with the pinned image
 (`QUARTUS_IMAGE`, default `de25/quartus-pro:26.3.0.114-agilex5`; the `check` step refuses another Quartus build).
