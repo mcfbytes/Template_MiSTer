@@ -72,6 +72,7 @@ sof=$out/$rev.sof rbf=$out/$rev.core.rbf
 # the image quartus_pfg wrote, once the pfg step has run (DESIGN.md 2.9: hps=ON may double the token)
 [ -s "$out/$rev.rbf-name" ] && rbf=$out/$(cat "$out/$rev.rbf-name")
 info=$rbf.info
+ref_set=${DE25_REFCLK_MHZ:+1}
 : "${DE25_REFCLK_MHZ:=50}"
 GEN1_OFFSET=0x6A374
 
@@ -92,7 +93,8 @@ if [ "$detached" = 1 ]; then
 	echo "# the container steps of a $rev build, detached (logs in $out/build-$rev.log); then, on the host:"
 	echo "#   de25/tools/build.sh --from reports $rev"
 	echo "mkdir -p $out && docker run -d --name de25-build-$rev ${QUARTUS_MAC:+--mac-address $QUARTUS_MAC} \\"
-	echo "  --user $(id -u):$(id -g) -e HOME=/tmp -e DE25_IN_CONTAINER=1 -v $root:/w -w /w \\"
+	echo "  --user $(id -u):$(id -g) -e HOME=/tmp -e DE25_IN_CONTAINER=1 -e DE25_REFCLK_MHZ=$DE25_REFCLK_MHZ \\"
+	echo "  -v $root:/w -w /w \\"
 	echo "  -v $stub:/usr/lib/x86_64-linux-gnu/libudev.so.1.7.8:ro$mounts ${lmf:+-e LM_LICENSE_FILE=$lmf} \\"
 	echo "  $QUARTUS_IMAGE sh -c 'sh de25/tools/build.sh --from ${from} --to info $rev > $out/build-$rev.log 2>&1'"
 	echo "# follow: docker logs -f de25-build-$rev; tail -f $out/build-$rev.log; remove after: docker rm de25-build-$rev"
@@ -136,6 +138,11 @@ fi
 
 if want compile; then
 	step compile "quartus_sh --flow compile"
+	# de25.sdc constrains V16 at de25/ip/refclk_mhz, the generation's: a DE25_REFCLK_MHZ given for a compile without
+	# the ipgen step must be the one the IP was generated for
+	[ -s de25/ip/refclk_mhz ] || die "no de25/ip/refclk_mhz: run the ipgen step first"
+	[ -z "$ref_set" ] || [ "$(cat de25/ip/refclk_mhz)" = "$DE25_REFCLK_MHZ" ] ||
+		die "DE25_REFCLK_MHZ is $DE25_REFCLK_MHZ but de25/ip was generated for $(cat de25/ip/refclk_mhz) MHz: run ipgen"
 	q quartus_sh --flow compile "$proj" -c "$rev"
 	if grep -qs 'Critical Warning (332148)\|Warning (332148)' "$out/$rev.sta.rpt"; then
 		timing_failed=1; say "TIMING: requirements not met (332148), see $out/$rev.sta.rpt; continuing"

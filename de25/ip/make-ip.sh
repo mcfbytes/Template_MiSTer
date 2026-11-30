@@ -80,6 +80,6 @@ freqs="148.5 148.5@180"; mkpll de25_pll_pix
 freqs=24.576;    mkpll de25_pll_audio
 freqs=$CORE_MHZ; mkpll de25_pll_core
 
-# the reference the PLLs were made for: build.sh's manifest step records it as refclk_hz
+# the reference the PLLs were made for: de25.sdc constrains V16 at it, build.sh's manifest step records it as refclk_hz
 echo "$REF_MHZ" > de25/ip/refclk_mhz
 echo "$prog: de25/ip/refclk_mhz = $REF_MHZ"

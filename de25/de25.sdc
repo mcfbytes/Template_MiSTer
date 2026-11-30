@@ -5,14 +5,23 @@
 set_time_format -unit ns -decimal_places 3
 
 # The board's one clock pin in this revision, V16 (CLOCK1_50; manual table 3-6: a 50 MHz input). It is 50 MHz by
-# the manual and 100 MHz by Altera's baseline, and nothing measured it yet (the host does, by the shell's TICKS,
-# before it releases the fabric). The 10 ns constraint is the conservative one for either value: it holds at 100 MHz,
-# so it holds at 50; no RTL depends on the frequency. V16 reaches the fabric through two clock gates
+# the manual and 100 MHz by Altera's baseline. It is constrained at the frequency the PLLs were generated for,
+# de25/ip/refclk_mhz (make-ip.sh's REF_MHZ, DE25_REFCLK_MHZ, the manifest's refclk_hz), never at a fixed "safe"
+# value: every IOPLL output clock is derived from this constraint by the PLL's own ratios, so a faster constraint
+# than the generation's would time pll_ddr, pll_pix and pll_audio at a multiple of their frequency. The host measures
+# V16 (the shell's TICKS) before it releases the fabric and refuses an image whose refclk_hz it does not match, so
+# the constraint is the pin's frequency wherever the image runs. V16 reaches the fabric through two clock gates
 # (de25_clkgate), which the timing analyser propagates the clock through: gate_br (stage 1, clk_br: the bridges,
 # the shell) and gate_fab (stage 2, clk_fab: the LW window's bridge side as clk_lw, the core's CLK_50M as clk50,
-# every PLL's reference). Both are this one clock, so the shell, the window and a core clocked straight from CLK_50M
-# are one clock domain here; a core's PLL outputs are grouped apart in de25_lw.sdc.
-create_clock -name clk_v16 -period 10.000 [get_ports {CLOCK1_50}]
+# the core's pll's reference). Both are this one clock, so the shell, the window and a core clocked straight from
+# CLK_50M are one clock domain here; a core's PLL outputs are grouped apart in de25_lw.sdc.
+set de25_ref_mhz ""
+if {[catch {set de25_f [open de25/ip/refclk_mhz r]; set de25_ref_mhz [string trim [read $de25_f]]; close $de25_f}]
+    || ![string is double -strict $de25_ref_mhz] || $de25_ref_mhz <= 0} {
+	post_message -type critical_warning "de25.sdc: no frequency in de25/ip/refclk_mhz (make-ip.sh writes it); V16 constrained at 100 MHz"
+	set de25_ref_mhz 100
+}
+create_clock -name clk_v16 -period [format %.3f [expr {1000.0 / $de25_ref_mhz}]] [get_ports {CLOCK1_50}]
 
 derive_clock_uncertainty
 
