@@ -29,8 +29,9 @@
 # the host (the image may have no python3; a --detached run stops after info). reports: <rev>.fwdref.txt (Warnings
 # 16746, 16749, 16788: use before declaration), <rev>.powerup.txt (every register whose initial or power-up value
 # synthesis reports ignored, don't-care or not implemented, Warning 16754 and its relatives), <rev>.clocks.txt (the
-# PLLs and clock IP the design adds, hash-risk items) and lint-a5.sh's post-fit run, <rev>.lint.txt (a failure
-# stops the build). hash: the HPS IO hash from every source that prints one (the assembler report, the pfg log's
+# PLLs and clock IP the design adds, hash-risk items), lint-a5.sh's post-fit run, <rev>.lint.txt (a failure
+# stops the build), and <rev>.stage1.txt (stage 1 at 10 ns: PASS or NOT SHOWN, repeated in the summary, never a
+# stop). hash: the HPS IO hash from every source that prints one (the assembler report, the pfg log's
 # Info (19848), the info); sources that print none are not a mismatch, sources that disagree are a failure, and so
 # is no source at all; then the OFFSET of those 32 bytes in the image, found by searching it for the value, with
 # whether it is generation 1's 0x6A374 and how often it occurs. manifest: <image name less .rbf>.json beside the
@@ -93,7 +94,9 @@ if [ "$detached" = 1 ]; then
 	echo "# the container steps of a $rev build, detached (logs in $out/build-$rev.log); then, on the host:"
 	echo "#   de25/tools/build.sh --from reports $rev"
 	echo "mkdir -p $out && docker run -d --name de25-build-$rev ${QUARTUS_MAC:+--mac-address $QUARTUS_MAC} \\"
-	echo "  --user $(id -u):$(id -g) -e HOME=/tmp -e DE25_IN_CONTAINER=1 -e DE25_REFCLK_MHZ=$DE25_REFCLK_MHZ \\"
+	# DE25_REFCLK_MHZ only when the caller set it: unset, an ipgen inside makes the default and a compile reads the
+	# frequency de25/ip was generated for (de25.sdc, the manifest), so a later step is never refused or re-defaulted
+	echo "  --user $(id -u):$(id -g) -e HOME=/tmp -e DE25_IN_CONTAINER=1 ${ref_set:+-e DE25_REFCLK_MHZ=$DE25_REFCLK_MHZ} \\"
 	echo "  -v $root:/w -w /w \\"
 	echo "  -v $stub:/usr/lib/x86_64-linux-gnu/libudev.so.1.7.8:ro$mounts ${lmf:+-e LM_LICENSE_FILE=$lmf} \\"
 	echo "  $QUARTUS_IMAGE sh -c 'sh de25/tools/build.sh --from ${from} --to info $rev > $out/build-$rev.log 2>&1'"
@@ -193,6 +196,8 @@ if want reports; then
 	de25/tools/lint-a5.sh --fit-report "$out/$rev.fit.rpt" > "$out/$rev.lint.txt" 2>&1 ||
 		{ cat "$out/$rev.lint.txt" >&2; die "lint-a5.sh fails after the fit (see $out/$rev.lint.txt)"; }
 	sed -n '/^lint-a5: (P)/,/^lint-a5: [0-9]* files/p' "$out/$rev.lint.txt" | sed '$d'
+	# stage 1 (clk_br) at 10 ns whatever the generation's V16: PASS or NOT SHOWN, never a stop (de25/tools/stage1.py)
+	python3 -I de25/tools/stage1.py "$out/$rev.stage1.txt" "$out/$rev.sta.rpt" "$out/$rev.sta.summary" || true
 fi
 
 hash_of() {   # every HPS IO hash a file prints, one per line
@@ -253,6 +258,9 @@ if want manifest; then
 	say "hps_io_hash_offset $hash_off (generation 1's $GEN1_OFFSET: $hash_gen1; count $hash_count)"
 fi
 
+if grep -qs 'NOT SHOWN' "$out/$rev.stage1.txt"; then
+	say "NOTE: $(cat "$out/$rev.stage1.txt") (do not run this image on a board whose V16 is unmeasured)"
+fi
 if [ "$timing_failed" = 1 ]; then
 	say "DONE with TIMING NOT MET (see $out/$rev.sta.rpt)"; exit 3
 fi
