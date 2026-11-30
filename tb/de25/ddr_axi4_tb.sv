@@ -33,6 +33,8 @@
 //   E  as D, with SLVERR answered on some 4 KiB pages: rerr rises, those reads return zeros, those writes land not
 //   N  the slave stops answering with a transaction in flight: idle stays 0, the other ports keep being served
 //   X  (built with DDR_TB_XSTART) every register starts X; after reset none is X, and a D run follows
+//   Y, Z  as X, with clk (Y) or ram2's clock (Z) silent from the start until the other side has left reset: the
+//      running side's handshake has no X and the port stays closed; once the clock starts, no X and both open
 //   F  force: every state register is deposited with each encoding of its low bits (and edge and random values),
 //      then reset: idle returns, the AXI valids are low, and an exact traffic phase follows; 64 trials
 //   A  directed: ram1/ram2 word 0x0400_0000 at AxADDR 0xA000_0000, vbuf word 0x01E0_0000 at 0x9E00_0000, and on
@@ -163,12 +165,13 @@ end
 // ---------------------------------------------------------------- clocks and resets
 reg clk = 1'b0, c1 = 1'b0, c2 = 1'b0;
 reg c1_stop = 1'b0, c2_stop = 1'b0;
+reg clk_stop = 1'b0;           // arm Y: clk silent from the start while the client sides start
 reg never1 = 1'b0;             // arm Q: ram1's clock never runs
 reg [1:0] khold = 2'b00;       // arm K: client clocks held stopped
 reg [1:0] kx = 2'b00;          // arm O: clients whose port is closed by the clk side's lone reset
 real P1 = 18.626, P2 = 40.690;
 real PMX = 60.0;   // hold_resets' unit: the slowest client period, at least 60 ns
-always #(clkp / 2000.0) clk = ~clk;
+always #(clkp / 2000.0) if (!clk_stop || clk) clk = ~clk;
 always begin #(P1 / 2.0); if (!c1_stop || c1) c1 = ~c1; end
 always begin #(P2 / 2.0); if (!c2_stop || c2) c2 = ~c2; end
 
@@ -1342,6 +1345,62 @@ initial begin : rq2_drv
 	end
 end
 
+// arms Y and Z (built with DDR_TB_XSTART): one side of the cross-clock ports has no clock edge from the start until
+// well after the other side has left reset. Every reset is asserted by an edge at the start, as the top's
+// de25_rst_sync cells preset theirs, and released on its own clock. Z: ram2's clock silent while clk and ram1 run;
+// ram2's handshake code reads 00 (its asynchronous reset), the clk side's handshake has no X, the port stays closed
+// (port_open, waitrequest) while ram1 and vbuf are clean. Y: clk silent while ram1 and ram2 start; each c side's
+// handshake has no X and stays closed. Then the silent clock starts, its reset ends, and the whole module must have
+// no X register and both ports open, before the D traffic runs on that same reset.
+task late_side(input integer clk_late);
+	begin
+		if (clk_late) clk_stop = 1'b1; else c2_stop = 1'b1;
+		rst = 1'b0; rst1 = 1'b0; rst2 = 1'b0;
+		#0.001;
+		rst = 1'b1; rst1 = 1'b1; rst2 = 1'b1;
+		#(8 * PMX + 8 * clkp / 1000.0);
+		if (clk_late) begin
+			fork
+				begin @(posedge c1); rst1 <= 1'b0; end
+				begin @(posedge c2); rst2 <= 1'b0; end
+			join
+			#(300 * PMX);
+			if ((^{dut.p_ram1.g_hs.ddrh_c_lwx, dut.p_ram1.g_hs.hk_d, dut.p_ram1.g_hs.cp, dut.p_ram1.g_hs.cdl,
+			       dut.p_ram2.g_hs.ddrh_c_lwx, dut.p_ram2.g_hs.hk_d, dut.p_ram2.g_hs.cp, dut.p_ram2.g_hs.cdl}) === 1'bx)
+				`ERR("Y: a client side's handshake is X with clk silent")
+			if (dut.p_ram1.g_hs.ddrh_k_lwx !== 2'b00 || dut.p_ram2.g_hs.ddrh_k_lwx !== 2'b00)
+				`ERR("Y: the clk side's code is not 00 under its reset with clk silent")
+			if (dut.p_ram1.c_open !== 1'b0 || dut.p_ram2.c_open !== 1'b0 || wq1 !== 1'b1 || wq2 !== 1'b1)
+				`ERR("Y: a client port opened, or let a client through, with clk silent")
+			clk_stop = 1'b0;
+			repeat (8) @(posedge clk);
+			@(posedge clk) rst <= 1'b0;
+		end
+		else begin
+			fork
+				begin @(posedge clk); rst <= 1'b0; end
+				begin @(posedge c1); rst1 <= 1'b0; end
+			join
+			repeat (300 * WSC) @(posedge clk);
+			if ((^{dut.p_ram2.g_hs.ddrh_k_lwx, dut.p_ram2.g_hs.hc_d, dut.p_ram2.g_hs.kp, dut.p_ram2.g_hs.kdl}) === 1'bx)
+				`ERR("Z: the clk side's ram2 handshake is X with ram2's clock silent")
+			if (dut.p_ram2.g_hs.ddrh_c_lwx !== 2'b00) `ERR("Z: ram2's code is not 00 under its reset with its clock silent")
+			if (dut.p_ram2.k_open !== 1'b0 || popen[1] !== 1'b0 || wq2 !== 1'b1)
+				`ERR("Z: ram2's port opened, or let its client through, with its clock silent")
+			if (dut.p_ram1.tb_x !== 1'b0 || dut.p_vbuf.tb_x !== 1'b0 || popen[0] !== 1'b1)
+				`ERR("Z: ram1 or vbuf not open and clean with ram2's clock silent")
+			c2_stop = 1'b0;
+			repeat (8) @(posedge c2);
+			@(posedge c2) rst2 <= 1'b0;
+		end
+		repeat (300 * WSC) @(posedge clk);
+		if (dut.tb_x !== 1'b0) `ERR($sformatf("%s: a register is X once the silent clock started", clk_late ? "Y" : "Z"))
+		if (popen !== 2'b11) `ERR($sformatf("%s: port_open %b once every side left reset", clk_late ? "Y" : "Z", popen))
+		if (clk_late) $display("Y: clk silent from the start: closed with no X on the running side, open once it started");
+		else $display("Z: ram2's clock silent from the start: closed with no X on the running side, open once it started");
+	end
+endtask
+
 initial begin : main
 	integer nx, k, i, lat;
 	if (!$value$plusargs("lw_seed=%d", seed)) seed = 1;
@@ -1363,7 +1422,8 @@ initial begin : main
 	WD_NS = 2_000_000 * (1 + $rtoi(((P1 > P2) ? P1 : P2) / 50.0));
 	$display("clocks: clk %0d ps, ram1 %0.3f ns, ram2 %0.3f ns; wait scale %0d, watchdog %0d ns", clkp, P1, P2, WSC, WD_NS);
 	pause = 1'b1;
-	hold_resets;
+	if (arm == "Y" || arm == "Z") late_side(arm == "Y");   // its own resets: the ports open late, then as D
+	else hold_resets;
 	t_rst_rel = $time;
 	repeat (300 * WSC) @(posedge clk);   // the ports' handshakes publish their pointers and open
 `ifdef DDR_TB_XSTART
@@ -1374,7 +1434,7 @@ initial begin : main
 	if (!idle) `ERR("idle not up after reset with run low")
 	go = 1'b1;
 
-	if (arm == "D" || arm == "X" || arm == "E" || arm == "EW" || arm == "ER") begin
+	if (arm == "D" || arm == "X" || arm == "Y" || arm == "Z" || arm == "E" || arm == "EW" || arm == "ER") begin
 		poison = (arm == "E") ? 3 : (arm == "EW") ? 1 : (arm == "ER") ? 2 : 0;
 		clkstops = 1'b1;
 		@(posedge clk) run <= 1'b1;

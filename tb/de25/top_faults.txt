@@ -67,3 +67,4 @@ axi_rage1_unreset|v100|sys/de25/ddr_axi4.sv|s@ rage0 <= 3'd0; rage1 <= 3'd0;@ ra
 pllddr_rst_unsynced|v50|sys/de25/sys_top_de25.sv|s@pll_ddr  (.refclk(clk_br), .rst(rst_pllddr)@pll_ddr  (.refclk(clk_br), .rst(ninit_done)@
 pllddr_rst_hrst|v50|sys/de25/sys_top_de25.sv|s@rstpllddr_sync(\.clk(clk_br), \.src(ninit_done)@rstpllddr_sync(.clk(clk_br), .src(ninit_done | ~hps_rst_n)@
 pllddr_ref_pin|v50|sys/de25/sys_top_de25.sv|s@pll_ddr  (.refclk(clk_br)@pll_ddr  (.refclk(top_tb.dut.CLOCK1_50)@
+hs_c_async_dropped|v100|sys/de25/ddr_axi4.sv|s#always @(posedge c_clk or posedge c_rst) begin#always @(posedge c_clk) begin#

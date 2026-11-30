@@ -1,14 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ddr_axi4 bench (tb/de25/ddr_axi4_tb.sv), one PASS/FAIL line per arm and seed. Run from the repository root.
-#   tb/de25/run_ddr.sh [ARMS]     ARMS: A H1 H4 D1 D4 D8 R1 R4 L1 L4 E EW ER J N X F W K O Q S OS KS OF KF T (default: all but T)
+#   tb/de25/run_ddr.sh [ARMS]     ARMS: A H1 H4 D1 D4 D8 R1 R4 L1 L4 E EW ER J N X Y Z F W K O Q S OS KS OF KF T (default: all but T)
 #   DDR_TB_OUT   output directory (default build/ddr_tb)
 #   DDR_TB_SEEDS seeds (default 1 2 3); DDR_TB_NB bursts per client and phase (default 3500); DDR_TB_JOBS (8)
 #   DDR_TB_RTL   the RTL file to test (default sys/de25/ddr_axi4.sv; the fault runs point it at a copy)
 # Arms: A the address map by value (directed bursts at and past each end of the window, each port width); D1 run high, RD_OUT = WR_OUT = 1, MAXB 16; D4 the same with 4 in flight each, MAXB 32 (= the FIFO depth);
 # D8 one run at clk 50 MHz; W warm reset inside a W and an R burst; R1/R4 run storms; L1/L4 storms against a slave exactly L late (8, 16),
 # asserting the closed-form idle bound; E/EW/ER SLVERR pages on both, writes only, reads only; J a stray B, a stray R, an early RLAST,
-# RID 1, BID 1, each from rerr 0; N the slave stops answering; X every register starts X (DDR_TB_XSTART); F deposited states then reset;
+# RID 1, BID 1, each from rerr 0; N the slave stops answering; X every register starts X (DDR_TB_XSTART); Y/Z the same, with clk (Y)
+# or ram2's clock (Z) silent from the start until the other side has left reset; F deposited states then reset;
 # H1/H4 the order rule: directed read-after-write and write-after-read pairs at, across and beside a write's ends,
 # then reuse-biased traffic; K a warm reboot with a client clock stopped, started later; O one side of an open cross-clock port reset alone; Q ram1's clock never runs; S the real clients (ddr_svc on ram2, a ddram-pattern
 # client on ram1) with reset requests on their pending reads and inside its long write bursts; OS/KS and OF/KF arms O and K, first seed only,
@@ -26,7 +27,7 @@ SEEDS=${DDR_TB_SEEDS:-1 2 3}
 NB=${DDR_TB_NB:-3500}
 JOBS=${DDR_TB_JOBS:-8}
 RTL=${DDR_TB_RTL:-sys/de25/ddr_axi4.sv}
-ARMS=${*:-A H1 H4 D1 D4 D8 R1 R4 L1 L4 E EW ER J N X F W K O Q S OS KS OF KF}
+ARMS=${*:-A H1 H4 D1 D4 D8 R1 R4 L1 L4 E EW ER J N X Y Z F W K O Q S OS KS OF KF}
 mkdir -p "$O"
 # sys/ddr_svc.sv (arm S's ram2 client) assigns its output ram_bcnt in an always block, which Quartus takes and Icarus
 # does not: the bench builds a copy with that one port declared reg, and nothing else changed.
@@ -63,7 +64,7 @@ for a in $ARMS; do
 		L4) v=o4; x="+lat=16"; build o4 "-DTB_RD_OUT=4 -DTB_WR_OUT=4 -DTB_MAXB=32" || exit 1 ;;
 		OS|KS) v=o1; x="+clkp=5000 +p1ps=400000 +p2ps=1000000 +nb=150"; build o1 "-DTB_RD_OUT=1 -DTB_WR_OUT=1 -DTB_MAXB=16" || exit 1 ;;
 		OF|KF) v=o1; x="+clkp=40000 +p1ps=6250 +p2ps=7000 +nb=600"; build o1 "-DTB_RD_OUT=1 -DTB_WR_OUT=1 -DTB_MAXB=16" || exit 1 ;;
-		X) v=ox; build ox "-DTB_RD_OUT=2 -DTB_WR_OUT=2 -DTB_MAXB=16 -DDDR_TB_XSTART" || exit 1 ;;
+		X|Y|Z) v=ox; build ox "-DTB_RD_OUT=2 -DTB_WR_OUT=2 -DTB_MAXB=16 -DDDR_TB_XSTART" || exit 1 ;;
 		T) build o1 "-DTB_RD_OUT=1 -DTB_WR_OUT=1 -DTB_MAXB=16" && build o4 "-DTB_RD_OUT=4 -DTB_WR_OUT=4 -DTB_MAXB=32" || exit 1
 		   run o1 T T1 1 "" & run o4 T T4 1 "" & continue ;;
 		*) echo "unknown arm $a"; exit 2 ;;

@@ -84,31 +84,18 @@ end
 integer e_avl = 0;   // the shared text's own clock port on pll_ddr: ascal's Avalon side (hps_io's: clk100_edges)
 always @(posedge dut.sys_top.ascal.avl_clk) e_avl = e_avl + 1;
 `ifdef DDR_TB_XSTART
-// ddr_axi4 started at X: no register X once every one of its resets has ended (rst_ddr, ram1's, ram2's), sampled at
-// each clk_ddr_f edge from then on; a run whose ram1 clock never starts (DDRAM_CLK tied low) cannot read it. Read:
-// ddr_axi4's own registers (the list of its tb_x, less the ports), the vbuf and ram1 ports' tb_x. The ram2 port's
-// is reported, not failed: its clk-side handshake samples the clk_audio side before that side's first edge (pll_audio
-// locks after rst_ddr ends), so under DDR_TB_XSTART its kp reads X for good (on silicon, the c side's power-up 0).
-integer axi_x_n = 0, axi_x_bad = 0, axi_x_ram2 = 0;
-wire axi_core_x = (^{
-		dut.sys_top.ddr_axi4.run_r, dut.sys_top.ddr_axi4.idle, dut.sys_top.ddr_axi4.oob, dut.sys_top.ddr_axi4.rerr,
-		  dut.sys_top.ddr_axi4.m_awvalid, dut.sys_top.ddr_axi4.m_awaddr, dut.sys_top.ddr_axi4.m_awlen,
-		  dut.sys_top.ddr_axi4.m_arvalid, dut.sys_top.ddr_axi4.m_araddr, dut.sys_top.ddr_axi4.m_arlen,
-		  dut.sys_top.ddr_axi4.wq_c, dut.sys_top.ddr_axi4.wq_n, dut.sys_top.ddr_axi4.wq_wp,
-		  dut.sys_top.ddr_axi4.wq_wr, dut.sys_top.ddr_axi4.wq_bp, dut.sys_top.ddr_axi4.wbeat,
-		  dut.sys_top.ddr_axi4.wq_a, dut.sys_top.ddr_axi4.wq_e, dut.sys_top.ddr_axi4.wage0,
-		  dut.sys_top.ddr_axi4.wage1, dut.sys_top.ddr_axi4.rq_c, dut.sys_top.ddr_axi4.rq_n,
-		  dut.sys_top.ddr_axi4.rq_wp, dut.sys_top.ddr_axi4.rq_rp, dut.sys_top.ddr_axi4.rbeat,
-		  dut.sys_top.ddr_axi4.rcnt0, dut.sys_top.ddr_axi4.rcnt1, dut.sys_top.ddr_axi4.rcnt2,
-		  dut.sys_top.ddr_axi4.rage0, dut.sys_top.ddr_axi4.rage1}) === 1'bx;
+// ddr_axi4 started at X: no register X (its whole tb_x, every port) once every one of its resets has ended (rst_ddr,
+// ram1's, ram2's), sampled at each clk_ddr_f edge from then on; a run whose ram1 clock never starts (DDRAM_CLK tied
+// low) cannot read it
+integer axi_x_n = 0, axi_x_bad = 0;
 always @(posedge dut.sys_top.clk_ddr_f)
 	if (dut.sys_top.rst_ddr === 1'b0 && dut.sys_top.rst_ram === 1'b0 && dut.sys_top.rst_aud === 1'b0) begin
 		axi_x_n = axi_x_n + 1;
-		if (dut.sys_top.ddr_axi4.p_ram2.tb_x !== 1'b0) axi_x_ram2 = axi_x_ram2 + 1;
-		if (axi_core_x !== 1'b0 || dut.sys_top.ddr_axi4.p_vbuf.tb_x !== 1'b0 || dut.sys_top.ddr_axi4.p_ram1.tb_x !== 1'b0) begin
+		if (dut.sys_top.ddr_axi4.tb_x !== 1'b0) begin
 			if (axi_x_bad == 0)
-				$display("FAIL ddr_axi4 holds an X register after its resets at %0t ps (own %b, vbuf %b, ram1 %b)", $time,
-				         axi_core_x, dut.sys_top.ddr_axi4.p_vbuf.tb_x, dut.sys_top.ddr_axi4.p_ram1.tb_x);
+				$display("FAIL ddr_axi4 holds an X register after its resets at %0t ps (ports ram1 %b ram2 %b vbuf %b)", $time,
+				         dut.sys_top.ddr_axi4.p_ram1.tb_x, dut.sys_top.ddr_axi4.p_ram2.tb_x,
+				         dut.sys_top.ddr_axi4.p_vbuf.tb_x);
 			axi_x_bad = axi_x_bad + 1;
 		end
 	end
@@ -1146,11 +1133,9 @@ initial begin
 		fails = fails + 1;
 	end
 `ifdef DDR_TB_XSTART
-	if (axi_x_n > 0) $display("  -- ddr_axi4's ram2 port X flag at %0d of %0d edges (reported, see the comment)", axi_x_ram2,
-	                         axi_x_n);
 	if (axi_x_n == 0) $display("  -- ddr_axi4's X read skipped: ram1's clock never runs here (rst_ram held)");
 	else if (axi_x_bad == 0)
-		$display("  ok ddr_axi4 started at X: its own, vbuf's and ram1's registers not X after its resets (%0d edges)",
+		$display("  ok ddr_axi4 started at X: no X register after its resets (%0d edges)",
 		         axi_x_n);
 	else begin
 		$display("FAIL ddr_axi4: an X register at %0d of %0d edges after its resets", axi_x_bad, axi_x_n); fails = fails + 1;
