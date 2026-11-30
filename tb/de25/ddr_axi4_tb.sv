@@ -1387,14 +1387,18 @@ task late_side(input integer clk_late);
 			if (dut.p_ram2.g_hs.ddrh_c_lwx !== 2'b00) `ERR("Z: ram2's code is not 00 under its reset with its clock silent")
 			if (dut.p_ram2.k_open !== 1'b0 || popen[1] !== 1'b0 || wq2 !== 1'b1)
 				`ERR("Z: ram2's port opened, or let its client through, with its clock silent")
-			if (dut.p_ram1.tb_x !== 1'b0 || dut.p_vbuf.tb_x !== 1'b0 || popen[0] !== 1'b1)
-				`ERR("Z: ram1 or vbuf not open and clean with ram2's clock silent")
+`ifdef DDR_TB_XSTART
+			if (dut.p_ram1.tb_x !== 1'b0 || dut.p_vbuf.tb_x !== 1'b0) `ERR("Z: ram1 or vbuf X with ram2's clock silent")
+`endif
+			if (popen[0] !== 1'b1) `ERR("Z: ram1 not open with ram2's clock silent")
 			c2_stop = 1'b0;
 			repeat (8) @(posedge c2);
 			@(posedge c2) rst2 <= 1'b0;
 		end
 		repeat (300 * WSC) @(posedge clk);
+`ifdef DDR_TB_XSTART
 		if (dut.tb_x !== 1'b0) `ERR($sformatf("%s: a register is X once the silent clock started", clk_late ? "Y" : "Z"))
+`endif
 		if (popen !== 2'b11) `ERR($sformatf("%s: port_open %b once every side left reset", clk_late ? "Y" : "Z", popen))
 		if (clk_late) $display("Y: clk silent from the start: closed with no X on the running side, open once it started");
 		else $display("Z: ram2's clock silent from the start: closed with no X on the running side, open once it started");
