@@ -8,8 +8,10 @@
 #   i50   50 MHz with the declaration initial values, as Quartus builds it
 #   v50   x50 with the video macro (MISTER_DE25_VIDEO, Template_DE25.qsf's): ascal (sys/ascal.vhd as GHDL's netlist,
 #         N_BURST 256 as the Template builds it), ddr_axi4 against the bench's F2SDRAM slave, the scan-out block,
-#         de25_hdmi_out and audio_out, the PLL models of de25_stubs.sv; a small video mode set by the bench
-#   v100  v50 at 100 MHz, and DDRAM_CLK running (clk_sys; DE25_TB_RAMCLK) so DDR_STAT shows ram1's port open
+#         de25_hdmi_out and audio_out, the PLL models of de25_stubs.sv; a small video mode set by the bench, an
+#         ADV7513 on the I2C pins that ACKs and records the table
+#   v100  v50 at 100 MHz, and DDRAM_CLK running (clk_sys; DE25_TB_RAMCLK) so DDR_STAT shows ram1's port open and
+#         an out-of-window DDRAM read moves oob; no ADV7513 (the walk NACKs)
 #   lint  verilator --lint-only -Wall over the same design, without and with the video macro: any %Error, and any
 #         implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus implicit-net warning
 #   F     (tb/de25/top.sh F) fault injection: each mutant of tb/de25/top_faults.txt is built into a scratch copy of

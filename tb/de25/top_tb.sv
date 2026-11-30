@@ -55,6 +55,12 @@ integer e_sys = 0, e_50 = 0, e_lw = 0;
 always @(posedge dut.sys_top.clk_sys) e_sys = e_sys + 1;
 always @(posedge dut.clk50)           e_50  = e_50 + 1;
 always @(posedge dut.clk_lw)          e_lw  = e_lw + 1;
+`ifdef MISTER_DE25_VIDEO
+integer e_ddr = 0, e_hdmi = 0, e_aud = 0;   // our PLLs' clocks
+always @(posedge dut.sys_top.clk_ddr)   e_ddr  = e_ddr + 1;
+always @(posedge dut.sys_top.clk_hdmi)  e_hdmi = e_hdmi + 1;
+always @(posedge dut.sys_top.clk_audio) e_aud  = e_aud + 1;
+`endif
 
 reg  [1:0] KEY = 2'b11;
 reg  [3:0] SW  = 4'd0;
@@ -63,6 +69,40 @@ wire [7:0] LED;
 wire        hdmi_scl, hdmi_sda, hdmi_tx_clk;
 pullup(hdmi_scl);
 pullup(hdmi_sda);
+`ifdef MISTER_DE25_VIDEO
+`ifndef DE25_TB_RAMCLK
+// v50: an ADV7513 on the I2C pins, as far as the table walk needs: it ACKs its write address 0x72 and every byte
+// after it, and records each START addr reg value STOP as one register write (v100 has no chip: the walk NACKs)
+`define DE25_TB_ADV
+reg        adv_sda = 1'b0;   // 1: pulling SDA low (the ACK)
+assign hdmi_sda = adv_sda ? 1'b0 : 1'bz;
+integer    adv_bit = 0, adv_byte = 0, adv_n = 0, adv_bad = 0;
+reg  [7:0] adv_sh = 8'd0, adv_reg = 8'd0;
+reg [15:0] adv_first = 16'd0, adv_last = 16'd0;
+reg        adv_sel = 1'b0;
+always @(negedge hdmi_sda) if (hdmi_scl === 1'b1) begin adv_bit = 0; adv_byte = 0; adv_sel = 1'b0; end
+always @(posedge hdmi_sda) if (hdmi_scl === 1'b1) begin
+	if (adv_byte != 3 && adv_byte != 0) adv_bad = adv_bad + 1;   // a STOP inside a register write
+	adv_byte = 0;
+end
+always @(posedge hdmi_scl) if (adv_bit < 8) begin adv_sh = {adv_sh[6:0], hdmi_sda === 1'b1}; adv_bit = adv_bit + 1; end
+always @(negedge hdmi_scl)
+	if (adv_bit == 8) begin
+		case (adv_byte)
+			0: adv_sel = (adv_sh == 8'h72);
+			1: adv_reg = adv_sh;
+			2: if (adv_sel) begin
+				if (adv_n == 0) adv_first = {adv_reg, adv_sh};
+				adv_last = {adv_reg, adv_sh}; adv_n = adv_n + 1;
+			end
+			default: adv_bad = adv_bad + 1;
+		endcase
+		adv_byte = adv_byte + 1;
+		adv_sda <= adv_sel; adv_bit = 9;
+	end
+	else if (adv_bit == 9) begin adv_sda <= 1'b0; adv_bit = 0; end
+`endif
+`endif
 
 de25_top #(.INIT_HOLD(INIT_HOLD)) dut
 (
@@ -156,6 +196,45 @@ initial begin
 	dut.sys_top.emu.mycore.vvc = 0; dut.sys_top.emu.mycore.HBlank = 0; dut.sys_top.emu.mycore.VBlank = 0;
 	dut.sys_top.emu.mycore.HSync = 0; dut.sys_top.emu.mycore.VSync = 0;
 end
+// Its lfsr is a ring of lcells (no value in a simulator): the random term is held at 0, so the picture is the cos
+// table's (rtl/cos.sv's stand-in, a constant), lit. And its frame (638 x 262 at clk_sys / 2, about 6.7 ms) is
+// longer than the bench: the counters skip from column 32 to 528 and from line 16 to 238 (mid-cycle, then counting
+// on), a 33 x 18 visible frame with the core's own blanking and syncs, about 0.25 ms, so ascal writes whole input
+// frames to its scratch and the core's picture reaches the pins.
+initial force dut.sys_top.emu.mycore.rnd_reg = 64'd0;
+always @(negedge dut.sys_top.clk_sys) begin
+	if (dut.sys_top.emu.mycore.hc == 10'd32) dut.sys_top.emu.mycore.hc = 10'd528;
+	if (dut.sys_top.emu.mycore.vc == 10'd16 && dut.sys_top.emu.mycore.hc == 10'd0) dut.sys_top.emu.mycore.vc = 10'd238;
+end
+// ascal's reads outside its scratch (core [0x1E00_0000, 0x1F80_0000)), on vbuf: the framebuffer reads, any source's
+integer n_vfb = 0;
+always @(posedge dut.sys_top.clk_ddr)
+	if (dut.sys_top.vbuf_read === 1'b1 && dut.sys_top.vbuf_waitrequest === 1'b0 &&
+	    ({dut.sys_top.vbuf_address, 4'd0} < 32'h1E00_0000 || {dut.sys_top.vbuf_address, 4'd0} >= 32'h1F80_0000))
+		n_vfb = n_vfb + 1;
+// the block's read classification (fb_scan.fb_rd) against the bench's own: owned, taken, outside the three
+// buffers [0x1E00_0000, 0x1F80_0000); and, while owned, the scratch reads per buffer
+integer cls_bad = 0, cls_b0 = 0, cls_b1 = 0, cls_b2 = 0;
+always @(posedge dut.sys_top.clk_ddr) begin : cls
+	reg [31:0] a;
+	reg        tk, rv;
+	a  = {dut.sys_top.vbuf_address, 4'd0};
+	tk = dut.sys_top.fb_scan.own_s === 1'b1 && dut.sys_top.vbuf_read === 1'b1 && dut.sys_top.vbuf_waitrequest === 1'b0;
+	rv = tk && (a < 32'h1E00_0000 || a >= 32'h1F80_0000);
+	if (dut.sys_top.rst_ddr === 1'b0 && dut.sys_top.fb_scan.fb_rd !== rv) cls_bad = cls_bad + 1;
+	if (tk && a >= 32'h1E00_0000 && a < 32'h1E80_0000) cls_b0 = cls_b0 + 1;
+	if (tk && a >= 32'h1E80_0000 && a < 32'h1F00_0000) cls_b1 = cls_b1 + 1;
+	if (tk && a >= 32'h1F00_0000 && a < 32'h1F80_0000) cls_b2 = cls_b2 + 1;
+end
+// a taken frame boundary while the previous word still crosses to clk_sys (it would keep that word)
+integer x_act_busy = 0;
+always @(posedge dut.sys_top.clk_lw)
+	if (dut.sys_top.fb_scan.go === 1'b1 && dut.sys_top.fb_scan.x_act.s_busy === 1'b1) x_act_busy = x_act_busy + 1;
+// each video domain leaves reset only with its PLL locked
+integer lock_bad = 0;
+always @(posedge dut.sys_top.clk_ddr)   if (dut.sys_top.rst_ddr === 1'b0 && dut.sys_top.ddr_locked !== 1'b1) lock_bad = lock_bad + 1;
+always @(posedge dut.sys_top.clk_hdmi)  if (dut.sys_top.rst_hdmi === 1'b0 && dut.sys_top.pix_locked !== 1'b1) lock_bad = lock_bad + 1;
+always @(posedge dut.sys_top.clk_audio) if (dut.sys_top.rst_aud === 1'b0 && dut.sys_top.aud_locked !== 1'b1) lock_bad = lock_bad + 1;
 `ifdef DE25_TB_RAMCLK
 // the v100 arm: DDRAM_CLK runs (clk_sys), as a core with DDRAM would drive it, so ddr_axi4's ram1 port opens
 initial force dut.sys_top.ram_clk = dut.sys_top.clk_sys;
@@ -175,6 +254,22 @@ always @(posedge dut.sys_top.clk_hdmi) if (dut.HDMI_TX_DE === 1'b1) begin
 		24'h000000: hd_zero = hd_zero + 1;
 		default: hd_other = hd_other + 1;
 	endcase
+end
+// the pins carry de25_hdmi_out's input two pixel clocks later (its two registers), from the third clock after reset
+reg [26:0] hd_h1 = 27'd0, hd_h2 = 27'd0;
+reg        hd_de1 = 1'b0, hd_de2 = 1'b0;
+integer hd_lat_n = 0, hd_lat_bad = 0, hd_run = 0;
+always @(posedge dut.sys_top.clk_hdmi) begin
+	if (dut.sys_top.rst_hdmi !== 1'b0) hd_run = 0;
+	else begin
+		if (hd_run >= 2) begin
+			hd_lat_n = hd_lat_n + 1;
+			if ({dut.HDMI_TX_D, dut.HDMI_TX_HS, dut.HDMI_TX_VS} !== hd_h2 || dut.HDMI_TX_DE !== hd_de2) hd_lat_bad = hd_lat_bad + 1;
+		end
+		hd_run = hd_run + 1;
+	end
+	hd_h2 = hd_h1; hd_de2 = hd_de1;
+	hd_h1 = {dut.sys_top.hdmi_out.d, dut.sys_top.hdmi_out.hs, dut.sys_top.hdmi_out.vs}; hd_de1 = dut.sys_top.hdmi_out.de;
 end
 // HDMI_TX_CLK is the pixel clock at 180 degrees (the PLL's second output): low just after each pixel-clock rising edge
 integer hd_txclk_hi = 0, hd_txclk_n = 0;
@@ -208,14 +303,54 @@ task automatic cmd(input [15:0] c, input integer n, input [16*10-1:0] w);
 	end
 endtask
 
+// a setting the block must refuse (CTRL 1): not accepted, every DE pixel black, no read of ascal's outside its scratch
+task automatic refused(input string what, input [31:0] base_lo, input [31:0] base_hi, input [31:0] wdt,
+                       input [31:0] hgt, input [31:0] strd);
+	integer v0;
+	begin
+		wr(FB + 'h0C, base_lo); wr(FB + 'h10, base_hi); wr(FB + 'h14, wdt); wr(FB + 'h18, hgt); wr(FB + 'h1C, strd);
+		frames(2); hd_clear; v0 = n_vfb; frames(2);
+		rd(FB + 'h24, d);
+		if (!d[3] && hd_px > 0 && hd_zero == hd_px && n_vfb == v0)
+			$display("  ok refused, black, no framebuffer read: %s (%0d DE pixels)", what, hd_px);
+		else begin
+			$display("FAIL %s: accepted %b, %0d of %0d DE pixels black, %0d framebuffer reads", what, d[3], hd_zero, hd_px,
+			         n_vfb - v0);
+			fails = fails + 1;
+		end
+	end
+endtask
+
+`ifdef DE25_TB_RAMCLK
+// one ram1 (DDRAM) read of one word at core address 0, below ddr_axi4's window: answered with zeros, oob counts it
+task automatic ram1_read_outside;
+	integer k;
+	begin
+		@(negedge dut.sys_top.ram_clk);
+		force dut.sys_top.ram_address = 29'd0; force dut.sys_top.ram_burstcount = 8'd1; force dut.sys_top.ram_read = 1'b1;
+		k = 0;   // mid-cycle, waitrequest low: the next rising edge takes the read
+		while (dut.sys_top.ram_waitrequest !== 1'b0 && k < 2000) begin @(negedge dut.sys_top.ram_clk); k = k + 1; end
+		@(posedge dut.sys_top.ram_clk); #0.1;
+		force dut.sys_top.ram_read = 1'b0;
+		k = 0;
+		while (dut.sys_top.ram_readdatavalid !== 1'b1 && k < 2000) begin @(posedge dut.sys_top.ram_clk); k = k + 1; end
+		release dut.sys_top.ram_address; release dut.sys_top.ram_burstcount; release dut.sys_top.ram_read;
+	end
+endtask
+`endif
+
 task automatic video_path;
-	integer a0, f0, w;
+	integer a0, f0, w, v0, o0;
 	begin
 		$display("top_tb: the video path");
 		rd(CAPS, d);         expect32("SHELL_CAPS with the video macro (pair, DDR, HDMI, audio)", d, 32'hF);
+		expect1("rst_f2s released after the release", dut.rst_f2s, 1'b0);
 		// a small mode on pll_pix's clock (0x20, words 0-7): 64x32 active in 88x40, 23.7 us a frame
 		cmd(16'h0020, 8, {32'd0, 16'd64, 16'd8, 16'd8, 16'd8, 16'd32, 16'd2, 16'd2, 16'd4});
-		cmd(16'h0001, 1, {144'd0, 16'h0000});   // the config word (Main's first command), which starts ascal's output
+		// the config word (Main's first command, which starts ascal's output) with hdmi_audio_96k (bit 6) set: the
+		// fixed ADV7513 table is 48 kHz, so audio_out stays at 48 kHz
+		cmd(16'h0001, 1, {144'd0, 16'h0040});
+		expect1("hdmi_audio_96k set: audio_out's sample_rate stays 48 kHz (0)", dut.sys_top.audio_out.sample_rate, 1'b0);
 		cmd(16'h001E, 8, {32'd0, 128'd0});      // the core's status, 0, as Main sends it (the core's aspect ratio follows)
 		wr(DDRC, 32'd1);
 		// DDR_STAT: ram2 (ddr_svc on clk_audio) open; ram1 open only where DDRAM_CLK runs (DE25_TB_RAMCLK: v100), the
@@ -231,12 +366,34 @@ task automatic video_path;
 `endif
 		expect1("DDR_STAT after release: ram2 open", d[18], 1'b1);
 		expect32("DDR_STAT: bits 31:19", {19'd0, d[31:19]}, 32'd0);
+		// CTRL 0: the core's picture (the small frame) through ascal's scratch reaches the pins
+		w = 0; hd_clear;
+		while (!(hd_other > 0 && dut.hps.n_aw_scr > 0) && w < 120) begin hd_clear; frames(1); w = w + 1; end
+		if (hd_other > 0 && dut.hps.n_aw_scr > 0)
+			$display("  ok with CTRL 0 the core's picture reaches the pins (%0d of %0d DE pixels lit, %0d scratch writes)",
+			         hd_other, hd_px, dut.hps.n_aw_scr);
+		else begin $display("FAIL the core's picture: %0d of %0d DE pixels lit, %0d scratch writes", hd_other, hd_px,
+		                    dut.hps.n_aw_scr); fails = fails + 1; end
+		// the scratch bound: with the block's ownership forced on and CTRL 0, ascal reads its scratch, all three
+		// buffers in turn, and the block takes none of those reads for its own
+		force dut.sys_top.fb_scan.own_s = 1'b1;
+		w = 0;
+		while (!(cls_b0 > 0 && cls_b1 > 0 && cls_b2 > 0) && w < 200) begin frames(1); w = w + 1; end
+		release dut.sys_top.fb_scan.own_s;
+		if (cls_b0 > 0 && cls_b1 > 0 && cls_b2 > 0 && cls_bad == 0)
+			$display("  ok owned, ascal's reads of its three buffers (%0d, %0d, %0d) are not the block's", cls_b0, cls_b1,
+			         cls_b2);
+		else begin
+			$display("FAIL the scratch bound: buffer reads %0d %0d %0d, %0d misclassified cycles", cls_b0, cls_b1, cls_b2,
+			         cls_bad);
+			fails = fails + 1;
+		end
 		// a 16x8 framebuffer at BASE's reset value, stride 256
 		wr(FB + 'h14, 32'd16); wr(FB + 'h18, 32'd8); wr(FB + 'h1C, 32'd256);
 		dut.hps.fb_lo = 40'h00_A000_1000; dut.hps.fb_stride = 256; dut.hps.fb_h = 8;
 		frames(2);
 		rd(FB + 'h24, d);    expect1("FB STATUS idle before CTRL (ascal reads its scratch only)", d[2], 1'b1);
-		expect32("no framebuffer read before CTRL", dut.hps.n_ar_fb, 32'd0);
+		expect32("no framebuffer read before CTRL", n_vfb, 32'd0);
 		wr(FB + 'h08, 32'd1);
 		rd(FB + 'h24, d);    expect1("FB STATUS still idle until the frame boundary", d[2], 1'b1);
 		frames(1);
@@ -258,55 +415,83 @@ task automatic video_path;
 			         hd_sw, hd_zero, hd_other);
 			fails = fails + 1;
 		end
-		// CTRL 0: idle only once the framebuffer reads have stopped, and none after. First the reads are kept going
-		// (ascal's FB_EN held at 1, the frame still at BASE): idle is measured on vbuf, so it stays 0
-		force dut.sys_top.FB_EN = 1'b1;
+		// CTRL 0: idle only once the block's framebuffer reads have stopped, and none after. First the reads are kept
+		// going (the block's word on clk_sys held, so ascal keeps reading the frame at BASE): idle stays 0
+		force dut.sys_top.fb_scan.sys_en = 1'b1; force dut.sys_top.fb_scan.own_lwx = 1'b1;
 		wr(FB + 'h08, 32'd0);
-		a0 = dut.hps.n_ar_fb;
+		a0 = n_vfb;
 		frames(6);
 		rd(FB + 'h24, d);
-		if (!d[2] && !d[3] && dut.hps.n_ar_fb > a0)
+		if (!d[2] && !d[3] && n_vfb > a0)
 			$display("  ok FB STATUS not idle while the framebuffer is still read (%0d reads in 6 frames after CTRL 0)",
-			         dut.hps.n_ar_fb - a0);
+			         n_vfb - a0);
 		else begin
 			$display("FAIL FB STATUS while ascal still reads the framebuffer after CTRL 0: idle %b accepted %b, %0d reads",
-			         d[2], d[3], dut.hps.n_ar_fb - a0);
+			         d[2], d[3], n_vfb - a0);
 			fails = fails + 1;
 		end
-		release dut.sys_top.FB_EN;
+		release dut.sys_top.fb_scan.sys_en; release dut.sys_top.fb_scan.own_lwx;
 		w = 0; d = 0;
 		while (!d[2] && w < 40) begin frames(1); rd(FB + 'h24, d); w = w + 1; end
-		a0 = dut.hps.n_ar_fb;
+		a0 = n_vfb;
 		frames(3);
-		if (d[2] && dut.hps.n_ar_fb == a0 && dut.hps.t_ar_fb < $realtime)
+		if (d[2] && n_vfb == a0)
 			$display("  ok FB STATUS idle %0d frames after CTRL 0, and no framebuffer read after it", w);
-		else begin $display("FAIL idle %b after %0d frames; framebuffer reads %0d then %0d", d[2], w, a0, dut.hps.n_ar_fb); fails = fails + 1; end
+		else begin $display("FAIL idle %b after %0d frames; framebuffer reads %0d then %0d", d[2], w, a0, n_vfb); fails = fails + 1; end
 		// 0x2F (SetFbuf) is accepted and ignored: LFB_EN set, no framebuffer
 		cmd(16'h002F, 10, {16'h8016, 16'h1000, 16'hA000, 16'd16, 16'd8, 16'd0, 16'd63, 16'd0, 16'd31, 16'd256});
 		frames(3);
-		expect32("0x2F ignored: no framebuffer read", dut.hps.n_ar_fb, a0);
+		expect32("0x2F ignored: no framebuffer read", n_vfb, a0);
 		expect1("0x2F ignored: ascal's FB_EN", dut.sys_top.FB_EN, 1'b0);
-		// an invalid setting with CTRL 1 (STRIDE below WIDTH x 4): not accepted, black, and no framebuffer read
-		wr(FB + 'h1C, 32'd0); wr(FB + 'h08, 32'd1);
-		frames(2); hd_clear; frames(2);
-		rd(FB + 'h24, d);
-		expect1("an invalid setting: not accepted", d[3], 1'b0);
-		expect1("an invalid setting: idle", d[2], 1'b1);
-		if (hd_px > 0 && hd_zero == hd_px) $display("  ok an invalid setting shows black (%0d DE pixels)", hd_px);
-		else begin $display("FAIL an invalid setting: %0d DE pixels, %0d black", hd_px, hd_zero); fails = fails + 1; end
-		expect32("an invalid setting: no framebuffer read", dut.hps.n_ar_fb, a0);
-		// a frame past ddr_axi4's window (BASE 0xBFFF_FF00): its reads past 0xC000_0000 are dropped (the part in the
-		// window is the framebuffer's, for the scratch rule), STATUS bit 1 sets, W1C clears it
-		wr(FB + 'h1C, 32'd256); wr(FB + 'h0C, 32'hBFFF_FF00); dut.hps.fb_alt = 40'h00_BFFF_FF00;
-		frames(4);
-		rd(FB + 'h24, d);    expect1("a frame past the window: STATUS read error (bit 1)", d[1], 1'b1);
-		wr(FB + 'h24, 32'd2); frames(1);
-		wr(FB + 'h0C, 32'hA000_1000); frames(3); dut.hps.fb_alt = 40'd0;
-		wr(FB + 'h24, 32'd2);
-		rd(FB + 'h24, d);    expect1("STATUS bit 1 after its W1C", d[1], 1'b0);
+		// a core's own MISTER_FB framebuffer (emu's fb_en and FB words, forced: the Template has none) read while the
+		// block hands over: CTRL 1 then 0 with fb_en set; the core's reads go on and idle still rises
+		force dut.sys_top.fb_en = 1'b1; force dut.sys_top.fb_fmt = 5'b10110; force dut.sys_top.fb_base = 32'h2000_2000;
+		force dut.sys_top.fb_width = 12'd16; force dut.sys_top.fb_height = 12'd8; force dut.sys_top.fb_stride = 14'd256;
+		dut.hps.fb_alt = 40'h00_A000_2000;
+		wr(FB + 'h08, 32'd1); frames(3);
+		rd(FB + 'h24, d);    expect1("with a core framebuffer too: the block's setting accepted", d[3], 1'b1);
+		wr(FB + 'h08, 32'd0);
+		w = 0; d = 0;
+		while (!d[2] && w < 40) begin frames(1); rd(FB + 'h24, d); w = w + 1; end
+		a0 = n_vfb; frames(3);
+		if (d[2] && n_vfb > a0)
+			$display("  ok FB STATUS idle %0d frames after CTRL 0 while the core's own framebuffer is read (%0d reads)",
+			         w, n_vfb - a0);
+		else begin
+			$display("FAIL idle %b after %0d frames with the core's framebuffer read (%0d reads)", d[2], w, n_vfb - a0);
+			fails = fails + 1;
+		end
+		release dut.sys_top.fb_en; release dut.sys_top.fb_fmt; release dut.sys_top.fb_base;
+		release dut.sys_top.fb_width; release dut.sys_top.fb_height; release dut.sys_top.fb_stride;
+		frames(3); dut.hps.fb_alt = 40'd0;
+		// settings the block refuses, CTRL 1: each black, not accepted, no framebuffer read (the region is BASE ..
+		// BASE + (HEIGHT + 1) x STRIDE + the line's fetch, 256 here: inside [0x9F80_0000, 0xC000_0000); this mode's
+		// window, 32 lines for 8, is over three times the frame's height, so ascal reads line HEIGHT + 1)
+		wr(FB + 'h08, 32'd1);
+		refused("STRIDE below WIDTH x 4",              32'hA000_1000, 32'd0, 32'd16,   32'd8,    32'd0);
+		refused("BASE_HI 1",                          32'hA000_1000, 32'd1, 32'd16,   32'd8,    32'd256);
+		refused("BASE 0x7FFF_FF00 (below HPS DDR)",   32'h7FFF_FF00, 32'd0, 32'd16,   32'd8,    32'd256);
+		refused("BASE 0x9000_0000 (below the scratch's end)", 32'h9000_0000, 32'd0, 32'd16, 32'd8, 32'd256);
+		refused("BASE 0x9E10_0000 (inside ascal's scratch)", 32'h9E10_0000, 32'd0, 32'd16, 32'd8, 32'd256);
+		refused("BASE 0xC000_0000 (above HPS DDR)",   32'hC000_0000, 32'd0, 32'd16,   32'd8,    32'd256);
+		refused("a frame straddling 0xC000_0000",      32'hBFFF_FF00, 32'd0, 32'd16,   32'd8,    32'd256);
+		refused("one step past the top (BASE 0xBFFF_F700)", 32'hBFFF_F700, 32'd0, 32'd16, 32'd8, 32'd256);
+		refused("WIDTH 1921",                         32'hA000_1000, 32'd0, 32'd1921, 32'd8,    32'd7936);
+		refused("HEIGHT 1081",                        32'hA000_1000, 32'd0, 32'd16,   32'd1081, 32'd256);
+		// a frame ending exactly at the top (BASE + 9 x 256 + 256 = 0xC000_0000): accepted, read, oob unmoved
+		rd(SH + 'h1C, d); o0 = d[15:0];
+		dut.hps.fb_alt = 40'h00_BFFF_F600;
+		wr(FB + 'h0C, 32'hBFFF_F600); wr(FB + 'h14, 32'd16); wr(FB + 'h18, 32'd8); wr(FB + 'h1C, 32'd256);
+		frames(2); v0 = n_vfb; frames(4);
+		rd(FB + 'h24, d); f0 = d[3];
 		rd(SH + 'h1C, d);
-		if (d[15:0] != 16'd0 && !d[16]) $display("  ok DDR_STAT counts the frame past the window (oob %0d), no rerr", d[15:0]);
-		else begin $display("FAIL DDR_STAT after a frame past the window: 0x%08h", d); fails = fails + 1; end
+		if (f0 && n_vfb > v0 && d[15:0] == o0)
+			$display("  ok a frame ending exactly at 0xC000_0000: accepted, read (%0d), oob unmoved", n_vfb - v0);
+		else begin
+			$display("FAIL the frame ending at the top: accepted %b, %0d reads, oob %0d then %0d", f0, n_vfb - v0, o0, d[15:0]);
+			fails = fails + 1;
+		end
+		wr(FB + 'h0C, 32'hA000_1000); frames(3); dut.hps.fb_alt = 40'd0;
 		// RUN 0 with the stream on: SHELL_STAT.ddr_idle, then nothing reaches F2SDRAM
 		a0 = dut.hps.n_ar_fb; frames(2);
 		if (dut.hps.n_ar_fb > a0) $display("  ok the stream is back (%0d reads)", dut.hps.n_ar_fb - a0);
@@ -324,9 +509,9 @@ task automatic video_path;
 		frames(2);
 		if (dut.hps.n_ar > a0) $display("  ok RUN 1 again: the stream resumes");
 		else begin $display("FAIL RUN 1 again: no read"); fails = fails + 1; end
-		// the scratch rule: every write in ascal's scratch, every read in it or in the framebuffer (+ one line); the
-		// Template core's frame (about 6.7 ms) is longer than the bench, so ascal writes little, and reads its scratch
-		if (dut.hps.n_aw_bad == 0 && dut.hps.n_ar_bad == 0 && dut.hps.n_ar_scr > 0)
+		// the scratch rule: every write in ascal's scratch (and some, the core's picture), every read in it or in the
+		// framebuffer (+ one line)
+		if (dut.hps.n_aw_bad == 0 && dut.hps.n_ar_bad == 0 && dut.hps.n_aw_scr > 0 && dut.hps.n_ar_scr > 0)
 			$display("  ok every F2SDRAM write in the scratch region (%0d) and every read in it or the framebuffer (%0d + %0d)",
 			         dut.hps.n_aw_scr, dut.hps.n_ar_scr, dut.hps.n_ar_fb);
 		else begin
@@ -334,15 +519,52 @@ task automatic video_path;
 			         dut.hps.n_aw_bad, dut.hps.n_ar_bad, dut.hps.n_aw_scr, dut.hps.n_ar_scr);
 			fails = fails + 1;
 		end
+		expect32("every taken boundary found the word's crossing free (x_act busy)", x_act_busy, 32'd0);
+		expect32("every vbuf cycle classified as the bench classifies it (fb_rd)", cls_bad, 32'd0);
+`ifdef DE25_TB_RAMCLK
+		// an out-of-window DDRAM read: oob counts it in DDR_STAT, and STATUS bit 1 (read error) sets, W1C clears it
+		wr(FB + 'h24, 32'd2);
+		rd(SH + 'h1C, d); o0 = d[15:0];
+		ram1_read_outside;
+		frames(2);
+		rd(SH + 'h1C, d);
+		if (d[15:0] == o0 + 1 && !d[16]) $display("  ok DDR_STAT counts an out-of-window DDRAM read (oob %0d), no rerr", d[15:0]);
+		else begin $display("FAIL DDR_STAT after an out-of-window DDRAM read: 0x%08h (oob was %0d)", d, o0); fails = fails + 1; end
+		rd(FB + 'h24, d);    expect1("an out-of-window read: STATUS read error (bit 1)", d[1], 1'b1);
+		wr(FB + 'h24, 32'd2);
+		rd(FB + 'h24, d);    expect1("STATUS bit 1 after its W1C", d[1], 1'b0);
+`endif
+		// one read burst answered SLVERR: ddr_axi4's rerr, in STATUS bit 1 and DDR_STAT bit 16
+		wr(FB + 'h24, 32'd2);
+		dut.hps.slverr_arm = 1'b1;
+		w = 0; while (dut.hps.n_slverr == 0 && w < 100) begin frames(1); w = w + 1; end
+		frames(2);
+		rd(FB + 'h24, d);    expect1("a SLVERR read: STATUS read error (bit 1)", d[1], 1'b1);
+		rd(SH + 'h1C, d);    expect1("a SLVERR read: DDR_STAT rerr (bit 16)", d[16], 1'b1);
 		// the transmitter's table walk, with no ADV7513 on the bench: done, and NACKed
 		w = 0; d = 0;
 		while (!d[7] && w < 400) begin #2000; rd(FB + 'h24, d); w = w + 1; end
 		expect1("FB STATUS 7: the ADV7513 table walked", d[7], 1'b1);
+`ifdef DE25_TB_ADV
+		expect1("FB STATUS 8: not NACKed (the bench's ADV7513 ACKs)", d[8], 1'b0);
+		if (adv_n == 54 && adv_bad == 0 && adv_first == 16'h98_03 && adv_last == 16'hAF_06)
+			$display("  ok the ADV7513 took the whole table: %0d register writes, 0x98=03 first, 0xAF=06 last", adv_n);
+		else begin
+			$display("FAIL the ADV7513 writes: %0d (%0d malformed), first %04h, last %04h", adv_n, adv_bad, adv_first,
+			         adv_last);
+			fails = fails + 1;
+		end
+`else
 		expect1("FB STATUS 8: NACKed (no ADV7513 on the bench)", d[8], 1'b1);
+`endif
 		// hps_io's clk_100 slot is clk_ddr
 		if (clk100_edges > 0) $display("  ok hps_io's clk_100 slot (HPS_BUS[43]) is clk_ddr (%0d edges)", clk100_edges);
 		else begin $display("FAIL hps_io's clk_100 slot does not run"); fails = fails + 1; end
 		expect1("pll_pix locked (LED)", dut.sys_top.led_locked, 1'b1);
+		if (hd_lat_n > 1000 && hd_lat_bad == 0)
+			$display("  ok the HDMI pins are de25_hdmi_out's input two pixel clocks later (%0d clocks)", hd_lat_n);
+		else begin $display("FAIL HDMI pixel latency: %0d of %0d clocks differ from the input two clocks earlier",
+		                    hd_lat_bad, hd_lat_n); fails = fails + 1; end
 		if (hd_txclk_n > 0 && hd_txclk_hi == 0)
 			$display("  ok HDMI_TX_CLK is low at every pixel-clock rising edge (%0d edges): the clock at 180 degrees", hd_txclk_n);
 		else begin $display("FAIL HDMI_TX_CLK: high at %0d of %0d pixel-clock rising edges", hd_txclk_hi, hd_txclk_n); fails = fails + 1; end
@@ -528,11 +750,16 @@ initial begin
 	expect32("clk_sys edges before the release", e_sys, 0);
 	expect32("CLK_50M edges before the release", e_50, 0);
 	expect32("window clock edges before the release", e_lw, 0);
+`ifdef MISTER_DE25_VIDEO
+	expect32("clk_ddr, clk_hdmi, clk_audio edges before the release (our PLLs held)", e_ddr + e_hdmi + e_aud, 0);
+	expect1("rst_f2s asserted before the release", dut.rst_f2s, 1'b1);
+`endif
 	rd(WIN + 'h00, d);  expect32("a window read before the release", d, 32'hDEADBEEF);
 	rd(WIN + 'h18, d);  expect32("ENABLE before the release", d, 32'hDEADBEEF);
 	wr(WIN + 'h18, 32'h4C57_0001);   // dropped: step 8 finds ENABLE quiet
 	rd(FCTRL, d);       expect32("FABRIC_CTRL before the release", d, 32'd0);
 	rd(STAT, d);        expect1("SHELL_STAT.released before the release", d[2], 1'b0);
+	expect1("SHELL_STAT.ddr_idle before the release", d[1], 1'b1);
 	if (pre_checks > 100 && !pre_bad)
 		$display("  ok before ninit_done fell (%0d samples): rst_shell, every stage-2 reset asserted, both gates shut",
 		         pre_checks);
@@ -611,8 +838,15 @@ initial begin
 	repeat (20) @(posedge CLOCK1_50);
 	expect1("rst_shell asserted with h2f_reset", dut.rst_br, 1'b1);
 	n0 = e_sys; n1 = e_50; n2 = e_lw;
+`ifdef MISTER_DE25_VIDEO
+	k = e_ddr; cyc = e_hdmi; bad = e_aud;
+`endif
 	repeat (20) @(posedge CLOCK1_50);
-	if (e_sys > n0 && e_50 > n1 && e_lw > n2) $display("  ok stage 2's clocks keep toggling through the warm reboot");
+	if (e_sys > n0 && e_50 > n1 && e_lw > n2
+`ifdef MISTER_DE25_VIDEO
+	    && e_ddr > k && e_hdmi > cyc && e_aud > bad
+`endif
+	   ) $display("  ok stage 2's clocks keep toggling through the warm reboot");
 	else begin $display("FAIL stage 2's clocks stopped at the warm reboot"); fails = fails + 1; end
 	expect32("stage-2 resets asserted (rst_lw rst_50 rst_sys rst_vid rst_ram)",
 	         {27'd0, dut.sys_top.rst_lw, dut.sys_top.rst_50, dut.sys_top.rst_sys, dut.sys_top.rst_vid,
@@ -621,10 +855,23 @@ initial begin
 `ifdef MISTER_DE25_VIDEO
 	expect32("the video path's resets asserted (rst_ddr rst_hdmi rst_aud)",
 	         {29'd0, dut.sys_top.rst_ddr, dut.sys_top.rst_hdmi, dut.sys_top.rst_aud}, 32'h7);
-	n0 = dut.hps.n_ar; n1 = dut.hps.n_aw;
-	repeat (200) @(posedge CLOCK1_50);
-	if (dut.hps.n_ar == n0 && dut.hps.n_aw == n1) $display("  ok a warm reboot stops the F2SDRAM stream (no AR, no AW in 200 cycles)");
-	else begin $display("FAIL a warm reboot: %0d AR, %0d AW during it", dut.hps.n_ar - n0, dut.hps.n_aw - n1); fails = fails + 1; end
+	expect1("rst_f2s asserted with the warm reboot", dut.rst_f2s, 1'b1);
+	// the port's VALIDs sampled on the bench's free-running V16, and the port's clock running under its reset
+	n0 = dut.hps.n_ar; n1 = dut.hps.n_aw; n2 = e_ddr; bad = 0;
+	repeat (200) begin
+		@(posedge CLOCK1_50);
+		if (dut.f2s_arvalid !== 1'b0 || dut.f2s_awvalid !== 1'b0 || dut.f2s_wvalid !== 1'b0) bad = bad + 1;
+	end
+	if (dut.hps.n_ar == n0 && dut.hps.n_aw == n1 && bad == 0 && e_ddr > n2 + 100)
+		$display("  ok a warm reboot resets the F2SDRAM master with its clock running (%0d clk_ddr edges, VALIDs low)",
+		         e_ddr - n2);
+	else begin
+		$display("FAIL a warm reboot: %0d AR, %0d AW, %0d V16 cycles with a VALID high, %0d clk_ddr edges",
+		         dut.hps.n_ar - n0, dut.hps.n_aw - n1, bad, e_ddr - n2);
+		fails = fails + 1;
+	end
+	if (lock_bad == 0) $display("  ok no video domain left its reset before its PLL locked");
+	else begin $display("FAIL %0d video-domain cycles out of reset with the PLL unlocked", lock_bad); fails = fails + 1; end
 `endif
 	dut.hps.hrst = 1'b0;
 	repeat (10) @(posedge CLOCK1_50);
@@ -632,6 +879,7 @@ initial begin
 	rd(PMAGIC, d);      expect32("after the reboot: PAIR_MAGIC", d, 32'h5CA623A4);
 	rd(FCTRL, d);       expect32("after the reboot: FABRIC_CTRL", d, 32'd0);
 	rd(STAT, d);        expect1("after the reboot: SHELL_STAT.released", d[2], 1'b0);
+	expect1("after the reboot: SHELL_STAT.ddr_idle", d[1], 1'b1);
 	rd(WIN + 'h00, d);  expect32("after the reboot: a window read", d, 32'hDEADBEEF);
 	expect1("after the reboot: rst_lw still asserted", dut.sys_top.rst_lw, 1'b1);
 	n0 = e_lw;

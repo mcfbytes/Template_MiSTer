@@ -14,12 +14,35 @@ fab_rst_without_release|z50|sys/de25/sys_top_de25.sv|s@wire fab_src = ninit_done
 latch_never_releases|x50|sys/de25/sys_top_de25.sv|s@if(resetd==2 && resetd2==0) reset_req <= 0;@@
 clk_100_on_v16|x50|sys/de25/sys_top_de25.sv|s@wire        clk_100_bus = 1'b0;@wire        clk_100_bus = clk_lw;@
 fb_caps_bit_off|v50|sys/de25/sys_top_de25.sv|s@ | (32'd1 << `DE25_CAP_HDMI)@@
-scan_latch_every_cycle|v50|sys/de25/de25_fb_scan.sv|s@^\t\tif (edge_f) begin@\t\tif (1'b1) begin@
+scan_latch_every_cycle|v50|sys/de25/de25_fb_scan.sv|s@wire go     = (edge_f | pend) \&\& settle_q == 2'd0;@wire go     = settle_q == 2'd0;@
 scan_base_not_offset|v50|sys/de25/de25_fb_scan.sv|s@1'b0, fb_base\[30:8\]@fb_base[31:8]@
 scan_idle_unmeasured|v50|sys/de25/de25_fb_scan.sv|s@rep    <= seen | fb_rd;@rep    <= 1'b0;@
 fb_no_rb_swap|v50|sys/de25/sys_top_de25.sv|s@FB_FMT    <= 6'b010110;@FB_FMT    <= 6'b000110;@
 fb_lfb_reaches_ascal|v50|sys/de25/sys_top_de25.sv|s@FB_EN <= scan_en | fb_en;@FB_EN <= scan_en | LFB_EN | fb_en;@
 ddr_stat_ram_bits_swapped|v50|sys/de25/sys_top_de25.sv|s@{13'd0, dstat_br, doob_br}@{13'd0, dstat_br[1], dstat_br[2], dstat_br[0], doob_br}@
-ddr_stat_oob_not_crossed|v50|sys/de25/sys_top_de25.sv|s@\.s_d(ddr_oob)@.s_d(16'd0)@
+ddr_stat_oob_not_crossed|v100|sys/de25/sys_top_de25.sv|s@\.s_d(ddr_oob)@.s_d(16'd0)@
 ddr_run_tied_1|v50|sys/de25/sys_top_de25.sv|s@\.run(ddr_run_d),@.run(1'b1),@
 hdmi_tx_clk_in_phase|v50|sys/de25/de25_hdmi_out.sv|s@assign HDMI_TX_CLK = pclk_tx;@assign HDMI_TX_CLK = pclk;@
+pll_ddr_rst_lw|v50|sys/de25/sys_top_de25.sv|s@pll_ddr  (.refclk(refclk), .rst(pll_rst)@pll_ddr  (.refclk(refclk), .rst(rst_lw)@
+pll_pix_free|v50|sys/de25/sys_top_de25.sv|s@pll_pix  (.refclk(refclk), .rst(pll_rst)@pll_pix  (.refclk(refclk), .rst(1'b0)@
+pll_audio_free|v50|sys/de25/sys_top_de25.sv|s@pll_audio(.refclk(refclk), .rst(pll_rst)@pll_audio(.refclk(refclk), .rst(1'b0)@
+rstddr_no_fabsrc|v50|sys/de25/sys_top_de25.sv|s@\.src(fab_src | ~ddr_locked), \.q(rst_ddr)@.src(~ddr_locked), .q(rst_ddr)@
+rsthdmi_no_lock|v50|sys/de25/sys_top_de25.sv|s@\.src(fab_src | ~pix_locked), \.q(rst_hdmi)@.src(fab_src), .q(rst_hdmi)@
+ddr_idle_unmasked|v50|sys/de25/sys_top_de25.sv|s@\.ddr_idle(ddr_idle | ~released),@.ddr_idle(ddr_idle),@
+f2s_port_rst_tied_0|v50|sys/de25/sys_top_de25.sv|s@^assign rst_f2s = rst_ddr;@assign rst_f2s = 1'b0;@
+valid_no_lo|v50|sys/de25/de25_fb_scan.sv|s@ \&\& {1'b0, fb_base\[31:0\]} >= REG_LO@@
+valid_no_hi|v50|sys/de25/de25_fb_scan.sv|s@ \&\& reg_end <= REG_HI@@
+valid_no_basehi|v50|sys/de25/de25_fb_scan.sv|s@fb_base\[39:32\] == 8'd0 \&\& {1'b0@{1'b0@
+region_no_margin|v50|sys/de25/de25_fb_scan.sv|s@ + {18'd0, span_w};@;@
+region_margin_doubled|v50|sys/de25/de25_fb_scan.sv|s@ + {18'd0, span_w};@ + {17'd0, span_w, 1'b0};@
+black_never|v50|sys/de25/de25_fb_scan.sv|s@black  <= fb_show \& ~valid;@black  <= 1'b0;@
+scratch_one_buffer|v50|sys/de25/sys_top_de25.sv|s@\.SCR_HI(ASCAL_RAMBASE + 3 \* ASCAL_RAMSIZE)@.SCR_HI(ASCAL_RAMBASE + ASCAL_RAMSIZE)@
+width_4095|v50|sys/de25/de25_fb_scan.sv|s@fb_width  <= 12'd1920@fb_width  <= 12'd4095@
+height_4095|v50|sys/de25/de25_fb_scan.sv|s@fb_height <= 12'd1080@fb_height <= 12'd4095@
+rderr_rerr_dropped|v50|sys/de25/de25_fb_scan.sv|s@if ((rerr \& ~rerr_q) | (oob != oob_q))@if (oob != oob_q)@
+ddrstat_rerr_dropped|v50|sys/de25/sys_top_de25.sv|s@{ddr_port_open, ddr_rerr}@{ddr_port_open, 1'b0}@
+audio_96k_live|v50|sys/de25/sys_top_de25.sv|s@wire       audio_96k    = 1'b0;@wire       audio_96k    = cfg[6];@
+region_height_only|v50|sys/de25/de25_fb_scan.sv|s@({1'b0, fb_height} + 13'd1)@{1'b0, fb_height}@
+hdmi_skip_mode_write|v50|sys/de25/de25_hdmi_out.sv|s#if (idx == N - 1) st <= S_DONE;#if (idx == N - 2) st <= S_DONE;#
+hdmi_one_stage|v50|sys/de25/de25_hdmi_out.sv|s#<= {d1, hs1, vs1, de1};#<= {d, hs, vs, de};#
+owned_always|v50|sys/de25/de25_fb_scan.sv|s@^wire fb_rd = own_s \&\&@wire fb_rd = 1'b1 \&\&@

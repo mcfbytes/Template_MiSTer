@@ -319,6 +319,10 @@ assign f2sdram_ruser = '0;
 localparam integer F2S_LAT = 8;
 reg [39:0] fb_lo = 40'h00_A000_1000;
 reg [39:0] fb_alt = 40'd0;   // 0: none
+reg        slverr_arm = 1'b0;   // set by the bench: the next AR's beats are answered SLVERR, then it clears
+reg        arq_e [$];
+reg        r_e = 1'b0;
+integer    n_slverr = 0;
 integer    fb_stride = 256, fb_h = 8;
 integer    n_ar = 0, n_aw = 0, n_ar_fb = 0, n_ar_scr = 0, n_ar_bad = 0, n_aw_scr = 0, n_aw_bad = 0;
 reg [39:0] ar_fb_min = {40{1'b1}};
@@ -343,6 +347,27 @@ function automatic [255:0] f2s_beat(input [39:0] a);
 		end
 	end
 endfunction
+// ascal's scratch as memory, the first 64 KiB of each of its three 8 MiB buffers (a bench frame's lines): the
+// written beats read back; unwritten, or past that, reads 0
+reg [255:0] scr_mem [0:6143];
+integer     scr_k;
+initial for (scr_k = 0; scr_k < 6144; scr_k = scr_k + 1) scr_mem[scr_k] = 256'd0;
+function automatic integer scr_ix(input [39:0] a);   // -1: outside the modelled part
+	reg [39:0] o;
+	begin
+		o = a - 40'h00_9E00_0000;
+		scr_ix = (a >= 40'h00_9E00_0000 && a < 40'h00_9F80_0000 && o[22:16] == 0) ? o[24:23] * 2048 + o[15:5] : -1;
+	end
+endfunction
+reg  [39:0] awq_a [$];
+integer     awq_n [$];
+reg [255:0] wq_d [$];
+reg  [31:0] wq_s [$];
+integer     wbeat = 0;
+function automatic [255:0] f2s_rd(input [39:0] a);
+	if (a >= 40'h00_9E00_0000 && a < 40'h00_9F80_0000) f2s_rd = scr_ix(a) >= 0 ? scr_mem[scr_ix(a)] : 256'd0;
+	else f2s_rd = f2s_beat(a);
+endfunction
 function automatic integer f2s_class(input [39:0] a);   // 0 scratch, 1 framebuffer, 2 other
 	if (a >= 40'h00_9E00_0000 && a < 40'h00_9F80_0000) f2s_class = 0;
 	else if (a >= fb_lo && a < fb_lo + fb_stride * (fb_h + 1) + 256) f2s_class = 1;
@@ -352,8 +377,9 @@ endfunction
 always @(posedge f2sdram_clk_clk) begin
 	f2s_now = f2s_now + 1;
 	if (f2sdram_rst_reset) begin
-		arq_t.delete(); arq_a.delete(); arq_n.delete(); bq_t.delete(); rbeat = 0;
-		r_v <= 0; r_l <= 0; b_v <= 0;
+		arq_t.delete(); arq_a.delete(); arq_n.delete(); arq_e.delete(); bq_t.delete(); rbeat = 0;
+		awq_a.delete(); awq_n.delete(); wq_d.delete(); wq_s.delete(); wbeat = 0;
+		r_v <= 0; r_l <= 0; b_v <= 0; r_e <= 0;
 	end
 	else begin
 		if (f2sdram_arvalid) begin
@@ -370,6 +396,8 @@ always @(posedge f2sdram_clk_clk) begin
 				end
 			endcase
 			arq_t.push_back(f2s_now + F2S_LAT); arq_a.push_back(f2sdram_araddr); arq_n.push_back(f2sdram_arlen + 1);
+			arq_e.push_back(slverr_arm);
+			if (slverr_arm) begin slverr_arm = 1'b0; n_slverr = n_slverr + 1; end
 		end
 		if (f2sdram_awvalid) begin
 			n_aw = n_aw + 1;
@@ -379,12 +407,32 @@ always @(posedge f2sdram_clk_clk) begin
 				if (n_aw_bad <= 4) $display("  -- f2s: AW outside the scratch region: 0x%010h", f2sdram_awaddr);
 			end
 		end
+		if (f2sdram_awvalid) begin awq_a.push_back(f2sdram_awaddr); awq_n.push_back(f2sdram_awlen + 1); end
+		if (f2sdram_wvalid) begin wq_d.push_back(f2sdram_wdata); wq_s.push_back(f2sdram_wstrb); end
+		while (awq_a.size() > 0 && wq_d.size() > 0) begin : wmem
+			reg [39:0] wa;
+			reg [255:0] old, wd;
+			reg  [31:0] ws;
+			integer b, ix;
+			wa = awq_a[0] + wbeat * 32; ix = scr_ix(wa);
+			if (ix >= 0) begin
+				old = scr_mem[ix]; wd = wq_d[0]; ws = wq_s[0];
+				for (b = 0; b < 32; b = b + 1) if (ws[b]) old[b*8 +: 8] = wd[b*8 +: 8];
+				scr_mem[ix] = old;
+			end
+			void'(wq_d.pop_front()); void'(wq_s.pop_front());
+			wbeat = wbeat + 1;
+			if (wbeat == awq_n[0]) begin wbeat = 0; void'(awq_a.pop_front()); void'(awq_n.pop_front()); end
+		end
 		if (f2sdram_wvalid && f2sdram_wlast) bq_t.push_back(f2s_now + F2S_LAT);
 		if (!(r_v && !f2sdram_rready)) begin
 			if (arq_t.size() > 0 && arq_t[0] <= f2s_now) begin
-				r_v <= 1; r_d <= f2s_beat(arq_a[0] + rbeat * 32); r_l <= (rbeat + 1 == arq_n[0]);
+				r_v <= 1; r_d <= f2s_rd(arq_a[0] + rbeat * 32); r_l <= (rbeat + 1 == arq_n[0]); r_e <= arq_e[0];
 				rbeat = rbeat + 1;
-				if (rbeat == arq_n[0]) begin rbeat = 0; void'(arq_t.pop_front()); void'(arq_a.pop_front()); void'(arq_n.pop_front()); end
+				if (rbeat == arq_n[0]) begin
+					rbeat = 0; void'(arq_t.pop_front()); void'(arq_a.pop_front()); void'(arq_n.pop_front());
+					void'(arq_e.pop_front());
+				end
 			end
 			else r_v <= 0;
 		end
@@ -403,7 +451,7 @@ assign f2sdram_bvalid  = b_v;
 assign f2sdram_rdata   = r_d;
 assign f2sdram_rid     = '0;
 assign f2sdram_rlast   = r_l;
-assign f2sdram_rresp   = '0;
+assign f2sdram_rresp   = r_e ? 2'b10 : 2'b00;   // SLVERR on the burst slverr_arm marked
 assign f2sdram_rvalid  = r_v;
 `else
 assign f2sdram_arready = '1;
