@@ -109,6 +109,17 @@ q() {
 	else [ -x "$QUARTUS_RUN" ] || die "no quartus-run.sh at $QUARTUS_RUN (set QUARTUS_RUN)"; "$QUARTUS_RUN" "$@"; fi
 }
 step() { say "== $1: $2"; }
+# pix_ip_phase IP MAKE_IP: the generated de25_pll_pix IP carries the outclk1 phase make-ip.sh asks for
+# (gui_ps_units1 ps, gui_phase_shift1 PIX_TX_PS.0); otherwise prints what it found and fails
+pix_ip_phase() {
+	want_ps=$(sed -n 's/^PIX_TX_PS=\([0-9][0-9]*\)$/\1/p' "$2")
+	[ "$(printf '%s\n' "$want_ps" | grep -c .)" = 1 ] || { echo "$2: PIX_TX_PS is not set once, to whole ps"; return 1; }
+	[ -f "$1" ] || { echo "no $1"; return 1; }
+	got=$(awk '/parameterId="gui_ps_units1"/ { p = "u" } /parameterId="gui_phase_shift1"/ { p = "s" }
+		p != "" && /<ipxact:value>/ { v = $0; sub(/.*<ipxact:value>/, "", v); sub(/<\/ipxact:value>.*/, "", v); r[p] = v; p = "" }
+		END { print r["u"] " " r["s"] }' "$1")
+	[ "$got" = "ps $want_ps.0" ] || { echo "$1: outclk1 phase '$got', make-ip.sh asks for 'ps $want_ps.0'"; return 1; }
+}
 # the reports, the hash offset and the manifest are Python, run on the host (the Quartus image may have none)
 if want reports || want hash || want manifest; then
 	command -v python3 >/dev/null || die "no python3: the reports, hash and manifest steps need it (run them on the host: --from reports)"
@@ -146,6 +157,9 @@ if want compile; then
 	[ -s de25/ip/refclk_mhz ] || die "no de25/ip/refclk_mhz: run the ipgen step first"
 	[ -z "$ref_set" ] || [ "$(cat de25/ip/refclk_mhz)" = "$DE25_REFCLK_MHZ" ] ||
 		die "DE25_REFCLK_MHZ is $DE25_REFCLK_MHZ but de25/ip was generated for $(cat de25/ip/refclk_mhz) MHz: run ipgen"
+	# de25/ip is gitignored: an IP generated before make-ip.sh's PIX_TX_PS last changed is caught here, not after the fit
+	pix_ip_phase de25/ip/de25_pll_pix.ip de25/ip/make-ip.sh >&2 ||
+		die "de25/ip/de25_pll_pix.ip is not what de25/ip/make-ip.sh makes now (a stale IP): run from ipgen (--from ipgen)"
 	q quartus_sh --flow compile "$proj" -c "$rev"
 	if grep -qs 'Critical Warning (332148)\|Warning (332148)' "$out/$rev.sta.rpt"; then
 		timing_failed=1; say "TIMING: requirements not met (332148), see $out/$rev.sta.rpt; continuing"
