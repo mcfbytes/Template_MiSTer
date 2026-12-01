@@ -34,7 +34,9 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/manifest.example.json` | the manifest fixture: manifest.py's output on the baseline's own reports |
 | `tb/de25/manifest.sh` | the fixture reproduced from the baseline's outputs, the schema check and its negatives |
 | `tb/de25/powerup.sh` | `powerup.py`'s stop on `pll.sv`'s `por`: each form that names it, and the near misses |
-| `tb/de25/top.sh` | the top-level bench: `de25_top` and the Template against a bench HPS; its `v` arms the video path (below) |
+| `tb/de25/top.sh` | the top-level bench: `de25_top` and the Template against a bench HPS; its `v` arms the video path (below); it also runs the two unit arms below (`h`, `e`) |
+| `tb/de25/hdmi.sh` | arm `h`: `de25_hdmi_out` with the scan-out register file and `tb/de25/adv7513_model.sv`; the first walk against `tb/de25/golden/` (the table, byte and edge), then the ADV7513 words |
+| `tb/de25/same16754.sh` | arm `e`: `sys/osd.v` and `sys/audio_out.sv` with and without `MISTER_DE25`, the same outputs on every clock (site K) |
 | `tb/de25/de10_same.sh` | the DE10 build of every shared file this branch edits is the base revision's token stream |
 
 Nothing of Altera's is committed: `de25/baseline/` and `de25/baseline_hps.tcl` are fetched and generated.
