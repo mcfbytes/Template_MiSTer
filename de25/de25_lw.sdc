@@ -22,21 +22,58 @@ if {[get_collection_size [get_keepers -nowarn {*|ddr_axi4|*|lws0_*}]] > 0} {
 
 # ddr_axi4's twelve Gray pointer buses (its header): each bus its own set_max_skew of 5 ns, one group per bus, from
 # the pointer register to its first synchroniser stage; lw_bridge.sdc's *_lwgray* net delay (8 ns) and the false
-# path to *|lws0_* already cover them. A bus that matches nothing is reported (the video macro off, or a renamed cell).
+# path to *|lws0_* already cover them, and the handshake codes (*_lwx: net delay and false path only, no skew group).
+# A bus is in the netlist only where its pointer moves and both its sides are clocked: synthesis sweeps a Gray
+# register whose pointer is constant or whose first stage is gone (preserve does not keep it), and a first stage on
+# a constant clock (ram1's client side when a core ties DDRAM_CLK to 0, as the Template does). So a bus or code with
+# no end, or with one end only, is listed in one warning: there is no crossing to bound. What sweeping cannot explain
+# is a critical warning: a Gray register or first stage under ddr_axi4 that no pattern here covers (a renamed cell,
+# or a bus this file does not know), or no bus bound at all although ddr_axi4's first stages are built.
 set de25_ddr_s0 [get_keepers -nowarn {*|ddr_axi4|*|lws0_*}]
 if {[get_collection_size $de25_ddr_s0] > 0} {
+	set de25_bound {}
+	set de25_unbound {}
+	set de25_nsrc 0
+	set de25_ndst 0
 	foreach p {p_ram1 p_ram2} {
+		set de25_x {}
 		foreach f {f_cmd f_wr f_rd} {
 			foreach d {w r} {
-				set src [get_registers -nowarn "*|ddr_axi4|${p}|${f}|g_x.ddrf_${d}_lwgray*"]
-				set dst [get_keepers -nowarn "*|ddr_axi4|${p}|${f}|g_x.${d}_sync|lws0_q*"]
-				if {[get_collection_size $src] > 0 && [get_collection_size $dst] > 0} {
-					set_max_skew -from $src -to $dst 5.0
-				} else {
-					post_message -type critical_warning "de25_lw.sdc: ddr_axi4 Gray bus ${p}|${f} ${d} not found"
-				}
+				lappend de25_x "${f} ${d}" "${f}|g_x.ddrf_${d}_lwgray*" "${f}|g_x.${d}_sync|lws0_q*"
 			}
 		}
+		lappend de25_x "g_hs c" "g_hs.ddrh_c_lwx*" "g_hs.c2k|lws0_q*" "g_hs k" "g_hs.ddrh_k_lwx*" "g_hs.k2c|lws0_q*"
+		foreach {what s d} $de25_x {
+			set src [get_registers -nowarn "*|ddr_axi4|${p}|${s}"]
+			set dst [get_keepers -nowarn "*|ddr_axi4|${p}|${d}"]
+			set ns [get_collection_size $src]
+			set nd [get_collection_size $dst]
+			incr de25_nsrc $ns
+			incr de25_ndst $nd
+			if {$ns > 0 && $nd > 0} {
+				if {[string match {g_hs *} $what]} { continue }
+				set_max_skew -from $src -to $dst 5.0
+				lappend de25_bound "${p}|${what}"
+			} elseif {$ns > 0} {
+				lappend de25_unbound "${p}|${what} (source only)"
+			} elseif {$nd > 0} {
+				lappend de25_unbound "${p}|${what} (first stage only)"
+			} else {
+				lappend de25_unbound "${p}|${what} (swept)"
+			}
+		}
+	}
+	set de25_asrc [get_collection_size [get_registers -nowarn {*|ddr_axi4|*_lwgray* *|ddr_axi4|*_lwx*}]]
+	set de25_adst [get_collection_size $de25_ddr_s0]
+	if {$de25_asrc != $de25_nsrc || $de25_adst != $de25_ndst} {
+		post_message -type critical_warning "de25_lw.sdc: ddr_axi4 holds $de25_asrc Gray/handshake sources and $de25_adst first stages, the bus patterns cover $de25_nsrc and $de25_ndst (a renamed cell, or a crossing this file does not know)"
+	}
+	if {[llength $de25_bound] == 0} {
+		post_message -type critical_warning "de25_lw.sdc: no ddr_axi4 Gray bus bound although its first stages are built"
+	}
+	post_message -type info "de25_lw.sdc: ddr_axi4 Gray buses bound (5 ns skew): [expr {[llength $de25_bound] ? [join $de25_bound {, }] : {none}}]"
+	if {[llength $de25_unbound] > 0} {
+		post_message -type warning "de25_lw.sdc: ddr_axi4 crossings not in this build's netlist, nothing to bound: [join $de25_unbound {, }]"
 	}
 }
 
@@ -64,22 +101,37 @@ if {[get_collection_size $de25_osdv] > 0} {
 }
 
 # The clock groups, asynchronous to one another:
-#  - the pin clock clk_v16 (the bridge side, the core reset, and a core that runs on CLK_50M directly);
+#  - the pad clock: clk_v16, or the clock an IP's SDC put on CLOCK1_50 before de25.sdc was read (de25.sdc says so).
+#    It is found by its target, never by its name, and kept out of every other group: an IOPLL's own base clock is
+#    named after its instance (<instance>|de25_pll_<name>_refclk) and would otherwise fall into that PLL's group, so
+#    the shell, the window and a core on CLK_50M would be timed against that PLL's outputs as one clock. It holds the
+#    bridge side, the core reset, and a core that runs on CLK_50M directly;
 #  - the clocks derived inside emu (a core's PLL outputs, matched by wildcard), when there are any;
 #  - the HPS internal oscillator (created by the HPS IP's own constraints), as the baseline separates it;
 #  - with the video macro, each PLL of ours: clk_ddr, clk_hdmi (with its 180-degree output and the forwarded
 #    hdmi_tx_clk), clk_audio (created by the IOPLL IP's own constraints, matched by instance name).
-set de25_v16  [get_clocks -nowarn {clk_v16}]
-set de25_core [get_clocks -nowarn {*emu|*}]
-set de25_osc  [get_clocks -nowarn {hps_internal_osc}]
-set de25_ddr  [get_clocks -nowarn {*pll_ddr*}]
-set de25_pix  [get_clocks -nowarn {*pll_pix* hdmi_tx_clk}]
-set de25_aud  [get_clocks -nowarn {*pll_audio*}]
-set de25_groups [list -group $de25_v16]
-if {[get_collection_size $de25_core] > 0} { lappend de25_groups -group $de25_core }
-foreach g [list $de25_ddr $de25_pix $de25_aud] {
-	if {[get_collection_size $g] > 0} { lappend de25_groups -group $g }
+set de25_pad {}
+foreach_in_collection de25_c [get_clocks -nowarn] {
+	if {![is_clock_defined $de25_c]} { continue }
+	foreach_in_collection de25_t [get_clock_info -targets $de25_c] {
+		if {[get_node_info -name $de25_t] eq {CLOCK1_50}} { lappend de25_pad [get_clock_info -name $de25_c] }
+	}
 }
+set de25_groups {}
+if {[llength $de25_pad] > 0} {
+	lappend de25_groups -group [get_clocks $de25_pad]
+} else {
+	post_message -type critical_warning "de25_lw.sdc: no clock on CLOCK1_50 (de25.sdc's clk_v16); V16's domains are in no clock group"
+}
+foreach de25_pats [list {*emu|*} {*pll_ddr*} {*pll_pix* hdmi_tx_clk} {*pll_audio*}] {
+	set de25_names {}
+	foreach_in_collection de25_c [get_clocks -nowarn $de25_pats] {
+		set de25_n [get_clock_info -name $de25_c]
+		if {[lsearch -exact $de25_pad $de25_n] < 0} { lappend de25_names $de25_n }
+	}
+	if {[llength $de25_names] > 0} { lappend de25_groups -group [get_clocks $de25_names] }
+}
+set de25_osc [get_clocks -nowarn {hps_internal_osc}]
 if {[get_collection_size $de25_osc] > 0} {
 	lappend de25_groups -group $de25_osc
 } else {
