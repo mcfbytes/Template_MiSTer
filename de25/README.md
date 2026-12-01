@@ -59,7 +59,7 @@ sits in an HPS or EMIF bank or that the baseline uses for another signal. Rule (
 an initial value inside an `always` block (or a static function or task) in the shell's own files AND in the shared
 `sys/` files, as the build reads them (a DE10 declaration under `` `ifndef MISTER_DE25 `` does not count): Quartus
 Prime Pro applies such a value on every clock (Warning 16754). Compile 3's synthesis report shows it on our design:
-`sys_top|audio_out|a_en1` is "stuck at 0 due to stuck port d" with 2535 nodes swept, `audio_out` is 74 ALMs, and
+`sys_top|audio_out|a_en1` is "stuck at 0 due to stuck port d" with 2535 nodes swept, `audio_out` is left with 74 combinational ALUTs, and
 `hdmi_osd|pixsz[*]` and `audio_out|cnt[*]` are removed (site K below). After a compile it fails on a Warning 16754 in
 `<rev>.syn.rpt` (`--syn-report`, default beside `--fit-report`) that names one of those files, and on a synthesis
 report that is missing, empty or not whole (it must carry `Synthesis report`, `; Synthesis Messages ;` and `Info:
@@ -258,7 +258,8 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
   1-1920, HEIGHT 1-1080, STRIDE < 16384 and >= WIDTH x 4, and the region `ascal` reads inside `[0x9F80_0000,
   0xC000_0000)`: from BASE (at or above the end of `ascal`'s scratch, both bounds from `sys_top_de25`'s
   `ASCAL_RAMBASE`, `ASCAL_RAMSIZE` and `DDR_WIN_*`) to BASE + (HEIGHT + 1) x STRIDE + ceil(WIDTH x 4 / `N_BURST`)
-  x `N_BURST`: `ascal` reads two lines past the last when its window is at least three times the frame's height,
+  x `N_BURST`: `ascal` reads up to line HEIGHT + 1 (with the visible lines numbered 0 to HEIGHT - 1, that is two lines past
+  the last) when its window is at least three times the frame's height, and never a later line,
   each in whole `N_BURST`-byte bursts (`ascal.vhd`'s `o_adrs` and `o_vacpt`; the derivation is `de25_fb_scan`'s
   contract). The bench's 4x frame ending exactly at `0xC000_0000` is read with `oob` unmoved. The bound holds while
   `ascal` keeps up: an underrunning `ascal` (a line shorter than its burst fetch) reads on past the frame, so `oob`
@@ -392,7 +393,7 @@ rest of the block.
 - K: Warning 16754's seven sites: `sys/osd.v` `highres` and `cnt` at module scope, `sys/audio_out.sv` `div`, `add`,
   `cnt`, `dly1`, `dly2` in named scopes outside their always blocks. Quartus Pro applies an initial value declared
   inside an always block on every clock: compile 3, built with them inside, shows in its `syn.rpt` `a_en1` stuck at 0
-  (2535 nodes swept, HDMI audio's filter chain gone, `audio_out` 74 ALMs) and `hdmi_osd|pixsz[*]` and
+  (2535 nodes swept, HDMI audio's filter chain gone, `audio_out` left with 74 combinational ALUTs) and `hdmi_osd|pixsz[*]` and
   `audio_out|cnt[*]` among the registers removed (the OSD's pixel sizing a constant). `tb/de25/same16754.sh` (top.sh's
   arm `e`) runs both files with and without `MISTER_DE25`: the same outputs on every clock.
 - Not edited, listed: `rtl/lfsr.v` (the Template core's) is a free-running `lcell` ring oscillator: it runs
