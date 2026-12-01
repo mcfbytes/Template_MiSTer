@@ -16,7 +16,11 @@
 #                     output frequencies; a PLL of ours without a location assignment in the qsf, or fitted elsewhere,
 #                     is an error; a design with no PLL passes
 #   --syn-report F    this build's synthesis report (default: beside --fit-report as <rev>.syn.rpt, else
-#                     output_files/Template_DE25.syn.rpt if present): its Warning 16754 lines are rule (1) after synthesis
+#                     output_files/Template_DE25.syn.rpt): its Warning 16754 lines are rule (1) after synthesis. A
+#                     post-compile run (--syn-report or --fit-report given, or output_files/Template_DE25.fit.rpt
+#                     present) needs it: missing, or without the three lines every Quartus Prime Pro synthesis report
+#                     carries (its first line "Synthesis report", the "; Synthesis Messages ;" header and "Info: Quartus
+#                     Prime Synthesis was successful."), is an error, so an empty or truncated report never passes
 #   (a .pin older than de25/de25_pins.tcl lists, not fails, a port added since whose pin it shows unused)
 #   --manual F        the board manual as text: each assigned pin's line in it is printed beside the pin
 #
@@ -244,8 +248,21 @@ for f in files:
 # its name only in the summary table; a path under sys/de25/ or de25/ is ours, the rest of sys/ shared, else the core.
 syn = syn_report or (re.sub(r'\.fit\.rpt$', '.syn.rpt', fit_report) if fit_report else
                      os.path.join(root, 'output_files', 'Template_DE25.syn.rpt'))
-if syn_report and not os.path.exists(syn_report): err('(1) no synthesis report at %s' % syn_report)
-if os.path.exists(syn):
+post = bool(syn_report or fit_report) or os.path.exists(os.path.join(root, 'output_files', 'Template_DE25.fit.rpt'))
+SYN_ANCHORS = ('Synthesis report', '; Synthesis Messages ;', 'Info: Quartus Prime Synthesis was successful.')
+syn_ok = False
+if not os.path.exists(syn):
+    if post: err('(1) no synthesis report at %s: a post-compile run needs it' % rel(syn))
+    else: print('lint-a5: (1) no synthesis report: a pre-compile run, the source scan only')
+else:
+    lines = open(syn, errors='replace').read().splitlines()
+    missing = [a for k_, a in enumerate(SYN_ANCHORS)
+               if not (lines and lines[0].strip() == a if k_ == 0 else any(l.startswith(a) for l in lines))]
+    if missing:
+        err('(1) %s (%d bytes) is not a whole Quartus Prime Pro synthesis report: no line %s' % (
+            rel(syn), os.path.getsize(syn), ', no line '.join(repr(a) for a in missing)))
+    else: syn_ok = True
+if syn_ok:
     byname = {}
     for f in files: byname.setdefault(os.path.basename(f), f)
     def synkind(path, name):
@@ -267,16 +284,18 @@ if os.path.exists(syn):
             num, name, line, what, path = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
         key = (num, name, line)
         if key not in sites or (path and not sites[key][1]): sites[key] = (what, path)
-    n16754 = 0
+    n16754 = ncore = 0
     for (num, name, line), (what, path) in sorted(sites.items(), key=lambda x: (x[0][0], x[0][1], int(x[0][2]))):
         k, rel_ = synkind(path, name)
         if num == '16754':
             n16754 += 1
+            ncore += k == 'core'
             msg = '%s:%s: (1) Warning 16754 in %s: %s' % (rel_, line, rel(syn), what)
             (err if (k in ('ours', 'shared') or strict) else note)(msg)
         else:
             note('%s:%s: (1) Warning 16746 in %s: %s' % (rel_, line, rel(syn), what))
-    print('lint-a5: (1) %s: %d Warning 16754 site(s)' % (rel(syn), n16754))
+    print('lint-a5: (1) %s: %d Warning 16754 site(s), %d of them in core files (listed); %d bytes, the three anchor '
+          'lines found' % (rel(syn), n16754, ncore, os.path.getsize(syn)))
 
 # ---- (H) HPS first, the baseline's line
 BQ = 'de25/baseline/terasic-de25-nano-devkit/baseline-a55/baseline_a55.qsf'
