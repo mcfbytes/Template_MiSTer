@@ -953,13 +953,14 @@ task automatic fb_words(input string pass);
 		rd(FB + 'h18, d); expect32({pass, "FB HEIGHT at reset"}, d, 32'd480);
 		rd(FB + 'h1C, d); expect32({pass, "FB STRIDE at reset"}, d, 32'd2560);
 		rd(FB + 'h24, d); expect1({pass, "FB STATUS idle while CTRL is 0"}, d[2], 1'b1);
+		rd(FB + 'h20, d); expect32({pass, "FB HDMI_CTL at reset (0xBA's value 0x60)"}, d, 32'h0000_0060);
 		bad = 0;
-		for (k = 8; k < 16; k = k + 1) if (k != 9) begin
+		for (k = 11; k < 16; k = k + 1) begin
 			wr(FB + k * 4, 32'hFFFF_FFFF);
 			rd(FB + k * 4, d); if (d !== 32'd0) bad = bad + 1;
 		end
-		if (bad) begin $display("FAIL %sFB words 8, 10-15 do not read 0", pass); fails = fails + 1; end
-		else $display("  ok %sFB words 8 and 10-15 read 0 after a store", pass);
+		if (bad) begin $display("FAIL %sFB words 11-15 do not read 0", pass); fails = fails + 1; end
+		else $display("  ok %sFB words 11-15 read 0 after a store", pass);
 		wr(FB + 'h0C, 32'hB123_45FF);
 		rd(FB + 'h0C, d); expect32({pass, "FB BASE_LO keeps bits 31:8"}, d, 32'hB123_4500);
 		wr(FB + 'h1C, 32'h0000_1FFF);
