@@ -253,7 +253,7 @@ for l in sp: err('(W) Template_DE25.qsf carries a CLOCK_SPINE line (a PLL of our
 # ---- (S) de25/de25.sdc (clk_v16 on V16's pad) is read before any IP's SDC: the qsf lists it, once, before its first
 # IP_FILE, and no qip lists it again (an IOPLL's SDC puts its own clock on the pad when none is there yet)
 qn = no_comment(qsf)
-sdc_at = [i for i, l in enumerate(qn) if re.fullmatch(r'set_global_assignment\s+-name\s+SDC_FILE\s+de25/de25\.sdc', l)]
+sdc_at = [i for i, l in enumerate(qn) if re.fullmatch(r'set_global_assignment\s+-name\s+SDC_FILE\s+("?)de25/de25\.sdc\1', l)]
 ip_at = [i for i, l in enumerate(qn) if re.match(r'set_global_assignment\s+-name\s+(VDS_)?IP_FILE\b', l)]
 in_qip = [q for q in ('de25/de25.qip', 'de25/files_de25.qip')
           if any(re.search(r'-name\s+SDC_FILE\s+.*\bde25\.sdc\b', l) for l in no_comment(open(os.path.join(root, q)).read().splitlines()))]
