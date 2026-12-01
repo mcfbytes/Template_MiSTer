@@ -296,6 +296,9 @@ wire        ddr_rerr;
 wire [15:0] ddr_oob;
 wire  [1:0] ddr_port_open;       // ddr_axi4's port_open (clk_ddr_f): {ram2, ram1}
 wire        hdmi_init_done, hdmi_init_nack;
+wire  [7:0] hdmi_ba;             // scan-out HDMI_CTL 7:0 (clk_lw): the ADV7513's 0xBA for every later walk
+wire        hdmi_rewalk;         // a store of 1 to HDMI_CTL bit 16 (clk_lw, one cycle)
+wire [31:0] hdmi_st;             // scan-out HDMI_ST (clk_lw): de25_hdmi_out's readback and walk status
 reg  [15:0] shadowmask_data `DE25_I(16'd0);
 reg         shadowmask_wr   `DE25_I(1'b0);
 reg   [7:0] fb_crc          `DE25_I(8'd0);
@@ -897,7 +900,7 @@ wire        sysw_write, sysw_wburst; // the stores lw_sys_window takes
 // which answers 0xDEADBEEF there, and SHELL_CAPS bit 2 is 0.
 `ifdef MISTER_DE25_VIDEO
 localparam [31:0] DE25_CAPS = (32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_DDR) | (32'd1 << `DE25_CAP_HDMI) |
-                              (32'd1 << `DE25_CAP_AUDIO);
+                              (32'd1 << `DE25_CAP_AUDIO) | (32'd1 << `DE25_CAP_HDMI_CTL);
 wire        fbr_rsel = (lw_raddr[20:12] == `DE25_FB_PAGE);
 wire        fbr_wsel = (lw_waddr[20:12] == `DE25_FB_PAGE);
 wire [31:0] fbr_rdata;
@@ -968,7 +971,10 @@ de25_fb_regs fb_regs
 	.st_accepted(scan_accepted),
 	.st_idle(scan_idle),
 	.ev_rd_err(scan_rd_err),
-	.ev_underrun(1'b0)           // never set here (ascal has no underrun output)
+	.ev_underrun(1'b0),          // never set here (ascal has no underrun output)
+	.hdmi_ba(hdmi_ba),
+	.hdmi_rewalk(hdmi_rewalk),
+	.st_hdmi(hdmi_st)
 );
 `else
 localparam [31:0] DE25_CAPS = 32'd1 << `DE25_CAP_PAIR;
@@ -1813,7 +1819,8 @@ osd hdmi_osd
 `endif
 );
 
-// the transmitter: initialised from its table on clk_audio (a known 24.576 MHz, so the I2C rate does not rest on V16)
+// the transmitter: initialised from its table on clk_audio (a known 24.576 MHz, so the I2C rate does not rest on V16);
+// the scan-out block's HDMI_CTL and HDMI_ST words cross to and from it inside, through two lw_xfer cells
 de25_hdmi_out #(.CLK_HZ(24_576_000)) hdmi_out
 (
 	.clk(clk_audio),
@@ -1832,8 +1839,14 @@ de25_hdmi_out #(.CLK_HZ(24_576_000)) hdmi_out
 	.HDMI_TX_VS(HDMI_TX_VS),
 	.HDMI_I2C_SCL(HDMI_I2C_SCL),
 	.HDMI_I2C_SDA(HDMI_I2C_SDA),
+	.int_n(hdmi_tx_int_n),
 	.init_done(hdmi_init_done),
-	.init_nack(hdmi_init_nack)
+	.init_nack(hdmi_init_nack),
+	.lw_clk(clk_lw),
+	.lw_rst(rst_lw),
+	.lw_ba(hdmi_ba),
+	.lw_rewalk(hdmi_rewalk),
+	.lw_stat(hdmi_st)
 );
 assign hdmi_tx_vs = HDMI_TX_VS;
 

@@ -34,10 +34,14 @@
 //   5     WIDTH    RW              640          pixels, bits 11:0 kept (1-1920 is the scan-out path's check)
 //   6     HEIGHT   RW              480          lines, bits 11:0 kept (1-1080, likewise)
 //   7     STRIDE   RW              2560         bytes per line, bits 15:8 kept; bits 7:0 read 0
+//   8     HDMI_CTL RW              0x00000060   7:0 the ADV7513's register 0xBA (input clock delay) for every later
+//                                               walk (hdmi_ba); 16 REWALK: a 1 stored requests a walk (one
+//                                               hdmi_rewalk pulse), reads 0; other bits read 0 (de25_hdmi_out)
 //   9     STATUS   R, W1C 1:0                   31:16 frame count, 8 init NACKed, 7 init done, 6:4 scale, 3 accepted,
 //                                               2 idle, 1 sticky read error, 0 sticky underrun (the inputs below;
 //                                               a 1 written to bit 1 or 0 clears it, a new event the same cycle wins)
-//   8, 10-15                       0            read 0, stores ignored; the rest of the page reads 0 likewise
+//   10    HDMI_ST  R                            st_hdmi: de25_hdmi_out's readback and walk status (its lw_stat)
+//   11-15                          0            read 0, stores ignored; the rest of the page reads 0 likewise
 // Stores take their byte enables. Reads are combinational on raddr (the firewall's register bus needs the word in
 // the cycle), stores take effect on the clock edge that sees write.
 
@@ -66,7 +70,11 @@ module de25_fb_regs
 	input  wire        st_accepted,  // 3
 	input  wire        st_idle,      // 2
 	input  wire        ev_rd_err,    // a pulse: sets the sticky bit 1
-	input  wire        ev_underrun   // a pulse: sets the sticky bit 0
+	input  wire        ev_underrun,  // a pulse: sets the sticky bit 0
+
+	output wire  [7:0] hdmi_ba,      // HDMI_CTL 7:0
+	output reg         hdmi_rewalk,  // one cycle: a store of 1 to HDMI_CTL bit 16
+	input  wire [31:0] st_hdmi       // HDMI_ST
 );
 
 localparam [31:0] MAGIC   = 32'hDE25FB5A;
@@ -79,6 +87,7 @@ reg [11:0] width_q;
 reg [11:0] height_q;
 reg  [7:0] stride_q;     // stride bits 15:8
 reg  [1:0] sticky_q;     // {read error, underrun}
+reg  [7:0] hba_q;        // HDMI_CTL 7:0
 
 wire [3:0] wword = waddr[5:2];
 wire       wtop  = (waddr[11:6] == 6'd0);   // the sixteen words; the rest of the page ignores stores
@@ -93,8 +102,11 @@ always @(posedge clk) begin
 		height_q  <= 12'd480;
 		stride_q  <= 8'd10;         // 2560
 		sticky_q  <= 2'b00;
+		hba_q     <= 8'h60;
+		hdmi_rewalk <= 1'b0;
 	end
 	else begin
+		hdmi_rewalk <= write && wtop && wword == 4'd8 && be[2] && wdata[16];
 		if (write && wtop) case (wword)
 			4'd2: if (be[0]) ctrl_q <= wdata[0];
 			4'd3: begin
@@ -112,6 +124,7 @@ always @(posedge clk) begin
 				if (be[1]) height_q[11:8] <= wdata[11:8];
 			end
 			4'd7: if (be[1]) stride_q <= wdata[15:8];
+			4'd8: if (be[0]) hba_q <= wdata[7:0];
 			default: ;
 		endcase
 		// write 1 to clear, and an event in the same cycle wins
@@ -130,7 +143,9 @@ always @(*) begin
 		4'd5: rdata = {20'd0, width_q};
 		4'd6: rdata = {20'd0, height_q};
 		4'd7: rdata = {16'd0, stride_q, 8'd0};
+		4'd8: rdata = {24'd0, hba_q};
 		4'd9: rdata = {st_frames, 7'd0, st_nack, st_done, st_scale, st_accepted, st_idle, sticky_q};
+		4'd10: rdata = st_hdmi;
 		default: rdata = 32'd0;
 	endcase
 end
@@ -140,8 +155,9 @@ assign fb_base   = {base_hi_q, base_lo_q, 8'd0};
 assign fb_width  = width_q;
 assign fb_height = height_q;
 assign fb_stride = {stride_q, 8'd0};
+assign hdmi_ba   = hba_q;
 
-wire unused_ok = &{1'b0, raddr[20:12], raddr[1:0], waddr[20:12], waddr[1:0], wdata[31:16] & 16'd0};
+wire unused_ok = &{1'b0, raddr[20:12], raddr[1:0], waddr[20:12], waddr[1:0], wdata[31:17] & 15'd0};
 
 endmodule
 

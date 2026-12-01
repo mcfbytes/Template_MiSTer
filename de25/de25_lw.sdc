@@ -22,6 +22,18 @@ if {[get_collection_size [get_keepers -nowarn {*sys_top|ddr_axi4|*|lws0_*}]] > 0
 	}
 }
 
+# The scan-out block's ADV7513 words (sys_top_de25's de25_hdmi_out, the video macro): two lw_xfer cells, x_ctl (HDMI_CTL,
+# clk_lw to clk_audio) and x_st (HDMI_ST, back), bounded by lw_bridge.sdc's *|lwsrc_* to *|lwq_* net delay and false path
+# and its *|lwtg_* to *|lws0_* net delay; and pin_sync, the INT and SDA pins' synchroniser (the false path to *|lws0_*,
+# and this file's from those ports). Each one found or said.
+if {[get_collection_size [get_registers -nowarn {*sys_top|hdmi_out|*}]] > 0} {
+	foreach k {*sys_top|hdmi_out|x_ctl|lwsrc_d* *sys_top|hdmi_out|x_st|lwsrc_d* *sys_top|hdmi_out|pin_sync|lws0_q*} {
+		if {[get_collection_size [get_registers -nowarn $k]] == 0} {
+			post_message -type critical_warning "de25_lw.sdc: the ADV7513 words' crossing $k not found"
+		}
+	}
+}
+
 # ddr_axi4's twelve Gray pointer buses (its header): each bus its own set_max_skew of 5 ns, one group per bus, from
 # the pointer register to its first synchroniser stage; lw_bridge.sdc's *_lwgray* net delay (8 ns) and the false
 # path to *|lws0_* already cover them, and the handshake codes (*_lwx: net delay and false path only, no skew group).

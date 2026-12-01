@@ -23,7 +23,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/de25.sdc`, `de25/de25_lw.sdc` | clocks and the shell's constraints; the crossings' bounds are `sys/lw_bridge.sdc`'s |
 | `de25/ip/make-ip.sh` | writes the shell's IP variants with `ip-deploy` (the clock gate, the four IOPLLs); the script is their source |
 | `sys/de25/de25_fb_scan.sv` | the scan-out block's words to `ascal`'s framebuffer nets at a frame boundary; STATUS's inputs |
-| `sys/de25/de25_hdmi_out.sv` | the ADV7513: its init table over I2C, the pixel bus registers, the forwarded clock |
+| `sys/de25/de25_hdmi_out.sv` | the ADV7513: its init table over I2C (re-walks, the host's `0xBA`, the readback), the pixel bus registers, the forwarded clock |
 | `sys/de25/ddr_axi4.sv` | the one fabric master into HPS DDR: ram1, ram2, vbuf onto F2SDRAM (FB's) |
 | `tb/de25/ascal_ddr.sh` | the real `ascal` (GHDL's netlist) on `ddr_axi4`: throughput, latency, the picture against its truth |
 | `de25/tools/fetch-baseline.sh` | fetches Altera's baseline at the pinned commit, writes `de25/baseline_hps.tcl` |
@@ -52,8 +52,13 @@ re-checks one in place. `lint-a5.sh` reads each file as the DE25 build does (the
 the shell's own files, on a project without the baseline's `HPS_INITIALIZATION "HPS FIRST"` or without
 `PROMOTE_WARNING_TO_ERROR 12677`, on a qsf that does not list `de25/de25.sdc` once ahead of its `IP_FILE` lines (or
 a qip that lists it too), on an HPS or EMIF assignment that is not the baseline's, and on a pin we add that
-sits in an HPS or EMIF bank or that the baseline uses for another signal; it lists what it finds in the shared
-`sys/` files. The evidence differs by mode. The HPS and EMIF lines are exact by construction (extracted unchanged).
+sits in an HPS or EMIF bank or that the baseline uses for another signal. Rule (1) fails on a variable declared with
+an initial value inside an `always` block (or a static function or task) in the shell's own files AND in the shared
+`sys/` files, as the build reads them (a DE10 declaration under `` `ifndef MISTER_DE25 `` does not count): Quartus
+Prime Pro applies such a value on every clock (Warning 16754), so a counter declared that way never counts; after a
+compile it fails on a Warning 16754 in `<rev>.syn.rpt` (`--syn-report`, default beside `--fit-report`) that names one
+of those files. Both are only listed for the core's own files. It lists the rest of what it finds in the shared files.
+The evidence differs by mode. The HPS and EMIF lines are exact by construction (extracted unchanged).
 Before a compile, the banks of our pins come from `de25/de25_banks.txt`, a TRANSCRIPTION of the baseline's `.pin`
 (its SHA-256 is recorded there; the fetched tree has no `.pin`). It is a PROOF only when lint reads a `.pin` itself:
 `--baseline-pin` (the baseline's, checked against that SHA-256) or `--pin-report` / `output_files/<rev>.pin` (ours,
@@ -217,7 +222,8 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
   refuses a generated `de25_pll_pix.ip` whose outclk1 phase is not `PIX_TX_PS` ps (`de25/ip` is gitignored): run
   from `ipgen`.
 - The scan-out block (`sys/de25/de25_fb_regs.sv`, LW `0x1_2000`, DESIGN.md 2.6) is built under
-  `MISTER_DE25_VIDEO` with `SHELL_CAPS` bits 1 (DDR), 2 (scan-out, HDMI) and 3 (audio).
+  `MISTER_DE25_VIDEO` with `SHELL_CAPS` bits 1 (DDR), 2 (scan-out, HDMI), 3 (audio) and 4 (the ADV7513 words
+  `HDMI_CTL` and `HDMI_ST`, below).
 
 ## The video path (`MISTER_DE25_VIDEO`)
 
@@ -246,10 +252,12 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
   framebuffer mode, so the block's reads have stopped; a core's own `MISTER_FB` reads do not hold it), read error
   (1: `ddr_axi4`'s `rerr`, or its `oob` count moving, from any port), underrun (0: never set). The scan-out latch is
   new logic on `clk_lw` (V16).
-- The ADV7513 is initialised once after the pixel domain's reset from `de25_hdmi_out`'s table (Buildroot's
+- The ADV7513 is initialised after the audio domain's reset from `de25_hdmi_out`'s table (Buildroot's
   `de25_adv7513_init.v`, GPL, plus Main_MiSTer's I2S audio registers): RGB 4:4:4, HDMI mode, I2S 16-bit 48 kHz.
   Nothing else writes it. Register `0xBA` (table entry 38) is the input clock delay, the knob if the picture
-  sparkles. `HDMI_TX_CLK` is DJ24 at 1.1 V in bank 2A_T, not the manual's 3.3 V: our pin report (the bank's
+  sparkles: the host sets it and walks the table again through `HDMI_CTL`, and reads the chip's state in `HDMI_ST`
+  (the section below). With neither touched the bus carries the table once, then the readback.
+  `HDMI_TX_CLK` is DJ24 at 1.1 V in bank 2A_T, not the manual's 3.3 V: our pin report (the bank's
   supply), the vendor's project qsf and Buildroot's `docs/de25-base-image.md` agree (unverified on a board).
 - The top bench's `v50`/`v100` arms run `ascal` as GHDL's netlist with every register, memory and input X read as 0
   (as Verilator's `--x-initial 0`; the device powers up at 0), and `sys/osd.v` from a copy whose registers without
@@ -257,7 +265,9 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
   (and a core's own framebuffer not holding it), the R/B order and two-clock latency on the pins, the core's picture
   with `CTRL` 0, black for each refused setting, the region's top edge, 0x2F ignored, `HDMI_TX_CLK` rising
   `PIX_TX_PS` after the pixel clock, RUN, a SLVERR read, and the scratch rule, each with a mutant in `tb/de25/top_faults.txt`. `v50` has an ADV7513
-  model that ACKs and records the table; `v100` has none (the walk ends NACKed). The Template core's counters skip
+  model (`tb/de25/adv7513_model.sv`) that ACKs, records the table and serves the readback; `v100` has none (the walk
+  and the readback end NACKed). Arm `h` (`tb/de25/hdmi.sh`) benches `de25_hdmi_out` with the register file alone.
+  The Template core's counters skip
   to a 33 x 18 frame (its lfsr held at 0), and the bench's F2SDRAM slave keeps what is written to the scratch, so
   the core's picture reaches the pins.
 - `ddr_axi4` (FB's) has `RD_OUT` 4, `WR_OUT` 4, `MAXB` 16 (its hazard compares, 12 at `WR_OUT` 4, are a timing item
@@ -280,11 +290,51 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
   (a multi-bit bus through synchronizer chains with no skew bound) on `dstat_lwx` and on `lw_evt`'s `lvl_lwx` is
   expected: each bit is an independent level, meaningful alone, so no skew bound applies.
 
+## The ADV7513 words (host ABI, with `SHELL_CAPS` bit 4)
+
+Two words of the scan-out page that BR's block leaves reserved (read 0, stores ignored), so a host that knows
+only BR's version 3 map is unaffected: `VERSION` stays 3. A shell without bit 4 reads 0 there and ignores stores.
+The page answers only after the release, like the rest of the block.
+
+| LW offset | word | access | reset | meaning |
+|---|---|---|---|---|
+| `0x1_2020` | 8 `HDMI_CTL` | R/W, byte enables | `0x0000_0060` | 7:0 `BA`: the value every walk that starts after the store writes to the ADV7513's register `0xBA` (input clock delay; `0x60`, the table's own, from reset). 16 `REWALK`: a 1 stored requests one walk of the whole table; reads 0; a 0 does nothing. Other bits read 0 |
+| `0x1_2028` | 10 `HDMI_ST` | R | BUSY | 7:0 the chip's `0x42` (bit 6 HPD, bit 5 monitor sense), 15:8 `0x3E` (bits 7:2 the detected VIC), 23:16 `0x9E` (bit 4 PLL locked), as the last readback got them. 24 `VALID`: the last readback since the last walk started was ACKed throughout. 25 `READ_NACK`: the last readback was NACKed (no chip answering). 26 `WALK_NACK`: the last walk had a NACK. 27 `BUSY`: a walk or readback is running or due, or a `REWALK` has not reached the I2C engine yet (from the cycle after its store). 31:28 `WALKS`: walks completed, modulo 16 |
+
+- **A walk** is the whole table, `0x98` first and `0xAF` last, each register a START, `0x72`, register, value,
+  STOP, at about 100 kHz (54 registers, about 16 ms; the readback about 0.7 ms).
+  One runs `WAIT` (200 ms) after the audio domain's reset, then
+  only on request: a `REWALK`, or `HDMI_TX_INT` low (a re-plug, below). A walk is never interrupted. `REWALK`s that
+  arrive before a walk starts merge into it; one that arrives during a walk is held, and exactly one more walk runs
+  after that walk's readback, with `BA` as stored last. `BA` stored without `REWALK` changes the chip at the next walk
+  of any kind. Storing the value already there and `REWALK` walks again all the same.
+- **The readback** reads `0x42`, `0x3E` and `0x9E` (START `0x72` register, repeated START, `0x73`, one byte, NACK,
+  STOP) after every walk, and about once a second when nothing else is due. A NACK ends it at once.
+- **Re-plug.** The table sets `0xD6` = `0xC0` (HPD forced high), so `0x42`'s HPD bit no longer follows the cable;
+  the chip's interrupt pin still does: two public DE25 designs with the same `0xD6` re-walk when it falls (that its
+  monitor-sense and HPD interrupts are enabled from the chip's reset is the programming guide's, unverified here).
+  `HDMI_TX_INT` low for 10 ms is an event; the walk's `0x96` = `0xFF` clears
+  the chip's interrupt bits, so one event costs one walk. No INT walk starts within 1 s of the end of the last walk,
+  so an INT held low costs at most one walk a second. During a walk the fabric's pixel output does not change;
+  what the chip shows while its registers are rewritten with the same values is not measured.
+- **Nothing hangs.** The I2C engine waits on no pin (no clock stretching, no arbitration): a walk or readback ends in
+  a fixed time whatever the chip does, and the LW read of either word is answered in the firewall's fixed cycles.
+- **The sweep:** read `HDMI_ST` (note `WALKS`); store `HDMI_CTL` = `0x0001_0000 | v` (`BA` and `REWALK` in one
+  store); poll `HDMI_ST` until `WALKS` has moved and `BUSY` is 0 (about 17 ms); then `VALID` 1 and bit 20 (`0x9E`
+  bit 4, PLL locked), bits 15:10 (the VIC; 16 for 1080p60) and bit 5 (monitor sense) describe the chip with `0xBA` = v.
+  `WALK_NACK` or `READ_NACK` set means the chip did not answer: nothing was changed. Step v through `0x20`, `0x40`,
+  `0x60`, `0x80`, `0xA0` (bits 7:5 select the delay in 400 ps steps, `0x60` none) and keep `0x60` unless it sits at
+  an edge of the clean span. The bit meanings in `HDMI_ST` are the programming guide's, not yet seen on a board.
+- Crossings: `HDMI_CTL` (`clk_lw`) and `HDMI_ST` (`clk_audio`, the I2C engine's) each cross in one continuous
+  `lw_xfer` (`hdmi_out|x_ctl`, `hdmi_out|x_st`), the INT and SDA pins through `hdmi_out|pin_sync`; `lw_bridge.sdc`'s
+  patterns bound them and `de25_lw.sdc` says if one is missing. `STATUS` bits 7 and 8 keep their meaning: bit 7, a
+  walk is complete and none running; bit 8, a walk byte was NACKed since the reset (sticky).
+
 ## Divergences (from the DE10 build and from BR's `docs/de25-base-image.md`)
 
 | what | here | why |
 |---|---|---|
-| `hdmi_audio_96k`, `dvi_mode`, `hdmi_limited` | not honoured: I2S at 48 kHz, HDMI mode, full range | the ADV7513 table is fixed in the fabric; no host I2C here |
+| `hdmi_audio_96k`, `dvi_mode`, `hdmi_limited` | not honoured: I2S at 48 kHz, HDMI mode, full range | the ADV7513 table is fixed in the fabric (the host sets only `0xBA`); no host I2C here |
 | scan-out STRIDE | 16384 and above refused (black, not accepted); BR accepts it | `ascal`'s stride has 14 bits |
 | scan-out BASE | below `0x9F80_0000` refused; BR's window starts at `0x8000_0000` | `ddr_axi4`'s window and `ascal`'s scratch: such a frame could not be read whole |
 | scan-out top end | a frame whose (HEIGHT + 1) x STRIDE + line fetch passes `0xC000_0000` refused (about the last 15 KB at 1080p); BR's HEIGHT x STRIDE + 256 accepts it | `ascal` reads line HEIGHT + 1 at 3x and above, past the window |
@@ -313,6 +363,10 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
 - I: `(* ramstyle = "M10K" *)` in `sys/lw_pad.sv` (2), `lw_sector.sv`, `lw_lane.sv` (2) and `lw_osd.sv` reads
   `"M20K"`: this family has no M10K, and Quartus Pro rejects the value (272006), not ignores it.
 - J: `sys/ddr_svc.sv` `ram_bcnt` is `output reg`: Quartus Pro refuses a procedural assignment to a net (13386).
+- K: Warning 16754's seven sites: `sys/osd.v` `highres` and `cnt` at module scope, `sys/audio_out.sv` `div`, `add`,
+  `cnt`, `dly1`, `dly2` in named scopes outside their always blocks (Quartus Pro applies an initial value declared
+  inside an always block on every clock, so `osd.v`'s pixel counter never counted). `tb/de25/same16754.sh` (top.sh's
+  arm `e`) runs both files with and without `MISTER_DE25`: the same outputs on every clock.
 - Not edited, listed: `rtl/lfsr.v` (the Template core's) is a free-running `lcell` ring oscillator: it runs
   from configuration, before the release, which the gates cannot stop; it is the core's text, not the shell's.
 

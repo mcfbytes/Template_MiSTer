@@ -62,11 +62,13 @@
 `define DE25_SHELL_MAGIC        32'h41355348
 `define DE25_PAIR_MAGIC_HI      24'h5CA623
 
-// SHELL_CAPS bits.
+// SHELL_CAPS bits. HDMI_CTL: the scan-out block's words 8 (HDMI_CTL) and 10 (HDMI_ST) are de25_hdmi_out's; a shell
+// without the bit reads 0 there and ignores stores.
 `define DE25_CAP_PAIR           0
 `define DE25_CAP_DDR            1
 `define DE25_CAP_HDMI           2
 `define DE25_CAP_AUDIO          3
+`define DE25_CAP_HDMI_CTL       4
 
 // SHELL_STAT bits: {29'd0, released, ddr_idle, 1'b0}; released is RELEASE as stage 2 sees it, never the gate enable.
 `define DE25_ST_DDR_IDLE        1
@@ -94,5 +96,24 @@
 // the scan-out block's page, LW 0x1_2000 (DESIGN.md 2.6; sys/de25/de25_fb_regs.sv), decoded by sys_top_de25
 `define DE25_FB_BASE            21'h01_2000
 `define DE25_FB_PAGE            9'h012
+
+// The scan-out block's two ADV7513 words (with SHELL_CAPS bit DE25_CAP_HDMI_CTL; byte offsets in its page).
+// HDMI_CTL, R/W, reset 0x00000060: 7:0 the value written to the ADV7513's register 0xBA (input clock delay) by every
+// walk that starts after it is stored (0x60, the table's, from reset); bit 16 REWALK, write 1 to request one more walk
+// of the whole table (reads 0; requests before a walk starts merge into it; one during a walk runs after it).
+`define DE25_FB_HDMI_CTL        12'h020
+`define DE25_HC_BA_LSB          0
+`define DE25_HC_REWALK          16
+// HDMI_ST, R: 7:0 ADV7513 0x42, 15:8 0x3E, 23:16 0x9E (the last readback), 24 VALID, 25 READ_NACK, 26 WALK_NACK,
+// 27 BUSY, 31:28 WALKS (completed, modulo 16). A readback follows every walk and repeats about once a second.
+`define DE25_FB_HDMI_ST         12'h028
+`define DE25_HS_R42_LSB         0
+`define DE25_HS_R3E_LSB         8
+`define DE25_HS_R9E_LSB         16
+`define DE25_HS_VALID           24
+`define DE25_HS_READ_NACK       25
+`define DE25_HS_WALK_NACK       26
+`define DE25_HS_BUSY            27
+`define DE25_HS_WALKS_LSB       28
 
 `endif

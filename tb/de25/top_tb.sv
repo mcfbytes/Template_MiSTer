@@ -164,36 +164,13 @@ pullup(hdmi_scl);
 pullup(hdmi_sda);
 `ifdef MISTER_DE25_VIDEO
 `ifndef DE25_TB_RAMCLK
-// v50: an ADV7513 on the I2C pins, as far as the table walk needs: it ACKs its write address 0x72 and every byte
-// after it, and records each START addr reg value STOP as one register write (v100 has no chip: the walk NACKs)
+// v50: an ADV7513 on the I2C pins (tb/de25/adv7513_model.sv): it ACKs, records each register write and serves the
+// readback's three registers (v100 has no chip: the walk and the readback NACK)
 `define DE25_TB_ADV
-reg        adv_sda = 1'b0;   // 1: pulling SDA low (the ACK)
-assign hdmi_sda = adv_sda ? 1'b0 : 1'bz;
-integer    adv_bit = 0, adv_byte = 0, adv_n = 0, adv_bad = 0;
-reg  [7:0] adv_sh = 8'd0, adv_reg = 8'd0;
-reg [15:0] adv_first = 16'd0, adv_last = 16'd0;
-reg        adv_sel = 1'b0;
-always @(negedge hdmi_sda) if (hdmi_scl === 1'b1) begin adv_bit = 0; adv_byte = 0; adv_sel = 1'b0; end
-always @(posedge hdmi_sda) if (hdmi_scl === 1'b1) begin
-	if (adv_byte != 3 && adv_byte != 0) adv_bad = adv_bad + 1;   // a STOP inside a register write
-	adv_byte = 0;
-end
-always @(posedge hdmi_scl) if (adv_bit < 8) begin adv_sh = {adv_sh[6:0], hdmi_sda === 1'b1}; adv_bit = adv_bit + 1; end
-always @(negedge hdmi_scl)
-	if (adv_bit == 8) begin
-		case (adv_byte)
-			0: adv_sel = (adv_sh == 8'h72);
-			1: adv_reg = adv_sh;
-			2: if (adv_sel) begin
-				if (adv_n == 0) adv_first = {adv_reg, adv_sh};
-				adv_last = {adv_reg, adv_sh}; adv_n = adv_n + 1;
-			end
-			default: adv_bad = adv_bad + 1;
-		endcase
-		adv_byte = adv_byte + 1;
-		adv_sda <= adv_sel; adv_bit = 9;
-	end
-	else if (adv_bit == 9) begin adv_sda <= 1'b0; adv_bit = 0; end
+wire adv_int_n;
+pullup(adv_int_n);
+adv7513_model adv(.scl(hdmi_scl), .sda(hdmi_sda), .int_n(adv_int_n));
+initial begin adv.regs[8'h42] = 8'h60; adv.regs[8'h3E] = 8'h40; adv.regs[8'h9E] = 8'h10; end
 `endif
 `endif
 
@@ -208,7 +185,11 @@ de25_top #(.INIT_HOLD(INIT_HOLD)) dut
 	.HDMI_TX_DE(),
 	.HDMI_TX_HS(),
 	.HDMI_TX_VS(),
+`ifdef DE25_TB_ADV
+	.HDMI_TX_INT(adv_int_n),
+`else
 	.HDMI_TX_INT(1'b1),
+`endif
 	.HDMI_I2C_SCL(hdmi_scl),
 	.HDMI_I2C_SDA(hdmi_sda),
 	.HDMI_MCLK(),
@@ -481,7 +462,7 @@ task automatic video_path;
 	integer a0, f0, w, v0, o0;
 	begin
 		$display("top_tb: the video path");
-		rd(CAPS, d);         expect32("SHELL_CAPS with the video macro (pair, DDR, HDMI, audio)", d, 32'hF);
+		rd(CAPS, d);         expect32("SHELL_CAPS with the video macro (pair, DDR, HDMI, audio, HDMI_CTL)", d, 32'h1F);
 		expect1("rst_f2s released after the release", dut.rst_f2s, 1'b0);
 		// a small mode on pll_pix's clock (0x20, words 0-7): 64x32 active in 88x40, 23.7 us a frame
 		cmd(16'h0020, 8, {32'd0, 16'd64, 16'd8, 16'd8, 16'd8, 16'd32, 16'd2, 16'd2, 16'd4});
@@ -689,15 +670,24 @@ task automatic video_path;
 		expect1("FB STATUS 7: the ADV7513 table walked", d[7], 1'b1);
 `ifdef DE25_TB_ADV
 		expect1("FB STATUS 8: not NACKed (the bench's ADV7513 ACKs)", d[8], 1'b0);
-		if (adv_n == 54 && adv_bad == 0 && adv_first == 16'h98_03 && adv_last == 16'hAF_06)
-			$display("  ok the ADV7513 took the whole table: %0d register writes, 0x98=03 first, 0xAF=06 last", adv_n);
+		if (adv.nw == 54 && adv.perr == 0 && adv.wlog[0] == 16'h98_03 && adv.wlog[38] == 16'hBA_60 && adv.wlog[53] == 16'hAF_06)
+			$display("  ok the ADV7513 took the whole table once: %0d register writes, 0x98=03 first, 0xBA=60, 0xAF=06 last",
+			         adv.nw);
 		else begin
-			$display("FAIL the ADV7513 writes: %0d (%0d malformed), first %04h, last %04h", adv_n, adv_bad, adv_first,
-			         adv_last);
+			$display("FAIL the ADV7513 writes: %0d (%0d protocol errors), first %04h, 38th %04h, last %04h", adv.nw, adv.perr,
+			         adv.wlog[0], adv.wlog[38], adv.wlog[53]);
 			fails = fails + 1;
 		end
+		// HDMI_ST (word 10) once the readback after the walk has crossed: WALKS 1, VALID, the three registers
+		w = 0; d = 0;
+		while ((d[31:28] != 4'd1 || d[27]) && w < 400) begin #2000; rd(FB + 'h28, d); w = w + 1; end
+		expect32("FB HDMI_ST after the walk: WALKS 1, VALID, 0x9E/0x3E/0x42 = 10/40/60", d, 32'h1110_4060);
+		rd(FB + 'h20, d);    expect32("FB HDMI_CTL: 0xBA's value 0x60 from reset", d, 32'h0000_0060);
 `else
 		expect1("FB STATUS 8: NACKed (no ADV7513 on the bench)", d[8], 1'b1);
+		w = 0; d = 0;
+		while ((d[31:28] != 4'd1 || d[27]) && w < 400) begin #2000; rd(FB + 'h28, d); w = w + 1; end
+		expect32("FB HDMI_ST with no chip: WALKS 1, WALK_NACK, READ_NACK, not VALID, bytes 0", d, 32'h1600_0000);
 `endif
 		// hps_io's clk_100 slot is clk_ddr
 		if (clk100_edges > 0) $display("  ok hps_io's clk_100 slot (HPS_BUS[43]) is clk_ddr (%0d edges)", clk100_edges);

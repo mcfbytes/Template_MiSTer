@@ -15,6 +15,12 @@
 #         ADV7513 on the I2C pins that ACKs and records the table
 #   v100  v50 at 100 MHz, and DDRAM_CLK running (clk_sys; DE25_TB_RAMCLK) so DDR_STAT shows ram1's port open and
 #         an out-of-window DDRAM read moves oob; no ADV7513 (the walk NACKs)
+#   h     tb/de25/hdmi.sh: de25_hdmi_out with the scan-out block's registers and an ADV7513 model; the first walk is
+#         the golden one (the revision before the ADV7513 words) byte for byte and edge for edge, then HDMI_CTL and
+#         HDMI_ST: sweeps, requests during a walk, re-plug, INT glitch and stuck, periodic readback, a NACKing chip
+#   e     tb/de25/same16754.sh: osd.v and audio_out.sv, with MISTER_DE25 and without, give the same outputs on every
+#         clock (Warning 16754's sites moved out of their always blocks); Icarus's own warning for the construct is
+#         absent from the DE25 build's text
 #   lint  verilator --lint-only -Wall over the same design, without and with the video macro: any %Error, and any
 #         implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus implicit-net warning
 #   F     (tb/de25/top.sh F) fault injection: each mutant of tb/de25/top_faults.txt is built into a scratch copy of
@@ -149,7 +155,7 @@ SRC="tb/de25/top_tb.sv tb/de25/hps_subsys_bfm.sv tb/de25/de25_stubs.sv de25/de25
  sys/de25/de25_rst_sync.sv sys/de25/de25_fb_regs.sv
  sys/de25/hps_lw_bridge_a5.sv sys/de25/axi4_answer_all.sv sys/de25/lw_gp.sv sys/lw_cdc.sv sys/lw_sys_window.sv
  sys/lw_pad.sv sys/lw_evt.sv sys/lw_sector.sv sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv
- Template.sv rtl/lfsr.v rtl/mycore.v de25/rtl/pll.sv"
+ Template.sv rtl/lfsr.v rtl/mycore.v de25/rtl/pll.sv tb/de25/adv7513_model.sv"
 # HDMI_TX_CLK's phase as de25/ip/make-ip.sh makes pll_pix: the stub delays its outclk_1 by it, the v arms expect it
 TXPS=$(sed -n 's/^PIX_TX_PS=\([0-9][0-9]*\)$/\1/p' de25/ip/make-ip.sh)
 [ "$(echo "$TXPS" | wc -w)" = 1 ] || { echo "tb/de25/top.sh: no single PIX_TX_PS in de25/ip/make-ip.sh" >&2; exit 2; }
@@ -263,6 +269,16 @@ if [ "$ARM" = F ]; then
 		mkdir -p "$m/$O" && cp "$O/xcheck.vh" "$O/build_id.v" "$O/ascal_nl.v" "$O/ascal_wrap.sv" "$O/ddr_svc_tb.sv" "$O/osd_tb.v" "$m/$O/"
 		sed -e "$sedscr" "$file" > "$m/$file"
 		if cmp -s "$file" "$m/$file"; then echo "FAIL F $name: the mutation does not change $file" > "$m.res"; return; fi
+		case $rn in
+			h|e)   # the unit arms: their scripts on the mutant tree
+				sc=hdmi; [ "$rn" = e ] && sc=same16754
+				if DE25_TB_INNER=1 sh tb/de25/$sc.sh "$m" > "$m.out" 2>&1; then
+					echo "FAIL F $name: run $rn stays green with the mutant" > "$m.res"
+				else
+					echo "ok   F $name: run $rn red ($(grep -m1 '^FAIL' "$m.out"))" > "$m.res"
+				fi
+				rm -f "$m.out";;
+			*)
 		set -- $(arg "$rn")
 		hp=$1; shift
 		XSRC=; case $rn in v*) XSRC=$VSRC;; esac
@@ -272,7 +288,8 @@ if [ "$ARM" = F ]; then
 			why=$(grep -h -m1 '^FAIL' "$m/$O/top_$rn.log" 2>/dev/null | head -1)
 			[ -n "$why" ] || why=$(grep -h -m1 'implicit definition\|error' "$m/$O/top_$rn.err" 2>/dev/null | head -1)
 			echo "ok   F $name: run $rn red ($why)" > "$m.res"
-		fi
+		fi;;
+		esac
 		rm -rf "$m"
 	}
 	rm -rf "$O/mut" && mkdir -p "$O/mut"
@@ -301,14 +318,12 @@ for rn in x50 x100 z50 i50 v50 v100; do
 	XSRC=; case $rn in v*) XSRC=$VSRC;; esac
 	run . "$rn" "$hp" "$*" || fail=1
 done
+DE25_TB_INNER=1 sh tb/de25/hdmi.sh || fail=1
+DE25_TB_INNER=1 sh tb/de25/same16754.sh || fail=1
 
 if command -v verilator >/dev/null; then
 	for v in plain video; do
 		vd=; vs=; [ $v = video ] && { vd=$VIDEO; vs=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|"); }
-		# sys/osd.v (upstream's) declares cnt = 0 inside an always block, which Verilator reads as a blocking write
-		# beside the block's non-blocking ones (an error it does not support); lint-a5.sh lists the site (rule 1)
-		[ $v = video ] && { printf '`verilator_config\nlint_off -rule BLKANDNBLK -file "*sys/osd.v"\n' > "$O/lint_osd.vlt"
-			vs="$O/lint_osd.vlt $vs"; }
 		# shellcheck disable=SC2086
 		verilator --lint-only --no-timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
 			-Wno-PINCONNECTEMPTY $DEFS $vd -I. -I"$O" -Isys/de25 -Isys --top-module de25_top \

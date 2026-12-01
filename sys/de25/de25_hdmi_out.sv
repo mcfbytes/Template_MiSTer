@@ -23,23 +23,43 @@
 `default_nettype none
 
 // CONTRACT. The HDMI transmitter on the DE25-Nano (DESIGN.md 2.6): its I2C is on fabric pins, so the fabric
-// programs it, once after its reset, from a fixed table: 24-bit RGB 4:4:4 in with separate syncs, HDMI mode,
-// I2S audio 16-bit 48 kHz (N 6144; CTS measured by the chip, 0x0A bit 7 = 0). Nothing else writes the chip (no
-// host I2C on this board).
+// programs it from a fixed table: 24-bit RGB 4:4:4 in with separate syncs, HDMI mode, I2S audio 16-bit 48 kHz (N 6144;
+// CTS measured by the chip, 0x0A bit 7 = 0). Nothing else writes the chip (no host I2C on this board).
 // - The video is registered twice on pclk, as sys_top.v's HDMI output; the second stage is the I/O cell's register
 //   (FAST_OUTPUT_REGISTER in the pin script). HDMI_TX_CLK is pclk_tx, pll_pix's second output: pclk delayed by
 //   de25/ip/make-ip.sh's PIX_TX_PS (later than the inverted pixel clock Buildroot's base image forwards, so its edge
 //   sits near the middle of the bus's window at the pins), from the PLL and not a LUT inversion.
-//   The ADV7513's input clock delay (table entry 38, register 0xBA) is the knob if the picture sparkles.
-// - init_done / init_nack: clk levels (STATUS bits 7 and 8 of the scan-out block); nack is sticky to reset.
-// - rst (clk) and prst (pclk): synchronous, each its domain's (de25_rst_sync cells in sys_top_de25); each register's
-//   declaration initialiser is its reset value.
-// - WAIT_CY clk cycles (200 ms at 50 MHz by default) let the chip leave power-on before the first byte.
+// - A WALK writes the whole table, entry by entry, each as START 0x72 reg value STOP. The first walk starts WAIT_CY clk
+//   cycles (200 ms at 50 MHz by default) after rst, so the chip has left power-on. Register 0xBA (the input clock
+//   delay, table entry 38) takes the walk's BA value: lw_ba as last delivered when the walk starts, 0x60 (the table's)
+//   from reset. With no store to lw_ba or lw_rewalk and no INT, the bus carries exactly the table, once, then reads.
+// - Later walks, one at a time, never interrupting one in progress: (1) a host request (lw_rewalk); requests that
+//   arrive before a walk starts merge into it, and one that arrives during a walk runs after that walk's readback;
+//   (2) HDMI_TX_INT (int_n) low for DEB_CY consecutive clk cycles (10 ms) once HOLD_CY (1 s) has passed since the
+//   last walk ended: the chip holds INT low until its interrupt bits are cleared, which the table's 0x96 = 0xFF does,
+//   so one plug event costs one walk, and an INT held low costs at most one walk per HOLD_CY.
+// - A READBACK reads 0x42, 0x3E and 0x9E, each as START 0x72 reg Sr 0x73 data NACK STOP, after every walk and every
+//   RD_CY clk cycles (1 s) when nothing else is due; a NACK ends it with a STOP. No step waits on the bus (no clock
+//   stretching, no arbitration): every walk and readback ends in a bounded number of cycles, whatever the pins do.
+// - init_done / init_nack: clk levels (STATUS bits 7 and 8 of the scan-out block): done while the last walk is
+//   complete and none is running; nack, a walk byte was NACKed since rst (sticky to rst).
+// - lw_clk side (the scan-out block's clock): lw_ba and a request count (one per lw_rewalk) cross to clk in one
+//   continuous lw_xfer; the status crosses back in another, and lw_stat is scan-out word 10:
+//   7:0 0x42, 15:8 0x3E, 23:16 0x9E (the last readback's bytes), 24 VALID (the last readback after the last walk
+//   started was ACKed throughout), 25 READ NACK (the last readback was NACKed), 26 WALK NACK (the last walk had a NACK),
+//   27 BUSY (a walk or readback is running or due, or a request has not reached clk yet: from the cycle after the
+//   store), 31:28 WALKS (walks completed, modulo 16). Until the first status word after lw_rst it reads BUSY alone.
+// - Crossings: the two lw_xfer cells and one lw_sync for the INT and SDA pins, all from sys/lw_cdc.sv.
+// - rst (clk), prst (pclk) and lw_rst (lw_clk): synchronous, each its domain's (de25_rst_sync cells in sys_top_de25);
+//   each register's declaration initialiser is its reset value.
 
 module de25_hdmi_out #(
 	parameter CLK_HZ  = 50_000_000,
 	parameter I2C_HZ  = 100_000,
-	parameter WAIT_CY = CLK_HZ / 5
+	parameter WAIT_CY = CLK_HZ / 5,
+	parameter DEB_CY  = CLK_HZ / 100,   // INT low this long is an event (>= 1)
+	parameter HOLD_CY = CLK_HZ,         // no INT walk sooner than this after a walk ends
+	parameter RD_CY   = CLK_HZ          // the readback's period while nothing else is due
 )
 (
 	input  wire        clk,
@@ -61,8 +81,16 @@ module de25_hdmi_out #(
 	inout  wire        HDMI_I2C_SCL,
 	inout  wire        HDMI_I2C_SDA,
 
+	input  wire        int_n,        // HDMI_TX_INT: low = an interrupt (asynchronous)
+
 	output reg         init_done = 1'b0,
-	output reg         init_nack = 1'b0
+	output reg         init_nack = 1'b0,
+
+	input  wire        lw_clk,
+	input  wire        lw_rst,
+	input  wire  [7:0] lw_ba,        // scan-out word 8 bits 7:0 (lw_clk)
+	input  wire        lw_rewalk,    // one lw_clk cycle per request
+	output wire [31:0] lw_stat       // scan-out word 10 (lw_clk)
 );
 
 /////////////////////////////// the pixel output ///////////////////////////////
@@ -84,6 +112,10 @@ assign HDMI_TX_CLK = pclk_tx;
 /////////////////////////////// the ADV7513 table ///////////////////////////////
 
 localparam QDIV = CLK_HZ / (I2C_HZ * 4);
+// DEB_CY 0 would read INT as low with the pin high: refused at elaboration
+if (DEB_CY < 1) begin : deb_cy_below_1
+	de25_hdmi_out_DEB_CY_must_be_at_least_1 refused();
+end
 localparam N    = 54;
 
 function automatic [15:0] entry(input [5:0] i);
@@ -110,66 +142,167 @@ function automatic [15:0] entry(input [5:0] i);
 	endcase
 endfunction
 
-localparam [2:0] S_WAIT = 0, S_START = 1, S_BIT = 2, S_STOP = 3, S_GAP = 4, S_DONE = 5;
-reg  [2:0] st     = S_WAIT;
-reg [31:0] cnt    = 32'd0;
-reg  [1:0] q      = 2'd0;
-reg  [5:0] idx    = 6'd0;
-reg  [1:0] byte_n = 2'd0;
-reg  [3:0] bit_n  = 4'd0;
-reg        scl_oe = 1'b0, sda_oe = 1'b0;
-wire [15:0] e   = entry(idx);
-wire  [7:0] cur = byte_n == 2'd0 ? 8'h72 : byte_n == 2'd1 ? e[15:8] : e[7:0];
+localparam [2:0] S_WAIT = 0, S_START = 1, S_BIT = 2, S_STOP = 3, S_GAP = 4, S_IDLE = 5, S_RSTART = 6;
+reg  [2:0] st      = S_WAIT;
+reg [31:0] cnt     = 32'd0;
+reg  [1:0] q       = 2'd0;
+reg  [5:0] idx     = 6'd0;
+reg  [1:0] byte_n  = 2'd0;
+reg  [3:0] bit_n   = 4'd0;
+reg        scl_oe  = 1'b0, sda_oe = 1'b0;
+reg        job_rd  = 1'b0;       // the transaction in progress is the readback's
+reg  [1:0] rd_i    = 2'd0;       // the readback's register: 0x42, 0x3E, 0x9E
+reg  [7:0] rd_sh   = 8'd0;
+reg        rd_nk   = 1'b0;       // this readback saw a NACK
+reg  [7:0] r42     = 8'd0, r3e = 8'd0, r9e = 8'd0;
+reg        rd_valid = 1'b0, rd_nack = 1'b0, walk_nack = 1'b0, rd_due = 1'b0;
+reg  [3:0] walks   = 4'd0;
+reg  [7:0] ba_nx   = 8'h60;      // the BA value last delivered from lw_clk
+reg  [7:0] ba_w    = 8'h60;      // the running walk's
+reg  [3:0] rq_done = 4'd0;       // the request count last delivered
+reg        rw_pend = 1'b0;       // a host walk is due
+reg [31:0] int_cnt = 32'd0;      // clk cycles INT has been low, saturating at DEB_CY
+reg [31:0] hold_cnt = 32'd0;     // clk cycles until an INT walk may start
+reg [31:0] rd_tmr  = 32'd0;      // clk cycles until the periodic readback
+
+wire        int_s, sda_s;
+lw_sync #(.W(2), .INIT(1'b1)) pin_sync(.clk(clk), .d({int_n, HDMI_I2C_SDA}), .q({int_s, sda_s}));
+
+// the host's side: lw_ba and the request count, sent to clk continuously
+reg  [3:0] rq_n = 4'd0;
+always @(posedge lw_clk) begin
+	if (lw_rst) rq_n <= 4'd0;
+	else if (lw_rewalk) rq_n <= rq_n + 4'd1;
+end
+wire [11:0] ctl_q;
+wire        ctl_v;
+lw_xfer #(.W(12)) x_ctl(.s_clk(lw_clk), .s_go(1'b1), .s_d({rq_n, lw_ba}), .s_busy(), .d_clk(clk), .d_q(ctl_q),
+                        .d_v(ctl_v));
+wire  [7:0] ba_now = ctl_v ? ctl_q[7:0] : ba_nx;   // a walk starting now takes a word delivered now
+
+wire [15:0] et  = entry(idx);
+wire [15:0] e   = (et[15:8] == 8'hBA) ? {8'hBA, ba_w} : et;
+wire  [7:0] rrg = (rd_i == 2'd0) ? 8'h42 : (rd_i == 2'd1) ? 8'h3E : 8'h9E;
+wire        rdb = job_rd && byte_n == 2'd3;   // the byte the chip sends
+wire  [7:0] cur = byte_n == 2'd0 ? 8'h72 : byte_n == 2'd1 ? (job_rd ? rrg : e[15:8]) :
+                  byte_n == 2'd2 ? (job_rd ? 8'h73 : e[7:0]) : 8'hFF;
+wire        int_lo = int_cnt == DEB_CY;
 
 always @(posedge clk) begin
 	if (rst) begin
 		st <= S_WAIT; cnt <= 0; q <= 0; idx <= 0; byte_n <= 0; bit_n <= 0;
 		scl_oe <= 0; sda_oe <= 0; init_done <= 0; init_nack <= 0;
+		job_rd <= 0; rd_i <= 0; rd_sh <= 0; rd_nk <= 0; r42 <= 0; r3e <= 0; r9e <= 0;
+		rd_valid <= 0; rd_nack <= 0; walk_nack <= 0; rd_due <= 0; walks <= 0;
+		ba_nx <= 8'h60; ba_w <= 8'h60; rq_done <= 0; rw_pend <= 0; int_cnt <= 0; hold_cnt <= 0; rd_tmr <= 0;
 	end
-	else if (st == S_WAIT) begin
-		if (cnt == WAIT_CY) begin cnt <= 0; st <= S_START; q <= 0; end
-		else cnt <= cnt + 1'd1;
-	end
-	else if (st == S_DONE) init_done <= 1;
-	else if (cnt != QDIV - 1) cnt <= cnt + 1'd1;
 	else begin
-		cnt <= 0;
-		q <= q + 2'd1;
-		case (st)
-			S_START: case (q)       // SDA falls while SCL is high
-				0: begin scl_oe <= 0; sda_oe <= 0; end
-				1: sda_oe <= 1;
-				2: scl_oe <= 1;
-				3: begin st <= S_BIT; byte_n <= 0; bit_n <= 4'd7; end
-			endcase
-			S_BIT: case (q)         // change SDA with SCL low, sample with SCL high
-				0: sda_oe <= (bit_n == 4'd8) ? 1'b0 : ~cur[bit_n[2:0]];
-				1: scl_oe <= 0;
-				2: if (bit_n == 4'd8 && HDMI_I2C_SDA) init_nack <= 1;
-				3: begin
-					scl_oe <= 1;
-					if (bit_n == 4'd0) bit_n <= 4'd8;
-					else if (bit_n == 4'd8) begin
-						if (byte_n == 2'd2) st <= S_STOP;
-						else begin byte_n <= byte_n + 2'd1; bit_n <= 4'd7; end
-					end
-					else bit_n <= bit_n - 4'd1;
-				end
-			endcase
-			S_STOP: case (q)        // SDA rises while SCL is high
-				0: sda_oe <= 1;
-				1: scl_oe <= 0;
-				2: sda_oe <= 0;
-				3: st <= S_GAP;
-			endcase
-			S_GAP: if (q == 2'd3) begin
-				if (idx == N - 1) st <= S_DONE;
-				else begin idx <= idx + 6'd1; st <= S_START; end
+		if (hold_cnt != 0) hold_cnt <= hold_cnt - 1'd1;
+		if (rd_tmr != 0) rd_tmr <= rd_tmr - 1'd1;
+		int_cnt <= int_s ? 32'd0 : int_lo ? int_cnt : int_cnt + 1'd1;
+		if (ctl_v) begin
+			ba_nx <= ctl_q[7:0];
+			if (ctl_q[11:8] != rq_done) begin rq_done <= ctl_q[11:8]; rw_pend <= 1; end
+		end
+
+		if (st == S_WAIT) begin
+			if (cnt == WAIT_CY) begin cnt <= 0; st <= S_START; q <= 0; ba_w <= ba_now; rw_pend <= 0; end
+			else cnt <= cnt + 1'd1;
+		end
+		else if (st == S_IDLE) begin
+			cnt <= 0; q <= 0;
+			if (rd_due || (!rw_pend && !(int_lo && hold_cnt == 0) && rd_tmr == 0)) begin   // a readback
+				st <= S_START; job_rd <= 1; rd_i <= 0; rd_nk <= 0; rd_due <= 0;
 			end
-			default: ;
-		endcase
+			else if (rw_pend || (int_lo && hold_cnt == 0)) begin                         // a walk
+				st <= S_START; job_rd <= 0; idx <= 0; ba_w <= ba_now; rw_pend <= 0;
+				init_done <= 0; walk_nack <= 0; rd_valid <= 0;
+			end
+		end
+		else if (cnt != QDIV - 1) cnt <= cnt + 1'd1;
+		else begin
+			cnt <= 0;
+			q <= q + 2'd1;
+			case (st)
+				S_START: case (q)       // SDA falls while SCL is high
+					0: begin scl_oe <= 0; sda_oe <= 0; end
+					1: sda_oe <= 1;
+					2: scl_oe <= 1;
+					3: begin st <= S_BIT; byte_n <= 0; bit_n <= 4'd7; end
+				endcase
+				S_RSTART: case (q)      // the repeated START: SDA released, SCL released, SDA falls, SCL falls
+					0: sda_oe <= 0;
+					1: scl_oe <= 0;
+					2: sda_oe <= 1;
+					3: begin scl_oe <= 1; st <= S_BIT; byte_n <= 2'd2; bit_n <= 4'd7; end
+				endcase
+				S_BIT: case (q)         // change SDA with SCL low, sample with SCL high
+					0: sda_oe <= (bit_n == 4'd8 || rdb) ? 1'b0 : ~cur[bit_n[2:0]];   // a read byte and its NACK: released
+					1: scl_oe <= 0;
+					2: if (bit_n != 4'd8) begin
+						if (rdb) rd_sh <= {rd_sh[6:0], sda_s};
+					end
+					else if (!rdb && sda_s) begin
+						if (job_rd) rd_nk <= 1;
+						else begin init_nack <= 1; walk_nack <= 1; end
+					end
+					3: begin
+						scl_oe <= 1;
+						if (bit_n == 4'd0) bit_n <= 4'd8;
+						else if (bit_n == 4'd8) begin
+							if (job_rd && rd_nk) st <= S_STOP;                       // a NACK ends the readback
+							else if (job_rd && byte_n == 2'd1) st <= S_RSTART;
+							else if (byte_n == (job_rd ? 2'd3 : 2'd2)) begin
+								st <= S_STOP;
+								if (rdb) case (rd_i)
+									2'd0: r42 <= rd_sh;
+									2'd1: r3e <= rd_sh;
+									default: r9e <= rd_sh;
+								endcase
+							end
+							else begin byte_n <= byte_n + 2'd1; bit_n <= 4'd7; end
+						end
+						else bit_n <= bit_n - 4'd1;
+					end
+				endcase
+				S_STOP: case (q)        // SDA rises while SCL is high
+					0: sda_oe <= 1;
+					1: scl_oe <= 0;
+					2: sda_oe <= 0;
+					3: st <= S_GAP;
+				endcase
+				S_GAP: if (q == 2'd3) begin
+					if (!job_rd) begin
+						if (idx == N - 1) begin
+							st <= S_IDLE; init_done <= 1; walks <= walks + 4'd1; rd_due <= 1; hold_cnt <= HOLD_CY;
+						end
+						else begin idx <= idx + 6'd1; st <= S_START; end
+					end
+					else if (rd_nk || rd_i == 2'd2) begin
+						st <= S_IDLE; rd_valid <= ~rd_nk; rd_nack <= rd_nk; rd_tmr <= RD_CY;
+					end
+					else begin rd_i <= rd_i + 2'd1; st <= S_START; end
+				end
+				default: ;
+			endcase
+		end
 	end
 end
+
+// the status, sent to lw_clk continuously
+wire        busy = st != S_IDLE || rw_pend || rd_due;
+wire [35:0] st_q;
+wire        st_v;
+lw_xfer #(.W(36)) x_st(.s_clk(clk), .s_go(1'b1),
+                       .s_d({rq_done, walks, busy, walk_nack, rd_nack, rd_valid, r9e, r3e, r42}), .s_busy(),
+                       .d_clk(lw_clk), .d_q(st_q), .d_v(st_v));
+reg st_ok = 1'b0;   // a status word has arrived since lw_rst
+always @(posedge lw_clk) begin
+	if (lw_rst) st_ok <= 0;
+	else if (st_v) st_ok <= 1;
+end
+wire lw_busy = !st_ok || st_q[27] || st_q[35:32] != rq_n || lw_rewalk;
+assign lw_stat = st_ok ? {st_q[31:28], lw_busy, st_q[26:0]} : {4'd0, 1'b1, 27'd0};
 
 assign HDMI_I2C_SCL = scl_oe ? 1'b0 : 1'bz;
 assign HDMI_I2C_SDA = sda_oe ? 1'b0 : 1'bz;
