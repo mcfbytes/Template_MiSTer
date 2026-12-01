@@ -4,7 +4,7 @@
 # pins for their I/O banks. No Quartus needed; python3 only.
 #
 # usage: de25/tools/lint-a5.sh [--strict] [--allow-missing] [--pin-report FILE] [--baseline-pin FILE] [--manual FILE]
-#   --strict          a finding in a shared sys/ file or in the core is an error too (by default it is listed)
+#   --strict          a finding in the core is an error too (by default it is listed); (3) in a shared file likewise
 #   --allow-missing   a listed file that does not exist yet, or a fetched baseline that is absent, is listed, not an
 #                     error (before a unit is merged, or before de25/tools/fetch-baseline.sh)
 #   --pin-report F    this build's Quartus .pin report (default output_files/Template_DE25.pin if present)
@@ -15,6 +15,8 @@
 #                     clock-control cell is printed with its site, its bank (the nearest placed pin's: a hint) and its
 #                     output frequencies; a PLL of ours without a location assignment in the qsf, or fitted elsewhere,
 #                     is an error; a design with no PLL passes
+#   --syn-report F    this build's synthesis report (default: beside --fit-report as <rev>.syn.rpt, else
+#                     output_files/Template_DE25.syn.rpt if present): its Warning 16754 lines are rule (1) after synthesis
 #   (a .pin older than de25/de25_pins.tcl lists, not fails, a port added since whose pin it shows unused)
 #   --manual F        the board manual as text: each assigned pin's line in it is printed beside the pin
 #
@@ -22,8 +24,11 @@
 # de25/files_de25.qip, in that order, each read as the build reads it: preprocessed with the qsf's VERILOG_MACROs
 # (MISTER_DE25 among them) and the `define/`undef of the files before it. Ours = de25/ and sys/de25/; shared = the
 # rest of sys/; core = everything else.
-# Errors (exit 1): in OUR files, (1) a register, integer or logic declared with an initial value inside an always
-# or initial block (Agilex 5 ignores it, Warning 16754), (3) an array written under two or more clocks (a dual-clock
+# Errors (exit 1): in OUR files and the SHARED sys/ files, (1) a register, integer or logic declared with an initial
+# value inside an always or initial block, or inside a function or task that is not automatic, in the text the build
+# reads (so a site whose DE10 declaration sits under `ifndef MISTER_DE25 does not count): Quartus Prime Pro applies
+# such a value on every clock (Warning 16754); and after synthesis, a Warning 16754 in the synthesis report that names
+# one of our or the shared files; in OUR files, (3) an array written under two or more clocks (a dual-clock
 # true-dual-port RAM: Agilex 5 has none); in ANY file, (2) a Cyclone V or legacy atom or megafunction (altsyncram,
 # altddio_*, cyclonev_*, altpll, altera_pll ...); (H) a project without HPS_INITIALIZATION "HPS FIRST" (the
 # baseline's line, unchanged, through de25/baseline_hps.tcl) or with another HPS_INITIALIZATION anywhere; (D) the pin
@@ -36,8 +41,9 @@
 # half the 148.5 MHz period + 800..1500 ps, or not what de25_pll_pix's second output is made with, or (after a fit)
 # that output not 148.5 MHz, its phase outside that window or more than half a VCO phase step (1/16 VCO period) from
 # PIX_TX_PS, or (when the qsf lists de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report.
-# Listed, not errors: (1) and
-# (3) in shared and core files, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
+# Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
+# Warning 16746 (an initial value or attribute dropped from a net declared after an implicit use) in the synthesis
+# report, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 command -v python3 >/dev/null || { echo "lint-a5.sh: python3 not on PATH" >&2; exit 1; }
@@ -47,7 +53,7 @@ import os, re, sys
 root = sys.argv[1]
 args = sys.argv[2:]
 strict = allow_missing = False
-pin_report = manual = fit_report = None
+pin_report = manual = fit_report = syn_report = None
 base_pin = os.environ.get('DE25_BASELINE_PIN') or None
 while args:
     a = args.pop(0)
@@ -56,10 +62,12 @@ while args:
     elif a == '--pin-report': pin_report = args.pop(0)
     elif a == '--baseline-pin': base_pin = args.pop(0)
     elif a == '--fit-report': fit_report = args.pop(0)
+    elif a == '--syn-report': syn_report = args.pop(0)
     elif a == '--manual': manual = args.pop(0)
     else: sys.exit('lint-a5.sh: unknown argument ' + a)
 
 errors, notes = [], []
+def rel(x): return os.path.relpath(x, root) if os.path.abspath(x).startswith(root) else x
 def err(m): errors.append(m)
 def note(m): notes.append(m)
 
@@ -191,7 +199,7 @@ def scan(f):
             if DECL.match(st) and re.search(r'[^=!<>]=[^=]', st):
                 msg = '%s:%d: (1) declared with an initial value inside an always/initial block: %s' % (
                     f, ln, ' '.join(st.split())[:90])
-                (err if (k == 'ours' or strict) else note)(msg)
+                (err if (k in ('ours', 'shared') or strict) else note)(msg)
             if proc_clk:
                 for a in re.findall(r'\b(\w+)\s*\[[^\]]*\]\s*(?:\[[^\]]*\]\s*)?<=', st):
                     if a in arrays: writes.setdefault(a, set()).add(proc_clk)
@@ -211,6 +219,17 @@ def scan(f):
                     zero = re.fullmatch(r"(\d+)?'?[sS]?[bBdDhHoO]?0+|'0|\{\s*\w*\s*\{\s*1'b0\s*\}\s*\}|0", v)
                     if not zero:
                         note('%s:%d: (4) non-zero initial value: %s = %s' % (f, ln, name, v))
+    # (1) in a function or task that is not automatic: its variables are static, and an initial value there is the
+    # same trap (a declaration that says automatic is initialised on each call, as written)
+    for m in re.finditer(r'\b(function|task)\b(.*?)\b(endfunction|endtask)\b', text, re.S):
+        if re.match(r'\s*automatic\b', m.group(2)): continue
+        for d in re.finditer(r'(?:^|;)([^;]*)', m.group(2)):
+            st = d.group(1)
+            if DECL.match(st) and not re.match(r'\s*automatic\b', st) and re.search(r'[^=!<>]=[^=]', st):
+                ln = text.count('\n', 0, m.start(2) + d.start(1) + len(st) - len(st.lstrip())) + 1
+                msg = '%s:%d: (1) declared with an initial value inside a static %s: %s' % (
+                    f, ln, m.group(1), ' '.join(st.split())[:90])
+                (err if (k in ('ours', 'shared') or strict) else note)(msg)
     # (3) arrays written under two clocks
     for a, clks in sorted(writes.items()):
         if len(clks) > 1:
@@ -220,6 +239,44 @@ def scan(f):
 
 for f in files:
     scan(f)
+
+# ---- (1) after synthesis: Warning 16754 in the synthesis report. It names the file by its path (File: ...), or by
+# its name only in the summary table; a path under sys/de25/ or de25/ is ours, the rest of sys/ shared, else the core.
+syn = syn_report or (re.sub(r'\.fit\.rpt$', '.syn.rpt', fit_report) if fit_report else
+                     os.path.join(root, 'output_files', 'Template_DE25.syn.rpt'))
+if syn_report and not os.path.exists(syn_report): err('(1) no synthesis report at %s' % syn_report)
+if os.path.exists(syn):
+    byname = {}
+    for f in files: byname.setdefault(os.path.basename(f), f)
+    def synkind(path, name):
+        p = (path or '').replace('\\', '/')
+        if p and os.path.abspath(p).startswith(root + os.sep): rel_ = os.path.relpath(p, root)
+        else:
+            m = re.search(r'(?:^|/)((?:de25|sys|rtl)/[^ ]*)$', p)
+            rel_ = m.group(1) if m else byname.get(name)
+        if not rel_: return 'core', name
+        return kind(rel_), rel_
+    sites = {}
+    for l in open(syn, errors='replace'):
+        m = re.search(r'Warning \((16754|16746)\): Verilog HDL warning at ([^()\s]+)\((\d+)\): (.*?)(?:\s+File: (\S+) Line: \d+)?\s*$', l)
+        if not m:
+            m2 = re.match(r';\s+(16754|16746)\s+;[^;]*;[^;]*; Verilog HDL warning at ([^()\s]+)\((\d+)\): ([^;]*?)\s*;', l)
+            if not m2: continue
+            num, name, line, what, path = m2.group(1), m2.group(2), m2.group(3), m2.group(4), None
+        else:
+            num, name, line, what, path = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
+        key = (num, name, line)
+        if key not in sites or (path and not sites[key][1]): sites[key] = (what, path)
+    n16754 = 0
+    for (num, name, line), (what, path) in sorted(sites.items(), key=lambda x: (x[0][0], x[0][1], int(x[0][2]))):
+        k, rel_ = synkind(path, name)
+        if num == '16754':
+            n16754 += 1
+            msg = '%s:%s: (1) Warning 16754 in %s: %s' % (rel_, line, rel(syn), what)
+            (err if (k in ('ours', 'shared') or strict) else note)(msg)
+        else:
+            note('%s:%s: (1) Warning 16746 in %s: %s' % (rel_, line, rel(syn), what))
+    print('lint-a5: (1) %s: %d Warning 16754 site(s)' % (rel(syn), n16754))
 
 # ---- (H) HPS first, the baseline's line
 BQ = 'de25/baseline/terasic-de25-nano-devkit/baseline-a55/baseline_a55.qsf'
@@ -363,7 +420,6 @@ for l in open(os.path.join(root, 'de25/de25_banks.txt')):
     if f[0] == 'baseline-pin-sha256': continue
     if f[0] == 'hps-emif-banks': forbidden.update(f[1:])
     else: table[f[0]] = {'bank': f[1], 'vcc': f[2], 'sig': f[3], 'ours': f[4]}
-def rel(x): return os.path.relpath(x, root) if os.path.abspath(x).startswith(root) else x
 # a .pin written before the pin script's last change cannot name a port added since; it still gives each pin's bank
 stale_pin = ours_rows is not None and os.path.getmtime(own) < os.path.getmtime(os.path.join(root, 'de25/de25_pins.tcl'))
 if ours_rows is not None:
