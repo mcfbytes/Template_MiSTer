@@ -78,12 +78,20 @@ reg [21:0] osd_w;
 
 reg  [1:0] rot = 0;
 
+`ifdef MISTER_DE25
+// MISTER_DE25: the two blocks' registers with initial values, at module scope (Quartus Prime Pro applies an initial
+// value declared inside an always block on every clock, Warning 16754); one value at configuration, as on the DE10.
+reg        highres = 0;
+reg [21:0] cnt = 0;
+`endif
 always@(posedge clk_sys) begin
 	reg [12:0] bcnt;
 	reg  [7:0] cmd;
 	reg        has_cmd;
 	reg        old_strobe;
+`ifndef MISTER_DE25
 	reg        highres = 0;
+`endif
 `ifdef LW_OSD_W
 `ifndef MISTER_DISABLE_SPI_OSD
 	reg        spi_we;
@@ -161,7 +169,9 @@ end
 
 (* direct_enable *) reg ce_pix;
 always @(posedge clk_video) begin
+`ifndef MISTER_DE25
 	reg [21:0] cnt = 0;
+`endif
 	reg [21:0] pixsz, pixcnt;
 	reg deD;
 

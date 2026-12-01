@@ -136,9 +136,19 @@ sigma_delta_dac #(15) sd_r
 );
 
 reg sample_ce;
+`ifdef MISTER_DE25
+// MISTER_DE25: this block's registers with initial values, in a scope of the block's own outside it (Quartus Prime
+// Pro applies an initial value declared inside an always block on every clock, Warning 16754); one value at
+// configuration, as on the DE10. The scope keeps the names apart from the other blocks' (cnt, div).
+if (1) begin : de25_sample
+reg [8:0] div = 0;
+reg [1:0] add = 0;
+`endif
 always @(posedge clk) begin
+`ifndef MISTER_DE25
 	reg [8:0] div = 0;
 	reg [1:0] add = 0;
+`endif
 
 	div <= div + add;
 	if(!div) begin
@@ -148,10 +158,20 @@ always @(posedge clk) begin
 
 	sample_ce <= !div;
 end
+`ifdef MISTER_DE25
+end
+`endif
 
 reg flt_ce;
+`ifdef MISTER_DE25
+// MISTER_DE25: as de25_sample, for this block's cnt.
+if (1) begin : de25_flt
+reg [31:0] cnt = 0;
+`endif
 always @(posedge clk) begin
+`ifndef MISTER_DE25
 	reg [31:0] cnt = 0;
+`endif
 
 	flt_ce = 0;
 	cnt = cnt + {flt_rate[30:0],1'b0};
@@ -160,6 +180,9 @@ always @(posedge clk) begin
 		flt_ce = 1;
 	end
 end
+`ifdef MISTER_DE25
+end
+`endif
 
 reg [15:0] cl,cr;
 always @(posedge clk) begin
@@ -174,9 +197,17 @@ always @(posedge clk) begin
 end
 
 reg a_en1 = 0, a_en2 = 0;
+`ifdef MISTER_DE25
+// MISTER_DE25: as de25_sample, for this block's dly1 and dly2.
+if (1) begin : de25_aen
+reg  [1:0] dly1 = 0;
+reg [14:0] dly2 = 0;
+`endif
 always @(posedge clk, posedge reset) begin
+`ifndef MISTER_DE25
 	reg  [1:0] dly1 = 0;
 	reg [14:0] dly2 = 0;
+`endif
 
 	if(reset) begin
 		dly1 <= 0;
@@ -196,6 +227,9 @@ always @(posedge clk, posedge reset) begin
 		end
 	end
 end
+`ifdef MISTER_DE25
+end
+`endif
 
 wire [15:0] acl, acr;
 IIR_filter #(.use_params(0)) IIR_filter
