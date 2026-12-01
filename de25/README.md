@@ -186,8 +186,8 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
   user mode and through every warm reboot) at V16's own IOPLL (`IOPLL_X106_Y53_N346`, where the baseline's own PLL
   on V16 sits): it must run from user mode, before stage 2's gate opens. Its reset, `rst_pllddr`, is `ninit_done`
   through a `de25_rst_sync` on `clk_br`, released on the reference's third edge; never `h2f_reset`, so a warm reboot
-  neither resets it nor stops its reference. That an HVIO IOPLL accepts a global-network reference is unproven
-  until a fit. `pll_pix` and `pll_audio` take `clk50`, V16 through `gate_fab` on the global network, as the core's `pll`
+  neither resets it nor stops its reference. The fitter accepts that global-network reference at the HVIO IOPLL
+  (IOPLL type "HVIO Fabric-Feeding"). `pll_pix` and `pll_audio` take `clk50`, V16 through `gate_fab` on the global network, as the core's `pll`
   does: their sites at the bottom edge are not IOPLLs that V16's dedicated pin path reaches (the fitter refuses a pin
   reference there, "HVIO_IOPLL"), and gated, they see no reference edge before the release. Their reset, `rst_pllref`,
   is the stage-2 gate's own enable (`~fab_clk_en | ninit_done`) through a `de25_rst_sync` on that reference: it falls
