@@ -74,11 +74,11 @@ hdmi_ba_reset_0|h|sys/de25/de25_fb_regs.sv|s@hba_q     <= 8'h60;@hba_q     <= 8'
 hdmi_ba_not_latched|h|sys/de25/de25_hdmi_out.sv|s@? {8'hBA, ba_w} : et;@? {8'hBA, ba_nx} : et;@
 hdmi_entry38_fixed|h|sys/de25/de25_hdmi_out.sv|s@? {8'hBA, ba_w} : et;@? et : et;@
 hdmi_req_dropped_in_walk|h|sys/de25/de25_hdmi_out.sv|s@rq_done <= ctl_q\[11:8\]; rw_pend <= 1;@rq_done <= ctl_q[11:8]; rw_pend <= st == S_IDLE;@
-hdmi_no_rate_limit|h|sys/de25/de25_hdmi_out.sv|s@(int_lo && hold_cnt == 0)@(int_lo)@g
+hdmi_no_rate_limit|h|sys/de25/de25_hdmi_out.sv|s@int_lo \&\& hold_cnt == 0 \&\& !no_int;@int_lo \&\& !no_int;@
 hdmi_no_debounce|h|sys/de25/de25_hdmi_out.sv|s@wire        int_lo = int_cnt == DEB_CY;@wire        int_lo = !int_s;@
 hdmi_int_ignored|h|sys/de25/de25_hdmi_out.sv|s@wire        int_lo = int_cnt == DEB_CY;@wire        int_lo = 1'b0;@
 hdmi_no_readback_after_walk|h|sys/de25/de25_hdmi_out.sv|s@walks <= walks + 4'd1; rd_due <= 1;@walks <= walks + 4'd1;@
-hdmi_no_periodic_readback|h|sys/de25/de25_hdmi_out.sv|s@&& rd_tmr == 0)) begin@\&\& 1'b0)) begin@
+hdmi_no_periodic_readback|h|sys/de25/de25_hdmi_out.sv|s@ \&\& rd_tmr == 0 \&\& !no_poll)) begin@ \&\& 1'b0 \&\& !no_poll)) begin@
 hdmi_valid_kept_in_walk|h|sys/de25/de25_hdmi_out.sv|s@init_done <= 0; walk_nack <= 0; rd_valid <= 0;@init_done <= 0; walk_nack <= 0;@
 hdmi_walk_nack_sticky|h|sys/de25/de25_hdmi_out.sv|s@init_done <= 0; walk_nack <= 0; rd_valid <= 0;@init_done <= 0; rd_valid <= 0;@
 hdmi_read_nack_ignored|h|sys/de25/de25_hdmi_out.sv|s@if (job_rd) rd_nk <= 1;@if (job_rd) rd_nk <= 0;@
