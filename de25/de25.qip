@@ -40,8 +40,7 @@ set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) .
 set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/spdif.v ]
 set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/sigma_delta_dac.v ]
 set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/iir_filter.v ]
-# Timing: the clocks and the shell's own constraints, the LW crossings (hierarchy-free patterns, read unchanged),
-# then the DE25 crossings and the asynchronous clock groups, LAST.
-set_global_assignment -name SDC_FILE           [file join $::quartus(qip_path) de25.sdc ]
+# Timing: the LW crossings (hierarchy-free patterns, read unchanged), then the DE25 crossings and the asynchronous
+# clock groups, LAST. de25.sdc (the clocks) is not here: Template_DE25.qsf lists it before its IP_FILE lines.
 set_global_assignment -name SDC_FILE           [file join $::quartus(qip_path) ../sys/lw_bridge.sdc ]
 set_global_assignment -name SDC_FILE           [file join $::quartus(qip_path) de25_lw.sdc ]

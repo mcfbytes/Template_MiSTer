@@ -30,7 +30,9 @@
 # delta: de25/baseline_hps.tcl's pin lines not exactly the fetched baseline .qsf's HPS and EMIF lines, or (with a
 # baseline .pin) not its pins and signals, or (with this build's .pin) an HPS or EMIF row that differs from the
 # baseline's; (B) a pin WE add (de25/de25_pins.tcl) in an HPS or EMIF bank, with an unknown bank, or one the baseline
-# uses for a signal other than the one de25/de25_banks.txt declares our port takes over. Listed, not errors: (1) and
+# uses for a signal other than the one de25/de25_banks.txt declares our port takes over; (S) de25/de25.sdc not listed
+# once in the qsf before its first IP_FILE line, or listed by a qip too (clk_v16 must be on V16's pad before any
+# IOPLL's SDC is read). Listed, not errors: (1) and
 # (3) in shared and core files, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -247,6 +249,23 @@ else:
 sp = [l for l in no_comment(qsf) if re.search(r'-name\s+CLOCK_SPINE\b', l)]
 for l in sp: err('(W) Template_DE25.qsf carries a CLOCK_SPINE line (a PLL of ours is placed by a location assignment '
                  'outside the HPS I/O banks instead): %s' % l)
+
+# ---- (S) de25/de25.sdc (clk_v16 on V16's pad) is read before any IP's SDC: the qsf lists it, once, before its first
+# IP_FILE, and no qip lists it again (an IOPLL's SDC puts its own clock on the pad when none is there yet)
+qn = no_comment(qsf)
+sdc_at = [i for i, l in enumerate(qn) if re.fullmatch(r'set_global_assignment\s+-name\s+SDC_FILE\s+de25/de25\.sdc', l)]
+ip_at = [i for i, l in enumerate(qn) if re.match(r'set_global_assignment\s+-name\s+(VDS_)?IP_FILE\b', l)]
+in_qip = [q for q in ('de25/de25.qip', 'de25/files_de25.qip')
+          if any(re.search(r'-name\s+SDC_FILE\s+.*\bde25\.sdc\b', l) for l in no_comment(open(os.path.join(root, q)).read().splitlines()))]
+if len(sdc_at) != 1:
+    err('(S) Template_DE25.qsf lists de25/de25.sdc %d times, not once' % len(sdc_at))
+elif ip_at and sdc_at[0] > ip_at[0]:
+    err('(S) Template_DE25.qsf lists de25/de25.sdc after an IP_FILE line: an IOPLL\'s SDC would put its own clock on '
+        'CLOCK1_50 first')
+if in_qip:
+    err('(S) %s lists de25.sdc too: it is read once, from Template_DE25.qsf' % ', '.join(in_qip))
+if len(sdc_at) == 1 and not in_qip and not (ip_at and sdc_at[0] > ip_at[0]):
+    print('lint-a5: (S) de25/de25.sdc: once, in Template_DE25.qsf, before its first IP_FILE line')
 
 # ---- (M) the manifest fixture has exactly schema 1's keys (DESIGN.md 2.9)
 import subprocess

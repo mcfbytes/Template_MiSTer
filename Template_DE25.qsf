@@ -43,6 +43,9 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
 # Not on this board in this revision: MISTER_OCRAM* (the build stops, naming de25_builds_no_OCRAM_tier),
 # MISTER_DUAL_SDRAM. The framework's other LW macros (Template.qsf) apply as they do there.
 
+# The shell's clocks first, before any IP's SDC: each IOPLL's SDC derives its clocks from a clock already on V16's
+# pad, and creates one of its own there only if there is none (de25/de25.sdc). de25.qip lists the other two SDC files.
+set_global_assignment -name SDC_FILE de25/de25.sdc
 # the shell's clock gate (de25/ip/make-ip.sh writes the variant, quartus_ipgenerate its RTL); a qip may not list it
 set_global_assignment -name IP_FILE de25/ip/de25_clkgate.ip
 # the IOPLLs (de25/ip/make-ip.sh), each placed by hand outside bank 3A (DESIGN.md 2.2; no CLOCK_SPINE line):

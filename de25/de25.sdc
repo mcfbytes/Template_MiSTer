@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The DE25-Nano shell's clocks and its own constraints (Quartus Prime Pro). Read first; sys/lw_bridge.sdc (the LW
-# crossings) follows, then de25/de25_lw.sdc with the asynchronous clock groups, last.
+# The DE25-Nano shell's clocks and its own constraints (Quartus Prime Pro). Read first, before the IP's SDC files
+# (Template_DE25.qsf); sys/lw_bridge.sdc (the LW crossings) follows them, then de25/de25_lw.sdc with the asynchronous
+# clock groups, last (de25.qip).
 
 set_time_format -unit ns -decimal_places 3
 
@@ -15,13 +16,38 @@ set_time_format -unit ns -decimal_places 3
 # the shell) and gate_fab (stage 2, clk_fab: the LW window's bridge side as clk_lw, the core's CLK_50M as clk50,
 # the core's pll's reference). Both are this one clock, so the shell, the window and a core clocked straight from
 # CLK_50M are one clock domain here; a core's PLL outputs are grouped apart in de25_lw.sdc.
+#
+# Read order: Template_DE25.qsf lists this file before its IP_FILE lines. Each IOPLL's own SDC traces its reference
+# back through the gate to CLOCK1_50 and creates a base clock there (<instance>|de25_pll_<name>_refclk) unless a
+# clock is already on the pad, in which case it derives its clocks from that one. So clk_v16 must exist first. If an
+# SDC read earlier has already put a clock on the pad, create_clock would be refused (332049) and every group naming
+# clk_v16 would be empty: that clock is adopted instead (de25_lw.sdc finds the pad's clock by its target, never by
+# its name), its period is checked against the generation's, and the read-order fault is a critical warning.
 set de25_ref_mhz ""
 if {[catch {set de25_f [open de25/ip/refclk_mhz r]; set de25_ref_mhz [string trim [read $de25_f]]; close $de25_f}]
     || ![string is double -strict $de25_ref_mhz] || $de25_ref_mhz <= 0} {
 	post_message -type critical_warning "de25.sdc: no frequency in de25/ip/refclk_mhz (make-ip.sh writes it); V16 constrained at 100 MHz"
 	set de25_ref_mhz 100
 }
-create_clock -name clk_v16 -period [format %.3f [expr {1000.0 / $de25_ref_mhz}]] [get_ports {CLOCK1_50}]
+set de25_v16_period [format %.3f [expr {1000.0 / $de25_ref_mhz}]]
+set de25_pad_clocks {}
+foreach_in_collection de25_c [get_clocks -nowarn] {
+	if {![is_clock_defined $de25_c]} { continue }
+	foreach_in_collection de25_t [get_clock_info -targets $de25_c] {
+		if {[get_node_info -name $de25_t] eq {CLOCK1_50}} { lappend de25_pad_clocks [get_clock_info -name $de25_c] }
+	}
+}
+if {[llength $de25_pad_clocks] == 0} {
+	create_clock -name clk_v16 -period $de25_v16_period [get_ports {CLOCK1_50}]
+} else {
+	post_message -type critical_warning "de25.sdc: CLOCK1_50 already carries [join $de25_pad_clocks {, }] (an SDC read before this one; Template_DE25.qsf lists de25.sdc before its IP_FILE lines): clk_v16 is not created, and that clock times V16's domains"
+	foreach de25_n $de25_pad_clocks {
+		set de25_p [get_clock_info -period [get_clocks $de25_n]]
+		if {abs($de25_p - $de25_v16_period) > 0.001} {
+			post_message -type critical_warning "de25.sdc: $de25_n on CLOCK1_50 has period $de25_p ns, not the generation's $de25_v16_period ns (de25/ip/refclk_mhz)"
+		}
+	}
+}
 
 derive_clock_uncertainty
 
@@ -56,7 +82,7 @@ if {[get_collection_size $de25_rs] > 0} {
 } else {
 	post_message -type critical_warning "de25.sdc: no de25_rst_sync chain (de25rs_q) found"
 }
-set de25_fce [get_pins -nowarn -compatibility_mode {*|fab_clk_en|clrn}]
+set de25_fce [get_pins -nowarn -compatibility_mode {fab_clk_en|clrn *|fab_clk_en|clrn}]
 if {[get_collection_size $de25_fce] > 0} {
 	set_false_path -to $de25_fce
 } else {
