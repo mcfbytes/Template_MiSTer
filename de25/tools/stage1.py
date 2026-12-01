@@ -5,8 +5,11 @@
 # host can measure it and refuse the image; stage 2 never runs there (the host never releases it).
 # It reads the timing analyser's report (<rev>.sta.rpt; else the summary, for the whole V16 domain only) and prints
 # one line, PASS or NOT SHOWN, to DST and to stdout. It never fails the build: exit 0 either way (2: no report).
-#   - clk_v16 constrained at 10 ns or less: PASS, the image is timed at 100 MHz.
-#   - Otherwise each reported setup and recovery path latched by clk_v16 is moved to 10 ns by its own relationship
+# V16's clock is the Clocks table's base clock whose target is CLOCK1_50, whatever its name: clk_v16 when de25.sdc
+# was read before the IP's SDC files, else the IOPLL base clock that took the pad first (de25.sdc then warns); the
+# line names it when it is not clk_v16. The summary names no targets: there it must be clk_v16.
+#   - V16 constrained at 10 ns or less: PASS, the image is timed at 100 MHz.
+#   - Otherwise each reported setup and recovery path latched by V16's clock is moved to 10 ns by its own relationship
 #     R (slack - R * (1 - 10 / period): a same-edge path loses period - 10 ns, a half-cycle path half that) and
 #     sorted into stage 1 (its launch clock path runs through gate_br, or through no gate: the pin's own latches)
 #     or stage 2 (through gate_fab or gate_ddr, or another clock). The report lists only the worst N paths of each
@@ -39,26 +42,27 @@ def num(s):
         return None
 
 
-def domain_only(text, period, how):
-    # the Setup and Recovery Summary rows of clk_v16 (the timing report's tables, or the summary file's Type/Slack
+def domain_only(text, period, how, clk='clk_v16'):
+    # the Setup and Recovery Summary rows of V16's clock (the timing report's tables, or the summary file's Type/Slack
     # pairs): the whole V16 domain, both stages
     got = {}
+    q = re.escape(clk)
     for kind in ('Setup', 'Recovery'):
         m = None
         k = text.find('; %s Summary' % kind)
         if k >= 0:
-            m = re.search(r'^;\s*clk_v16\s*;\s*(-?[\d.]+)\s*;', text[k:k + 4000], re.M)
+            m = re.search(r'^;\s*%s\s*;\s*(-?[\d.]+)\s*;' % q, text[k:k + 4000], re.M)
         if not m:
-            m = re.search(r"Type\s*:\s*%s 'clk_v16'\s*\nSlack\s*:\s*(-?[\d.]+)" % kind, text)
+            m = re.search(r"Type\s*:\s*%s '%s'\s*\nSlack\s*:\s*(-?[\d.]+)" % (kind, q), text)
         if m:
             got[kind] = float(m.group(1))
     if 'Setup' not in got:
-        out('NOT SHOWN', '%s has no setup slack for clk_v16' % how)
+        out('NOT SHOWN', '%s has no setup slack for %s' % (how, clk))
     moved = {k: v - (period - TARGET) for k, v in got.items()}
     worst = min(moved, key=moved.get)
     what = ', '.join('%s %.3f' % (k.lower(), got[k]) for k in got) + ' at %.3f ns' % period
     if 'Recovery' not in got:
-        what += '; no recovery row for clk_v16'
+        what += '; no recovery row for %s' % clk
     if moved[worst] >= 0:
         out('PASS', 'the whole V16 domain (both stages: %s does not separate them) keeps %.3f ns at 10 ns (%s)'
             % (how, moved[worst], what))
@@ -78,20 +82,23 @@ if not os.path.exists(rpt):
     sys.exit(2)
 
 text = open(rpt, errors='replace').read()
-m = re.search(r'^;\s*clk_v16\s*;\s*Base\s*;\s*([\d.]+)\s*;', text, re.M)
-if not m:
-    out('NOT SHOWN', '%s has no clk_v16 in its Clocks table' % rpt)
-period = float(m.group(1))
+# the Clocks table's rows: name ; type ; period ; ... ; targets
+pads = re.findall(r'^;\s*(\S[^;]*?)\s*;\s*Base\s*;\s*([\d.]+)\s*;[^\n]*;\s*\{\s*CLOCK1_50\s*\}\s*;\s*$', text, re.M)
+if len(pads) != 1:
+    out('NOT SHOWN', '%s has %s base clock on CLOCK1_50 in its Clocks table' % (rpt, 'no' if not pads else 'more than one'))
+V16, period = pads[0][0], float(pads[0][1])
+VQ = re.escape(V16)
+NAMED = V16 if V16 == 'clk_v16' else '%s (not clk_v16: an IP\'s SDC took the pad first)' % V16
 if period <= TARGET + 1e-6:
-    out('PASS', 'clk_v16 is constrained at %.3f ns (the image is timed at 100 MHz or faster)' % period)
+    out('PASS', '%s is constrained at %.3f ns (the image is timed at 100 MHz or faster)' % (NAMED, period))
 
-# the worst-case path panels latched by clk_v16: a Command Info naming -setup or -recovery and -to_clock clk_v16,
+# the worst-case path panels latched by V16's clock: a Command Info naming -setup or -recovery and -to_clock it,
 # then its paths until the next Command Info
 blocks = re.split(r'^; Command Info ;\s*$', text, flags=re.M)[1:]
 paths, panels = [], []
 for b in blocks:
-    cmd = re.search(r'report_timing\s+(-setup|-recovery)\b[^\n]*-to_clock \[get_clocks \{clk_v16\}\][^\n]*-npaths '
-                    r'(\d+)', b)
+    cmd = re.search(r'report_timing\s+(-setup|-recovery)\b[^\n]*-to_clock \[get_clocks \{%s\}\][^\n]*-npaths '
+                    r'(\d+)' % VQ, b)
     if not cmd:
         continue
     kind, npaths = cmd.group(1)[1:], int(cmd.group(2))
@@ -105,7 +112,7 @@ for b in blocks:
         clk = arr[:arr.find('; data path')] if '; data path' in arr else arr
         if 'gate_fab|' in clk or 'gate_ddr|' in clk:
             stage = 2
-        elif re.search(r'^; Launch Clock\s*;\s*clk_v16\s*;', p, re.M):
+        elif re.search(r'^; Launch Clock\s*;\s*%s\s*;' % VQ, p, re.M):
             stage = 1   # through gate_br, or the pin itself
         else:
             stage = 2   # launched by another clock: not stage 1's own timing
@@ -120,7 +127,7 @@ for b in blocks:
     panels.append((kind, npaths, int(found.group(1)) if found else len(listed), listed))
 
 if not panels or not any(p[3] for p in panels):
-    domain_only(text, period, rpt + ' (no path panel for clk_v16)')
+    domain_only(text, period, rpt + ' (no path panel for %s)' % V16, V16)
 
 worst1, unseen = None, []
 for kind, npaths, found, listed in panels:
@@ -141,5 +148,5 @@ if unseen:
     out('NOT SHOWN', 'stage 1 is not separable: %s (listed stage-1 worst %s)' %
         ('; '.join(unseen), 'none' if worst1 is None else '%.3f ns at 10 ns' % worst1[0]))
 out('PASS', 'every listed stage-1 setup/recovery path keeps slack at 10 ns (worst %s), and each panel\'s last path '
-            'bounds the unlisted ones (clk_v16 at %.3f ns; an estimate from the reported slack)' %
-    ('none listed' if worst1 is None else '%.3f ns, from %s' % (worst1[0], worst1[4]), period))
+            'bounds the unlisted ones (%s at %.3f ns; an estimate from the reported slack)' %
+    ('none listed' if worst1 is None else '%.3f ns, from %s' % (worst1[0], worst1[4]), NAMED, period))
