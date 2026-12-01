@@ -34,8 +34,8 @@
 # once in the qsf before its first IP_FILE line, or listed by a qip too (clk_v16 must be on V16's pad before any
 # IOPLL's SDC is read); (T) de25/ip/make-ip.sh's PIX_TX_PS (HDMI_TX_CLK's phase) not one whole number of ps inside
 # half the 148.5 MHz period + 800..1500 ps, or not what de25_pll_pix's second output is made with, or (after a fit)
-# that output not 148.5 MHz or its phase more than half a VCO phase step (1/16 VCO period) from PIX_TX_PS, or (after
-# a fit, when the qsf lists de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report.
+# that output not 148.5 MHz, its phase outside that window or more than half a VCO phase step (1/16 VCO period) from
+# PIX_TX_PS, or (when the qsf lists de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report.
 # Listed, not errors: (1) and
 # (3) in shared and core files, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
 set -eu
@@ -499,6 +499,9 @@ if os.path.exists(fit):
             if not ph or abs((hz(outs[1][0]) or 0) - 148.5e6) > 1 or not vco:
                 err('(T) %s: no second output at 148.5 MHz with a phase in ps, or no VCO frequency, in the fit report '
                     '(outputs %s, VCO %s)' % (q['name'], outs, q.get('vco', '?')))
+            elif not TX_LO_PS <= int(ph.group(1)) <= TX_HI_PS:
+                err('(T) %s: HDMI_TX_CLK fitted at %s ps, outside %d..%d (180 degrees + 0.8..1.5 ns)' % (
+                    q['name'], ph.group(1), TX_LO_PS, TX_HI_PS))
             elif abs(int(ph.group(1)) - tx_ps) > 1e12 / vco / 16:
                 err('(T) %s: HDMI_TX_CLK fitted at %s ps, not PIX_TX_PS %d ps to the nearest step of %.1f ps (VCO %s): '
                     'the IP was not regenerated from de25/ip/make-ip.sh' % (q['name'], ph.group(1), tx_ps, 1e12 / vco / 8,
