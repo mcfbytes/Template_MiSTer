@@ -304,8 +304,9 @@ reg        blk_qv = 0;
 reg [15:0] blk_sum = 0;
 reg        blk_done = 0;
 `ifdef MISTER_DE25
-// MISTER_DE25 (the Agilex 5 build): at module scope, since Agilex 5 ignores an initial value declared inside an
-// always block. A core ported to the DE25 moves each such declaration the same way.
+// MISTER_DE25 (the Agilex 5 build): at module scope, since Quartus Prime Pro re-applies an initial value declared
+// inside an always block on every clock (Warning 16754). A core ported to the DE25 moves each such declaration
+// the same way.
 reg        old_rd = 0;
 `endif
 always @(posedge clk_sys) begin

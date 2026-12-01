@@ -58,9 +58,13 @@ a qip that lists it too), on an HPS or EMIF assignment that is not the baseline'
 sits in an HPS or EMIF bank or that the baseline uses for another signal. Rule (1) fails on a variable declared with
 an initial value inside an `always` block (or a static function or task) in the shell's own files AND in the shared
 `sys/` files, as the build reads them (a DE10 declaration under `` `ifndef MISTER_DE25 `` does not count): Quartus
-Prime Pro applies such a value on every clock (Warning 16754), so a counter declared that way never counts; after a
-compile it fails on a Warning 16754 in `<rev>.syn.rpt` (`--syn-report`, default beside `--fit-report`) that names one
-of those files. Both are only listed for the core's own files. It lists the rest of what it finds in the shared files.
+Prime Pro applies such a value on every clock (Warning 16754). Compile 3's synthesis report shows it on our design:
+`sys_top|audio_out|a_en1` is "stuck at 0 due to stuck port d" with 2535 nodes swept, `audio_out` is 74 ALMs, and
+`hdmi_osd|pixsz[*]` and `audio_out|cnt[*]` are removed (site K below). After a compile it fails on a Warning 16754 in
+`<rev>.syn.rpt` (`--syn-report`, default beside `--fit-report`) that names one of those files, and on a synthesis
+report that is missing, empty or not whole (it must carry `Synthesis report`, `; Synthesis Messages ;` and `Info:
+Quartus Prime Synthesis was successful.`). Both are only listed for the core's own files; the summary line counts
+the core's. It lists the rest of what it finds in the shared files.
 The evidence differs by mode. The HPS and EMIF lines are exact by construction (extracted unchanged).
 Before a compile, the banks of our pins come from `de25/de25_banks.txt`, a TRANSCRIPTION of the baseline's `.pin`
 (its SHA-256 is recorded there; the fetched tree has no `.pin`). It is a PROOF only when lint reads a `.pin` itself:
@@ -306,23 +310,31 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
 ## The ADV7513 words (host ABI, with `SHELL_CAPS` bit 4)
 
 Two words of the scan-out page that BR's block leaves reserved (read 0, stores ignored), so a host that knows
-only BR's version 3 map is unaffected: `VERSION` stays 3. A shell without bit 4 reads 0 there and ignores stores.
-The page answers only after the release, like the rest of the block.
+only BR's version 3 map is unaffected: `VERSION` stays 3. BR's version 3 block reads 0 there and ignores stores. A
+framework shell without bit 4 is built without the video macro and has no scan-out block: the whole page belongs to
+the LW window, which reads `0xDEADBEEF` there and drops stores. The page answers only after the release, like the
+rest of the block.
 
 | LW offset | word | access | reset | meaning |
 |---|---|---|---|---|
-| `0x1_2020` | 8 `HDMI_CTL` | R/W, byte enables | `0x0000_0060` | 7:0 `BA`: the value every walk that starts after the store writes to the ADV7513's register `0xBA` (input clock delay; `0x60`, the table's own, from reset). 16 `REWALK`: a 1 stored requests one walk of the whole table; reads 0; a 0 does nothing. Other bits read 0 |
+| `0x1_2020` | 8 `HDMI_CTL` | R/W, byte enables | `0x0000_0060` | 7:0 `BA`: the value every walk that starts after the store writes to the ADV7513's register `0xBA` (input clock delay; `0x60`, the table's own, from reset). 16 `REWALK`: a 1 stored requests one walk of the whole table; reads 0; a 0 does nothing. 17 `NO_INT`: `HDMI_TX_INT` starts no walk. 18 `NO_POLL`: no periodic readback (one still follows each walk). 17 and 18 read back and are 0 from reset (both features on); a store with byte 2 enabled writes 16 to 18 together. Other bits read 0 |
 | `0x1_2028` | 10 `HDMI_ST` | R | BUSY | 7:0 the chip's `0x42` (bit 6 HPD, bit 5 monitor sense), 15:8 `0x3E` (bits 7:2 the detected VIC), 23:16 `0x9E` (bit 4 PLL locked), as the last readback got them. 24 `VALID`: the last readback since the last walk started was ACKed throughout. 25 `READ_NACK`: the last readback was NACKed (no chip answering). 26 `WALK_NACK`: the last walk had a NACK. 27 `BUSY`: a walk or readback is running or due, or a `REWALK` has not reached the I2C engine yet (from the cycle after its store). 31:28 `WALKS`: walks completed, modulo 16 |
 
-- **A walk** is the whole table, `0x98` first and `0xAF` last, each register a START, `0x72`, register, value,
-  STOP, at about 100 kHz (54 registers, about 16 ms; the readback about 0.7 ms).
-  One runs `WAIT` (200 ms) after the audio domain's reset, then
-  only on request: a `REWALK`, or `HDMI_TX_INT` low (a re-plug, below). A walk is never interrupted. `REWALK`s that
-  arrive before a walk starts merge into it; one that arrives during a walk is held, and exactly one more walk runs
-  after that walk's readback, with `BA` as stored last. `BA` stored without `REWALK` changes the chip at the next walk
-  of any kind. Storing the value already there and `REWALK` walks again all the same.
+- **A walk** is the whole table, `0x98` first and `0xAF` last, each register a START, `0x72`, register, value, STOP,
+  at about 100 kHz (54 registers, about 16 ms; the readback about 1.2 ms, 1.17 ms on a bench at the real rate). One
+  runs `WAIT` (200 ms) after the audio domain's reset, then only on request: a `REWALK`, or `HDMI_TX_INT` low (a
+  re-plug, below) unless `NO_INT` is set. A walk is never interrupted. `REWALK`s that arrive before a walk starts
+  merge into it; one that arrives during a walk is held, and exactly one more walk runs after that walk's readback,
+  with `BA` as stored last. `BA` stored without `REWALK` changes the chip at the next walk of any kind. Storing the
+  value already there and `REWALK` walks again all the same.
 - **The readback** reads `0x42`, `0x3E` and `0x9E` (START `0x72` register, repeated START, `0x73`, one byte, NACK,
-  STOP) after every walk, and about once a second when nothing else is due. A NACK ends it at once.
+  STOP) after every walk, and about once a second when nothing else is due unless `NO_POLL` is set. A NACK ends it
+  at once.
+- **The two switches.** `NO_INT` and `NO_POLL` are read only between transfers: a store during a walk or readback
+  lets it finish, whole and well formed, and takes effect at the next choice. With `NO_INT` only the first walk and
+  `REWALK`s walk the table; with `NO_POLL` the bus is quiet between walks except for each walk's one readback, so
+  `HDMI_ST` is still valid after every walk. Clearing `NO_POLL` more than a second after the last readback starts one
+  at once. With both set the bus carries exactly the walks the host asks for, each with its readback.
 - **Re-plug.** The table sets `0xD6` = `0xC0` (HPD forced high), so `0x42`'s HPD bit no longer follows the cable;
   the chip's interrupt pin still does: two public DE25 designs with the same `0xD6` re-walk when it falls (that its
   monitor-sense and HPD interrupts are enabled from the chip's reset is the programming guide's, unverified here).
@@ -332,12 +344,13 @@ The page answers only after the release, like the rest of the block.
   what the chip shows while its registers are rewritten with the same values is not measured.
 - **Nothing hangs.** The I2C engine waits on no pin (no clock stretching, no arbitration): a walk or readback ends in
   a fixed time whatever the chip does, and the LW read of either word is answered in the firewall's fixed cycles.
-- **The sweep:** read `HDMI_ST` (note `WALKS`); store `HDMI_CTL` = `0x0001_0000 | v` (`BA` and `REWALK` in one
-  store); poll `HDMI_ST` until `WALKS` has moved and `BUSY` is 0 (about 17 ms); then `VALID` 1 and bit 20 (`0x9E`
-  bit 4, PLL locked), bits 15:10 (the VIC; 16 for 1080p60) and bit 5 (monitor sense) describe the chip with `0xBA` = v.
-  `WALK_NACK` or `READ_NACK` set means the chip did not answer: nothing was changed. Step v through `0x20`, `0x40`,
-  `0x60`, `0x80`, `0xA0` (bits 7:5 select the delay in 400 ps steps, `0x60` none) and keep `0x60` unless it sits at
-  an edge of the clean span. The bit meanings in `HDMI_ST` are the programming guide's, not yet seen on a board.
+- **The sweep:** read `HDMI_ST` (note `WALKS`); store `HDMI_CTL` = `0x0001_0000 | v` (`BA` and `REWALK` in one store,
+  with bits 17 and 18 as wanted: the store writes them too); poll `HDMI_ST` until `WALKS` has moved and `BUSY` is 0
+  (about 17 ms); then `VALID` 1 and bit 20 (`0x9E` bit 4, PLL locked), bits 15:10 (the VIC; 16 for 1080p60) and bit 5
+  (monitor sense) describe the chip with `0xBA` = v. `WALK_NACK` or `READ_NACK` set means the chip did not answer:
+  nothing was changed. Step v through `0x20`, `0x40`, `0x60`, `0x80`, `0xA0` (bits 7:5 select the delay in 400 ps
+  steps, `0x60` none) and keep `0x60` unless it sits at an edge of the clean span. The bit meanings in `HDMI_ST` are
+  the programming guide's, not yet seen on a board.
 - Crossings: `HDMI_CTL` (`clk_lw`) and `HDMI_ST` (`clk_audio`, the I2C engine's) each cross in one continuous
   `lw_xfer` (`hdmi_out|x_ctl`, `hdmi_out|x_st`), the INT and SDA pins through `hdmi_out|pin_sync`; `lw_bridge.sdc`'s
   patterns bound them and `de25_lw.sdc` says if one is missing. `STATUS` bits 7 and 8 keep their meaning: bit 7, a
@@ -377,8 +390,10 @@ The page answers only after the release, like the rest of the block.
   `"M20K"`: this family has no M10K, and Quartus Pro rejects the value (272006), not ignores it.
 - J: `sys/ddr_svc.sv` `ram_bcnt` is `output reg`: Quartus Pro refuses a procedural assignment to a net (13386).
 - K: Warning 16754's seven sites: `sys/osd.v` `highres` and `cnt` at module scope, `sys/audio_out.sv` `div`, `add`,
-  `cnt`, `dly1`, `dly2` in named scopes outside their always blocks (Quartus Pro applies an initial value declared
-  inside an always block on every clock, so `osd.v`'s pixel counter never counted). `tb/de25/same16754.sh` (top.sh's
+  `cnt`, `dly1`, `dly2` in named scopes outside their always blocks. Quartus Pro applies an initial value declared
+  inside an always block on every clock: compile 3, built with them inside, shows in its `syn.rpt` `a_en1` stuck at 0
+  (2535 nodes swept, HDMI audio's filter chain gone, `audio_out` 74 ALMs) and `hdmi_osd|pixsz[*]` and
+  `audio_out|cnt[*]` among the registers removed (the OSD's pixel sizing a constant). `tb/de25/same16754.sh` (top.sh's
   arm `e`) runs both files with and without `MISTER_DE25`: the same outputs on every clock.
 - Not edited, listed: `rtl/lfsr.v` (the Template core's) is a free-running `lcell` ring oscillator: it runs
   from configuration, before the release, which the gates cannot stop; it is the core's text, not the shell's.
