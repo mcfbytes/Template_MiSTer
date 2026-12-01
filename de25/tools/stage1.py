@@ -16,6 +16,8 @@
 #     kind; every unlisted path's slack is at least the last listed one's, so if that last one, moved by a whole
 #     period, still meets 10 ns, no unlisted path can fail. An estimate from the reported slack, not a re-timing:
 #     the clock uncertainty and on-chip variation at 10 ns are not recomputed.
+#   - Missing evidence is NOT SHOWN, never PASS: a listed path without a parsable Launch Clock row, or panels whose
+#     paths include no stage-1 path (stage 1 always has paths into V16's clock).
 # usage: python3 -I de25/tools/stage1.py DST STA_RPT [STA_SUMMARY]
 import os
 import re
@@ -110,9 +112,13 @@ for b in blocks:
         frm = re.search(r'^; From Node\s*;\s*(.*?)\s*;\s*$', p, re.M)
         arr = p[p.find('; Data Arrival Path'):]
         clk = arr[:arr.find('; data path')] if '; data path' in arr else arr
+        launch = re.search(r'^; Launch Clock\s*;\s*(\S[^;]*?)\s*;', p, re.M)
+        if not launch:
+            out('NOT SHOWN', 'a %s path in %s has no parsable Launch Clock row (slack %s): from %s'
+                % (kind, rpt, p.split()[0] if p.split() else '?', frm.group(1) if frm else '?'))
         if 'gate_fab|' in clk or 'gate_ddr|' in clk:
             stage = 2
-        elif re.search(r'^; Launch Clock\s*;\s*%s\s*;' % VQ, p, re.M):
+        elif launch.group(1) == V16:
             stage = 1   # through gate_br, or the pin itself
         else:
             stage = 2   # launched by another clock: not stage 1's own timing
@@ -141,12 +147,15 @@ for kind, npaths, found, listed in panels:
             unseen.append('%s beyond the %d listed (the last at %.3f ns would be %.3f at 10 ns)' %
                           (kind, len(listed), last, bound))
 
-if worst1 is not None and worst1[0] < 0:
+if worst1 is None:   # stage 1 (clk_br) always has paths into V16's clock: none classified is missing evidence
+    out('NOT SHOWN', 'the %s path panels for %s list %d path(s), none classified as stage 1 (the report\'s format '
+        'may have changed)' % (rpt, V16, sum(len(p[3]) for p in panels)))
+if worst1[0] < 0:
     out('NOT SHOWN', 'a stage-1 %s path would have %.3f ns at 10 ns (%.3f at %.3f ns, relationship %.3f): from %s'
         % (worst1[3], worst1[0], worst1[1], period, worst1[2], worst1[4]))
 if unseen:
     out('NOT SHOWN', 'stage 1 is not separable: %s (listed stage-1 worst %s)' %
-        ('; '.join(unseen), 'none' if worst1 is None else '%.3f ns at 10 ns' % worst1[0]))
+        ('; '.join(unseen), '%.3f ns at 10 ns' % worst1[0]))
 out('PASS', 'every listed stage-1 setup/recovery path keeps slack at 10 ns (worst %s), and each panel\'s last path '
             'bounds the unlisted ones (%s at %.3f ns; an estimate from the reported slack)' %
-    ('none listed' if worst1 is None else '%.3f ns, from %s' % (worst1[0], worst1[4]), NAMED, period))
+    ('%.3f ns, from %s' % (worst1[0], worst1[4]), NAMED, period))
