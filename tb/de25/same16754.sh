@@ -74,7 +74,9 @@ one() {   # name dut-define extra-defines files: the two builds, run side by sid
 for b in de10 de25; do
 	m=; [ $b = de25 ] && m=-DMISTER_DE25=1
 	# shellcheck disable=SC2086
-	iverilog -g2012 $BASE $m -o /dev/null "$R/sys/osd.v" "$R/sys/audio_out.sv" > "$o/lifetime.$b.err" 2>&1 || true
+	# parse only (an absent root stops it before elaboration, where Icarus aborts on aud_mix_top's localparams)
+	iverilog -g2012 $BASE $m -s same16754_parse_only -o /dev/null "$R/sys/osd.v" "$R/sys/audio_out.sv" \
+		> "$o/lifetime.$b.err" 2>&1 || true
 	grep 'Static variable initialization' "$o/lifetime.$b.err" | sed "s|^$R/||; s|^\./||" | cut -d: -f1,2 > "$o/lifetime.$b.txt" || true
 done
 want="sys/osd.v:93 sys/osd.v:173 sys/audio_out.sv:149 sys/audio_out.sv:150 sys/audio_out.sv:173 sys/audio_out.sv:208 sys/audio_out.sv:209"
