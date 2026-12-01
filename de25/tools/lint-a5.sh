@@ -32,7 +32,10 @@
 # baseline's; (B) a pin WE add (de25/de25_pins.tcl) in an HPS or EMIF bank, with an unknown bank, or one the baseline
 # uses for a signal other than the one de25/de25_banks.txt declares our port takes over; (S) de25/de25.sdc not listed
 # once in the qsf before its first IP_FILE line, or listed by a qip too (clk_v16 must be on V16's pad before any
-# IOPLL's SDC is read). Listed, not errors: (1) and
+# IOPLL's SDC is read); (T) de25/ip/make-ip.sh's PIX_TX_PS (HDMI_TX_CLK's phase) not one whole number of ps inside
+# half the 148.5 MHz period + 800..1500 ps, or not what de25_pll_pix's second output is made with, or (after a fit)
+# that output not 148.5 MHz or its phase more than half a VCO phase step (1/16 VCO period) from PIX_TX_PS.
+# Listed, not errors: (1) and
 # (3) in shared and core files, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -401,6 +404,24 @@ for port, p in sorted(pins.items(), key=lambda x: x[1]):
         elif (ours_rows is not None or base is not None) and row['std'] != std_of(port):
             err('(B) %s (PIN_%s): I/O standard %s, the baseline\'s %s' % (port, p, std_of(port), row['std']))
 
+# ---- (T) HDMI_TX_CLK's phase: pll_pix outclk1 PIX_TX_PS after clk_hdmi, inside the window de25/ip/make-ip.sh states
+TX_HALF_PS, TX_LO_PS, TX_HI_PS = 3367, 3367 + 800, 3367 + 1500
+mk = open(os.path.join(root, 'de25/ip/make-ip.sh')).read().splitlines()
+tx_defs = [l for l in mk if re.match(r'\s*PIX_TX_PS=', l)]
+tx_ps = None
+if len(tx_defs) != 1 or not re.fullmatch(r'\s*PIX_TX_PS=(\d+)\s*', tx_defs[0]):
+    err('(T) de25/ip/make-ip.sh: PIX_TX_PS must be set once, to whole ps (found %s)' % (tx_defs or 'none'))
+else:
+    tx_ps = int(tx_defs[0].split('=')[1])
+    if not TX_LO_PS <= tx_ps <= TX_HI_PS:
+        err('(T) de25/ip/make-ip.sh: PIX_TX_PS %d ps is outside %d..%d (180 degrees + 0.8..1.5 ns)' % (tx_ps, TX_LO_PS, TX_HI_PS))
+pix = [l for l in no_comment(mk) if re.search(r'\bmkpll\s+de25_pll_pix\b', l)]
+if len(pix) != 1 or not re.search(r'freqs="148\.5 148\.5@\$\{?PIX_TX_PS\}?ps"', pix[0]):
+    err('(T) de25/ip/make-ip.sh: de25_pll_pix is not made once as "148.5 148.5@${PIX_TX_PS}ps" (found %s)' % (pix or 'none'))
+if tx_ps is not None:
+    print('lint-a5: (T) HDMI_TX_CLK: pll_pix outclk1 at %d ps (%.2f degrees), window %d..%d ps' % (
+        tx_ps, tx_ps * 360.0 / (2 * TX_HALF_PS), TX_LO_PS, TX_HI_PS))
+
 # ---- (P) after a fit: every PLL and clock-control cell, its site and bank; BR's hash-preservation rule
 fit = fit_report or os.path.join(root, 'output_files', 'Template_DE25.fit.rpt')
 if fit_report and not os.path.exists(fit_report): err('(P) no fit report at %s' % fit_report)
@@ -419,6 +440,10 @@ if os.path.exists(fit):
             if not l.startswith(';'): break
             rows.append([c.strip() for c in l.strip().strip(';').split(';')])
         return rows
+    def hz(v):
+        # a fit report frequency ("2970.0 MHz", "148500.0 kHz", "24576271 Hz") in Hz, or None
+        m = re.fullmatch(r'\s*([\d.]+)\s*(G|M|k|)Hz\s*', v or '')
+        return float(m.group(1)) * {'G': 1e9, 'M': 1e6, 'k': 1e3, '': 1.0}[m.group(2)] if m else None
     def coord(site):
         m = re.search(r'_X(\d+)_Y(\d+)', site)
         return (int(m.group(1)), int(m.group(2))) if m else None
@@ -441,6 +466,7 @@ if os.path.exists(fit):
         elif name and len(r) > 1 and r[0].startswith('-- IOPLL Location'): plls[-1]['site'] = r[1]
         elif name and len(r) > 1 and r[0].startswith('-- IOPLL Type'): plls[-1]['type'] = r[1]
         elif name and len(r) > 1 and r[0].startswith('-- IOPLL Reference Clock Frequency'): plls[-1]['ref'] = r[1]
+        elif name and len(r) > 1 and r[0].startswith('-- IOPLL VCO Frequency'): plls[-1]['vco'] = r[1]
         elif name and len(r) > 1 and r[0].startswith('-- Output Clock Frequency'): plls[-1].setdefault('outs', []).append([r[1], '?'])
         elif name and len(r) > 1 and r[0].startswith('-- Phase Shift') and plls[-1].get('outs'): plls[-1]['outs'][-1][1] = r[1] + ' ps'
     # the location assignments of the project (the qsf and the pin script it sources), as (site, target)
@@ -466,6 +492,16 @@ if os.path.exists(fit):
         print('      outputs %s' % (', '.join('%s at %s' % (f_, ph) for f_, ph in q.get('outs', [])) or '(not reported)'))
         if mine and la and q.get('site') not in la:
             err('(P) PLL %s fitted at %s, not at its location assignment %s' % (q['name'], q.get('site', '?'), ' '.join(la)))
+        if mine and re.search(r'(^|\|)de25_pll_pix\|', q['name']) and tx_ps is not None:
+            outs, vco = q.get('outs', []), hz(q.get('vco', ''))
+            ph = re.fullmatch(r'(\d+) ps', outs[1][1]) if len(outs) > 1 else None
+            if not ph or abs((hz(outs[1][0]) or 0) - 148.5e6) > 1 or not vco:
+                err('(T) %s: no second output at 148.5 MHz with a phase in ps, or no VCO frequency, in the fit report '
+                    '(outputs %s, VCO %s)' % (q['name'], outs, q.get('vco', '?')))
+            elif abs(int(ph.group(1)) - tx_ps) > 1e12 / vco / 16:
+                err('(T) %s: HDMI_TX_CLK fitted at %s ps, not PIX_TX_PS %d ps to the nearest step of %.1f ps (VCO %s): '
+                    'the IP was not regenerated from de25/ip/make-ip.sh' % (q['name'], ph.group(1), tx_ps, 1e12 / vco / 8,
+                                                                            q['vco']))
         if mine and not la:
             err('(P) PLL %s (fitted at %s) has no location assignment in the qsf (DESIGN.md 2.2: every PLL of ours is '
                 'placed outside the HPS I/O banks)' % (q['name'], q.get('site', '?')))

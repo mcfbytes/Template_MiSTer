@@ -402,12 +402,19 @@ always @(posedge dut.sys_top.clk_hdmi) begin
 	hd_h2 = hd_h1; hd_de2 = hd_de1;
 	hd_h1 = {dut.sys_top.hdmi_out.d, dut.sys_top.hdmi_out.hs, dut.sys_top.hdmi_out.vs}; hd_de1 = dut.sys_top.hdmi_out.de;
 end
-// HDMI_TX_CLK is the pixel clock at 180 degrees (the PLL's second output): low just after each pixel-clock rising edge
-integer hd_txclk_hi = 0, hd_txclk_n = 0;
-always @(posedge dut.sys_top.clk_hdmi) if (dut.sys_top.pix_locked === 1'b1) begin
-	#0.5;   // just after the edge, clear of the delta-cycle order between the two outputs
+// HDMI_TX_CLK is the PLL's second output: each rising edge DE25_PIX_TX_PS (make-ip.sh's PIX_TX_PS) after the pixel
+// clock's last one, within 2 ps; clk_hdmi itself (0) or its inversion (half a period) is not
+integer hd_txclk_bad = 0, hd_txclk_n = 0;
+realtime hd_pclk_t = 0, hd_txclk_d = 0;
+always @(posedge dut.sys_top.clk_hdmi) if (dut.sys_top.pix_locked === 1'b1) hd_pclk_t = $realtime;
+always @(negedge dut.sys_top.pix_locked) hd_pclk_t = 0;
+always @(posedge hdmi_tx_clk) if (dut.sys_top.pix_locked === 1'b1 && hd_pclk_t > 0) begin
+	hd_txclk_d = $realtime - hd_pclk_t;
 	hd_txclk_n = hd_txclk_n + 1;
-	if (hdmi_tx_clk !== 1'b0) hd_txclk_hi = hd_txclk_hi + 1;
+	if (hd_txclk_d < `DE25_PIX_TX_PS * 0.001 - 0.002 || hd_txclk_d > `DE25_PIX_TX_PS * 0.001 + 0.002) begin
+		if (hd_txclk_bad == 0) $display("  HDMI_TX_CLK rose %0.3f ns after the pixel clock at %0t", hd_txclk_d, $time);
+		hd_txclk_bad = hd_txclk_bad + 1;
+	end
 end
 task automatic hd_clear; begin hd_px = 0; hd_c0 = 0; hd_c1 = 0; hd_sw = 0; hd_zero = 0; hd_other = 0; end endtask
 
@@ -700,9 +707,10 @@ task automatic video_path;
 			$display("  ok the HDMI pins are de25_hdmi_out's input two pixel clocks later (%0d clocks)", hd_lat_n);
 		else begin $display("FAIL HDMI pixel latency: %0d of %0d clocks differ from the input two clocks earlier",
 		                    hd_lat_bad, hd_lat_n); fails = fails + 1; end
-		if (hd_txclk_n > 0 && hd_txclk_hi == 0)
-			$display("  ok HDMI_TX_CLK is low at every pixel-clock rising edge (%0d edges): the clock at 180 degrees", hd_txclk_n);
-		else begin $display("FAIL HDMI_TX_CLK: high at %0d of %0d pixel-clock rising edges", hd_txclk_hi, hd_txclk_n); fails = fails + 1; end
+		if (hd_txclk_n > 1000 && hd_txclk_bad == 0)
+			$display("  ok HDMI_TX_CLK rises %0d ps after each pixel-clock rising edge (%0d edges)", `DE25_PIX_TX_PS, hd_txclk_n);
+		else begin $display("FAIL HDMI_TX_CLK: %0d of %0d rising edges not %0d ps after the pixel clock's", hd_txclk_bad,
+		                    hd_txclk_n, `DE25_PIX_TX_PS); fails = fails + 1; end
 	end
 endtask
 `endif

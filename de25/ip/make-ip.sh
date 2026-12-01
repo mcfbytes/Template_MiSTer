@@ -16,7 +16,7 @@
 # locked. Their sites are the qsf's location assignments (Template_DE25.qsf), none in bank 3A; no CLOCK_SPINE.
 #   de25_pll_ddr    100 MHz      clk_ddr: ddr_axi4, the F2SDRAM port, ascal's Avalon side, hps_io's clk_100 slot
 #   de25_pll_pix    148.5 MHz    clk_hdmi: ascal's output, the osd, the ADV7513 pixel bus (fixed: no reconfiguration);
-#                   + 148.5 at 180 degrees: HDMI_TX_CLK, forwarded from the PLL (not a LUT inversion of clk_hdmi)
+#                   + 148.5 at PIX_TX_PS: HDMI_TX_CLK, forwarded from the PLL (not a LUT inversion of clk_hdmi)
 #   de25_pll_audio  24.576 MHz   clk_audio: audio_out, ddr_svc, the ADV7513's MCLK; Integer-N from 50 MHz cannot make
 #                                it exactly, so the IP's actual frequency (its .ip, gui_actual_output_clock_frequency0)
 #                                is what the build reports
@@ -31,6 +31,13 @@
 #   ENABLE_TYPE 1           "Root Level": the gate at the clock network's root, so the whole network is stopped
 #   ENABLE_REGISTER_TYPE 1  "Negative Latch": the enable is latched while the clock is low, so the asynchronous
 #                           enable cannot make a runt pulse (root-level gating requires it)
+#
+# PIX_TX_PS: HDMI_TX_CLK's phase, ps after clk_hdmi's rising edge, a TIME, so every REF_MHZ gets the same one; the
+# IP takes the nearest step of its VCO (2970 MHz at a 50 MHz reference: 1/8 VCO period = 42.09 ps). 3367 (180
+# degrees) + 1473 (35 steps): 115 steps = 4840.1 ps = 258.75 degrees. 180 degrees put the ADV7513's edge 1.78 ns
+# before the middle of the pixel bus's window at the pins (compile 3, worst of all corners: setup -0.531, hold +3.038 ns);
+# the later edge is limited to 180 degrees + 0.8..1.5 ns, which de25/tools/lint-a5.sh (T) checks, here and in a fit.
+PIX_TX_PS=4840
 set -eu
 prog=${0##*/}
 REF_MHZ=${1:-50}
@@ -52,13 +59,15 @@ ip-deploy --component-name=intelclkctrl --output-name=de25_clkgate --output-dire
 	--component-parameter=ENABLE_REGISTER_TYPE=1
 [ -f de25/ip/de25_clkgate.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/de25_clkgate.ip" >&2; exit 1; }
 echo "$prog: de25/ip/de25_clkgate.ip written"
-# mkpll NAME "F0 [F1 ...]": one IOPLL on the V16 reference
+# mkpll NAME "F0 [F1 ...]": one IOPLL on the V16 reference; F@Pps sets that output's phase to P ps
 mkpll() {
 	name=$1; n=0; set --
 	for f in $freqs; do
 		case $f in
-			*@180) set -- "$@" --component-parameter=gui_output_clock_frequency$n=${f%@180} \
-				--component-parameter=gui_ps_units$n=degrees --component-parameter=gui_phase_shift_deg$n=180.0;;
+			*@*ps) ph=${f#*@}; ph=${ph%ps}
+				case $ph in ''|*[!0-9]*) echo "$prog: phase '$ph' is not whole ps" >&2; exit 1;; esac
+				set -- "$@" --component-parameter=gui_output_clock_frequency$n=${f%@*} \
+				--component-parameter=gui_ps_units$n=ps --component-parameter=gui_phase_shift$n=$ph.0;;
 			*) set -- "$@" --component-parameter=gui_output_clock_frequency$n=$f;;
 		esac
 		n=$((n + 1))
@@ -76,7 +85,7 @@ mkpll() {
 	echo "$prog: de25/ip/$name.ip written ($freqs MHz from $REF_MHZ MHz)"
 }
 freqs=100;       mkpll de25_pll_ddr
-freqs="148.5 148.5@180"; mkpll de25_pll_pix
+freqs="148.5 148.5@${PIX_TX_PS}ps"; mkpll de25_pll_pix
 freqs=24.576;    mkpll de25_pll_audio
 freqs=$CORE_MHZ; mkpll de25_pll_core
 

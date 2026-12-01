@@ -23,6 +23,7 @@ ddr_stat_ram_bits_swapped|v50|sys/de25/sys_top_de25.sv|s@{13'd0, dstat_br, doob_
 ddr_stat_oob_not_crossed|v100|sys/de25/sys_top_de25.sv|s@\.s_d(ddr_oob)@.s_d(16'd0)@
 ddr_run_tied_1|v50|sys/de25/sys_top_de25.sv|s@\.run(ddr_run_d),@.run(1'b1),@
 hdmi_tx_clk_in_phase|v50|sys/de25/de25_hdmi_out.sv|s@assign HDMI_TX_CLK = pclk_tx;@assign HDMI_TX_CLK = pclk;@
+hdmi_tx_clk_inverted|v50|sys/de25/de25_hdmi_out.sv|s@assign HDMI_TX_CLK = pclk_tx;@assign HDMI_TX_CLK = ~pclk;@
 pll_ddr_rst_lw|v50|sys/de25/sys_top_de25.sv|s@pll_ddr  (.refclk(clk_br), .rst(rst_pllddr)@pll_ddr  (.refclk(clk_br), .rst(rst_lw)@
 pll_pix_free|v50|sys/de25/sys_top_de25.sv|s@pll_pix  (.refclk(clk50), .rst(rst_pllref)@pll_pix  (.refclk(clk50), .rst(1'b0)@
 pll_audio_free|v50|sys/de25/sys_top_de25.sv|s@pll_audio(.refclk(clk50), .rst(rst_pllref)@pll_audio(.refclk(clk50), .rst(1'b0)@

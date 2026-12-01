@@ -150,7 +150,10 @@ SRC="tb/de25/top_tb.sv tb/de25/hps_subsys_bfm.sv tb/de25/de25_stubs.sv de25/de25
  sys/de25/hps_lw_bridge_a5.sv sys/de25/axi4_answer_all.sv sys/de25/lw_gp.sv sys/lw_cdc.sv sys/lw_sys_window.sv
  sys/lw_pad.sv sys/lw_evt.sv sys/lw_sector.sv sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv
  Template.sv rtl/lfsr.v rtl/mycore.v de25/rtl/pll.sv"
-DEFS="-DMISTER_DE25=1 -DMISTER_LW=1 -DMISTER_LW_PAD=1 -DMISTER_LW_EVT=1"
+# HDMI_TX_CLK's phase as de25/ip/make-ip.sh makes pll_pix: the stub delays its outclk_1 by it, the v arms expect it
+TXPS=$(sed -n 's/^PIX_TX_PS=\([0-9][0-9]*\)$/\1/p' de25/ip/make-ip.sh)
+[ "$(echo "$TXPS" | wc -w)" = 1 ] || { echo "tb/de25/top.sh: no single PIX_TX_PS in de25/ip/make-ip.sh" >&2; exit 2; }
+DEFS="-DMISTER_DE25=1 -DMISTER_LW=1 -DMISTER_LW_PAD=1 -DMISTER_LW_EVT=1 -DDE25_PIX_TX_PS=$TXPS"
 VIDEO="-DMISTER_DE25_VIDEO=1"
 VSRC="sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/scanlines.v sys/shadowmask.sv
  $O/osd_tb.v sys/math.sv $O/ddr_svc_tb.sv tb/de25/audio_out_stub.sv

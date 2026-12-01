@@ -177,8 +177,8 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
 - hps_io's `clk_100` slot (`HPS_BUS[43]`) is `clk_ddr` (pll_ddr's 100 MHz, gated). Without the video macro there is no
   `pll_ddr` and the slot is tied to 0, never V16: the counts the host reads stay 0 ("no video").
 - The PLLs (`de25/ip/make-ip.sh`, all Integer-N from V16 at `refclk_hz`): `pll_ddr` 100 MHz (`clk_ddr_f`: the
-  F2SDRAM port, `ddr_axi4`; `clk_ddr`, its gated copy: `ascal`'s Avalon side), `pll_pix` 148.5 MHz and 148.5 at 180 degrees (`clk_hdmi`, and
-  `HDMI_TX_CLK` forwarded from the PLL), `pll_audio` 24.576 MHz (`clk_audio`: `audio_out`, `ddr_svc`, the ADV7513's
+  F2SDRAM port, `ddr_axi4`; `clk_ddr`, its gated copy: `ascal`'s Avalon side), `pll_pix` 148.5 MHz and 148.5 at
+  `PIX_TX_PS` (`clk_hdmi`, and `HDMI_TX_CLK` forwarded from the PLL, below), `pll_audio` 24.576 MHz (`clk_audio`: `audio_out`, `ddr_svc`, the ADV7513's
   MCLK and its I2C walk), and the core's `pll` (`de25/rtl/pll.sv` around `de25_pll_core`, the core's frequencies,
   20 MHz for the Template). Every one takes a gated global of V16, never the pin: the V16 pad routes to two clock
   loads and not three (compile 3's first try failed with Error 24419 routing it at once to `pll_ddr`'s IOPLL,
@@ -202,9 +202,17 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
   the compile's `powerup.txt` must not list it (`powerup.py` stops the build if it does). Each
   has a location assignment in the qsf outside bank 3A; the qsf has no `CLOCK_SPINE` line. Integer-N cannot make
   24.576 MHz exactly from 50. ipgen's counters at a 50 MHz reference (VCO / C): `pll_ddr` 3200/32 = 100 MHz,
-  `pll_pix` 2970/20 = 148.5 MHz on both outputs with outclk1 at 3367 ps (180 degrees), `pll_audio` 2900/118 =
+  `pll_pix` 2970/20 = 148.5 MHz on both outputs, `pll_audio` 2900/118 =
   24.5763 MHz (+11 ppm), the core's `pll` 3200/160 = 20 MHz. Each IOPLL cell is `<instance>|de25_pll_<name>|
   tennm_ph2_iopll`, the names the qsf's location assignments use.
+- `HDMI_TX_CLK` is `pll_pix` outclk1, `make-ip.sh`'s `PIX_TX_PS` = 4840 ps after `clk_hdmi` (a time, the same for
+  both references; at a 2970 MHz VCO the IP's step is 42.09 ps and 4840 is 115 steps, 258.75 degrees): 180 degrees
+  (3367 ps) + 1473 ps. At 180 degrees compile 3 had the ADV7513's edge 1.78 ns before the middle of the pixel bus's
+  window at the pins (worst of all corners: setup -0.531 ns at Slow 100C, hold +3.038 ns at Slow 0C, against
+  `de25_lw.sdc`'s unverified 1.0/0.7 ns output delays); the later edge is held to 180 degrees + 0.8..1.5 ns, so
+  1473 ps, the last step inside, predicts setup +0.94 and hold +1.57 ns. `hdmi_tx_clk` takes outclk1's waveform
+  (no phase in the SDC). `lint-a5.sh` (T) fails a `PIX_TX_PS` outside the window and, after a fit, an outclk1 phase
+  more than half a step from it (an IP not regenerated).
 - The scan-out block (`sys/de25/de25_fb_regs.sv`, LW `0x1_2000`, DESIGN.md 2.6) is built under
   `MISTER_DE25_VIDEO` with `SHELL_CAPS` bits 1 (DDR), 2 (scan-out, HDMI) and 3 (audio).
 
@@ -244,8 +252,8 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
   (as Verilator's `--x-initial 0`; the device powers up at 0), and `sys/osd.v` from a copy whose registers without
   an initial value get 0; nothing else of either file changes. They check the frame boundary, BASE's offset, idle
   (and a core's own framebuffer not holding it), the R/B order and two-clock latency on the pins, the core's picture
-  with `CTRL` 0, black for each refused setting, the region's top edge, 0x2F ignored, `HDMI_TX_CLK` at 180 degrees,
-  RUN, a SLVERR read, and the scratch rule, each with a mutant in `tb/de25/top_faults.txt`. `v50` has an ADV7513
+  with `CTRL` 0, black for each refused setting, the region's top edge, 0x2F ignored, `HDMI_TX_CLK` rising
+  `PIX_TX_PS` after the pixel clock, RUN, a SLVERR read, and the scratch rule, each with a mutant in `tb/de25/top_faults.txt`. `v50` has an ADV7513
   model that ACKs and records the table; `v100` has none (the walk ends NACKed). The Template core's counters skip
   to a 33 x 18 frame (its lfsr held at 0), and the bench's F2SDRAM slave keeps what is written to the scratch, so
   the core's picture reaches the pins.

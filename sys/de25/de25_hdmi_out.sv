@@ -27,8 +27,9 @@
 // I2S audio 16-bit 48 kHz (N 6144; CTS measured by the chip, 0x0A bit 7 = 0). Nothing else writes the chip (no
 // host I2C on this board).
 // - The video is registered twice on pclk, as sys_top.v's HDMI output; the second stage is the I/O cell's register
-//   (FAST_OUTPUT_REGISTER in the pin script). HDMI_TX_CLK is pclk_tx, pll_pix's second output: pclk shifted 180
-//   degrees (the inverted pixel clock, as Buildroot's base image forwards it), from the PLL and not a LUT inversion.
+//   (FAST_OUTPUT_REGISTER in the pin script). HDMI_TX_CLK is pclk_tx, pll_pix's second output: pclk delayed by
+//   de25/ip/make-ip.sh's PIX_TX_PS (later than the inverted pixel clock Buildroot's base image forwards, so its edge
+//   sits near the middle of the bus's window at the pins), from the PLL and not a LUT inversion.
 //   The ADV7513's input clock delay (table entry 38, register 0xBA) is the knob if the picture sparkles.
 // - init_done / init_nack: clk levels (STATUS bits 7 and 8 of the scan-out block); nack is sticky to reset.
 // - rst (clk) and prst (pclk): synchronous, each its domain's (de25_rst_sync cells in sys_top_de25); each register's
@@ -44,7 +45,7 @@ module de25_hdmi_out #(
 	input  wire        clk,
 	input  wire        rst,
 	input  wire        pclk,
-	input  wire        pclk_tx,      // pclk at 180 degrees: forwarded to HDMI_TX_CLK
+	input  wire        pclk_tx,      // pclk delayed by PIX_TX_PS: forwarded to HDMI_TX_CLK
 	input  wire        prst,
 
 	input  wire [23:0] d,

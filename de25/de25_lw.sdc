@@ -79,8 +79,9 @@ if {[get_collection_size $de25_ddr_s0] > 0} {
 	}
 }
 
-# The HDMI output (with the video macro): HDMI_TX_CLK is pll_pix's 180-degree output forwarded to DJ24; the pixel
-# bus, DE and syncs leave I/O-cell registers on the 0-degree output. The ADV7513 samples on HDMI_TX_CLK's rising
+# The HDMI output (with the video macro): HDMI_TX_CLK is pll_pix's outclk1 forwarded to DJ24; the pixel bus, DE and
+# syncs leave I/O-cell registers on outclk0. hdmi_tx_clk takes outclk1's waveform, so its phase is the IP's, set by
+# de25/ip/make-ip.sh's PIX_TX_PS (nothing here states it; lint-a5.sh (T) checks it). The ADV7513 samples on its rising
 # edge: its setup and hold (ADV7513 datasheet, 1.0 ns and 0.7 ns, UNVERIFIED here) as output delays against the
 # forwarded clock. The I2C, the interrupt and the audio pins are slow or asynchronous to it.
 set de25_txclk [get_clocks -nowarn {*pll_pix*outclk1*}]
@@ -89,7 +90,7 @@ if {[get_collection_size $de25_txclk] > 0 && [get_collection_size [get_ports -no
 	set_output_delay -clock hdmi_tx_clk -max  1.0 [get_ports {HDMI_TX_D[*] HDMI_TX_DE HDMI_TX_HS HDMI_TX_VS}]
 	set_output_delay -clock hdmi_tx_clk -min -0.7 [get_ports {HDMI_TX_D[*] HDMI_TX_DE HDMI_TX_HS HDMI_TX_VS}]
 } else {
-	post_message -type warning "de25_lw.sdc: no pll_pix 180-degree clock; the HDMI pixel bus has no output delays"
+	post_message -type warning "de25_lw.sdc: no pll_pix outclk1 clock; the HDMI pixel bus has no output delays"
 }
 set_false_path -to   [get_ports -nowarn {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_MCLK HDMI_SCLK HDMI_LRCLK HDMI_I2S}]
 set_false_path -from [get_ports -nowarn {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_TX_INT}]
@@ -110,7 +111,7 @@ if {[get_collection_size $de25_osdv] > 0} {
 #    bridge side, the core reset, and a core that runs on CLK_50M directly;
 #  - the clocks derived inside emu (a core's PLL outputs, matched by wildcard), when there are any;
 #  - the HPS internal oscillator (created by the HPS IP's own constraints), as the baseline separates it;
-#  - with the video macro, each PLL of ours: clk_ddr, clk_hdmi (with its 180-degree output and the forwarded
+#  - with the video macro, each PLL of ours: clk_ddr, clk_hdmi (with its outclk1, HDMI_TX_CLK's, and the forwarded
 #    hdmi_tx_clk), clk_audio (created by the IOPLL IP's own constraints, matched by instance name).
 set de25_pad {}
 foreach_in_collection de25_c [get_clocks -nowarn] {

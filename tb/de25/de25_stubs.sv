@@ -94,9 +94,16 @@ endmodule
 module de25_pll_ddr(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
 de25_iopll_model #(.HALF_NS(5.0)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
 endmodule
+// outclk_1 is outclk_0 delayed by DE25_PIX_TX_PS ps (top.sh takes it from de25/ip/make-ip.sh's PIX_TX_PS)
 module de25_pll_pix(input wire refclk, input wire rst, output wire outclk_0, output wire outclk_1, output wire locked);
 de25_iopll_model #(.HALF_NS(3.367)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
-assign outclk_1 = ~outclk_0 & locked;
+`ifdef VERILATOR
+assign outclk_1 = outclk_0 & locked;
+`else
+reg tx = 1'b0;
+always @(outclk_0) tx <= #(`DE25_PIX_TX_PS * 0.001) outclk_0;   // a transport delay: every pulse kept
+assign outclk_1 = tx & locked;
+`endif
 endmodule
 module de25_pll_audio(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
 de25_iopll_model #(.HALF_NS(20.345)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));

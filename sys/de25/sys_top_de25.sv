@@ -280,7 +280,7 @@ wire [13:0] fb_stride;
 
 `ifdef MISTER_DE25_VIDEO
 // the video, audio and DDR path (DESIGN.md 2.5, 2.6): declared here, used from the command arms on
-wire        clk_hdmi, clk_hdmi_tx, clk_audio;   // clk_hdmi_tx: pll_pix's 180-degree output, HDMI_TX_CLK
+wire        clk_hdmi, clk_hdmi_tx, clk_audio;   // clk_hdmi_tx: pll_pix's outclk1 (PIX_TX_PS), HDMI_TX_CLK
 wire        ddr_locked, pix_locked, aud_locked;
 wire        rst_ddr, rst_hdmi, rst_aud;
 wire        scan_en;             // the scan-out block's framebuffer, as clk_sys holds it
