@@ -8,8 +8,9 @@
 #   3  negatives: the fixture with a key added (scanout), with one removed (refclk_hz), with build_generation for
 #      base_generation, and with a hash source outside {asm, pfg, info}, each fails the check
 #   4  de25/tools/hps_io_hash.py on a made-up image laid out as a core image is (the u32 at 0x408, the IO section's
-#      magic, type and hash at +0x374) parses the hash; with the magic or the type wrong, the reported value
-#      different, the hash moved one byte, or a second copy of it before the IO section, it fails
+#      magic, type and hash at +0x374) parses the hash; with the first section's magic or type wrong, the IO
+#      section's magic or type wrong, the reported value different, the hash moved one byte, or a second copy of it
+#      before the IO section, it fails
 # usage: tb/de25/manifest.sh [--regen]   (--regen writes the fixture from step 2's output)
 # env:   DE25_BASELINE_OUT  the output_files directory of a compile of Altera's baseline at 8d88fc5 with Quartus Pro
 #                           26.3.0 b114 (read only; no default); without it steps 2 and --regen are skipped
@@ -67,7 +68,8 @@ neg "window as a list" "m['lw_map']['window'] = [262144, 524288]"
 img() {   # img NAME python-statements-on-bytearray-d: a 64 KiB image, the IO section at 0x2000, the hash at +0x374
 	python3 -I -c 'import struct, sys
 d = bytearray(65536); h = bytes(range(0x40, 0x60))
-struct.pack_into("<I", d, 0x408, 0x2000); struct.pack_into("<I", d, 0x2000, 0x97566593); d[0x200C:0x2010] = b"IO\0\0"
+struct.pack_into("<I", d, 0x400, 0x97566593); d[0x40C:0x410] = b"CMF\0"; struct.pack_into("<I", d, 0x408, 0x2000)
+struct.pack_into("<I", d, 0x2000, 0x97566593); d[0x200C:0x2010] = b"IO\0\0"
 d[0x2374:0x2394] = h
 exec(sys.argv[2]); open(sys.argv[1], "wb").write(d)' "$O/hash.$1.rbf" "$2"
 }
@@ -84,6 +86,8 @@ hneg() {   # name statements [hash]
 		echo "ok   negative fails hps_io_hash.py: $1"
 	fi
 }
+hneg "the first section's magic zeroed" "d[0x400:0x404] = bytes(4)"
+hneg "the first section's type not CMF" "d[0x40C:0x410] = b'IO\\0\\0'"
 hneg "the IO section's magic wrong" "d[0x2000] ^= 1"
 hneg "the section's type CMF" "d[0x200C:0x2010] = b'CMF\\0'"
 hneg "the reported value differs" pass "$(echo "$HH" | sed 's/^40/41/')"

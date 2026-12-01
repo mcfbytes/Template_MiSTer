@@ -13,13 +13,16 @@
 #   HASH  the value the Quartus reports print (64 hex digits), the search's input: the cross-check needs it, since a
 #         search for the parsed value itself would always find it where it was parsed
 # Prints "HASH OFFSET COUNT" (the parsed value in upper-case hex, its offset in hex, how often HASH occurs) and exits
-# 0 only when: the section's magic and type are as above; HASH is the parsed value; and a search of the image for
-# HASH finds it exactly once, at the parsed offset. Otherwise it says why and exits 1.
+# 0 only when: the first section's magic (at 0x400) and type ("CMF", at 0x40C) are as above, so the u32 at 0x408 is
+# read only inside a recognised header; the IO section's magic and type are as above; HASH is the parsed value; and a
+# search of the image for HASH finds it exactly once, at the parsed offset. Otherwise it says why and exits 1.
 import struct
 import sys
 
 SECTION_MAGIC = 0x97566593
+FIRST_AT = 0x400
 FIRST_SIZE_AT = 0x408
+FIRST_TYPE = b'CMF\0'
 IO_TYPE = b'IO\0\0'
 TYPE_AT = 0xC
 HASH_AT = 0x374
@@ -36,6 +39,12 @@ rbf = sys.argv[1]
 d = open(rbf, 'rb').read()
 if len(d) < FIRST_SIZE_AT + 4:
     fail('%s: %d bytes, too short to hold the first section\'s size at 0x%X' % (rbf, len(d), FIRST_SIZE_AT))
+first = struct.unpack_from('<I', d, FIRST_AT)[0]
+if first != SECTION_MAGIC:
+    fail('%s: the first section at 0x%X has magic 0x%08X, not 0x%08X' % (rbf, FIRST_AT, first, SECTION_MAGIC))
+if len(d) < FIRST_AT + TYPE_AT + 4 or d[FIRST_AT + TYPE_AT:FIRST_AT + TYPE_AT + 4] != FIRST_TYPE:
+    fail('%s: the first section at 0x%X has type %r, not %r' %
+         (rbf, FIRST_AT, d[FIRST_AT + TYPE_AT:FIRST_AT + TYPE_AT + 4], FIRST_TYPE))
 io = struct.unpack_from('<I', d, FIRST_SIZE_AT)[0]
 if io + HASH_AT + HASH_LEN > len(d):
     fail('%s: [0x%X] = 0x%X puts the IO section\'s hash past the end of the image (%d bytes)' %
