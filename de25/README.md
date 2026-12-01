@@ -299,8 +299,8 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
   fabric-feeding `sys_pll` on V16 (from the pin); `pll_ddr` sits there on `clk_br`; `IOPLL_X63_Y0_N84/N0/N91`
   (bottom edge, not bank 3A) are sites the public DE25 port's projects use, with a reference in their own bank.
   `pll_pix`, `pll_audio` and the core's `pll` take V16 through the global clock network there, as `pll_ddr` does
-  at its site: the plan stage proves or refuses that (fallback: ask the device for further V16-reachable sites, then a second clock pin);
-  `lint-a5.sh --fit-report` checks each lands at its assignment.
+  at its site; the fit places each at its assignment in both reference variants, and `lint-a5.sh --fit-report`
+  checks that.
 
 ## Shared-file sites (each under `MISTER_DE25`; `tb/de25/de10_same.sh` proves the DE10 text unchanged)
 
