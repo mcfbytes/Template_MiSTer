@@ -210,9 +210,12 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
   (3367 ps) + 1473 ps. At 180 degrees compile 3 had the ADV7513's edge 1.78 ns before the middle of the pixel bus's
   window at the pins (worst of all corners: setup -0.531 ns at Slow 100C, hold +3.038 ns at Slow 0C, against
   `de25_lw.sdc`'s unverified 1.0/0.7 ns output delays); the later edge is held to 180 degrees + 0.8..1.5 ns, so
-  1473 ps, the last step inside, predicts setup +0.94 and hold +1.57 ns. `hdmi_tx_clk` takes outclk1's waveform
-  (no phase in the SDC). `lint-a5.sh` (T) fails a `PIX_TX_PS` outside the window and, after a fit, an outclk1 phase
-  more than half a step from it (an IP not regenerated).
+  1473 ps is the last step inside; the compile at 4840 ps meets setup by +0.942 ns and hold by +1.565 ns in both
+  reference variants. `hdmi_tx_clk` takes outclk1's waveform (no phase in the SDC). `lint-a5.sh` (T) fails a
+  `PIX_TX_PS` outside the window and, after a fit, a report without exactly one `de25_pll_pix` PLL or an outclk1 phase
+  outside the window or more than half a step from `PIX_TX_PS` (an IP not regenerated). `build.sh`'s compile step
+  refuses a generated `de25_pll_pix.ip` whose outclk1 phase is not `PIX_TX_PS` ps (`de25/ip` is gitignored): run
+  from `ipgen`.
 - The scan-out block (`sys/de25/de25_fb_regs.sv`, LW `0x1_2000`, DESIGN.md 2.6) is built under
   `MISTER_DE25_VIDEO` with `SHELL_CAPS` bits 1 (DDR), 2 (scan-out, HDMI) and 3 (audio).
 
