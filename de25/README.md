@@ -29,6 +29,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/tools/fetch-baseline.sh` | fetches Altera's baseline at the pinned commit, writes `de25/baseline_hps.tcl` |
 | `de25/tools/lint-a5.sh` | the Agilex 5 traps over the build's file list, and the bank check of the pins |
 | `de25/tools/build.sh` | the build: ipgen, compile, asm, pfg, the HPS IO hash and its offset, the manifest |
+| `de25/tools/hps_io_hash.py` | the HPS IO hash parsed from the image's IO section, cross-checked by a search (build.sh's hash step) |
 | `de25/tools/{powerup,clock-ip,manifest,stage1}.py` | build.sh's power-up report, clock-IP list, manifest (schema 1) and stage-1-at-10-ns line |
 | `de25/manifest.example.json` | the manifest fixture: manifest.py's output on the baseline's own reports |
 | `tb/de25/manifest.sh` | the fixture reproduced from the baseline's outputs, the schema check and its negatives |
@@ -99,8 +100,15 @@ the token: the `pfg` step records which in `<rev>.rbf-name`, and that file is th
 or power-up value synthesis reports ignored, don't-care or not implemented) and `<rev>.clocks.txt` (the PLLs and
 clock IP the design adds: hash-risk items). The HPS IO hash is a measurement: it is read from the assembler report,
 the pfg log and `quartus_pfg -i`, the build fails if they disagree or none prints one, and it is compared only when
-`DE25_EXPECT_HPS_IO_HASH` is set; its 32 bytes are then found in the image, and the build prints the offset, whether
-it is generation 1's `0x6A374` and whether the value occurs once. The manifest is schema 1 of DESIGN.md 2.9, exactly: `manifest` (1), `core`, `rbf`, `rbf_sha256`,
+`DE25_EXPECT_HPS_IO_HASH` is set. `de25/tools/hps_io_hash.py` then parses the hash out of the image: the
+little-endian u32 at `0x408` (the first section's size) is where the IO section starts, its magic `0x97566593` and
+type `"IO"` are checked, and the hash is the 32 bytes at +`0x374` (the layout as de25-nano-debian, MIT, describes it in
+`packages/fpga-tools/de25-fpga:173-179`; compile 3's images have `[0x408]` = `0x6A000`). A search of the image for the
+reported value is the cross-check: the build fails unless the parsed value is the reported one and the search finds
+it exactly once, at the parsed offset. The build prints the offset and whether it is generation 1's `0x6A374`; the
+manifest takes the parsed value and offset. The tool runs on its own on any saved image
+(`python3 -I de25/tools/hps_io_hash.py IMAGE HASH`). The manifest is schema 1 of DESIGN.md 2.9, exactly:
+`manifest` (1), `core`, `rbf`, `rbf_sha256`,
 `base_generation` (`quartus_build`, `baseline_commit`, `hps_io_hash`, `hps_io_hash_offset`, `hps_io_hash_count`,
 `hps_io_hash_source`, each source one of `asm`, `pfg`, `info`), `refclk_hz` (`DE25_REFCLK_MHZ`, default 50:
 make-ip.sh's one parameter, the V16 frequency the PLLs are made for), `lw_map_generation`, `shell_version` and
@@ -214,9 +222,12 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
   both references; at a 2970 MHz VCO the IP's step is 42.09 ps and 4840 is 115 steps, 258.75 degrees): 180 degrees
   (3367 ps) + 1473 ps. At 180 degrees compile 3 had the ADV7513's edge 1.78 ns before the middle of the pixel bus's
   window at the pins (worst of all corners: setup -0.531 ns at Slow 100C, hold +3.038 ns at Slow 0C, against
-  `de25_lw.sdc`'s unverified 1.0/0.7 ns output delays); the later edge is held to 180 degrees + 0.8..1.5 ns, so
-  1473 ps is the last step inside; the compile at 4840 ps meets setup by +0.942 ns and hold by +1.565 ns in both
-  reference variants. `hdmi_tx_clk` takes outclk1's waveform (no phase in the SDC). `lint-a5.sh` (T) fails a
+  1.0/0.7 ns output delays); the later edge is held to 180 degrees + 0.8..1.5 ns, so 1473 ps is the last step
+  inside; compile 3 at 4840 ps met setup by +0.942 ns and hold by +1.565 ns in both reference variants against
+  1.0/0.7 ns. `de25_lw.sdc`'s output delays are the ADV7513's setup 1.8 ns and hold 1.3 ns, another project's
+  reading of the datasheet paired with its board sweep (de25-nano-debian, MIT: `fpga/constraints/hdmi_io.sdc:4-6,13-14`;
+  we do not hold the sheet): on compile 3's paths they give +0.142 ns setup and +0.965 ns hold, by arithmetic, until
+  compile 4 times them. `hdmi_tx_clk` takes outclk1's waveform (no phase in the SDC). `lint-a5.sh` (T) fails a
   `PIX_TX_PS` outside the window and, after a fit, a report without exactly one `de25_pll_pix` PLL or an outclk1 phase
   outside the window or more than half a step from `PIX_TX_PS` (an IP not regenerated). `build.sh`'s compile step
   refuses a generated `de25_pll_pix.ip` whose outclk1 phase is not `PIX_TX_PS` ps (`de25/ip` is gitignored): run
