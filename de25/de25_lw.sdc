@@ -12,8 +12,10 @@ if {[get_collection_size [get_keepers -nowarn {*|lws0_*}]] == 0} {
 
 # DDR_STAT's crossing sources (sys_top_de25, the video macro): the bits' clk_ddr register dstat_lwx (an *_lwx* net
 # for lw_bridge.sdc) and the oob count's lw_xfer hold register doob_xfer|lwsrc_d (*|lwsrc_*). Each one found or said.
-if {[get_collection_size [get_keepers -nowarn {*|ddr_axi4|*|lws0_*}]] > 0} {
-	foreach k {*|dstat_lwx* *|doob_xfer|lwsrc_d*} {
+# This file's own patterns name the shell's instances (*sys_top|...): a core may hold a ddr_axi4 of its own under emu,
+# which is not the shell's and is not counted or grouped here.
+if {[get_collection_size [get_keepers -nowarn {*sys_top|ddr_axi4|*|lws0_*}]] > 0} {
+	foreach k {*sys_top|dstat_lwx* *sys_top|doob_xfer|lwsrc_d*} {
 		if {[get_collection_size [get_registers -nowarn $k]] == 0} {
 			post_message -type critical_warning "de25_lw.sdc: DDR_STAT's crossing source $k not found"
 		}
@@ -29,7 +31,7 @@ if {[get_collection_size [get_keepers -nowarn {*|ddr_axi4|*|lws0_*}]] > 0} {
 # no end, or with one end only, is listed in one warning: there is no crossing to bound. What sweeping cannot explain
 # is a critical warning: a Gray register or first stage under ddr_axi4 that no pattern here covers (a renamed cell,
 # or a bus this file does not know), or no bus bound at all although ddr_axi4's first stages are built.
-set de25_ddr_s0 [get_keepers -nowarn {*|ddr_axi4|*|lws0_*}]
+set de25_ddr_s0 [get_keepers -nowarn {*sys_top|ddr_axi4|*|lws0_*}]
 if {[get_collection_size $de25_ddr_s0] > 0} {
 	set de25_bound {}
 	set de25_unbound {}
@@ -44,8 +46,8 @@ if {[get_collection_size $de25_ddr_s0] > 0} {
 		}
 		lappend de25_x "g_hs c" "g_hs.ddrh_c_lwx*" "g_hs.c2k|lws0_q*" "g_hs k" "g_hs.ddrh_k_lwx*" "g_hs.k2c|lws0_q*"
 		foreach {what s d} $de25_x {
-			set src [get_registers -nowarn "*|ddr_axi4|${p}|${s}"]
-			set dst [get_keepers -nowarn "*|ddr_axi4|${p}|${d}"]
+			set src [get_registers -nowarn "*sys_top|ddr_axi4|${p}|${s}"]
+			set dst [get_keepers -nowarn "*sys_top|ddr_axi4|${p}|${d}"]
 			set ns [get_collection_size $src]
 			set nd [get_collection_size $dst]
 			incr de25_nsrc $ns
@@ -63,7 +65,7 @@ if {[get_collection_size $de25_ddr_s0] > 0} {
 			}
 		}
 	}
-	set de25_asrc [get_collection_size [get_registers -nowarn {*|ddr_axi4|*_lwgray* *|ddr_axi4|*_lwx*}]]
+	set de25_asrc [get_collection_size [get_registers -nowarn {*sys_top|ddr_axi4|*_lwgray* *sys_top|ddr_axi4|*_lwx*}]]
 	set de25_adst [get_collection_size $de25_ddr_s0]
 	if {$de25_asrc != $de25_nsrc || $de25_adst != $de25_ndst} {
 		post_message -type critical_warning "de25_lw.sdc: ddr_axi4 holds $de25_asrc Gray/handshake sources and $de25_adst first stages, the bus patterns cover $de25_nsrc and $de25_ndst (a renamed cell, or a crossing this file does not know)"
