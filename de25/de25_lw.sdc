@@ -82,13 +82,15 @@ if {[get_collection_size $de25_ddr_s0] > 0} {
 # The HDMI output (with the video macro): HDMI_TX_CLK is pll_pix's outclk1 forwarded to DJ24; the pixel bus, DE and
 # syncs leave I/O-cell registers on outclk0. hdmi_tx_clk takes outclk1's waveform, so its phase is the IP's, set by
 # de25/ip/make-ip.sh's PIX_TX_PS (nothing here states it; lint-a5.sh (T) checks it). The ADV7513 samples on its rising
-# edge: its setup and hold (ADV7513 datasheet, 1.0 ns and 0.7 ns, UNVERIFIED here) as output delays against the
-# forwarded clock. The I2C, the interrupt and the audio pins are slow or asynchronous to it.
+# edge: setup 1.8 ns and hold 1.3 ns (tVSU, tVHLD) as output delays against the forwarded clock. The figures are
+# another project's reading of the ADV7513 datasheet, paired there with a board sweep of 0xBA (de25-nano-debian,
+# MIT: fpga/constraints/hdmi_io.sdc:4-6,13-14; packages/fpga-tools/de25-hdmi-init:58-60); we do not hold the sheet.
+# The I2C, the interrupt and the audio pins are slow or asynchronous to it.
 set de25_txclk [get_clocks -nowarn {*pll_pix*outclk1*}]
 if {[get_collection_size $de25_txclk] > 0 && [get_collection_size [get_ports -nowarn {HDMI_TX_CLK}]] > 0} {
 	create_generated_clock -name hdmi_tx_clk -source [get_clock_info -targets $de25_txclk] [get_ports {HDMI_TX_CLK}]
-	set_output_delay -clock hdmi_tx_clk -max  1.0 [get_ports {HDMI_TX_D[*] HDMI_TX_DE HDMI_TX_HS HDMI_TX_VS}]
-	set_output_delay -clock hdmi_tx_clk -min -0.7 [get_ports {HDMI_TX_D[*] HDMI_TX_DE HDMI_TX_HS HDMI_TX_VS}]
+	set_output_delay -clock hdmi_tx_clk -max  1.8 [get_ports {HDMI_TX_D[*] HDMI_TX_DE HDMI_TX_HS HDMI_TX_VS}]
+	set_output_delay -clock hdmi_tx_clk -min -1.3 [get_ports {HDMI_TX_D[*] HDMI_TX_DE HDMI_TX_HS HDMI_TX_VS}]
 } else {
 	post_message -type warning "de25_lw.sdc: no pll_pix outclk1 clock; the HDMI pixel bus has no output delays"
 }
