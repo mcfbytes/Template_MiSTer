@@ -45,16 +45,17 @@ osd dut(.clk_sys(clk_sys), .io_osd(io_osd), .io_strobe(io_strobe), .io_din(io_di
 `endif
 	);
 
-// the video: lines of 160 + 40 clocks (de 160), frames of 120 + 8 lines, a few lines of another length
+// the video: lines of 160 + 40 clocks (de 160), frames of 120 + 8 lines; line 50 is 1200 + 60 (osd.v's pixel size is
+// the line's DE count over 512: this line sets it from cnt's bits 10:9)
 integer hx = 0, vy = 0;
 always @(posedge clk_video) begin
-	hx <= (hx == ((vy == 50) ? 260 : 199)) ? 0 : hx + 1;
-	if (hx == ((vy == 50) ? 260 : 199)) vy <= (vy == 127) ? 0 : vy + 1;
-	de_in <= (hx < ((vy == 50) ? 220 : 160)) && vy < 120;
+	hx <= (hx == ((vy == 50) ? 1259 : 199)) ? 0 : hx + 1;
+	if (hx == ((vy == 50) ? 1259 : 199)) vy <= (vy == 127) ? 0 : vy + 1;
+	de_in <= (hx < ((vy == 50) ? 1200 : 160)) && vy < 120;
 	hs_in <= hx >= 170 && hx < 180;
 	vs_in <= vy >= 122 && vy < 124;
 	din   <= $random(seed);
-	fold({36'd0, dout, de_out, vs_out, hs_out, osd_status});
+	fold({35'd0, dut.ce_pix, dout, de_out, vs_out, hs_out, osd_status});   // ce_pix: the pixel step cnt sets
 	if (de_out === 1'b1 && dout !== din && ^dout !== 1'bx) act = act + 1;   // the OSD drew over the picture
 end
 
@@ -73,7 +74,7 @@ task automatic osd_cmd(input [7:0] c, input integer n); integer i; begin
 end endtask
 initial begin : drive
 	integer k;
-	for (k = 0; k < 4096; k = k + 1) dut.osd_buffer[k] = 8'd0;   // the RAM's power-up content
+	for (k = 0; k < 4096; k = k + 1) dut.osd_buffer[k] = $random(seed);   // seeded content: every pixel step shows
 	repeat (20) @(posedge clk_sys);
 	osd_cmd(8'h28, 600);            // OSDCMDWRITE, highres (bit 3), 600 bytes of rows
 	osd_cmd(8'h41, 0);              // enable
