@@ -50,7 +50,8 @@ DE25_TB_IMAGE=<an image with Icarus 12> tb/de25/de10_same.sh
 `fetch-baseline.sh` refuses a clone that is not commit `8d88fc5aaa42…` or has local changes, and `--check`
 re-checks one in place. `lint-a5.sh` reads each file as the DE25 build does (the qsf's macros), fails on a trap in
 the shell's own files, on a project without the baseline's `HPS_INITIALIZATION "HPS FIRST"` or without
-`PROMOTE_WARNING_TO_ERROR 12677`, on an HPS or EMIF assignment that is not the baseline's, and on a pin we add that
+`PROMOTE_WARNING_TO_ERROR 12677`, on a qsf that does not list `de25/de25.sdc` once ahead of its `IP_FILE` lines (or
+a qip that lists it too), on an HPS or EMIF assignment that is not the baseline's, and on a pin we add that
 sits in an HPS or EMIF bank or that the baseline uses for another signal; it lists what it finds in the shared
 `sys/` files. The evidence differs by mode. The HPS and EMIF lines are exact by construction (extracted unchanged).
 Before a compile, the banks of our pins come from `de25/de25_banks.txt`, a TRANSCRIPTION of the baseline's `.pin`
@@ -79,10 +80,11 @@ a later step reads the frequency `de25/ip` was generated for, so a `--from compi
 refused nor rebuilt at 50. That pass-through and the compile step's mismatch check are verified by `sh -n` only;
 compile 3 (a 100 MHz variant through `--detached`) is their first proof. The reports step also writes
 `<rev>.stage1.txt` (`de25/tools/stage1.py`): whether stage 1 (`clk_br`) meets 10 ns whatever the generation's
-V16, PASS or NOT SHOWN, repeated in the build's summary and never a stop; an image built for 50 MHz must still
-answer TICKS on a 100 MHz board, so the host can refuse it. PASS covers `clk_br` only: on a board whose
-V16 is not the generation's frequency, the port's free domain also runs before the host refuses the image, with
-`pll_ddr` at twice its frequency (its reference is `clk_br`), and nothing times that.
+V16 (its clock is the Clocks table's base clock on `CLOCK1_50`, named in the line if it is not `clk_v16`), PASS or
+NOT SHOWN, repeated in the build's summary and never a stop; an image built for 50 MHz must still answer TICKS on
+a 100 MHz board, so the host can refuse it. PASS covers `clk_br` only: on a board whose V16 is not the
+generation's frequency, the port's free domain also runs before the host refuses the image, with `pll_ddr`
+at twice its frequency (its reference is `clk_br`), and nothing times that.
 
 It runs through the Buildroot tree's `fpga/de25-base/tools/quartus-run.sh` (`QUARTUS_RUN`) with the pinned image
 (`QUARTUS_IMAGE`, default `de25/quartus-pro:26.3.0.114-agilex5`; the `check` step refuses another Quartus build).
@@ -109,12 +111,18 @@ value, `DE25_REFCLK_MHZ` (default 50; `DE25_REFCLK_MHZ=100 de25/tools/build.sh` 
 generates every PLL for it and writes it to `de25/ip/refclk_mhz`, `de25.sdc` constrains V16 at it (every IOPLL
 output clock is derived from that constraint by the PLL's own ratios, so it must be the generation's, never a
 faster "safe" value), the manifest records it as `refclk_hz`, and the host measures V16 (the shell's TICKS) before
-it releases the fabric and refuses a mismatch. The compile step refuses a `DE25_REFCLK_MHZ` other than the one
-`de25/ip` was generated for, and the detached form passes it into the container. What still runs at V16's own
-rate: the shell, the window and the core's `CLK_50M` (a core that clocks logic from `CLK_50M` directly sees 100 MHz
-in the 100 variant; the Template uses it only as its PLL's reference), and the key debouncer (a sample every
-100,001 cycles: 16 ms of samples at 50 MHz, 8 ms at 100, behind the board's own debounce). The fabric starts in two
-stages (DESIGN.md 2.2):
+it releases the fabric and refuses a mismatch. `de25.sdc` is read before the IP's SDC files (the qsf lists it ahead
+of its `IP_FILE` lines; lint-a5's (S) checks it): an IOPLL's own SDC traces its reference through the gate to the
+pad and derives its clocks from the clock it finds there, creating one of its own (`<instance>|de25_pll_<name>_refclk`,
+at the generation's period) only if there is none. Read after them, `de25.sdc`'s `create_clock` is refused (332049)
+and the pad's clock is an IOPLL's; `de25.sdc` then adopts it with a critical warning and checks its period, and
+`de25_lw.sdc` and `stage1.py` find the pad's clock by its target, never its name, and keep it out of every PLL's
+clock group (else stage 1 would be timed against that PLL's outputs as one clock). The compile step refuses a
+`DE25_REFCLK_MHZ` other than the one `de25/ip` was generated for, and the detached form passes it into the
+container. What still runs at V16's own rate: the shell, the window and the core's `CLK_50M` (a core that clocks
+logic from `CLK_50M` directly sees 100 MHz in the 100 variant; the Template uses it only as its PLL's reference),
+and the key debouncer (a sample every 100,001 cycles: 16 ms of samples at 50 MHz, 8 ms at 100, behind the board's
+own debounce). The fabric starts in two stages (DESIGN.md 2.2):
 
 - Stage 1, the shell (the firewall, the hps2fpga answer-all, `lw_gp`'s bridge side) and `pll_ddr`'s reference:
   `clk_br`, V16 through a clock gate whose enable is `~ninit_done` itself; reset `rst_shell` from `ninit_done | h2f_reset`. The four bridge
@@ -248,7 +256,11 @@ stages (DESIGN.md 2.2):
   `SHELL_STAT.ddr_idle` reads 1 while stage 2 is held (not released: RUN 0, the master in reset) and otherwise
   follows `ddr_axi4`'s idle, so it reads 0 from the release until `rst_ddr` ends (a few cycles after the window's
   domain leaves reset; `pll_ddr` has locked since user mode). Its client clocks (`DDRAM_CLK`, `clk_audio`) must stay at or below 160 MHz: its Gray
-  buses' 5 ns skew groups.
+  buses' 5 ns skew groups. `de25_lw.sdc` binds each bus whose two ends are in the netlist; a bus a build sweeps
+  (a pointer that never moves, or a side on a constant clock: ram1's whole client side when a core ties `DDRAM_CLK`
+  to 0, as the Template does) is listed in one warning, with the handshake codes, and a critical warning is kept
+  for what sweeping cannot explain: a Gray register or first stage under `ddr_axi4` that no pattern covers, or no
+  bus bound at all.
 - `DDR_STAT` (shell word `0x01C`, from shell version 2, `SHELL_GEN` `0x0001_0002`; version 1 reads 0 there): read
   only, stores dropped, 0 at reset and without the video macro. Bits 15:0 `ddr_axi4`'s `oob` count (saturating),
   16 its sticky `rerr`, 17 ram1's cross-clock port open, 18 ram2's (`port_open`; the Template ties `DDRAM_CLK` to
@@ -293,7 +305,8 @@ stages (DESIGN.md 2.2):
 
 ## Porting a core
 
-1. Copy `Template_DE25.qpf`/`.qsf` under the core's name; keep the `SOURCE_TCL_SCRIPT_FILE` and `QIP_FILE` lines,
+1. Copy `Template_DE25.qpf`/`.qsf` under the core's name; keep the `SOURCE_TCL_SCRIPT_FILE`, `SDC_FILE` (ahead of
+   every `IP_FILE` line, the core's PLL's too) and `QIP_FILE` lines,
    and put the core's own macros (the LW tiers it builds) beside the four the Template sets.
 2. Write the core's `files_de25.qip` from its `files.qip`. A Cyclone V PLL (`altera_pll`) has no Agilex 5 model:
    replace it with an IOPLL of the same module name and ports, or (for a 50 MHz core) a pass-through like
