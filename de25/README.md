@@ -265,7 +265,9 @@ own debounce). The fabric starts in two stages (DESIGN.md 2.2):
   only, stores dropped, 0 at reset and without the video macro. Bits 15:0 `ddr_axi4`'s `oob` count (saturating),
   16 its sticky `rerr`, 17 ram1's cross-clock port open, 18 ram2's (`port_open`; the Template ties `DDRAM_CLK` to
   0, so its ram1 stays closed). The bits cross from `dstat_lwx` (`clk_ddr`) through `lw_sync`, the count through one
-  `lw_xfer` (`doob_xfer`); while `clk_ddr` is stopped the word holds its last value.
+  `lw_xfer` (`doob_xfer`); while `clk_ddr` is stopped the word holds its last value. The timing analyser's CDC-50007
+  (a multi-bit bus through synchronizer chains with no skew bound) on `dstat_lwx` and on `lw_evt`'s `lvl_lwx` is
+  expected: each bit is an independent level, meaningful alone, so no skew bound applies.
 
 ## Divergences (from the DE10 build and from BR's `docs/de25-base-image.md`)
 

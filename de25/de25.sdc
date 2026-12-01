@@ -64,9 +64,14 @@ if {[get_collection_size $de25_intosc] > 0} {
 	set_multicycle_path 1 -hold  -from $de25_intosc -to $de25_intosc
 }
 
-# The command arms' registers that sys_top.v cuts: static between the commands that write them.
-set_false_path -to   [get_registers -nowarn {*sys_top|cfg[*]}]
-set_false_path -from [get_registers -nowarn {*sys_top|cfg[*]}]
+# The command arms' registers that sys_top.v cuts: static between the commands that write them. cfg has no reader on
+# this board (audio_96k is fixed with the video macro and unread without it; csync_en drives nothing), so synthesis
+# sweeps it: cut only if present, silently otherwise.
+set de25_cfg [get_registers -nowarn {*sys_top|cfg[*]}]
+if {[get_collection_size $de25_cfg] > 0} {
+	set_false_path -to   $de25_cfg
+	set_false_path -from $de25_cfg
+}
 set_false_path -from [get_registers -nowarn {*sys_top|vs_line[*]}]
 set_false_path -to   [get_registers -nowarn {*sys_top|led_overtake[*] *sys_top|led_state[*]}]
 set_false_path -from [get_registers -nowarn {*sys_top|led_overtake[*] *sys_top|led_state[*]}]
