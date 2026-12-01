@@ -29,7 +29,7 @@
 // AXI4 port is answered at every address by hps_lw_bridge_a5, clk_br is a board clock pin with no PLL, and the
 // core's reset is held after the fabric's release for INIT_HOLD clk_lw cycles (at least 20 ms whether V16 runs at
 // 50 or 100 MHz: the count only lengthens a hold that has no upper bound), as sysmem holds it on the DE10.
-// Video, audio and DDR are built under MISTER_DE25_VIDEO (SHELL_CAPS bits 1-3 with it): ascal on ddr_axi4's vbuf,
+// Video, audio and DDR are built under MISTER_DE25_VIDEO (SHELL_CAPS bits 1-4 with it): ascal on ddr_axi4's vbuf,
 // the scan-out block as its framebuffer source, de25_hdmi_out, audio_out's I2S, ddr_axi4 onto F2SDRAM, and the
 // three PLLs of ours. Without it (compile 1's shape) the HDMI vsync the link's 0x30 command waits for is the core's
 // own vsync, the core's DDRAM port answers every read with zeros, the F2SDRAM master is idle, the HDMI pins idle.
