@@ -298,6 +298,8 @@ wire  [1:0] ddr_port_open;       // ddr_axi4's port_open (clk_ddr_f): {ram2, ram
 wire        hdmi_init_done, hdmi_init_nack;
 wire  [7:0] hdmi_ba;             // scan-out HDMI_CTL 7:0 (clk_lw): the ADV7513's 0xBA for every later walk
 wire        hdmi_rewalk;         // a store of 1 to HDMI_CTL bit 16 (clk_lw, one cycle)
+wire        hdmi_no_int;         // HDMI_CTL bit 17 (clk_lw): HDMI_TX_INT starts no walk
+wire        hdmi_no_poll;        // HDMI_CTL bit 18 (clk_lw): a readback only after a walk
 wire [31:0] hdmi_st;             // scan-out HDMI_ST (clk_lw): de25_hdmi_out's readback and walk status
 reg  [15:0] shadowmask_data `DE25_I(16'd0);
 reg         shadowmask_wr   `DE25_I(1'b0);
@@ -974,6 +976,8 @@ de25_fb_regs fb_regs
 	.ev_underrun(1'b0),          // never set here (ascal has no underrun output)
 	.hdmi_ba(hdmi_ba),
 	.hdmi_rewalk(hdmi_rewalk),
+	.hdmi_no_int(hdmi_no_int),
+	.hdmi_no_poll(hdmi_no_poll),
 	.st_hdmi(hdmi_st)
 );
 `else
@@ -1846,6 +1850,8 @@ de25_hdmi_out #(.CLK_HZ(24_576_000)) hdmi_out
 	.lw_rst(rst_lw),
 	.lw_ba(hdmi_ba),
 	.lw_rewalk(hdmi_rewalk),
+	.lw_no_int(hdmi_no_int),
+	.lw_no_poll(hdmi_no_poll),
 	.lw_stat(hdmi_st)
 );
 assign hdmi_tx_vs = HDMI_TX_VS;

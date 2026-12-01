@@ -37,14 +37,18 @@
 //   arrive before a walk starts merge into it, and one that arrives during a walk runs after that walk's readback;
 //   (2) HDMI_TX_INT (int_n) low for DEB_CY consecutive clk cycles (10 ms) once HOLD_CY (1 s) has passed since the
 //   last walk ended: the chip holds INT low until its interrupt bits are cleared, which the table's 0x96 = 0xFF does,
-//   so one plug event costs one walk, and an INT held low costs at most one walk per HOLD_CY.
+//   so one plug event costs one walk, and an INT held low costs at most one walk per HOLD_CY; none while lw_no_int.
 // - A READBACK reads 0x42, 0x3E and 0x9E, each as START 0x72 reg Sr 0x73 data NACK STOP, after every walk and every
-//   RD_CY clk cycles (1 s) when nothing else is due; a NACK ends it with a STOP. No step waits on the bus (no clock
-//   stretching, no arbitration): every walk and readback ends in a bounded number of cycles, whatever the pins do.
+//   RD_CY clk cycles (1 s) when nothing else is due, unless lw_no_poll; a NACK ends it with a STOP. No step waits on
+//   the bus (no clock stretching, no arbitration): every walk and readback ends in a bounded number of cycles, whatever
+//   the pins do.
+// - lw_no_int and lw_no_poll (scan-out word 8 bits 17 and 18) are read only when no transfer is running, to choose the
+//   next one: a change during a walk or readback lets it complete, bit for bit. Clearing lw_no_poll after RD_CY has
+//   passed starts a readback at the next idle cycle. A state outside the encoding returns to idle, the bus released.
 // - init_done / init_nack: clk levels (STATUS bits 7 and 8 of the scan-out block): done while the last walk is
 //   complete and none is running; nack, a walk byte was NACKed since rst (sticky to rst).
-// - lw_clk side (the scan-out block's clock): lw_ba and a request count (one per lw_rewalk) cross to clk in one
-//   continuous lw_xfer; the status crosses back in another, and lw_stat is scan-out word 10:
+// - lw_clk side (the scan-out block's clock): lw_ba, lw_no_int, lw_no_poll and a request count (one per lw_rewalk) cross
+//   to clk in one continuous lw_xfer; the status crosses back in another, and lw_stat is scan-out word 10:
 //   7:0 0x42, 15:8 0x3E, 23:16 0x9E (the last readback's bytes), 24 VALID (the last readback after the last walk
 //   started was ACKed throughout), 25 READ NACK (the last readback was NACKed), 26 WALK NACK (the last walk had a NACK),
 //   27 BUSY (a walk or readback is running or due, or a request has not reached clk yet: from the cycle after the
@@ -90,6 +94,8 @@ module de25_hdmi_out #(
 	input  wire        lw_rst,
 	input  wire  [7:0] lw_ba,        // scan-out word 8 bits 7:0 (lw_clk)
 	input  wire        lw_rewalk,    // one lw_clk cycle per request
+	input  wire        lw_no_int,    // scan-out word 8 bit 17: HDMI_TX_INT starts no walk
+	input  wire        lw_no_poll,   // scan-out word 8 bit 18: a readback only after a walk
 	output wire [31:0] lw_stat       // scan-out word 10 (lw_clk)
 );
 
@@ -161,6 +167,8 @@ reg  [7:0] ba_nx   = 8'h60;      // the BA value last delivered from lw_clk
 reg  [7:0] ba_w    = 8'h60;      // the running walk's
 reg  [3:0] rq_done = 4'd0;       // the request count last delivered
 reg        rw_pend = 1'b0;       // a host walk is due
+reg        no_int  = 1'b0;       // lw_no_int and lw_no_poll as last delivered
+reg        no_poll = 1'b0;
 reg [31:0] int_cnt = 32'd0;      // clk cycles INT has been low, saturating at DEB_CY
 reg [31:0] hold_cnt = 32'd0;     // clk cycles until an INT walk may start
 reg [31:0] rd_tmr  = 32'd0;      // clk cycles until the periodic readback
@@ -174,10 +182,10 @@ always @(posedge lw_clk) begin
 	if (lw_rst) rq_n <= 4'd0;
 	else if (lw_rewalk) rq_n <= rq_n + 4'd1;
 end
-wire [11:0] ctl_q;
+wire [13:0] ctl_q;
 wire        ctl_v;
-lw_xfer #(.W(12)) x_ctl(.s_clk(lw_clk), .s_go(1'b1), .s_d({rq_n, lw_ba}), .s_busy(), .d_clk(clk), .d_q(ctl_q),
-                        .d_v(ctl_v));
+lw_xfer #(.W(14)) x_ctl(.s_clk(lw_clk), .s_go(1'b1), .s_d({lw_no_poll, lw_no_int, rq_n, lw_ba}), .s_busy(), .d_clk(clk),
+                        .d_q(ctl_q), .d_v(ctl_v));
 wire  [7:0] ba_now = ctl_v ? ctl_q[7:0] : ba_nx;   // a walk starting now takes a word delivered now
 
 wire [15:0] et  = entry(idx);
@@ -187,6 +195,7 @@ wire        rdb = job_rd && byte_n == 2'd3;   // the byte the chip sends
 wire  [7:0] cur = byte_n == 2'd0 ? 8'h72 : byte_n == 2'd1 ? (job_rd ? rrg : e[15:8]) :
                   byte_n == 2'd2 ? (job_rd ? 8'h73 : e[7:0]) : 8'hFF;
 wire        int_lo = int_cnt == DEB_CY;
+wire        int_go = int_lo && hold_cnt == 0 && !no_int;   // an INT walk is due
 
 always @(posedge clk) begin
 	if (rst) begin
@@ -195,6 +204,7 @@ always @(posedge clk) begin
 		job_rd <= 0; rd_i <= 0; rd_sh <= 0; rd_nk <= 0; r42 <= 0; r3e <= 0; r9e <= 0;
 		rd_valid <= 0; rd_nack <= 0; walk_nack <= 0; rd_due <= 0; walks <= 0;
 		ba_nx <= 8'h60; ba_w <= 8'h60; rq_done <= 0; rw_pend <= 0; int_cnt <= 0; hold_cnt <= 0; rd_tmr <= 0;
+		no_int <= 0; no_poll <= 0;
 	end
 	else begin
 		if (hold_cnt != 0) hold_cnt <= hold_cnt - 1'd1;
@@ -202,6 +212,7 @@ always @(posedge clk) begin
 		int_cnt <= int_s ? 32'd0 : int_lo ? int_cnt : int_cnt + 1'd1;
 		if (ctl_v) begin
 			ba_nx <= ctl_q[7:0];
+			no_int <= ctl_q[12]; no_poll <= ctl_q[13];
 			if (ctl_q[11:8] != rq_done) begin rq_done <= ctl_q[11:8]; rw_pend <= 1; end
 		end
 
@@ -211,10 +222,10 @@ always @(posedge clk) begin
 		end
 		else if (st == S_IDLE) begin
 			cnt <= 0; q <= 0;
-			if (rd_due || (!rw_pend && !(int_lo && hold_cnt == 0) && rd_tmr == 0)) begin   // a readback
+			if (rd_due || (!rw_pend && !int_go && rd_tmr == 0 && !no_poll)) begin   // a readback
 				st <= S_START; job_rd <= 1; rd_i <= 0; rd_nk <= 0; rd_due <= 0;
 			end
-			else if (rw_pend || (int_lo && hold_cnt == 0)) begin                         // a walk
+			else if (rw_pend || int_go) begin                                    // a walk
 				st <= S_START; job_rd <= 0; idx <= 0; ba_w <= ba_now; rw_pend <= 0;
 				init_done <= 0; walk_nack <= 0; rd_valid <= 0;
 			end
@@ -283,7 +294,7 @@ always @(posedge clk) begin
 					end
 					else begin rd_i <= rd_i + 2'd1; st <= S_START; end
 				end
-				default: ;
+				default: begin st <= S_IDLE; scl_oe <= 0; sda_oe <= 0; end   // outside the encoding: back to idle
 			endcase
 		end
 	end

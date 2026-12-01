@@ -5,7 +5,9 @@
 //   default  the first walk's register writes are tb/de25/golden/adv7513_walk.txt, and its SCL/SDA edges, timed from the
 //            first, are adv7513_walk_edges.txt: both captured from the revision before the ADV7513 words (HDMI_BASE)
 //   ...      HDMI_ST after the walk, a host sweep, BA alone, back-to-back requests during a walk, a re-plug, an INT
-//            glitch, an INT held low, the periodic readback, a NACKing chip, HDMI_CTL's byte enables (rows below)
+//            glitch, an INT held low, the periodic readback, a NACKing chip, HDMI_CTL's byte enables; then HDMI_CTL bits
+//            17 (no INT walks) and 18 (no periodic readback), each also set mid-walk and mid-readback, and the
+//            state outside the encoding (rows below; rows 11 on run after the default rows, so these are unchanged)
 // HDMI_BASE builds the bench around that revision's module (no LW side) and writes the two golden files' contents to
 // +wlog= and +edges= instead of comparing; tb/de25/hdmi.sh --golden does it from git.
 `timescale 1ns/1ps
@@ -42,7 +44,7 @@ de25_hdmi_out #(.CLK_HZ(CLK_HZ), .I2C_HZ(I2C_HZ), .WAIT_CY(WAIT_CY)) dut
 );
 `else
 wire  [7:0] hdmi_ba;
-wire        hdmi_rewalk;
+wire        hdmi_rewalk, hdmi_no_int, hdmi_no_poll;
 wire [31:0] hdmi_st, rdata;
 reg  [20:0] raddr = 21'd0, waddr = 21'd0;
 reg         write = 1'b0;
@@ -54,7 +56,8 @@ de25_fb_regs regs
 	.fb_show(), .fb_base(), .fb_width(), .fb_height(), .fb_stride(),
 	.st_frames(16'd0), .st_nack(init_nack), .st_done(init_done), .st_scale(3'd0), .st_accepted(1'b0), .st_idle(1'b0),
 	.ev_rd_err(1'b0), .ev_underrun(1'b0),
-	.hdmi_ba(hdmi_ba), .hdmi_rewalk(hdmi_rewalk), .st_hdmi(hdmi_st)
+	.hdmi_ba(hdmi_ba), .hdmi_rewalk(hdmi_rewalk), .hdmi_no_int(hdmi_no_int), .hdmi_no_poll(hdmi_no_poll),
+	.st_hdmi(hdmi_st)
 );
 de25_hdmi_out #(.CLK_HZ(CLK_HZ), .I2C_HZ(I2C_HZ), .WAIT_CY(WAIT_CY), .DEB_CY(DEB_CY), .HOLD_CY(HOLD_CY),
                 .RD_CY(RD_CY)) dut
@@ -64,7 +67,8 @@ de25_hdmi_out #(.CLK_HZ(CLK_HZ), .I2C_HZ(I2C_HZ), .WAIT_CY(WAIT_CY), .DEB_CY(DEB
 	.HDMI_TX_CLK(), .HDMI_TX_D(), .HDMI_TX_DE(), .HDMI_TX_HS(), .HDMI_TX_VS(),
 	.HDMI_I2C_SCL(scl), .HDMI_I2C_SDA(sda), .int_n(int_n),
 	.init_done(init_done), .init_nack(init_nack),
-	.lw_clk(lw_clk), .lw_rst(lw_rst), .lw_ba(hdmi_ba), .lw_rewalk(hdmi_rewalk), .lw_stat(hdmi_st)
+	.lw_clk(lw_clk), .lw_rst(lw_rst), .lw_ba(hdmi_ba), .lw_rewalk(hdmi_rewalk), .lw_no_int(hdmi_no_int),
+	.lw_no_poll(hdmi_no_poll), .lw_stat(hdmi_st)
 );
 `endif
 
@@ -100,11 +104,25 @@ task automatic rd(input [3:0] word, output [31:0] d); begin
 	#1 d = rdata;
 end endtask
 localparam [3:0] W_CTL = 4'd8, W_ST = 4'd10;
-localparam [31:0] REWALK = 32'h0001_0000;
+localparam [31:0] REWALK = 32'h0001_0000, NO_INT = 32'h0002_0000, NO_POLL = 32'h0004_0000;
 
 // HDMI_ST fields
 function automatic [3:0] walks_of(input [31:0] s); walks_of = s[31:28]; endfunction
 function automatic busy_of(input [31:0] s); busy_of = s[27]; endfunction
+
+// every walk's start and end (init_done's fall and rise), in clk cycles, while wmon is set
+reg     wmon = 1'b0;
+integer wcy = 0, nws = 0, nwe = 0;
+integer ws [0:15], we [0:15];
+always @(posedge clk) wcy <= wcy + 1;
+always @(negedge init_done) if (wmon && nws < 16) begin ws[nws] = wcy; nws = nws + 1; end
+always @(posedge init_done) if (wmon && nwe < 16) begin we[nwe] = wcy; nwe = nwe + 1; end
+
+// until no walk or readback is running or due
+task automatic wait_not_busy(output [31:0] s); integer t; begin
+	t = 0; rd(W_ST, s);
+	while (busy_of(s) && t < 3000) begin #1000; rd(W_ST, s); t = t + 1; end
+end endtask
 
 // wait until HDMI_ST shows WALKS == n and BUSY 0 (or time out): the host's recipe
 task automatic wait_idle(input [3:0] n, input integer limit_us, output [31:0] s); integer t; begin
@@ -139,7 +157,7 @@ end endtask
 integer wfd = 0, i;
 initial begin : main
 	reg [31:0] s, s2;
-	integer k, n0, w0, t;
+	integer k, n0, w0, t, c0;
 	if (!$value$plusargs("wlog=%s", wpath)) wpath = 0;
 	if (wpath != 0) wfd = $fopen(wpath, "w");
 	adv.regs[8'h42] = 8'h60;   // HPD and monitor sense high
@@ -275,6 +293,85 @@ initial begin : main
 	rd(W_ST, s2);  chk("a store to HDMI_ST changes nothing", s2[23:0] === 24'h10_40_60);
 	#200000;
 	chk("and starts no walk", adv.nw == n0);
+
+	// ---- 11. HDMI_CTL bits 17 and 18 read back; the other bits of byte 2 and bytes 1 and 3 read 0
+	n0 = adv.nw;
+	wr(W_CTL, 32'hFFFE_FF00, 4'b1110);   // bits 31:17 and 15:8 set, REWALK (16) clear
+	rd(W_CTL, s);  chk("HDMI_CTL: bits 17 and 18 read back, reserved bits read 0, BA kept", s === 32'h0006_0060);
+	wr(W_CTL, 32'h0, 4'b0100);
+	rd(W_CTL, s);  chk("a store of 0 to byte 2 clears bits 17 and 18", s === 32'h0000_0060);
+	chk("neither store walks", adv.nw == n0);
+
+	// ---- 12. bit 17 (no INT walks): INT held low walks nothing; cleared, one walk per rate-limit period
+	wr(W_CTL, NO_INT, 4'b0100);
+	#5000;
+	n0 = adv.nw; k = adv.nr;
+	adv.int_stuck = 1'b1; adv.irq = 1'b1;
+	#((HOLD_CY * 5) * 40.69);
+	chk("bit 17 set, INT held low for five hold periods: no walk", adv.nw == n0);
+	chk("  and the periodic readback goes on (bit 18 clear)", adv.nr >= k + 6);
+	nws = 0; nwe = 0; wmon = 1'b1; c0 = wcy;
+	wr(W_CTL, 32'h0, 4'b0100);
+	#((HOLD_CY * 3 + 30000) * 40.69);
+	adv.int_stuck = 1'b0; adv.irq = 1'b0;
+	wait_not_busy(s);
+	wmon = 1'b0;
+	k = 0;
+	for (i = 0; i + 1 < nws && i < nwe; i = i + 1) begin
+		$display("  INT low, bit 17 clear: walk %0d ends, the next starts %0d clk cycles later", i, ws[i + 1] - we[i]);
+		if (ws[i + 1] - we[i] < HOLD_CY || ws[i + 1] - we[i] > HOLD_CY + 4) k = k + 1;
+	end
+	chk("bit 17 cleared with INT held low: a walk at once, then one per rate-limit period (HOLD_CY after the last)",
+	       nws >= 3 && nwe == nws && ws[0] - c0 < 200 && k == 0 && adv.nw == n0 + 54 * nws);
+
+	// ---- 13. bit 18 (no periodic readback): exactly one readback after a walk, none otherwise
+	wr(W_CTL, NO_POLL, 4'b0100);
+	#200000;
+	k = adv.nr;
+	#((RD_CY * 3) * 40.69);
+	chk("bit 18 set: no readback in three readback periods", adv.nr == k);
+	rd(W_ST, s); w0 = walks_of(s);
+	wr(W_CTL, REWALK | NO_POLL, 4'b0100);
+	wait_idle(w0 + 1, 3000, s);
+	chk("bit 18 set: a walk, then exactly one readback (HDMI_ST VALID, its bytes)",
+	       adv.nr == k + 3 && s[24] && s[23:0] === 24'h10_40_60);
+	#((RD_CY * 3) * 40.69);
+	chk("  and none after it", adv.nr == k + 3);
+
+	// ---- 14. either bit set mid-walk or mid-readback: the transfer in progress completes, well formed
+	wr(W_CTL, 32'h0, 4'b0100);   // both clear: a readback is due at once (RD_CY has passed)
+	#200000;
+	n0 = adv.nw; k = adv.nr; rd(W_ST, s); w0 = walks_of(s);
+	wr(W_CTL, REWALK, 4'b0100);
+	t = 0; while (adv.nw < n0 + 20 && t < 100000) begin #100; t = t + 1; end
+	wr(W_CTL, NO_INT | NO_POLL, 4'b0100);
+	chk("bits 17 and 18 stored mid-walk (20 of 54 entries written)", adv.nw > n0 && adv.nw < n0 + 54);
+	wait_idle(w0 + 1, 3000, s);
+	check_walk("  the walk completes: the golden table, 0xBA = 0x60", n0, 8'h60);
+	chk("  then its one readback, VALID", adv.nr == k + 3 && s[24] && s[23:0] === 24'h10_40_60);
+	k = adv.nr;
+	wr(W_CTL, 32'h0, 4'b0100);   // the next readback RD_CY after that one
+	t = 0; while (adv.nr < k + 1 && t < 100000) begin #50; t = t + 1; end
+	wr(W_CTL, NO_POLL, 4'b0100);
+	chk("bit 18 stored mid-readback (its first register being read)", adv.nr > k && adv.nr < k + 3);
+	#200000;
+	chk("  the readback completes, all three registers", adv.nr == k + 3);
+	#((RD_CY * 2) * 40.69);
+	chk("  and no other follows", adv.nr == k + 3);
+	chk("no protocol error after rows 11 to 14", adv.perr == 0);
+
+	// ---- 15. the state outside the encoding (7, unreachable; forced here) returns to idle, the bus released
+	wait_not_busy(s);
+	n0 = adv.nw;
+	@(negedge clk) dut.st = 3'd7;
+	#(20 * 40.69);
+	chk("state 7 returns to idle within a quarter-bit, SCL and SDA released",
+	       dut.st === 3'd5 && scl === 1'b1 && sda === 1'b1);
+	rd(W_ST, s); w0 = walks_of(s);
+	wr(W_CTL, REWALK | NO_POLL, 4'b0100);
+	wait_idle(w0 + 1, 3000, s);
+	check_walk("  and the next walk is the golden table", n0, 8'h60);
+	wr(W_CTL, 32'h0, 4'b0100);
 
 	// ---- the protocol, all run long
 	check_reads("every readback reads 0x42, 0x3E, 0x9E in order");

@@ -100,12 +100,17 @@
 // The scan-out block's two ADV7513 words (with SHELL_CAPS bit DE25_CAP_HDMI_CTL; byte offsets in its page).
 // HDMI_CTL, R/W, reset 0x00000060: 7:0 the value written to the ADV7513's register 0xBA (input clock delay) by every
 // walk that starts after it is stored (0x60, the table's, from reset); bit 16 REWALK, write 1 to request one more walk
-// of the whole table (reads 0; requests before a walk starts merge into it; one during a walk runs after it).
+// of the whole table (reads 0; requests before a walk starts merge into it; one during a walk runs after it); bit 17
+// NO_INT, HDMI_TX_INT starts no walk; bit 18 NO_POLL, a readback only after a walk (both RW, reset 0; a store with
+// byte 2 enabled writes 16 to 18 together). Other bits read 0.
 `define DE25_FB_HDMI_CTL        12'h020
 `define DE25_HC_BA_LSB          0
 `define DE25_HC_REWALK          16
+`define DE25_HC_NO_INT          17
+`define DE25_HC_NO_POLL         18
 // HDMI_ST, R: 7:0 ADV7513 0x42, 15:8 0x3E, 23:16 0x9E (the last readback), 24 VALID, 25 READ_NACK, 26 WALK_NACK,
-// 27 BUSY, 31:28 WALKS (completed, modulo 16). A readback follows every walk and repeats about once a second.
+// 27 BUSY, 31:28 WALKS (completed, modulo 16). A readback follows every walk and repeats about once a second
+// (not with NO_POLL).
 `define DE25_FB_HDMI_ST         12'h028
 `define DE25_HS_R42_LSB         0
 `define DE25_HS_R3E_LSB         8

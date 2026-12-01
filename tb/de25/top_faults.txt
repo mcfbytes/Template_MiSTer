@@ -87,6 +87,12 @@ hdmi_no_repeated_start|h|sys/de25/de25_hdmi_out.sv|s@else if (job_rd && byte_n =
 hdmi_read_order|h|sys/de25/de25_hdmi_out.sv|s@(rd_i == 2'd0) ? 8'h42 : (rd_i == 2'd1) ? 8'h3E@(rd_i == 2'd0) ? 8'h3E : (rd_i == 2'd1) ? 8'h42@
 hdmi_busy_ignores_request|h|sys/de25/de25_hdmi_out.sv|s@ || st_q\[35:32\] != rq_n || lw_rewalk;@ || lw_rewalk;@
 hdmi_rewalk_any_byte|h|sys/de25/de25_fb_regs.sv|s@wword == 4'd8 && be\[2\] && wdata\[16\];@wword == 4'd8 \&\& wdata[16];@
+hdmi_no_int_ignored|h|sys/de25/de25_hdmi_out.sv|s@int_lo \&\& hold_cnt == 0 \&\& !no_int;@int_lo \&\& hold_cnt == 0;@
+hdmi_no_poll_ignored|h|sys/de25/de25_hdmi_out.sv|s@ \&\& rd_tmr == 0 \&\& !no_poll@ \&\& rd_tmr == 0@
+hdmi_no_poll_drops_walk_readback|h|sys/de25/de25_hdmi_out.sv|s@if (rd_due || (!rw_pend@if ((rd_due \&\& !no_poll) || (!rw_pend@
+hdmi_mode_bits_swapped|h|sys/de25/de25_hdmi_out.sv|s@no_int <= ctl_q\[12\]; no_poll <= ctl_q\[13\];@no_int <= ctl_q[13]; no_poll <= ctl_q[12];@
+hdmi_mode_bits_unread|h|sys/de25/de25_fb_regs.sv|s@rdata = {13'd0, hmode_q, 9'd0, hba_q};@rdata = {24'd0, hba_q};@
+hdmi_state7_sticky|h|sys/de25/de25_hdmi_out.sv|s@default: begin st <= S_IDLE; scl_oe <= 0; sda_oe <= 0; end@default: ;@
 # Warning 16754's sites (run e: tb/de25/same16754.sh): the DE25 declaration narrower or valued otherwise than the
 # DE10's, and an always-local declaration live in the DE25 build again (Icarus's lifetime warning)
 osd_cnt_narrowed|e|sys/osd.v|s@^reg \[21:0\] cnt = 0;@reg [8:0] cnt = 0;@
