@@ -33,10 +33,13 @@
 # stops the build), and <rev>.stage1.txt (stage 1 at 10 ns: PASS or NOT SHOWN, repeated in the summary, never a
 # stop). hash: the HPS IO hash from every source that prints one (the assembler report, the pfg log's
 # Info (19848), the info); sources that print none are not a mismatch, sources that disagree are a failure, and so
-# is no source at all; then the OFFSET of those 32 bytes in the image, found by searching it for the value, with
-# whether it is generation 1's 0x6A374 and how often it occurs. manifest: <image name less .rbf>.json beside the
-# image (DESIGN.md 2.9). Timing is reported after compile and, if any requirement is not met, the script carries on
-# and exits 3 at the end. One build at a time: about 10 minutes and 7 GB.
+# is no source at all; then de25/tools/hps_io_hash.py PARSES the hash from the image (the IO section the u32 at 0x408
+# points to, its magic and type checked, the hash at +0x374) and cross-checks it by a search for the reported value:
+# a bad magic or type, a parsed value that is not the reported one, or a search that does not find it exactly once
+# at the parsed offset is a failure; the offset is shown against generation 1's 0x6A374. manifest: <image name less
+# .rbf>.json beside the image (DESIGN.md 2.9), with the parsed hash and offset. Timing is reported after compile
+# and, if any requirement is not met, the script carries on and exits 3 at the end. One build at a time: about 10
+# minutes and 7 GB.
 set -eu
 
 prog=${0##*/}
@@ -242,19 +245,15 @@ if want hash; then
 		[ "$hps_hash" = "$exp" ] || die "HPS IO hash $hps_hash is not the expected $exp (DE25_EXPECT_HPS_IO_HASH)"
 		say "HPS IO hash matches DE25_EXPECT_HPS_IO_HASH"
 	fi
-	[ -f "$rbf" ] || die "no $rbf to find the hash in"
-	off=$(python3 -I -c 'import sys
-d, h = open(sys.argv[1], "rb").read(), bytes.fromhex(sys.argv[2])
-offs, i = [], d.find(h)
-while i >= 0: offs.append(i); i = d.find(h, i + 1)
-print(" ".join("0x%X" % o for o in offs) or "none")' "$rbf" "$hps_hash")
-	[ "$off" != none ] || die "the HPS IO hash's 32 bytes are not in $rbf"
+	[ -f "$rbf" ] || die "no $rbf to parse the hash from"
+	parsed=$(python3 -I de25/tools/hps_io_hash.py "$rbf" "$hps_hash") ||
+		die "the HPS IO hash parsed from ${rbf##*/} fails its checks (above)"
 	# shellcheck disable=SC2086
-	set -- $off
-	hash_off=$1 hash_count=$# hash_gen1=no
+	set -- $parsed
+	[ $# -eq 3 ] || die "de25/tools/hps_io_hash.py printed '$parsed', not HASH OFFSET COUNT"
+	hps_hash=$1 hash_off=$2 hash_count=$3 hash_gen1=no
 	[ $((hash_off)) -eq $((GEN1_OFFSET)) ] && hash_gen1=yes
-	say "HPS IO hash offset in ${rbf##*/}: $off (generation 1's $GEN1_OFFSET: $hash_gen1; occurs $hash_count time(s))"
-	[ "$hash_count" -eq 1 ] || say "WARNING: the hash occurs $hash_count times in ${rbf##*/}; the manifest records the first"
+	say "HPS IO hash parsed from ${rbf##*/} at $hash_off, the search agrees (generation 1's $GEN1_OFFSET: $hash_gen1)"
 	printf '%s %s %s %s %s\n' "$hps_hash" "$hash_off" "$hash_gen1" "$hash_count" "$hash_src" > "$out/$rev.hash"
 fi
 
