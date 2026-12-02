@@ -5,7 +5,8 @@ The same `emu` a DE10-Nano core has, built for the Terasic DE25-Nano with Quartu
 link to the HPS is the LW bridge: a register pair (GPO/GPI) and the LW window, behind a firewall that answers
 every access in fixed cycles. With `MISTER_DE25_VIDEO` (set in `Template_DE25.qsf`) it has the DE10's HDMI picture
 (`ascal` on `ddr_axi4`, the osd, the shadow mask, `de25_hdmi_out`), I2S audio and the core's DDRAM; without it, the
-compile-1 shape (no picture, no DDR master). No on-board SDRAM, no ALSA, no analog or S/PDIF output.
+compile-1 shape (no picture, no DDR master). The on-board SDRAM (128 MB) is the core's `SDRAM_*` ports, as MiSTer's
+128 MB module (docs/DE25.md, "SDRAM"). No ALSA, no analog or S/PDIF output.
 The pair's GPI runtime view (GPO bit 31 = 1) shows bits 25 (present) and 24 (write-idle) from configuration, not
 from the release: they say the firewall is in the bitstream and answers every LW address, true before the release
 too (the directory then reads `0xDEADBEEF` and a store is answered and dropped); the release is `SHELL_STAT.released`.
@@ -401,7 +402,7 @@ rest of the block.
 
 ## Porting a core
 
-1. Copy `Template_DE25.qpf`/`.qsf` under the core's name; keep the `SOURCE_TCL_SCRIPT_FILE`, `SDC_FILE` (ahead of
+1. Copy `Template_DE25.qpf`/`.qsf` as `<core>_DE25.qpf`/`.qsf` (its `PROJECT_REVISION` too); keep the `SOURCE_TCL_SCRIPT_FILE`, `SDC_FILE` (ahead of
    every `IP_FILE` line, the core's PLL's too) and `QIP_FILE` lines,
    and put the core's own macros (the LW tiers it builds) beside the four the Template sets.
 2. Write the core's `files_de25.qip` from its `files.qip`. A Cyclone V PLL (`altera_pll`) has no Agilex 5 model:

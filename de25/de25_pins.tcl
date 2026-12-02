@@ -18,11 +18,11 @@
 # DF35..DP30 LED[7:0] LEDR[0..7], 1.1V        fpga_user_leds[0..7], 1.1-V           2A_T  verified; POLARITY UNMEASURED
 #                                                                                         (sys_top_de25 drives the DE10's
 #                                                                                         map, high = lit assumed)
+# R11..BL2 SDRAM_*     DRAM_*, 1.8V (golden_top)  - (unused)                          6G/6H locations agree in two golden_top
+#                                                                                         copies; manual table UNCHECKED
 #
 # V16 is the only clock pin: the bridge clock, the core's CLK_50M and every PLL's reference. Not assigned in this
-# revision: CLOCK0_50 (DJ35), CLOCK2_50 (BF23), the HDMI transmitter and its I2S/I2C, the on-board SDRAM (two chips;
-# its pins sit in banks 6G/6H, which the baseline leaves unassigned, and a third-party port measured them moving the
-# HPS IO hash), the GPIO headers, the fabric LPDDR4B.
+# revision: CLOCK0_50 (DJ35), CLOCK2_50 (BF23), the GPIO headers, the fabric LPDDR4B.
 
 # the clock (manual table 3-6)
 set_location_assignment PIN_V16 -to CLOCK1_50
@@ -113,3 +113,64 @@ set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to HDMI_TX_D[*]
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to HDMI_TX_DE
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to HDMI_TX_HS
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to HDMI_TX_VS
+
+# the on-board SDRAM: two 64 MB IS42VM16320G chips, 1.8 V, banks 6G and 6H, unused by the baseline. Locations agree
+# across two independent ports' copies of Terasic's golden_top.qsf (DRAM_* there; DRAM_CS_n[1] is SDRAM_nCS2).
+# The I/O registers are MiSTer's sys.tcl: a core's SDRAM controller relies on registers in the I/O block, not on an
+# SDC for these pins.
+set_location_assignment PIN_R11 -to SDRAM_CLK
+set_location_assignment PIN_AE8 -to SDRAM_CKE
+set_location_assignment PIN_AC1 -to SDRAM_A[0]
+set_location_assignment PIN_AH6 -to SDRAM_A[1]
+set_location_assignment PIN_AC2 -to SDRAM_A[2]
+set_location_assignment PIN_R8 -to SDRAM_A[3]
+set_location_assignment PIN_AE11 -to SDRAM_A[4]
+set_location_assignment PIN_AH14 -to SDRAM_A[5]
+set_location_assignment PIN_V4 -to SDRAM_A[6]
+set_location_assignment PIN_AG26 -to SDRAM_A[7]
+set_location_assignment PIN_AG23 -to SDRAM_A[8]
+set_location_assignment PIN_V11 -to SDRAM_A[9]
+set_location_assignment PIN_BE8 -to SDRAM_A[10]
+set_location_assignment PIN_R6 -to SDRAM_A[11]
+set_location_assignment PIN_AH11 -to SDRAM_A[12]
+set_location_assignment PIN_AT6 -to SDRAM_BA[0]
+set_location_assignment PIN_AV4 -to SDRAM_BA[1]
+set_location_assignment PIN_AU1 -to SDRAM_DQ[0]
+set_location_assignment PIN_AJ1 -to SDRAM_DQ[1]
+set_location_assignment PIN_BA1 -to SDRAM_DQ[2]
+set_location_assignment PIN_AP1 -to SDRAM_DQ[3]
+set_location_assignment PIN_AM2 -to SDRAM_DQ[4]
+set_location_assignment PIN_BL1 -to SDRAM_DQ[5]
+set_location_assignment PIN_AJ2 -to SDRAM_DQ[6]
+set_location_assignment PIN_AP2 -to SDRAM_DQ[7]
+set_location_assignment PIN_BH4 -to SDRAM_DQ[8]
+set_location_assignment PIN_AH4 -to SDRAM_DQ[9]
+set_location_assignment PIN_BH6 -to SDRAM_DQ[10]
+set_location_assignment PIN_AU2 -to SDRAM_DQ[11]
+set_location_assignment PIN_BE6 -to SDRAM_DQ[12]
+set_location_assignment PIN_BD2 -to SDRAM_DQ[13]
+set_location_assignment PIN_BG2 -to SDRAM_DQ[14]
+set_location_assignment PIN_BL2 -to SDRAM_DQ[15]
+set_location_assignment PIN_BD1 -to SDRAM_DQML
+set_location_assignment PIN_AT8 -to SDRAM_DQMH
+set_location_assignment PIN_AF1 -to SDRAM_nCS
+set_location_assignment PIN_AE14 -to SDRAM_nCS2
+set_location_assignment PIN_AV6 -to SDRAM_nWE
+set_location_assignment PIN_AE6 -to SDRAM_nCAS
+set_location_assignment PIN_V6 -to SDRAM_nRAS
+set_instance_assignment -name IO_STANDARD "1.8-V LVCMOS" -to SDRAM_CLK
+set_instance_assignment -name IO_STANDARD "1.8-V LVCMOS" -to SDRAM_CKE
+set_instance_assignment -name IO_STANDARD "1.8-V LVCMOS" -to SDRAM_A[*]
+set_instance_assignment -name IO_STANDARD "1.8-V LVCMOS" -to SDRAM_BA[*]
+set_instance_assignment -name IO_STANDARD "1.8-V LVCMOS" -to SDRAM_DQ[*]
+set_instance_assignment -name IO_STANDARD "1.8-V LVCMOS" -to SDRAM_DQML
+set_instance_assignment -name IO_STANDARD "1.8-V LVCMOS" -to SDRAM_DQMH
+set_instance_assignment -name IO_STANDARD "1.8-V LVCMOS" -to SDRAM_nCS
+set_instance_assignment -name IO_STANDARD "1.8-V LVCMOS" -to SDRAM_nCS2
+set_instance_assignment -name IO_STANDARD "1.8-V LVCMOS" -to SDRAM_nWE
+set_instance_assignment -name IO_STANDARD "1.8-V LVCMOS" -to SDRAM_nCAS
+set_instance_assignment -name IO_STANDARD "1.8-V LVCMOS" -to SDRAM_nRAS
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_*
+set_instance_assignment -name FAST_OUTPUT_ENABLE_REGISTER ON -to SDRAM_DQ[*]
+set_instance_assignment -name FAST_INPUT_REGISTER ON -to SDRAM_DQ[*]
+set_instance_assignment -name ALLOW_SYNCH_CTRL_USAGE OFF -to *|SDRAM_*

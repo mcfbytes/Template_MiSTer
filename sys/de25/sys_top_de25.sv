@@ -33,7 +33,8 @@
 // the scan-out block as its framebuffer source, de25_hdmi_out, audio_out's I2S, ddr_axi4 onto F2SDRAM, and the
 // three PLLs of ours. Without it (compile 1's shape) the HDMI vsync the link's 0x30 command waits for is the core's
 // own vsync, the core's DDRAM port answers every read with zeros, the F2SDRAM master is idle, the HDMI pins idle.
-// The on-board SDRAM is not in this revision: the core's SDRAM_* ports reach no pin.
+// The on-board SDRAM (128 MB, two chips) is the core's SDRAM_* ports, wired as MiSTer's 128 MB module: nCS selects
+// chip 0 low and chip 1 high (SDRAM_nCS2 = ~SDRAM_nCS), so a 32 or 64 MB controller holding nCS low sees chip 0.
 // Two stages (DESIGN.md 2.2). Stage 1, the shell: the firewall and lw_gp's bridge side, on clk_br, reset by rst_br
 // (rst_shell). Stage 2, everything else here: the LW window's bridge side (clk_lw), the scan-out block, the keys
 // (clk50, the core's CLK_50M), the core's clk_sys, clk_vid and DDRAM_CLK (which derive from clk50). Its clocks have
@@ -165,6 +166,20 @@ module sys_top_de25
 	input  wire   [1:0] KEY,          // active low: KEY[0] the OSD button, KEY[1] the user button
 	input  wire   [3:0] SW,
 	output wire   [7:0] LED,
+
+	// the on-board SDRAM (two 64 MB 1.8 V chips; banks 6G and 6H): the core's SDRAM_* ports; nCS2 is ~nCS, as on MiSTer's 128 MB module
+	output wire  [12:0] SDRAM_A,
+	inout  wire  [15:0] SDRAM_DQ,
+	output wire   [1:0] SDRAM_BA,
+	output wire         SDRAM_DQML,
+	output wire         SDRAM_DQMH,
+	output wire         SDRAM_nWE,
+	output wire         SDRAM_nCAS,
+	output wire         SDRAM_nRAS,
+	output wire         SDRAM_nCS,
+	output wire         SDRAM_nCS2,
+	output wire         SDRAM_CLK,
+	output wire         SDRAM_CKE,
 
 	// the ADV7513 (manual table 3-14; 3.3 V pins): driven with the video macro, else idle (low, the I2C released)
 	output wire         HDMI_TX_CLK,
@@ -2066,11 +2081,8 @@ wire  [3:0] adc_bus;             // no ADC on this board: the core's ADC_BUS rea
 wire        SD_CS, SD_CLK, SD_MOSI;
 wire        uart_rts, uart_txd, uart_dsr;
 wire  [6:0] user_out;
-// no on-board SDRAM in this revision: the core's SDRAM_* ports reach no pin
-wire [12:0] sdram_a;
-wire [15:0] sdram_dq;
-wire  [1:0] sdram_ba;
-wire        sdram_dqml, sdram_dqmh, sdram_nwe, sdram_ncas, sdram_nras, sdram_ncs, sdram_clk, sdram_cke;
+// the on-board SDRAM: the core's ports are the pins; chip 1's select is the complement of chip 0's
+assign SDRAM_nCS2 = ~SDRAM_nCS;
 
 emu emu
 (
@@ -2159,17 +2171,17 @@ emu emu
 	.DDRAM_BE(ram_byteenable),
 	.DDRAM_WE(ram_write),
 
-	.SDRAM_DQ(sdram_dq),
-	.SDRAM_A(sdram_a),
-	.SDRAM_DQML(sdram_dqml),
-	.SDRAM_DQMH(sdram_dqmh),
-	.SDRAM_BA(sdram_ba),
-	.SDRAM_nCS(sdram_ncs),
-	.SDRAM_nWE(sdram_nwe),
-	.SDRAM_nRAS(sdram_nras),
-	.SDRAM_nCAS(sdram_ncas),
-	.SDRAM_CLK(sdram_clk),
-	.SDRAM_CKE(sdram_cke),
+	.SDRAM_DQ(SDRAM_DQ),
+	.SDRAM_A(SDRAM_A),
+	.SDRAM_DQML(SDRAM_DQML),
+	.SDRAM_DQMH(SDRAM_DQMH),
+	.SDRAM_BA(SDRAM_BA),
+	.SDRAM_nCS(SDRAM_nCS),
+	.SDRAM_nWE(SDRAM_nWE),
+	.SDRAM_nRAS(SDRAM_nRAS),
+	.SDRAM_nCAS(SDRAM_nCAS),
+	.SDRAM_CLK(SDRAM_CLK),
+	.SDRAM_CKE(SDRAM_CKE),
 
 	.BUTTONS(btn),
 	.OSD_STATUS(osd_status),

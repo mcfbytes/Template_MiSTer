@@ -47,7 +47,7 @@ for f in $CORE_MHZ; do
 	case $f in *[!0-9.]*) echo "$prog: CORE_MHZ '$CORE_MHZ' is not a list of frequencies in MHz" >&2; exit 1;; esac
 done
 echo "$prog: PLL reference (V16) $REF_MHZ MHz"
-[ -f Template_DE25.qpf ] || { echo "$prog: run from the project root (no Template_DE25.qpf here)" >&2; exit 1; }
+ls *_DE25.qpf >/dev/null 2>&1 || { echo "$prog: run from the project root (no *_DE25.qpf here)" >&2; exit 1; }
 command -v ip-deploy >/dev/null || PATH=/opt/altera/qsys/bin:$PATH
 command -v ip-deploy >/dev/null || { echo "$prog: no ip-deploy (run inside the Quartus container)" >&2; exit 1; }
 

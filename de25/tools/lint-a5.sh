@@ -91,7 +91,10 @@ def kind(f):
 
 # the build's macros: the qsf's VERILOG_MACROs, then each file's `define and `undef in file-list order
 DEFS = set()
-for l in open(os.path.join(root, 'Template_DE25.qsf')):
+import glob as _glob
+_q = sorted(_glob.glob(os.path.join(root, '*_DE25.qpf')))
+PROJ = os.path.basename(_q[0])[:-4] if len(_q) == 1 else 'Template_DE25'   # the one *_DE25.qpf, as build.sh
+for l in open(os.path.join(root, PROJ + '.qsf')):
     m = re.match(r'\s*set_global_assignment\s+-name\s+VERILOG_MACRO\s+"(\w+)(=[^"]*)?"', l)
     if m: DEFS.add(m.group(1))
 def preprocess(src):
@@ -247,8 +250,8 @@ for f in files:
 # ---- (1) after synthesis: Warning 16754 in the synthesis report. It names the file by its path (File: ...), or by
 # its name only in the summary table; a path under sys/de25/ or de25/ is ours, the rest of sys/ shared, else the core.
 syn = syn_report or (re.sub(r'\.fit\.rpt$', '.syn.rpt', fit_report) if fit_report else
-                     os.path.join(root, 'output_files', 'Template_DE25.syn.rpt'))
-post = bool(syn_report or fit_report) or os.path.exists(os.path.join(root, 'output_files', 'Template_DE25.fit.rpt'))
+                     os.path.join(root, 'output_files', PROJ + '.syn.rpt'))
+post = bool(syn_report or fit_report) or os.path.exists(os.path.join(root, 'output_files', PROJ + '.fit.rpt'))
 SYN_ANCHORS = ('Synthesis report', '; Synthesis Messages ;', 'Info: Quartus Prime Synthesis was successful.')
 syn_ok = False
 if not os.path.exists(syn):
@@ -300,14 +303,14 @@ if syn_ok:
 # ---- (H) HPS first, the baseline's line
 BQ = 'de25/baseline/terasic-de25-nano-devkit/baseline-a55/baseline_a55.qsf'
 HPS_FIRST = 'set_global_assignment -name HPS_INITIALIZATION "HPS FIRST"'
-qsf = open(os.path.join(root, 'Template_DE25.qsf')).read().splitlines()
+qsf = open(os.path.join(root, PROJ + '.qsf')).read().splitlines()
 def no_comment(ls): return [l.strip() for l in ls if l.strip() and not l.strip().startswith('#')]
 if not any(re.fullmatch(r'set_global_assignment\s+-name\s+SOURCE_TCL_SCRIPT_FILE\s+de25/baseline_hps\.tcl', l)
            for l in no_comment(qsf)):
-    err('(H) Template_DE25.qsf does not read de25/baseline_hps.tcl (SOURCE_TCL_SCRIPT_FILE)')
+    err('(H) ' + PROJ + '.qsf does not read de25/baseline_hps.tcl (SOURCE_TCL_SCRIPT_FILE)')
 bh = os.path.join(root, 'de25/baseline_hps.tcl')
 tcl = open(bh).read().splitlines() if os.path.exists(bh) else None
-for name, ls in (('Template_DE25.qsf', qsf), ('de25/de25_pins.tcl', open(os.path.join(root, 'de25/de25_pins.tcl')).read().splitlines())):
+for name, ls in ((PROJ + '.qsf', qsf), ('de25/de25_pins.tcl', open(os.path.join(root, 'de25/de25_pins.tcl')).read().splitlines())):
     for l in no_comment(ls):
         if 'HPS_INITIALIZATION' in l: err('(H) %s sets HPS_INITIALIZATION itself: %s' % (name, l))
 if tcl is None:
@@ -322,12 +325,12 @@ else:
 
 # ---- (W) no unconstrained pin: the baseline's PROMOTE_WARNING_TO_ERROR 12677 is in effect
 if not any(re.fullmatch(r'set_global_assignment\s+-name\s+PROMOTE_WARNING_TO_ERROR\s+12677', l) for l in no_comment(qsf)):
-    err('(W) Template_DE25.qsf does not set PROMOTE_WARNING_TO_ERROR 12677 (a pin without a location must be an error)')
+    err('(W) ' + PROJ + '.qsf does not set PROMOTE_WARNING_TO_ERROR 12677 (a pin without a location must be an error)')
 else:
     print('lint-a5: (W) PROMOTE_WARNING_TO_ERROR 12677: set')
 # the qsf carries no CLOCK_SPINE line (DESIGN.md 2.2): a PLL of ours is kept out of the HPS I/O banks by its location
 sp = [l for l in no_comment(qsf) if re.search(r'-name\s+CLOCK_SPINE\b', l)]
-for l in sp: err('(W) Template_DE25.qsf carries a CLOCK_SPINE line (a PLL of ours is placed by a location assignment '
+for l in sp: err('(W) ' + PROJ + '.qsf carries a CLOCK_SPINE line (a PLL of ours is placed by a location assignment '
                  'outside the HPS I/O banks instead): %s' % l)
 
 # ---- (S) de25/de25.sdc (clk_v16 on V16's pad) is read before any IP's SDC: the qsf lists it, once, before its first
@@ -338,14 +341,14 @@ ip_at = [i for i, l in enumerate(qn) if re.match(r'set_global_assignment\s+-name
 in_qip = [q for q in ('de25/de25.qip', 'de25/files_de25.qip')
           if any(re.search(r'-name\s+SDC_FILE\s+.*\bde25\.sdc\b', l) for l in no_comment(open(os.path.join(root, q)).read().splitlines()))]
 if len(sdc_at) != 1:
-    err('(S) Template_DE25.qsf lists de25/de25.sdc %d times, not once' % len(sdc_at))
+    err('(S) ' + PROJ + '.qsf lists de25/de25.sdc %d times, not once' % len(sdc_at))
 elif ip_at and sdc_at[0] > ip_at[0]:
-    err('(S) Template_DE25.qsf lists de25/de25.sdc after an IP_FILE line: an IOPLL\'s SDC would put its own clock on '
+    err('(S) ' + PROJ + '.qsf lists de25/de25.sdc after an IP_FILE line: an IOPLL\'s SDC would put its own clock on '
         'CLOCK1_50 first')
 if in_qip:
-    err('(S) %s lists de25.sdc too: it is read once, from Template_DE25.qsf' % ', '.join(in_qip))
+    err('(S) %s lists de25.sdc too: it is read once, from ' + PROJ + '.qsf' % ', '.join(in_qip))
 if len(sdc_at) == 1 and not in_qip and not (ip_at and sdc_at[0] > ip_at[0]):
-    print('lint-a5: (S) de25/de25.sdc: once, in Template_DE25.qsf, before its first IP_FILE line')
+    print('lint-a5: (S) de25/de25.sdc: once, in ' + PROJ + '.qsf, before its first IP_FILE line')
 
 # ---- (M) the manifest fixture has exactly schema 1's keys (DESIGN.md 2.9)
 import subprocess
@@ -409,7 +412,7 @@ if tcl is not None:
                           'HPS/EMIF signals are de25_top ports' % (len(locs), len(sigs)))
     else:
         note('(D) the locations are not proven against a .pin (give --baseline-pin or DE25_BASELINE_PIN)')
-own = pin_report or os.path.join(root, 'output_files', 'Template_DE25.pin')
+own = pin_report or os.path.join(root, 'output_files', PROJ + '.pin')
 ours_rows = pinrows(own) if os.path.exists(own) else None
 if pin_report and ours_rows is None: err('(D) no .pin report at %s' % pin_report)
 if ours_rows is not None and base is not None:
@@ -499,7 +502,7 @@ if tx_ps is not None:
         tx_ps, tx_ps * 360.0 / (2 * TX_HALF_PS), TX_LO_PS, TX_HI_PS))
 
 # ---- (P) after a fit: every PLL and clock-control cell, its site and bank; BR's hash-preservation rule
-fit = fit_report or os.path.join(root, 'output_files', 'Template_DE25.fit.rpt')
+fit = fit_report or os.path.join(root, 'output_files', PROJ + '.fit.rpt')
 if fit_report and not os.path.exists(fit_report): err('(P) no fit report at %s' % fit_report)
 if os.path.exists(fit):
     ft = open(fit, errors='replace').read().split('\n')

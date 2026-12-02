@@ -79,6 +79,20 @@ module de25_top
 	input  wire   [3:0] SW,
 	output wire   [7:0] LED,
 
+	// the on-board SDRAM (two 64 MB 1.8 V chips; banks 6G and 6H): the core's SDRAM_* ports, as MiSTer's 128 MB module
+	output wire  [12:0] SDRAM_A,
+	inout  wire  [15:0] SDRAM_DQ,
+	output wire   [1:0] SDRAM_BA,
+	output wire         SDRAM_DQML,
+	output wire         SDRAM_DQMH,
+	output wire         SDRAM_nWE,
+	output wire         SDRAM_nCAS,
+	output wire         SDRAM_nRAS,
+	output wire         SDRAM_nCS,
+	output wire         SDRAM_nCS2,
+	output wire         SDRAM_CLK,
+	output wire         SDRAM_CKE,
+
 	// the ADV7513 (manual table 3-14), 3.3 V: sys_top_de25 drives them with the video macro, else they idle
 	output wire         HDMI_TX_CLK,
 	output wire  [23:0] HDMI_TX_D,
@@ -730,6 +744,19 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.KEY(KEY),
 	.SW(SW),
 	.LED(LED),
+
+	.SDRAM_A(SDRAM_A),
+	.SDRAM_DQ(SDRAM_DQ),
+	.SDRAM_BA(SDRAM_BA),
+	.SDRAM_DQML(SDRAM_DQML),
+	.SDRAM_DQMH(SDRAM_DQMH),
+	.SDRAM_nWE(SDRAM_nWE),
+	.SDRAM_nCAS(SDRAM_nCAS),
+	.SDRAM_nRAS(SDRAM_nRAS),
+	.SDRAM_nCS(SDRAM_nCS),
+	.SDRAM_nCS2(SDRAM_nCS2),
+	.SDRAM_CLK(SDRAM_CLK),
+	.SDRAM_CKE(SDRAM_CKE),
 
 	.HDMI_TX_CLK(HDMI_TX_CLK),
 	.HDMI_TX_D(HDMI_TX_D),

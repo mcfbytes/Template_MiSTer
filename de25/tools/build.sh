@@ -50,7 +50,9 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root"
 
 STEPS="check prep ipgen compile asm pfg info reports hash manifest"
-from=check to=manifest detached=0 rev=Template_DE25
+# the project: the one *_DE25.qpf in the root (Template_DE25 in the Template, <core>_DE25 in a core)
+proj=$(ls *_DE25.qpf 2>/dev/null | sed -n '1s/\.qpf$//p'); [ "$(ls *_DE25.qpf 2>/dev/null | wc -l)" -eq 1 ] || proj=Template_DE25
+from=check to=manifest detached=0 rev=$proj
 while [ $# -gt 0 ]; do
 	case $1 in
 		--from) [ $# -ge 2 ] || die "--from needs a step"; from=$2; shift 2;;
@@ -68,7 +70,6 @@ nf=$(idx "$from"); nt=$(idx "$to")
 [ "$nf" -le "$nt" ] || die "--from $from comes after --to $to"
 want() { n=$(idx "$1"); [ "$n" -ge "$nf" ] && [ "$n" -le "$nt" ]; }
 
-proj=Template_DE25
 [ -f "$proj.qpf" ] || die "no $proj.qpf in $root"
 [ -f "$rev.qsf" ] || die "no revision $rev ($rev.qsf)"
 out=output_files
@@ -76,6 +77,8 @@ sof=$out/$rev.sof rbf=$out/$rev.core.rbf
 # the image quartus_pfg wrote, once the pfg step has run (DESIGN.md 2.9: hps=ON may double the token)
 [ -s "$out/$rev.rbf-name" ] && rbf=$out/$(cat "$out/$rev.rbf-name")
 info=$rbf.info
+# the core's own `pll` frequencies, one per outclk (make-ip.sh's CORE_MHZ): de25/core_mhz if the core has one
+core_mhz=; [ -s de25/core_mhz ] && core_mhz=$(cat de25/core_mhz)
 ref_set=${DE25_REFCLK_MHZ:+1}
 : "${DE25_REFCLK_MHZ:=50}"
 GEN1_OFFSET=0x6A374
@@ -149,7 +152,7 @@ fi
 
 if want ipgen; then
 	step ipgen "the shell's IP variants, then quartus_ipgenerate"
-	q sh de25/ip/make-ip.sh "$DE25_REFCLK_MHZ"
+	q sh de25/ip/make-ip.sh "$DE25_REFCLK_MHZ" ${core_mhz:+"$core_mhz"}
 	q quartus_ipgenerate "$proj" -c "$rev" --synthesis=verilog --clear_ip_generation_dirs
 fi
 
