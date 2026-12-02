@@ -40,8 +40,8 @@ set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
 # Video, audio and DDR (ascal, the scan-out block, de25_hdmi_out, audio_out, ddr_axi4, the PLLs) with SHELL_CAPS bits
 # 1-3; without it the build is compile 1's shape (no picture, no DDR master).
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
-# Not on this board in this revision: MISTER_OCRAM* (the build stops, naming de25_builds_no_OCRAM_tier),
-# MISTER_DUAL_SDRAM. The framework's other LW macros (Template.qsf) apply as they do there.
+# Not on this board: MISTER_DUAL_SDRAM. MISTER_OCRAM* (the OCRAM mailbox, docs/DE25.md) needs MISTER_DE25_VIDEO.
+# The framework's other LW macros (Template.qsf) apply as they do there.
 
 # The shell's clocks first, before any IP's SDC: each IOPLL's SDC derives its clocks from a clock already on V16's
 # pad, and creates one of its own there only if there is none (de25/de25.sdc). de25.qip lists the other two SDC files.

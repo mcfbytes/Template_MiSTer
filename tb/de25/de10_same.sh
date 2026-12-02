@@ -4,7 +4,8 @@
 # de25/, sys/de25/ and tb/ (sys/hps_io.sv, Template.sv), preprocessed with MISTER_DE25 undefined, gives the base
 # revision's token stream (comments and whitespace aside), by tb/offstate.sh's method (iverilog -E, its tokenizer)
 # under every macro set built from the names either revision of the file tests: none, each alone, all, and all
-# but each one. A file whose differences are not all inside `ifdef MISTER_DE25 / `ifndef MISTER_DE25 fails.
+# but each one. A file whose differences are not all inside `ifdef MISTER_DE25 / `ifndef MISTER_DE25 fails, and so
+# does one whose stream is the base's with MISTER_DE25 too, unless its edits are comments alone.
 # usage: tb/de25/de10_same.sh [BASE]   (default fcdd6ff, the revision the DE25 work was cut from)
 # env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog
 set -eu
@@ -61,11 +62,17 @@ for f in files:
             fails += 1; bad += 1
             print('FAIL %s [%s]: token %d differs: ... %s ... base: ... %s ...' %
                   (f, label, n, ' '.join(mine[max(0, n - 6):n + 6]), ' '.join(theirs[max(0, n - 6):n + 6])))
-    # and the control: with MISTER_DE25 the stream does differ (the edits are live in the DE25 build)
+    # and the control: with MISTER_DE25 the stream does differ (the edits are live in the DE25 build), unless the
+    # file's edits are comments alone: equal under every set and with MISTER_DE25, its text differing only there
     mine, _ = pp(os.path.abspath(f), names + ['MISTER_DE25'], '.')
     theirs, _ = pp(os.path.abspath(os.path.join(B, f)), names, B)
     checks += 1
     if mine == theirs:
+        if not bad and tokens(open(f).read()) == tokens(open(os.path.join(B, f)).read()) and \
+           open(f).read() != open(os.path.join(B, f)).read():
+            print('ok   %s: comments only, the base\'s token stream under %d macro sets and with MISTER_DE25' %
+                  (f, len(sets)))
+            continue
         fails += 1; print('FAIL %s: identical with MISTER_DE25 too (the DE25 edits are not live)' % f)
     print('%s %s: the base\'s token stream under %d macro sets (%s), differs with MISTER_DE25' %
           ('ok  ' if not bad else 'FAIL', f, len(sets), ' '.join(names)))

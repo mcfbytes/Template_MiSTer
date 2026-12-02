@@ -45,6 +45,8 @@
 //      stage-2 clocks keep toggling; every stage-2 reset and the core's reset are asserted; a window read is
 //      0xDEADBEEF; a second RELEASE brings the link back (steps 5 and 7 again: CONF_STR readable); the enable is
 //      gone (a pad store changes nothing) until the host enables again
+//  12  (MISTER_OCRAM) GPI[26]; a mailbox hello through de25_f2h_ocram to the BFM's OCRAM model, RUN dropped and the
+//      stop proof read; the f2h_irq map's bits 11 and 12
 // Every LW access must be answered within the BFM's bound (no access waits on the core's clock).
 // Parameters: BR_HALF_PS (the bridge clock CLOCK1_50: 10000 = 50 MHz, 5000 = 100 MHz).
 
@@ -907,6 +909,10 @@ task irq_map;   // static: a procedural force may not name an automatic variable
 		force dut.sys_top.hdmi_tx_vs = 1'b0;
 		force dut.sys_top.video_sync = 1'b0;
 		force dut.sys_top.lw_lines = 3'd0;
+`ifdef MISTER_OCRAM
+		force dut.sys_top.ocram_line = 1'b0;
+		force dut.sys_top.ocram_mline = 1'b0;
+`endif
 		#1; irq_is("every source low", 64'd0);
 		force dut.sys_top.hdmi_tx_vs = 1'b1; #1; irq_is("the HDMI vsync", 64'd1);
 		force dut.sys_top.hdmi_tx_vs = 1'b0;
@@ -915,6 +921,14 @@ task irq_map;   // static: a procedural force may not name an automatic variable
 		force dut.sys_top.lw_lines = 3'd1; #1; irq_is("LW line 0", 64'h100);
 		force dut.sys_top.lw_lines = 3'd2; #1; irq_is("LW line 1", 64'h200);
 		force dut.sys_top.lw_lines = 3'd4; #1; irq_is("LW line 2", 64'h400);
+`ifdef MISTER_OCRAM
+		force dut.sys_top.lw_lines = 3'd0;
+		force dut.sys_top.ocram_line = 1'b1;  #1; irq_is("the OCRAM EVT line", 64'h800);
+		force dut.sys_top.ocram_line = 1'b0;
+		force dut.sys_top.ocram_mline = 1'b1; #1; irq_is("the OCRAM mark line", 64'h1000);
+		release dut.sys_top.ocram_line;
+		release dut.sys_top.ocram_mline;
+`endif
 		release dut.sys_top.hdmi_tx_vs;
 		release dut.sys_top.video_sync;
 		release dut.sys_top.lw_lines;
@@ -926,6 +940,51 @@ task automatic irq_is(input string what, input [63:0] want);
 	end
 	else $display("  ok f2h_irq with %s = 0x%016h", what, want);
 endtask
+
+`ifdef MISTER_OCRAM
+// The OCRAM mailbox through the fpga2hps port (MISTER_OCRAM): GPI[26]; a hello as Main's host enable runs it (the page
+// zeroed, RUN's rising store, ARMED, the nonce stored and echoed); then RUN dropped and the stop proof (C_HELLO STOP)
+// before anything else, as a reconfiguration must; every transaction at the bench's OCRAM model legal and below 0x10000.
+localparam [15:0] OC_H_HELLO = 16'h0000, OC_H_LINE = 16'h0008, OC_H_IDX3 = 16'h001C, OC_C_HELLO = 16'h0080;
+localparam [31:0] OC_ARMED = 32'h4F43_0000, OC_STOP = 32'h5154_0000, OC_RUN = 32'h1000_0000;
+task automatic oc_wait(input [31:0] want, input integer us, output integer ok);
+	reg [31:0] v;
+	integer n;
+	begin
+		ok = 0; n = 0;
+		while (!ok && n < us * 10) begin
+			dut.hps.ocram_peek(OC_C_HELLO, v);
+			if (v === want) ok = 1; else begin #100; n = n + 1; end
+		end
+	end
+endtask
+task automatic ocram_path;
+	reg [31:0] d;
+	integer ok, w0, r0;
+	begin
+		rd(GPI, d);  expect1("GPI[26] the OCRAM floor present", d[26], 1'b1);
+		w0 = dut.hps.ocram_wr; r0 = dut.hps.ocram_rd;
+		dut.hps.ocram_poke(OC_H_HELLO, 32'd0);
+		dut.hps.ocram_poke(OC_H_LINE, 32'd0);
+		dut.hps.ocram_poke(OC_H_IDX3, 32'd0);
+		dut.hps.ocram_poke(OC_C_HELLO, 32'd0);
+		wr(GPO, IOVIEW);
+		wr(GPO, IOVIEW | OC_RUN);
+		oc_wait(OC_ARMED, 2000, ok);
+		expect1("OCRAM: RUN's rising store, then C_HELLO ARMED", ok[0], 1'b1);
+		dut.hps.ocram_poke(OC_H_HELLO, 32'h4F43_25DE);
+		oc_wait(32'h4F43_25DE, 2000, ok);
+		expect1("OCRAM: the host's nonce echoed in C_HELLO", ok[0], 1'b1);
+		wr(GPO, IOVIEW);
+		oc_wait(OC_STOP, 2000, ok);
+		expect1("OCRAM: RUN dropped, the stop proof (C_HELLO STOP)", ok[0], 1'b1);
+		expect1("OCRAM: the master wrote and read through fpga2hps",
+		        (dut.hps.ocram_wr - w0 > 0) && (dut.hps.ocram_rd - r0 > 0), 1'b1);
+		expect32("OCRAM: transactions at or above 0x10000, unaligned or with a bad attribute", dut.hps.ocram_bad, 32'd0);
+		$display("  ok OCRAM: %0d writes, %0d reads through de25_f2h_ocram", dut.hps.ocram_wr - w0, dut.hps.ocram_rd - r0);
+	end
+endtask
+`endif
 
 // the H2F bridge: the answer-all stub reads 0xDEADBEEF across 128 bits and takes stores, OKAY, IDs echoed
 task automatic h2f_check(input string when);
@@ -1111,6 +1170,9 @@ initial begin
 	$display("  ok the warm-reset handshake acknowledged in %0d bridge cycles", cyc);
 `ifdef MISTER_DE25_VIDEO
 	video_path;
+`ifdef MISTER_OCRAM
+	ocram_path;
+`endif
 	wr(FB + 'h08, 32'd1);   // the stream on through the warm reboot below
 	frames(3);
 `endif

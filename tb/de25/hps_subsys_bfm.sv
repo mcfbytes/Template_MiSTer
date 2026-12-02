@@ -466,6 +466,84 @@ assign f2sdram_rresp = '0;
 assign f2sdram_rvalid = '0;
 assign f2sdram_wready = '1;
 `endif
+`ifdef MISTER_OCRAM
+// The fpga2hps port as the Agilex 5 OCRAM's first 64 KiB (MISTER_OCRAM): 256-bit lines, AW and W taken when both are
+// valid, B and R one to four port cycles later. Every transaction is counted; ocram_bad counts one at or above 0x10000,
+// unaligned, not a single 32-bit INCR beat, not non-secure (AxPROT 3'b010), with AxCACHE other than 0, AxDOMAIN
+// other than System or a WSTRB other than the address's four bytes. The host reads and writes words with ocram_peek
+// and ocram_poke, as its Device mapping does.
+reg [255:0] ocm [0:2047];
+integer     ocram_wr = 0, ocram_rd = 0, ocram_bad = 0;
+reg         o_bv = 1'b0, o_rv = 1'b0, o_aw = 1'b0, o_ar = 1'b0;
+reg  [37:0] o_ra = 38'd0;
+reg [255:0] o_rd = 256'd0;
+integer     o_bw = 0, o_rw = 0, oi;
+initial for (oi = 0; oi < 2048; oi = oi + 1) ocm[oi] = 256'd0;
+task automatic ocram_peek(input [15:0] off, output [31:0] v);
+	v = ocm[off[15:5]][{off[4:2], 5'd0} +: 32];
+endtask
+task automatic ocram_poke(input [15:0] off, input [31:0] v);
+	ocm[off[15:5]][{off[4:2], 5'd0} +: 32] = v;
+endtask
+function automatic bit o_attr_bad(input [37:0] a, input [7:0] len, input [2:0] size, input [1:0] burst,
+                                  input [2:0] prot, input [3:0] cache, input [1:0] domain);
+	o_attr_bad = a >= 38'h10000 || a[1:0] != 2'b00 || len != 8'd0 || size != 3'b010 || burst != 2'b01 ||
+	             prot != 3'b010 || cache != 4'b0000 || domain != 2'b11;
+endfunction
+always @(posedge fpga2hps_clk_clk) begin
+	if (fpga2hps_rst_reset) begin
+		o_bv <= 1'b0; o_rv <= 1'b0; o_aw <= 1'b0; o_ar <= 1'b0;
+	end
+	else begin
+		// a write: AW and W together (the adapter's master raises both at once), held until both readies
+		if (fpga2hps_awvalid && fpga2hps_wvalid && !o_aw) begin
+			o_aw <= 1'b1;
+			ocram_wr = ocram_wr + 1;
+			if (o_attr_bad(fpga2hps_awaddr, fpga2hps_awlen, fpga2hps_awsize, fpga2hps_awburst, fpga2hps_awprot,
+			               fpga2hps_awcache, fpga2hps_awdomain) ||
+			    fpga2hps_wstrb != (32'hF << {fpga2hps_awaddr[4:2], 2'b00}) || !fpga2hps_wlast) begin
+				ocram_bad = ocram_bad + 1;
+				$display("FAIL bfm fpga2hps: a bad write at 0x%010h (strobes %08h) at %0t", fpga2hps_awaddr, fpga2hps_wstrb, $time);
+			end
+			else ocm[fpga2hps_awaddr[15:5]][{fpga2hps_awaddr[4:2], 5'd0} +: 32] = fpga2hps_wdata[{fpga2hps_awaddr[4:2], 5'd0} +: 32];
+			o_bw <= 1 + ($urandom % 4);
+		end
+		else if (o_aw && !o_bv) begin
+			if (o_bw <= 1) o_bv <= 1'b1; else o_bw <= o_bw - 1;
+		end
+		if (o_bv && fpga2hps_bready) begin o_bv <= 1'b0; o_aw <= 1'b0; end
+		// a read
+		if (fpga2hps_arvalid && !o_ar) begin
+			o_ar <= 1'b1;
+			ocram_rd = ocram_rd + 1;
+			if (o_attr_bad(fpga2hps_araddr, fpga2hps_arlen, fpga2hps_arsize, fpga2hps_arburst, fpga2hps_arprot,
+			               fpga2hps_arcache, fpga2hps_ardomain)) begin
+				ocram_bad = ocram_bad + 1;
+				$display("FAIL bfm fpga2hps: a bad read at 0x%010h at %0t", fpga2hps_araddr, $time);
+			end
+			o_ra <= fpga2hps_araddr;
+			o_rw <= 1 + ($urandom % 4);
+		end
+		else if (o_ar && !o_rv) begin
+			if (o_rw <= 1) begin o_rv <= 1'b1; o_rd <= ocm[o_ra[15:5]]; end else o_rw <= o_rw - 1;
+		end
+		if (o_rv && fpga2hps_rready) begin o_rv <= 1'b0; o_ar <= 1'b0; end
+	end
+end
+assign fpga2hps_awready = fpga2hps_awvalid && fpga2hps_wvalid && !o_aw;
+assign fpga2hps_wready = fpga2hps_awvalid && fpga2hps_wvalid && !o_aw;
+assign fpga2hps_bid = '0;
+assign fpga2hps_bresp = '0;
+assign fpga2hps_bvalid = o_bv;
+assign fpga2hps_arready = fpga2hps_arvalid && !o_ar;
+assign fpga2hps_rid = '0;
+assign fpga2hps_rdata = o_rd;
+assign fpga2hps_rresp = '0;
+assign fpga2hps_rlast = 1'b1;
+assign fpga2hps_rvalid = o_rv;
+assign fpga2hps_buser = '0;
+assign fpga2hps_ruser = '0;
+`else
 assign fpga2hps_awready = '1;
 assign fpga2hps_wready = '1;
 assign fpga2hps_bid = '0;
@@ -479,6 +557,7 @@ assign fpga2hps_rlast = '0;
 assign fpga2hps_rvalid = '0;
 assign fpga2hps_buser = '0;
 assign fpga2hps_ruser = '0;
+`endif
 assign hps2fpga_awid = h_awid;
 assign hps2fpga_awaddr = h_awaddr;
 assign hps2fpga_awlen = h_awlen;

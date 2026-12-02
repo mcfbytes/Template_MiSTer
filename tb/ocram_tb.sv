@@ -82,6 +82,15 @@ module ocram_tb;
 localparam integer POLLC = `MISTER_OCRAM_POLL;
 localparam integer MARKC = `MISTER_OCRAM_MARK;
 
+// the board's mailbox base (sys/ocram_axi.sv's LW_OCRAM_AXI_HI) and AxPROT's non-secure bit: with MISTER_DE25 the
+// Agilex 5's 0x0 and always non-secure, the GPO 27 knob inert; else the Cyclone V's 0xFFFF_0000 and the knob's
+`ifdef MISTER_DE25
+localparam [15:0] AXI_HI = 16'h0000;
+localparam        NS_FIXED = 1;
+`else
+localparam [15:0] AXI_HI = 16'hFFFF;
+localparam        NS_FIXED = 0;
+`endif
 localparam [15:0] H_HELLO = 16'h0000;
 localparam [15:0] H_BIND  = 16'h0004;
 localparam [15:0] H_LINE  = 16'h0008;
@@ -1098,10 +1107,10 @@ always @(posedge clk) begin
 	if (awvalid) begin
 		if (awlen !== 4'd0 || awsize !== 3'b010 || awburst !== 2'b01 || awlock !== 2'b00 ||
 		    awcache !== 4'b0000 || awuser !== 5'd0 || awid !== 8'd0) merr("a write address constant");
-		if (awaddr[31:16] !== 16'hFFFF) merr("AWADDR's upper half");
+		if (awaddr[31:16] !== AXI_HI) merr("AWADDR's upper half");
 		if (!((awaddr[15:0] >= 16'h0080 && awaddr[15:0] <= 16'h00FF) || in_evt(awaddr[15:0])))
 			merr("AWADDR outside the fabric half and the EVT span");
-		if (awprot !== {1'b0, exp_ns[0], 1'b0}) merr("AWPROT");
+		if (awprot !== {1'b0, exp_ns[0] | NS_FIXED[0], 1'b0}) merr("AWPROT");
 	end
 	if (wvalid) begin
 		if (wstrb !== 4'hF || wlast !== 1'b1 || wid !== 8'd0) merr("a write data constant");
@@ -1109,7 +1118,7 @@ always @(posedge clk) begin
 	if (arvalid) begin
 		if (arlen !== 4'd0 || arsize !== 3'b010 || arburst !== 2'b01 || arlock !== 2'b00 ||
 		    arcache !== 4'b0000 || aruser !== 5'd0 || arid !== 8'd0) merr("a read address constant");
-		if (araddr[31:16] !== 16'hFFFF) merr("ARADDR's upper half");
+		if (araddr[31:16] !== AXI_HI) merr("ARADDR's upper half");
 		if (!(araddr[15:0] === H_HELLO || araddr[15:0] === H_BIND || araddr[15:0] === H_LINE ||
 		      araddr[15:0] === H_IDX2 || araddr[15:0] === H_IDX3 || araddr[15:0] === H_IDX4 ||
 		      (SEC_B && araddr[15:0] === H_SECTOR) ||
@@ -1117,7 +1126,7 @@ always @(posedge clk) begin
 		      (FIO_B && (araddr[15:0] === H_IDX1 || araddr[15:0] === H_MARK1 || in_fio(araddr[15:0]))) ||
 		      in_osd(araddr[15:0]) || in_ts(araddr[15:0])))
 			merr("ARADDR outside the control page's host half and the ring spans");
-		if (arprot !== {1'b0, exp_ns[0], 1'b0}) merr("ARPROT");
+		if (arprot !== {1'b0, exp_ns[0] | NS_FIXED[0], 1'b0}) merr("ARPROT");
 	end
 
 	// transaction starts and completions
@@ -1930,6 +1939,20 @@ endtask
 task case13;
 	integer d0, mr0;
 	begin
+`ifdef MISTER_DE25
+		$display("-- AxPROT (MISTER_DE25): always non-secure; GPO 27 = 0 arms with secure refused");
+		reset_floor;
+		mode = M_SECURE_REFUSE;
+		zero_page;
+		poke(H_LINE, 32'd0); poke(H_IDX3, 32'd0);
+		mr0 = m_rd_err; d0 = 0;
+		run_edge(0, 0);
+		wait_armed(1000, ok);
+		check("GPO 27 = 0: still non-secure, and it arms", ok, 1);
+		check("no read error", m_rd_err - mr0 + d0, 0);
+		check("every AxPROT was 3'b010", mon_err, 0);
+		mode = M_NORMAL;
+`else
 		$display("-- AxPROT: GPO 27 = 0 is secure; with secure refused it never arms, and the errors count");
 		reset_floor;
 		mode = M_SECURE_REFUSE;
@@ -1951,6 +1974,7 @@ task case13;
 		check("GPO 27 = 1: non-secure, and it arms", ok, 1);
 		check("every AxPROT was 3'b010", mon_err, 0);
 		mode = M_NORMAL;
+`endif
 	end
 endtask
 `endif

@@ -24,7 +24,9 @@
 //  * The valids are combinational from the state register and hold their payloads (off_q, wdata_q) until each
 //    ready; the response readies are high in the response states. Write: AWVALID and WVALID together, then BREADY.
 //    Read: ARVALID until ARREADY, then RREADY.
-//  * Every address is {16'hFFFF, off_q}: it cannot address anything but the mailbox. tb/static.sh holds it.
+//  * Every address is {LW_OCRAM_AXI_HI, off_q}: it cannot address anything but the mailbox. tb/static.sh holds it.
+//    LW_OCRAM_AXI_HI is the board's mailbox base: 16'hFFFF on the Cyclone V (OCRAM at 0xFFFF_0000), 16'h0000 on the
+//    Agilex 5 (OCRAM at 0x0, behind sys/de25/de25_f2h_ocram.sv). The 16-bit offset is the whole reach either way.
 //  * hrst_q gates starting only: a transaction in flight is never abandoned at the reset's rise, and one still
 //    unanswered in the cycle the level falls (hrst_fall) is dropped.
 
@@ -83,6 +85,12 @@ module ocram_axi
 	output wire        rready
 );
 
+`ifdef MISTER_DE25
+`define LW_OCRAM_AXI_HI 16'h0000
+`else
+`define LW_OCRAM_AXI_HI 16'hFFFF
+`endif
+
 localparam [2:0] E_IDLE = 3'd0, E_WR = 3'd1, E_BRSP = 3'd2, E_AR = 3'd3, E_RRSP = 3'd4;
 
 reg  [2:0]  est = E_IDLE;
@@ -134,8 +142,8 @@ end
 assign awid    = 8'd0;
 assign wid     = 8'd0;
 assign arid    = 8'd0;
-assign awaddr  = {16'hFFFF, off_q};    // the constant upper half: OCRAM and nothing else
-assign araddr  = {16'hFFFF, off_q};
+assign awaddr  = {`LW_OCRAM_AXI_HI, off_q};    // the constant upper half: OCRAM and nothing else
+assign araddr  = {`LW_OCRAM_AXI_HI, off_q};
 assign awlen   = 4'd0;
 assign arlen   = 4'd0;
 assign awsize  = 3'b010;               // a 32-bit word
@@ -148,8 +156,15 @@ assign awcache = 4'b0000;
 assign arcache = 4'b0000;
 assign awuser  = 5'd0;
 assign aruser  = 5'd0;
+`ifdef MISTER_DE25
+// Non-secure on the Agilex 5 whatever the DIAG knob: the SPL opens OCRAM to non-secure masters, and whether a secure
+// fpga2hps access is admitted is unverified.
+assign awprot  = {1'b0, 1'b1, 1'b0};   // {instruction, non-secure, privileged}
+assign arprot  = {1'b0, 1'b1, 1'b0};
+`else
 assign awprot  = {1'b0, ns, 1'b0};     // {instruction, non-secure, privileged}: secure unless the DIAG knob
 assign arprot  = {1'b0, ns, 1'b0};
+`endif
 assign wdata   = wdata_q;
 assign wstrb   = 4'hF;
 assign wlast   = 1'b1;
@@ -161,5 +176,6 @@ assign rready  = (est == E_RRSP);
 
 endmodule
 
+`undef LW_OCRAM_AXI_HI
 `default_nettype wire
 `endif

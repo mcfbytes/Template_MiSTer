@@ -236,7 +236,7 @@ fi
 if [ -z "$LW_TB_INNER" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]'; then
   if [ -n "$LW_TB_IMAGE" ]; then
     sh tb/offstate.sh --extract   # arm S's upstream tree: the container has no git
-    exec docker run --rm -u "$(id -u):$(id -g)" -e LW_TB_OUT -e LW_TB_ARMS -e LW_TB_QUICK -e LW_TB_SEEDS -e LW_TB_DIAG -e LW_TB_JOBS -e LW_TB_HRUN -e LW_TB_INNER=1 -v "$PWD:/w" -w /w \
+    exec docker run --rm -u "$(id -u):$(id -g)" -e LW_TB_OUT -e LW_TB_ARMS -e LW_TB_QUICK -e LW_TB_SEEDS -e LW_TB_DIAG -e LW_TB_JOBS -e LW_TB_OCRAM_DEFS -e LW_TB_HRUN -e LW_TB_INNER=1 -v "$PWD:/w" -w /w \
       "$LW_TB_IMAGE" sh tb/run.sh
   fi
   echo "tb/run.sh: needs Icarus Verilog >= 12 on PATH, or LW_TB_IMAGE set to an image with it" >&2; exit 2
@@ -341,7 +341,9 @@ fioc() {
   done
 }
 
-# ocram LOG: arm O. The bench compiles once per shape (with DIAG; the OSD shape, the OSD + SECTOR shape, the download
+# ocram LOG: arm O (LW_TB_OCRAM_DEFS adds defines to every shape: -DMISTER_DE25 runs it as the DE25 build, the
+# mailbox at 0x0 and AxPROT always non-secure, the download shapes with MISTER_LW as that build always has it).
+# The bench compiles once per shape (with DIAG; the OSD shape, the OSD + SECTOR shape, the download
 # shape and the OSD + SECTOR + mount slots shape, each at two clk_sys rates; the mount shape once more with MISTER_LW,
 # its cores behind lw_save_mux, for M6's stale ack), each plain and
 # with the crossing cells' delay models, runs under every seed of LW_TB_SEEDS, then verilator lints
@@ -363,7 +365,10 @@ ocram() {
         mnt33) D="$OCM -DOCRAM_TB_SYS_HP_PS=14762";; mnt20) D="$OCM -DOCRAM_TB_SYS_HP_PS=25000";;
         mntlw33) D="$OCM -DMISTER_LW -DOCRAM_TB_SYS_HP_PS=14762";; esac
       d=""; [ "$m" = cdc ] && d=-DLW_TB_CDC
+      D="$D ${LW_TB_OCRAM_DEFS:-}"
       F=$OCB; case $c in fio*) F="$OCB sys/lw_lane.sv sys/hps_io.sv";; mntlw*) F="$OCB sys/lw_blk_mux.sv";; esac
+      # the DE25 build always defines MISTER_LW, and hps_io declares its flag registers under it there
+      case "$c ${LW_TB_OCRAM_DEFS:-}" in fio*MISTER_DE25*) D="$D -DMISTER_LW";; esac
       echo "-- the bench compiles ($c, $m)" >> "$1"
       if iverilog -g2012 $D $d -I sys -s ocram_tb -o "$O/ocramO_${c}_$m.vvp" $F > "$O/ocramO_${c}_$m.err" 2>&1; then
         echo "pass bench: compiles ($c, $m)" >> "$1"; n=$((n + 1))

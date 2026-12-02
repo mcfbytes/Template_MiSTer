@@ -797,16 +797,16 @@ wire [12:0] lw_osd_addr;
 wire  [7:0] lw_osd_byte;
 `endif
 `ifdef MISTER_OCRAM
-// f2h_irq[11] = the OCRAM EVT ring's line, framework ordinal 4 (GIC SPI 51); f2h_irq[12] = the download ring's
-// mark line, ordinal 5 (GIC SPI 52), 0 without MISTER_OCRAM_FIO.
+// f2h_irq[11] = the OCRAM EVT ring's line, framework ordinal 4 (GIC SPI 51 on the DE10); f2h_irq[12] = the download
+// ring's mark line, ordinal 5 (GIC SPI 52 on the DE10), 0 without MISTER_OCRAM_FIO.
 wire [63:0] f2h_irq = {51'd0, ocram_mline, ocram_line, lw_lines, 6'd0, video_sync, HDMI_TX_VS};
 `else
 wire [63:0] f2h_irq = {53'd0, lw_lines, 6'd0, video_sync, HDMI_TX_VS};
 `endif
 `else
 `ifdef MISTER_OCRAM
-// f2h_irq[11] = the OCRAM EVT ring's line, framework ordinal 4 (GIC SPI 51); f2h_irq[12] = the download ring's
-// mark line, ordinal 5 (GIC SPI 52), 0 without MISTER_OCRAM_FIO.
+// f2h_irq[11] = the OCRAM EVT ring's line, framework ordinal 4 (GIC SPI 51 on the DE10); f2h_irq[12] = the download
+// ring's mark line, ordinal 5 (GIC SPI 52 on the DE10), 0 without MISTER_OCRAM_FIO.
 wire [63:0] f2h_irq = {51'd0, ocram_mline, ocram_line, 9'd0, video_sync, HDMI_TX_VS};
 `else
 wire [63:0] f2h_irq = {video_sync,HDMI_TX_VS};

@@ -82,7 +82,8 @@
 #      default parameters (one instance each, every generate branch), for the post-fit pair count to compare.
 # Then, once, the OCRAM floor's addresses, in hps_ocram_master.sv and its layers (ocram_axi.sv, ocram_arb.sv,
 # ocram_evt_wr.sv) with both OCRAM macros:
-#  11. Every araddr and awaddr is one assignment of {16'hFFFF, off_q} (ocram_axi); off_q's one source is t_off,
+#  11. Every araddr and awaddr is one assignment of {16'hFFFF, off_q} (ocram_axi; {16'h0000, off_q} with MISTER_DE25,
+#      the DE25's base, the offset checks below run on that text too); off_q's one source is t_off,
 #      which ocram_arb assigns only from its ports' offsets; every port offset the master connects is a control
 #      localparam (all below 0x100, every declaration of one the same value), hj_off(hj_k) or poll_off (each a control
 #      localparam), a consumer's offset, or the writer's off, which is C_IDX3 or evt_off, whose one assignment is
@@ -1068,11 +1069,15 @@ check(re.search(r"localparam \[ 15 : 0 \] FIO_BASE = \( FIO_RING = = 32'd13 \) \
       re.search(r"FIO_RING > = 2 & & FIO_RING < = 10 \) \| \| FIO_RING = = 13 \) \) \) begin : g_fio_geometry",
                 ODTXT),
       'hps_ocram_rx: FIO_BASE/FIO_WORDS are not 0x1000 or 0x7000 and 2^FIO_RING under the 2-10-or-13 guard')
-for OT_, OWHO in ((OTXT, 'DIAG'), (OSTXT, 'SECTOR')):
+# the DE25 build (MISTER_DE25): the same files, the mailbox's base 0x0 behind sys/de25/de25_f2h_ocram.sv
+O25TXT = ' '.join(' '.join(tokens(pp(f_, OCMACS + ['MISTER_DE25']))) for f_ in OCFILES)
+O25STXT = ' '.join(' '.join(tokens(pp(f_, OCMACS_SEC + ['MISTER_DE25']))) for f_ in OCFILES)
+for OT_, OWHO, HI_ in ((OTXT, 'DIAG', 'FFFF'), (OSTXT, 'SECTOR', 'FFFF'), (O25TXT, 'DE25 DIAG', '0000'),
+                       (O25STXT, 'DE25 SECTOR', '0000')):
     for r_ in ('araddr', 'awaddr'):
-        check(len(re.findall(r"assign %s = \{ 16'hFFFF , off_q \} ;" % r_, OT_)) == 1 and
+        check(len(re.findall(r"assign %s = \{ 16'h%s , off_q \} ;" % (r_, HI_), OT_)) == 1 and
               len(re.findall(r"\b%s = " % r_, OT_)) == 1,
-              'hps_ocram_master (%s): ' % OWHO + '%s is not one {16''hFFFF, off_q} assignment' % r_)
+              'hps_ocram_master (%s): ' % OWHO + '%s is not one {16''h%s, off_q} assignment' % (r_, HI_))
     check(re.findall(r"off_q < = (\w+) ;", OT_) == ['t_off'],
           'hps_ocram_master (%s): ' % OWHO + 'off_q has another source than t_off: %s' % re.findall(r"off_q < = (\w+) ;", OT_))
     # ocram_arb: t_off is its idle default or one port's own offset
