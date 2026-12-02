@@ -100,6 +100,10 @@ always @(posedge clk_vid) begin
 	end
 end
 
+`ifdef MISTER_DE25
+reg ce_x4o, ce_x2o;
+reg [1:0] sd_line;
+`endif
 Hq2x #(.LENGTH(LENGTH), .HALF_DEPTH(HALF_DEPTH)) Hq2x
 (
 	.clk(clk_vid),
@@ -119,7 +123,9 @@ Hq2x #(.LENGTH(LENGTH), .HALF_DEPTH(HALF_DEPTH)) Hq2x
 reg  [7:0] pix_out_cnt = 0;
 wire [7:0] pc_out = pix_out_cnt + 1'b1;
 
+`ifndef MISTER_DE25
 reg ce_x4o, ce_x2o;
+`endif
 always @(posedge clk_vid) begin
 	reg hs;
 
@@ -140,7 +146,9 @@ always @(posedge clk_vid) begin
 	end
 end
 
+`ifndef MISTER_DE25
 reg [1:0] sd_line;
+`endif
 reg [3:0] vbo;
 reg [3:0] vso;
 reg [8:0] hbo;
