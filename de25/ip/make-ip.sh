@@ -9,7 +9,9 @@
 # REF_MHZ (default 50): the frequency of V16 (CLOCK1_50), the reference of every PLL the shell adds (pll_ddr, pll_pix
 # and pll_audio) and of a core's `pll`. The board manual says 50; Altera's baseline sets its own PLL for 100. It is
 # the one number to change if the pin is measured otherwise; the clock gate below does not use it.
-# CORE_MHZ (default "20", the Template's rtl/pll.v): the core's `pll` outputs, one frequency per outclk, in order.
+# CORE_MHZ (default "20", the Template's rtl/pll.v): the core's `pll` outputs, one frequency per outclk, in order. An
+# entry may carry a phase, `F@Pps` (the clock at F MHz, P ps after the others' rising edge, whole ps; the IP takes
+# the nearest step of its VCO): a core's SDRAM_CLK, e.g. "85.909091 85.909091@2909ps" (de25_sdram_clk.sv).
 #
 # The IOPLLs (altera_iopll, "IOPLL Altera IP"), each Integer-N, direct compensation, with a locked output and no
 # reconfiguration port (the parameters are the baseline's sys_pll.ip's, its src/ip/), ports refclk, rst, outclk_N,
@@ -44,7 +46,13 @@ REF_MHZ=${1:-50}
 CORE_MHZ=${2:-20}
 case $REF_MHZ in ''|*[!0-9.]*) echo "$prog: REF_MHZ '$REF_MHZ' is not a frequency in MHz" >&2; exit 1;; esac
 for f in $CORE_MHZ; do
-	case $f in *[!0-9.]*) echo "$prog: CORE_MHZ '$CORE_MHZ' is not a list of frequencies in MHz" >&2; exit 1;; esac
+	case $f in
+		*@*ps) fq=${f%@*}; ph=${f#*@}; ph=${ph%ps}
+			case $fq in ''|*[!0-9.]*) fq=bad;; esac
+			case $ph in ''|*[!0-9]*) ph=bad;; esac
+			[ "$fq" != bad ] && [ "$ph" != bad ] || { echo "$prog: CORE_MHZ entry '$f' is not F@Pps (MHz, whole ps)" >&2; exit 1; };;
+		''|*[!0-9.]*) echo "$prog: CORE_MHZ '$CORE_MHZ' is not a list of frequencies in MHz, each optionally F@Pps" >&2; exit 1;;
+	esac
 done
 echo "$prog: PLL reference (V16) $REF_MHZ MHz"
 ls *_DE25.qpf >/dev/null 2>&1 || { echo "$prog: run from the project root (no *_DE25.qpf here)" >&2; exit 1; }

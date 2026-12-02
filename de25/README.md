@@ -23,6 +23,9 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/de25_banks.txt` | each of those pins' bank and VCCIO and the baseline's signal there (the baseline's .pin; HDMI: ours) |
 | `de25/de25.sdc`, `de25/de25_lw.sdc` | clocks and the shell's constraints; the crossings' bounds are `sys/lw_bridge.sdc`'s |
 | `de25/ip/make-ip.sh` | writes the shell's IP variants with `ip-deploy` (the clock gate, the four IOPLLs); the script is their source |
+| `sys/de25/de25_sdram_clk.sv` | the core's `SDRAM_CLK`: a PLL output (its phase from `de25/core_mhz`'s `F@Pps`) to the pin, in place of `altddio_out` |
+| `de25/rtl/ram_a5.{vhd,sv}` | Agilex 5 drop-ins for MiSTer's `spram`, `spram_sz`, `dpram`, `dpram_dif`, `dpram_difclk` (M20K, same names and ports) |
+| `de25/tools/{quartus-run.sh,udev-stub.c,quartus-image.sh,quartus-26.3.0.114.sha1}` | the pinned Quartus container's runner, its libudev stub, its image recipe and the installers' checksums |
 | `sys/de25/de25_fb_scan.sv` | the scan-out block's words to `ascal`'s framebuffer nets at a frame boundary; STATUS's inputs |
 | `sys/de25/de25_hdmi_out.sv` | the ADV7513: its init table over I2C (re-walks, the host's `0xBA`, the readback), the pixel bus registers, the forwarded clock |
 | `sys/de25/ddr_axi4.sv` | the one fabric master into HPS DDR: ram1, ram2, vbuf onto F2SDRAM (FB's) |
@@ -99,7 +102,7 @@ a 100 MHz board, so the host can refuse it. PASS covers `clk_br` only: on a boar
 generation's frequency, the port's free domain also runs before the host refuses the image, with `pll_ddr`
 at twice its frequency (its reference is `clk_br`), and nothing times that.
 
-It runs through the Buildroot tree's `fpga/de25-base/tools/quartus-run.sh` (`QUARTUS_RUN`) with the pinned image
+It runs through `de25/tools/quartus-run.sh` (`QUARTUS_RUN`, this tree's own) with the pinned image
 (`QUARTUS_IMAGE`, default `de25/quartus-pro:26.3.0.114-agilex5`; the `check` step refuses another Quartus build).
 Products in `output_files/`: the HPS-first core image (`<rev>.core.rbf`, or `<rev>.core.core.rbf` if 26.3 doubles
 the token: the `pfg` step records which in `<rev>.rbf-name`, and that file is the one the loader is given), its
@@ -123,6 +126,16 @@ make-ip.sh's one parameter, the V16 frequency the PLLs are made for), `lw_map_ge
 output on the baseline's own reports; `tb/de25/manifest.sh` reproduces it and checks the schema, and lint checks it.
 After the fit, the `compile` step runs lint-a5.sh's post-fit mode (`<rev>.lint.txt`). `build_id.v` is written by the `prep` step
 (the DE10's `sys/build_id.tcl` is not run).
+
+
+### Quartus container
+
+`de25/tools/quartus-run.sh COMMAND...` runs a command in the pinned image with the current directory at `/w`, under
+your uid, and a stub libudev (`udev-stub.c`, built into the gitignored `.quartus-run/`; without it FlexLM aborts in
+the container). A compile needs your own licence file(s) (`QUARTUS_LICENSE`, colon-separated) and the NIC ID they
+were issued for (`QUARTUS_MAC`); the licences are node-locked, so none is kept or named in this tree.
+`de25/tools/quartus-image.sh DIR` builds the image from Altera's installers, checked against
+`quartus-26.3.0.114.sha1`.
 
 ## Clocks and resets
 

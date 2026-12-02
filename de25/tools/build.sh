@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds a DE25-Nano core: the Quartus Prime Pro 26.3 flow of de25/README.md, run through the Buildroot tree's
-# quartus-run.sh (called, never copied), then the HPS IO hash and the core's manifest.
+# Builds a DE25-Nano core: the Quartus Prime Pro 26.3 flow of de25/README.md, run through de25/tools/quartus-run.sh
+# (the pinned container), then the HPS IO hash and the core's manifest.
 #
 # usage: de25/tools/build.sh [--from STEP] [--to STEP] [--ipgen-only] [--no-asm] [--detached] [REVISION]
 #   REVISION      the project revision, default Template_DE25 (the project is the .qpf of that name)
@@ -14,7 +14,7 @@
 #   QUARTUS_IMAGE    the pinned image, default de25/quartus-pro:26.3.0.114-agilex5 (`check` refuses another build)
 #   QUARTUS_LICENSE  licence file(s), colon-separated, as quartus-run.sh takes them (a compile needs them)
 #   QUARTUS_MAC      the NIC ID the licence was issued for, as quartus-run.sh takes it
-#   QUARTUS_RUN      the Buildroot tree's fpga/de25-base/tools/quartus-run.sh (required for the container steps)
+#   QUARTUS_RUN      the container runner, default de25/tools/quartus-run.sh (used by the container steps)
 #   DE25_EXPECT_HPS_IO_HASH  if set, the build FAILS when the measured HPS IO hash differs (no default: the
 #                    hash is a measurement until the base generation's value is confirmed)
 #   DE25_REFCLK_MHZ  the frequency of V16 the PLLs are generated for, make-ip.sh's one parameter (default 50);
@@ -85,7 +85,7 @@ GEN1_OFFSET=0x6A374
 
 : "${QUARTUS_IMAGE:=de25/quartus-pro:26.3.0.114-agilex5}"
 export QUARTUS_IMAGE
-: "${QUARTUS_RUN:=}"
+: "${QUARTUS_RUN:=$root/de25/tools/quartus-run.sh}"
 PINNED_BUILD="Version 26.3.0 Build 114"
 
 if [ "$detached" = 1 ]; then
