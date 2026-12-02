@@ -98,6 +98,9 @@ begin
 end
 endfunction
 
+`ifdef MISTER_DE25
+reg [AWIDTH:0] offs;
+`endif
 hq2x_in #(.LENGTH(LENGTH), .DWIDTH(DWIDTH)) hq2x_in
 (
 	.clk(clk),
@@ -145,7 +148,9 @@ end
 
 wire [DWIDTH:0] blend_result = HALF_DEPTH ? rgb2h(blend_result_pre) : blend_result_pre[DWIDTH:0];
 
+`ifndef MISTER_DE25
 reg [AWIDTH:0] offs;
+`endif
 always @(posedge clk) begin
 	reg old_reset_line;
 	reg old_reset_frame;
@@ -306,7 +311,11 @@ module Blend
 	input  [23:0] D,
 	input  [23:0] F,
 	input  [23:0] H,
+`ifdef MISTER_DE25
+	output reg [23:0] Result
+`else
 	output [23:0] Result
+`endif
 );
 
 	localparam BLEND1 = 7'b110_10_00; // (A * 12 + B * 4        ) >> 4

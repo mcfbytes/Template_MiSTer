@@ -93,6 +93,9 @@ always @(posedge clk) begin
 	end
 end
 
+`ifdef MISTER_DE25
+wire [15:0] al, ar, audio_l_pre, audio_r_pre;
+`endif
 i2s i2s
 (
 	.reset(reset),
@@ -276,7 +279,9 @@ DC_blocker dcb_r
 	.dout(adr)
 );
 
+`ifndef MISTER_DE25
 wire [15:0] al, audio_l_pre;
+`endif
 aud_mix_top audmix_l
 (
 	.clk(clk),
@@ -293,7 +298,9 @@ aud_mix_top audmix_l
 	.out(al)
 );
 
+`ifndef MISTER_DE25
 wire [15:0] ar, audio_r_pre;
+`endif
 aud_mix_top audmix_r
 (
 	.clk(clk),

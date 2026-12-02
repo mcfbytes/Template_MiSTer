@@ -24,12 +24,14 @@
 // INSTEAD of its own dpram.vhd; the DE10 project keeps its own. Every port here is required (Verilog has no port
 // defaults: the VHDL entities supply them). Behaviour, altera_syncram in M20K:
 //   a5_spram_sz       one port, one clock; read data one clock after the address (output unregistered, as altsyncram's
-//                     UNREGISTERED), read-during-write returns the new data (as the originals' NEW_DATA); `enable` was
+//                     UNREGISTERED), read-during-write is DONT_CARE (the originals' NEW_DATA is refused on Agilex 5 single-port RAM: error 272006); `enable` was
 //                     never connected in the originals and is not here; `cs` low reads all ones and blocks the write
-//   a5_dpram          two ports of one width on ONE clock (clock_a; clock_b is not connected). Agilex 5 has no true
+//   a5_dpram          two ports of one width on ONE clock (clock_a; clock_b is not connected), INFERRED (a5_tdp):
+//                     altera_syncram's BIDIR_DUAL_PORT is refused on Agilex 5 (error 272006). Agilex 5 has no true
 //                     dual-port RAM on two clocks (error 22556), so a core that clocks port B otherwise drives
-//                     clock_b with clock_a, or with a clock whose edges coincide with it (the caller's judgement)
-//   a5_dpram_dif      two ports of different widths on one clock
+//                     clock_b with clock_a, or with a clock whose edges coincide with it (the caller's judgement).
+//                     No init file and no registered output (an $error at elaboration says so)
+//   a5_dpram_dif      the same, equal port widths only (anything else is an $error at elaboration)
 //   a5_dpram_difclk   two clocks: port A WRITES on clock0 and port B READS on clock1 (a simple dual-port RAM, the one
 //                     two-clock form M20K has); q_a is 0, wren_b and data_b are not connected
 // The mixed-port read-during-write of a5_dpram and a5_dpram_dif (port A writes the word port B reads in the same
@@ -67,7 +69,7 @@ if (mem_init_file == " ") begin : plain
 		.outdata_aclr_a                ("NONE"),
 		.clock_enable_input_a          ("BYPASS"),
 		.clock_enable_output_a         ("BYPASS"),
-		.read_during_write_mode_port_a ("NEW_DATA_NO_NBE_READ"),
+		.read_during_write_mode_port_a ("DONT_CARE"),
 		.power_up_uninitialized        ("FALSE"),
 		.ram_block_type                ("M20K"),
 		.intended_device_family        ("Agilex 5"),
@@ -89,7 +91,7 @@ end else begin : init
 		.outdata_aclr_a                ("NONE"),
 		.clock_enable_input_a          ("BYPASS"),
 		.clock_enable_output_a         ("BYPASS"),
-		.read_during_write_mode_port_a ("NEW_DATA_NO_NBE_READ"),
+		.read_during_write_mode_port_a ("DONT_CARE"),
 		.power_up_uninitialized        ("FALSE"),
 		.init_file                     (mem_init_file),
 		.ram_block_type                ("M20K"),
@@ -104,6 +106,51 @@ end else begin : init
 	);
 end
 endgenerate
+
+endmodule
+
+
+module a5_tdp #(
+	parameter ABITS = 8,
+	parameter BYTES = 1,
+	parameter BSIZE = 8,
+	parameter INIT  = " "
+) (
+	input  wire                     clock,
+	input  wire [ABITS-1:0]         address_a,
+	input  wire [BYTES*BSIZE-1:0]   data_a,
+	input  wire                     wren_a,
+	input  wire [BYTES-1:0]         byteena_a,
+	output reg  [BYTES*BSIZE-1:0]   q_a,
+	input  wire [ABITS-1:0]         address_b,
+	input  wire [BYTES*BSIZE-1:0]   data_b,
+	input  wire                     wren_b,
+	input  wire [BYTES-1:0]         byteena_b,
+	output reg  [BYTES*BSIZE-1:0]   q_b
+);
+
+// inferred: Quartus Prime Pro maps a single-clock true dual-port RAM of this form to M20K (altera_syncram's own
+// BIDIR_DUAL_PORT is refused on Agilex 5: error 272006). Each port reads the new data of its own write.
+(* ramstyle = "M20K, no_rw_check" *) reg [BYTES*BSIZE-1:0] mem [0:2**ABITS-1];
+integer i;
+
+always @(posedge clock) begin
+	for (i = 0; i < BYTES; i = i + 1) begin
+		if (wren_a && byteena_a[i]) begin
+			mem[address_a][i*BSIZE +: BSIZE] <= data_a[i*BSIZE +: BSIZE];
+			q_a[i*BSIZE +: BSIZE] <= data_a[i*BSIZE +: BSIZE];
+		end else q_a[i*BSIZE +: BSIZE] <= mem[address_a][i*BSIZE +: BSIZE];
+	end
+end
+
+always @(posedge clock) begin
+	for (i = 0; i < BYTES; i = i + 1) begin
+		if (wren_b && byteena_b[i]) begin
+			mem[address_b][i*BSIZE +: BSIZE] <= data_b[i*BSIZE +: BSIZE];
+			q_b[i*BSIZE +: BSIZE] <= data_b[i*BSIZE +: BSIZE];
+		end else q_b[i*BSIZE +: BSIZE] <= mem[address_b][i*BSIZE +: BSIZE];
+	end
+end
 
 endmodule
 
@@ -132,97 +179,20 @@ module a5_dpram #(
 
 localparam BSIZE = (width_a % 8 == 0) ? 8 : width_a;
 
-wire [BYTES-1:0] be_a = byteena_a;
-wire [BYTES-1:0] be_b = byteena_b;
-
 generate
-if (init_file == " ") begin : plain
-	altera_syncram #(
-		.operation_mode                ("BIDIR_DUAL_PORT"),
-		.width_a                       (width_a),
-		.widthad_a                     (widthad_a),
-		.numwords_a                    (2**widthad_a),
-		.width_b                       (width_a),
-		.widthad_b                     (widthad_a),
-		.numwords_b                    (2**widthad_a),
-		.width_byteena_a               (BYTES),
-		.width_byteena_b               (BYTES),
-		.byte_size                     (BSIZE),
-		.address_reg_b                 ("CLOCK0"),
-		.indata_reg_b                  ("CLOCK0"),
-		.wrcontrol_wraddress_reg_b     ("CLOCK0"),
-		.outdata_reg_a                 (outdata_reg_a),
-		.outdata_reg_b                 (outdata_reg_b),
-		.outdata_aclr_a                ("NONE"),
-		.outdata_aclr_b                ("NONE"),
-		.clock_enable_input_a          ("BYPASS"),
-		.clock_enable_input_b          ("BYPASS"),
-		.clock_enable_output_a         ("BYPASS"),
-		.clock_enable_output_b         ("BYPASS"),
-		.read_during_write_mode_port_a ("NEW_DATA_NO_NBE_READ"),
-		.read_during_write_mode_port_b ("NEW_DATA_NO_NBE_READ"),
-		.power_up_uninitialized        ("FALSE"),
-		.ram_block_type                ("M20K"),
-		.intended_device_family        ("Agilex 5"),
-		.lpm_type                      ("altera_syncram")
-	) ram (
-		.clock0    (clock_a),
-		.address_a (address_a),
-		.address_b (address_b),
-		.data_a    (data_a),
-		.data_b    (data_b),
-		.wren_a    (wren_a),
-		.wren_b    (wren_b),
-		.byteena_a (be_a),
-		.byteena_b (be_b),
-		.q_a       (q_a),
-		.q_b       (q_b)
-	);
-end else begin : init
-	altera_syncram #(
-		.operation_mode                ("BIDIR_DUAL_PORT"),
-		.width_a                       (width_a),
-		.widthad_a                     (widthad_a),
-		.numwords_a                    (2**widthad_a),
-		.width_b                       (width_a),
-		.widthad_b                     (widthad_a),
-		.numwords_b                    (2**widthad_a),
-		.width_byteena_a               (BYTES),
-		.width_byteena_b               (BYTES),
-		.byte_size                     (BSIZE),
-		.address_reg_b                 ("CLOCK0"),
-		.indata_reg_b                  ("CLOCK0"),
-		.wrcontrol_wraddress_reg_b     ("CLOCK0"),
-		.outdata_reg_a                 (outdata_reg_a),
-		.outdata_reg_b                 (outdata_reg_b),
-		.outdata_aclr_a                ("NONE"),
-		.outdata_aclr_b                ("NONE"),
-		.clock_enable_input_a          ("BYPASS"),
-		.clock_enable_input_b          ("BYPASS"),
-		.clock_enable_output_a         ("BYPASS"),
-		.clock_enable_output_b         ("BYPASS"),
-		.read_during_write_mode_port_a ("NEW_DATA_NO_NBE_READ"),
-		.read_during_write_mode_port_b ("NEW_DATA_NO_NBE_READ"),
-		.power_up_uninitialized        ("FALSE"),
-		.init_file                     (init_file),
-		.ram_block_type                ("M20K"),
-		.intended_device_family        ("Agilex 5"),
-		.lpm_type                      ("altera_syncram")
-	) ram (
-		.clock0    (clock_a),
-		.address_a (address_a),
-		.address_b (address_b),
-		.data_a    (data_a),
-		.data_b    (data_b),
-		.wren_a    (wren_a),
-		.wren_b    (wren_b),
-		.byteena_a (be_a),
-		.byteena_b (be_b),
-		.q_a       (q_a),
-		.q_b       (q_b)
-	);
-end
+	if (init_file != " ") begin : no_init
+		initial $error("a5_dpram: init_file %s is not supported by the inferred RAM", init_file);
+	end
+	if (outdata_reg_a != "UNREGISTERED" || outdata_reg_b != "UNREGISTERED") begin : no_oreg
+		initial $error("a5_dpram: a registered output is not supported by the inferred RAM");
+	end
 endgenerate
+
+a5_tdp #(.ABITS(widthad_a), .BYTES(BYTES), .BSIZE(BSIZE)) ram (
+	.clock(clock_a),
+	.address_a(address_a), .data_a(data_a), .wren_a(wren_a), .byteena_a(byteena_a), .q_a(q_a),
+	.address_b(address_b), .data_b(data_b), .wren_b(wren_b), .byteena_b(byteena_b), .q_b(q_b)
+);
 
 endmodule
 
@@ -249,89 +219,27 @@ module a5_dpram_dif #(
 	input  wire                      cs_b
 );
 
+// Only equal port widths are provided: a mixed-width true dual-port RAM has no form Quartus Prime Pro 26.3 maps
+// to M20K that this file has been shown to build, so it stops here, by name.
+generate
+	if (addr_width_a != addr_width_b || data_width_a != data_width_b) begin : mixed
+		initial $error("a5_dpram_dif: ports of different widths are not provided on the DE25");
+	end
+	if (mem_init_file != " ") begin : no_init
+		initial $error("a5_dpram_dif: mem_init_file is not supported by the inferred RAM");
+	end
+endgenerate
+
 wire [data_width_a-1:0] qa;
 wire [data_width_b-1:0] qb;
 assign q_a = cs_a ? qa : {data_width_a{1'b1}};
 assign q_b = cs_b ? qb : {data_width_b{1'b1}};
 
-generate
-if (mem_init_file == " ") begin : plain
-	altera_syncram #(
-		.operation_mode                ("BIDIR_DUAL_PORT"),
-		.width_a                       (data_width_a),
-		.widthad_a                     (addr_width_a),
-		.numwords_a                    (2**addr_width_a),
-		.width_b                       (data_width_b),
-		.widthad_b                     (addr_width_b),
-		.numwords_b                    (2**addr_width_b),
-		.address_reg_b                 ("CLOCK0"),
-		.indata_reg_b                  ("CLOCK0"),
-		.wrcontrol_wraddress_reg_b     ("CLOCK0"),
-		.outdata_reg_a                 ("UNREGISTERED"),
-		.outdata_reg_b                 ("UNREGISTERED"),
-		.outdata_aclr_a                ("NONE"),
-		.outdata_aclr_b                ("NONE"),
-		.clock_enable_input_a          ("BYPASS"),
-		.clock_enable_input_b          ("BYPASS"),
-		.clock_enable_output_a         ("BYPASS"),
-		.clock_enable_output_b         ("BYPASS"),
-		.read_during_write_mode_port_a ("NEW_DATA_NO_NBE_READ"),
-		.read_during_write_mode_port_b ("NEW_DATA_NO_NBE_READ"),
-		.power_up_uninitialized        ("FALSE"),
-		.ram_block_type                ("M20K"),
-		.intended_device_family        ("Agilex 5"),
-		.lpm_type                      ("altera_syncram")
-	) ram (
-		.clock0    (clock),
-		.address_a (address_a),
-		.address_b (address_b),
-		.data_a    (data_a),
-		.data_b    (data_b),
-		.wren_a    (wren_a & cs_a),
-		.wren_b    (wren_b & cs_b),
-		.q_a       (qa),
-		.q_b       (qb)
-	);
-end else begin : init
-	altera_syncram #(
-		.operation_mode                ("BIDIR_DUAL_PORT"),
-		.width_a                       (data_width_a),
-		.widthad_a                     (addr_width_a),
-		.numwords_a                    (2**addr_width_a),
-		.width_b                       (data_width_b),
-		.widthad_b                     (addr_width_b),
-		.numwords_b                    (2**addr_width_b),
-		.address_reg_b                 ("CLOCK0"),
-		.indata_reg_b                  ("CLOCK0"),
-		.wrcontrol_wraddress_reg_b     ("CLOCK0"),
-		.outdata_reg_a                 ("UNREGISTERED"),
-		.outdata_reg_b                 ("UNREGISTERED"),
-		.outdata_aclr_a                ("NONE"),
-		.outdata_aclr_b                ("NONE"),
-		.clock_enable_input_a          ("BYPASS"),
-		.clock_enable_input_b          ("BYPASS"),
-		.clock_enable_output_a         ("BYPASS"),
-		.clock_enable_output_b         ("BYPASS"),
-		.read_during_write_mode_port_a ("NEW_DATA_NO_NBE_READ"),
-		.read_during_write_mode_port_b ("NEW_DATA_NO_NBE_READ"),
-		.power_up_uninitialized        ("FALSE"),
-		.init_file                     (mem_init_file),
-		.ram_block_type                ("M20K"),
-		.intended_device_family        ("Agilex 5"),
-		.lpm_type                      ("altera_syncram")
-	) ram (
-		.clock0    (clock),
-		.address_a (address_a),
-		.address_b (address_b),
-		.data_a    (data_a),
-		.data_b    (data_b),
-		.wren_a    (wren_a & cs_a),
-		.wren_b    (wren_b & cs_b),
-		.q_a       (qa),
-		.q_b       (qb)
-	);
-end
-endgenerate
+a5_tdp #(.ABITS(addr_width_a), .BYTES(1), .BSIZE(data_width_a)) ram (
+	.clock(clock),
+	.address_a(address_a), .data_a(data_a), .wren_a(wren_a & cs_a), .byteena_a(1'b1), .q_a(qa),
+	.address_b(address_b), .data_b(data_b), .wren_b(wren_b & cs_b), .byteena_b(1'b1), .q_b(qb)
+);
 
 endmodule
 
