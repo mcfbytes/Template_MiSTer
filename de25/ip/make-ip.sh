@@ -14,7 +14,7 @@
 # the nearest step of its VCO): a core's SDRAM_CLK, e.g. "85.909091 85.909091@2909ps" (de25_sdram_clk.sv).
 # A phase is fixed at generation: on Agilex 5 the IOPLL IP has no dynamic phase-shift ports (gui_en_dps_ports fails
 # in altera_iopll_init.tcl's interface table), so a core that needs several phases takes one outclk per phase
-# (probe/sdram/probe_clksel.sv selects among them, docs/DE25-PROBES.md).
+# (de25_clksel4 below selects among them: probe/sdram, docs/DE25-PROBES.md).
 # At most FOUR entries: at de25_pll_core's site (IOPLL_X63_Y0_N91) only outclk_0..3 reach the fabric; the IP accepts
 # seven and the Fitter then fails on outclk_4..6 (Error 175006). docs/DE25.md, "At most four clocks".
 #
@@ -74,6 +74,16 @@ ip-deploy --component-name=intelclkctrl --output-name=de25_clkgate --output-dire
 	--component-parameter=ENABLE_REGISTER_TYPE=1
 [ -f de25/ip/de25_clkgate.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/de25_clkgate.ip" >&2; exit 1; }
 echo "$prog: de25/ip/de25_clkgate.ip written"
+# de25_clksel4: four clock inputs, one output, through the same clock control IP with its glitch-free switchover
+# (ports inclk0x..inclk3x, clkselect[1:0], outclk). For a core that picks one of its PLL's phases at run time, e.g.
+# SDRAM_CLK (probe/sdram); only a qsf that lists de25/ip/de25_clksel4.ip compiles it. The IP's rule: every input runs,
+# and clkselect changes once and holds until the switch is over (a few cycles of the old and the new input).
+ip-deploy --component-name=intelclkctrl --output-name=de25_clksel4 --output-directory=de25/ip \
+	--family="Agilex 5" --part=A5EB013BB23BE4SCS \
+	--component-parameter=NUM_CLOCKS=4 \
+	--component-parameter=GLITCH_FREE_SWITCHOVER=true
+[ -f de25/ip/de25_clksel4.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/de25_clksel4.ip" >&2; exit 1; }
+echo "$prog: de25/ip/de25_clksel4.ip written"
 # mkpll NAME "F0 [F1 ...]": one IOPLL on the V16 reference; F@Pps sets that output's phase to P ps
 mkpll() {
 	name=$1; n=0; set --

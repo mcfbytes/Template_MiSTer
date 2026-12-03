@@ -52,6 +52,7 @@ set_global_assignment -name IP_FILE de25/ip/de25_pll_ddr.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_pix.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_audio.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_core.ip
+set_global_assignment -name IP_FILE de25/ip/de25_clksel4.ip
 set_location_assignment IOPLL_X106_Y53_N346 -to "sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll"
 set_location_assignment IOPLL_X63_Y0_N84    -to "sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll"
 set_location_assignment IOPLL_X63_Y0_N0     -to "sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The probes' small units (tb/probe/run.sh): probe_clksel over four phases of one clock (+case=clksel: every switch,
-// in order and at random times, leaves no pulse shorter than half a period, one enable at a time, the output the
-// selected input), and probe_io's control word and publication (+case=io). One verdict line: "PROBE UNIT <case>: ...".
+// The probes' small units (tb/probe/run.sh): de25_clksel4 over four phases of one clock (+case=clksel: every switch,
+// in order and at random times with the select held as probe_sdram holds it, leaves no pulse shorter than half a
+// period, and the output is the selected input), and probe_io's control word and publication (+case=io). One verdict line: "PROBE UNIT <case>: ...".
 `timescale 1ns/1ps
 module units_tb;
 
@@ -13,14 +13,14 @@ integer fails = 0;
 reg [8*80-1:0] why = "";
 task fail(input [8*80-1:0] w); begin if (fails == 0) why = w; fails = fails + 1; $display("  check failed: %0s", w); end endtask
 
-// ---- probe_clksel: clk's four copies 0, 1.467, 2.933 and 4.4 ns late (0 to 180 degrees)
+// ---- de25_clksel4 (the IP's generated Verilog, or tb/probe/de25_clksel4_tb.sv): clk's four copies 0, 1.467, 2.933
+// and 4.4 ns late (0 to 180 degrees); the select held 1024 cycles after each change, as probe_sdram holds it
 reg  [3:0] ph = 4'd0;
 always @(clk) begin ph[0] <= clk; ph[1] <= #1.467 clk; ph[2] <= #2.933 clk; ph[3] <= #4.4 clk; end
-reg  [2:0] sel = 3'd2;
+reg  [1:0] sel = 2'd2;
 wire       cko;
-wire [3:0] en;
-probe_clksel #(.N(4), .DEF(2)) csel(.clk(clk), .rst(rst), .sel(sel), .clk_in(ph), .clk_out(cko), .en(en));
-integer  short = 0, multi = 0, wrong = 0;
+de25_clksel4 csel(.inclk0x(ph[0]), .inclk1x(ph[1]), .inclk2x(ph[2]), .inclk3x(ph[3]), .clkselect(sel), .outclk(cko));
+integer  short = 0, wrong = 0, edges = 0;
 realtime t_e = -1.0;
 always @(cko) begin
 	if (t_e >= 0.0 && $realtime - t_e < 4.3) begin
@@ -28,17 +28,13 @@ always @(cko) begin
 		if (short <= 3) $display("  %0t a %0.3f ns pulse", $time, $realtime - t_e);
 	end
 	t_e = $realtime;
+	edges = edges + 1;
 end
-always @(csel.r2) if ((csel.r2 & (csel.r2 - 4'd1)) != 0) multi = multi + 1;
-// once settled the output is the selected copy: sample just after each of its rising edges
-task settle_check(input [2:0] k);
-	integer g;
+// select k, hold 1024 cycles, then the output must be the selected copy: sampled just after its edges
+task settle_check(input [1:0] k);
 	begin
 		sel <= k;
-		g = 0;
-		while (en != (4'd1 << k) && g < 200) begin @(posedge clk); g = g + 1; end
-		if (en != (4'd1 << k)) fail("the enable never followed sel");
-		repeat (8) @(posedge clk);
+		repeat (1024) @(posedge clk);
 		repeat (4) begin @(posedge ph[k]); #0.05 if (cko !== 1'b1) wrong = wrong + 1; @(negedge ph[k]); #0.05 if (cko !== 1'b0) wrong = wrong + 1; end
 	end
 endtask
@@ -68,23 +64,14 @@ initial begin
 	rst <= 0;
 	repeat (10) @(posedge clk);
 	if (cs == "clksel") begin : cs_blk
-		integer k, r;
-		begin : rs integer g; g = 0; while (en != 4'b0100 && g < 50) begin @(posedge clk); g = g + 1; end end
-		if (en != 4'b0100) fail("after reset: input 2");
-		for (k = 0; k < 4; k = k + 1) settle_check(k[2:0]);
-		settle_check(3'd0); settle_check(3'd3); settle_check(3'd1);
-		// sel changing at random times, faster than a switch completes
-		for (k = 0; k < 200; k = k + 1) begin
-			r = $urandom % 23;
-			repeat (r) @(posedge clk);
-			#($urandom % 9) sel <= $urandom % 4;
-		end
-		settle_check(3'd3);
-		sel <= 3'd7; repeat (20) @(posedge clk);
-		if (en != 4'b0100) fail("an out-of-range sel: input DEF");
-		if (short != 0) fail("a pulse shorter than half a period at clk_out");
-		if (multi != 0) fail("two enables at once");
-		if (wrong != 0) fail("clk_out is not the selected input");
+		integer k;
+		repeat (100) @(posedge clk);
+		if (edges < 20) fail("no clock at outclk after start");
+		for (k = 0; k < 4; k = k + 1) settle_check(k[1:0]);
+		settle_check(2'd0); settle_check(2'd3); settle_check(2'd1); settle_check(2'd2); settle_check(2'd0);
+		for (k = 0; k < 40; k = k + 1) begin repeat ($urandom % 9) @(posedge clk); #($urandom % 9) settle_check($urandom % 4); end
+		if (short != 0) fail("a pulse shorter than half a period at outclk");
+		if (wrong != 0) fail("outclk is not the selected input");
 	end
 	else if (cs == "io") begin
 		// a wrong key: nothing

@@ -46,12 +46,13 @@ baseline's, so the HPS IO hash stays generation 1; the build's hash step shows i
 ports: `altera_iopll_init.tcl` (lines 1784–1796 in the 26.3 image) builds its interface table for Agilex 5 without
 `phase_en`, `updn`, `cntsel` or `phase_done`, which exist only for other families, so `gui_en_dps_ports` fails IP
 generation; a phase change there goes through the IOPLL's Avalon reconfiguration, whose register map is not in the
-image. So the PLL makes four fixed phases and `probe/sdram/probe_clksel.sv` picks one: each input is ANDed with its own
-enable, which changes only while that input is low, and the four are ORed. One state machine on `clk_mem` moves the
-single request through "every enable off", so no two inputs are ever enabled together and no pulse is cut. This is
-the structure of Intel's clock control IP with glitch-free switchover (`intelclkctrl`'s `clocks_fm.v.terp`), which
-offers only 2 or 4 inputs, with the arbitration moved into one clock domain. A switch also happens only between runs,
-with CKE low, and every run starts with the full init, so even a cut pulse could not reach a command.
+image. So the PLL makes four fixed phases and `de25_clksel4` picks one: Intel's clock control IP (`intelclkctrl`,
+`NUM_CLOCKS` 4, `GLITCH_FREE_SWITCHOVER` on), which `make-ip.sh` generates and only the SDRAM revisions list. Its
+output leaves through a `GLOBAL` clock-network buffer, so `SDRAM_CLK` reaches the pad from the clock network as a PLL
+output does. A hand-built fabric AND/OR selector driving the pin crashed the Fitter (Internal Error in
+`u2b2_re_network_tracer.cpp`, after register packing), so this is not a detail. The IP's rule is one select change at
+a time between running clocks; `probe_sdram` changes the select only from an idle tester with CKE low, holds it 1024
+`clk_mem` cycles before the next run, and every run starts with the full init.
 
 **Why these phases.** Four is all `de25_pll_core` can give the fabric at its site, so F/2 is gone (`hps_io` runs on
 F: in the F2S fit its clock domain closes at 224 MHz) and F itself is a phase. The NES port runs its SDRAM at +90
@@ -59,9 +60,10 @@ degrees and 180 degrees fails on 1.8 V parts; 0 and 180 bracket that so the wind
 frequency, in 60-degree steps (1.64 ns at 101.6 MHz, 1.46 ns at 114.55, 2.67 ns at 62.5). A second IOPLL for more
 phases was not taken: its phase against the first is fixed only to the two PLLs' static phase errors, unmeasured,
 which would blur the very steps the sweep resolves; four phases from one PLL are exact up to the IP's VCO step and
-the routes below. The read capture is the other knob, in whole cycles (`--extra`). **The phase at the pin is the PLL's plus the route to
-the OR and `SDRAM_CLK`'s pad,** which the fit fixes per input: the timing report's clock delays to `SDRAM_CLK` give
-it. `de25_sdram_clk` still takes one clock to the pin; here that clock is the selector's output, not a PLL output.
+the routes below. The read capture is the other knob, in whole cycles (`--extra`). **The phase at the pin is the
+PLL's plus the route through the selector to `SDRAM_CLK`'s pad,** which the fit fixes per input: the timing report's
+clock delays to `SDRAM_CLK` give it. `de25_sdram_clk` still takes one clock to the pin; here that clock is
+`de25_clksel4`'s output, not a PLL output.
 
 ## Driving a probe from Linux
 
@@ -108,7 +110,7 @@ shows pages 0–29, or from ten below the selected page when that is 30 or more 
 ## PROBE 1: the SDRAM memtest (§7 item 3)
 
 `probe/sdram/sdram_tester.sv` drives the two IS42VM16320G chips as MiSTer's 128 MB module (chip 1 on `addr[26]`,
-`SDRAM_nCS` high) on the controller clock F; `SDRAM_CLK` is one of four phases of F through `probe_clksel` and
+`SDRAM_nCS` high) on the controller clock F; `SDRAM_CLK` is one of four phases of F through `de25_clksel4` and
 `de25_sdram_clk`. Every burst is ACTIVE, READ or WRITE, PRECHARGE (closed page), refresh every 7.8 µs served before
 the next burst, both chips refreshed together. A run writes the region with one pattern and reads it back, for
 each pattern in the mask: walking one, walking zero, address low, address high, LFSR, ~address low, checkerboard.
@@ -121,9 +123,8 @@ register at controller edge L + CL + extra + k, L the edge that launched the REA
 board gives for each frequency is the pair (extra, phase window) that reads zero errors at the chosen CL.
 
 **Commands.** `0x01` RUN at the selected phase; `0x02` SELECT phase j5[18:16] (0..3, 0 to 180 degrees; any other
-value leaves it), done once the selector's enable shows it; `0x03` SWEEP: for phases 0..3 a run and its error
-count into the table, then back to the phase from before. A switch that has not shown its enable after 65535 cycles
-is counted as a timeout (page 3), never waited out. The bitstream starts at phase 2 (120 degrees).
+value leaves it), done 1024 cycles later (the IP shows no completion); `0x03` SWEEP: for phases 0..3 a run and its
+error count into the table, then back to the phase from before. The bitstream starts at phase 2 (120 degrees).
 
 | word | bits |
 |---|---|
@@ -134,10 +135,10 @@ is counted as a timeout (page 3), never waited out. The bitstream starts at phas
 
 | page | words 1, 2, 3 |
 |---|---|
-| 0 | `{done_seq, cmd, 00, busy, switching, run busy, locked, 00, runs}`, `{enables[27:24], phase[18:16], clock tag (10 kHz)}`, F's cycles per 2^20 CLOCK1_50 cycles (F = word × 50 / 2^20 MHz if V16 is 50) |
+| 0 | `{done_seq, cmd, 00, busy, switching, run busy, locked, 00, runs}`, `{phase[18:16], clock tag (10 kHz)}`, F's cycles per 2^20 CLOCK1_50 cycles (F = word × 50 / 2^20 MHz if V16 is 50) |
 | 1 | errors, chip 0's, chip 1's |
 | 2 | `{pattern now, failing DQ mask}`, words written, words read |
-| 3 | refreshes, run cycles, `{switch timeouts[31:24], switches since reset[15:0]}` |
+| 3 | refreshes, run cycles, `{switches since reset[15:0]}` |
 | 4, 5 | per-pattern errors (16 bits each, walk1 first); page 5 words 2, 3: the run's j1 and j4 |
 | 6–9 | first errors 0–3: `{pattern[63:61], chip..address[57:32] (word address), expected[31:16], read[15:0]}` (page 6 word 3: how many) |
 | 10 | `{the phase before the sweep[10:8], points done[2:0]}`, the region's first word, its length in words |
@@ -227,10 +228,11 @@ loading anything else.
 `tb/probe/run.sh` (Icarus 12; it moves into `de25-tb-iv:local` when the host has none), one line per case:
 
 - **R** `probe/mkrev.sh --check`.
-- **U** `probe_clksel` over four phases of one clock: each phase in turn, then 200 changes of `sel` at random times
-  faster than a switch completes; no pulse at the output shorter than half a period, never two enables at once,
-  the output the selected input once settled (a mutant that switches without the "every enable off" step, and one
-  that moves its enable on the rising edge, both fail it); `probe_io`: a wrong key starts nothing, one start per seq, an argument stored inside
+- **U** `de25_clksel4` over four phases of one clock: each phase in turn and 40 more at random times, each held as
+  `probe_sdram` holds it; no pulse at the output shorter than half a period, the output the selected input once
+  settled. The model is the IP's own generated Verilog when ipgen has written `de25/ip/de25_clksel4/` (with a wire
+  for `GLOBAL`), else the stand-in `tb/probe/de25_clksel4_tb.sv`, and the arm's first line says which (stand-ins that
+  move the enable on the rising edge, or drop the other-enables qualification, both fail it); `probe_io`: a wrong key starts nothing, one start per seq, an argument stored inside
   the settle window is taken.
 - **S** `sdram_tester` against two `tb/probe/sdram_model.sv` chips (CL and BL from the mode register, tRCD, tRP,
   tRAS, tWR, tRFC and the refresh gap checked, read data valid from tAC to tOH): clean at BL8 CL3, CL2 BL1, BL4, and

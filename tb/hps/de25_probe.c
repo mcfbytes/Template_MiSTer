@@ -239,8 +239,7 @@ static void page0_say(void)
 	       (g.w[1] & 0xFFFF) / 100.0, g.w[2] * 50.0 / 1048576.0, (g.w[0] >> 16) & 0xFF, g.w[0] >> 24,
 	       g.w[0] & 0xFF, (g.w[0] >> 10) & 1, (g.w[0] >> 13) & 1, "");
 	if (id == ID_SDRAM)
-		printf("  SDRAM_CLK phase %u (%d degrees) selected; the selector's enables 0x%02x\n", (g.w[1] >> 16) & 7,
-		       ph_deg((g.w[1] >> 16) & 7), (g.w[1] >> 24) & 0xF);
+		printf("  SDRAM_CLK phase %u (%d degrees) selected\n", (g.w[1] >> 16) & 7, ph_deg((g.w[1] >> 16) & 7));
 }
 
 /* ---- prep ---- */
@@ -366,7 +365,7 @@ static int sd_main(int argc, char **argv)
 		}
 		page0_say();
 		if (page_read(3, &g) == 0)
-			printf("selector: %u switches since reset, %u timeouts\n", g.w[2] & 0xFFFF, g.w[2] >> 24);
+			printf("selector: %u switches since reset\n", g.w[2] & 0xFFFF);
 	} else if (!strcmp(what, "phase")) {
 		if (n < 0 || n > 3) { fprintf(stderr, "de25_probe: phase P is 0..3\n"); return 2; }
 		j[4] = sd_j5(&o, (unsigned)n);

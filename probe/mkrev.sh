@@ -20,10 +20,13 @@ tmpl = open('Template_DE25.qsf').read()
 QIP = 'set_global_assignment -name QIP_FILE de25/files_de25.qip\n'
 VID = 'set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"\n'
 assert tmpl.count(QIP) == 1 and tmpl.count(VID) == 1, 'Template_DE25.qsf: the core qip or the video macro line moved'
+PLLIP = 'set_global_assignment -name IP_FILE de25/ip/de25_pll_core.ip\n'
+assert tmpl.count(PLLIP) == 1, 'Template_DE25.qsf: the core PLL IP_FILE line moved'
 head_end = tmpl.index('\nset_global_assignment')
 out = {}
-def rev(name, what, qip, macros, mhz):
+def rev(name, what, qip, macros, mhz, ips=()):
     body = tmpl[head_end + 1:].replace(QIP, 'set_global_assignment -name QIP_FILE %s\n' % qip)
+    body = body.replace(PLLIP, PLLIP + ''.join('set_global_assignment -name IP_FILE %s\n' % i for i in ips))
     body = body.replace(VID, VID + '# the probe (docs/DE25-PROBES.md)\n' +
                         ''.join('set_global_assignment -name VERILOG_MACRO "%s"\n' % m for m in macros))
     out[name + '.qsf'] = ('# SPDX-License-Identifier: GPL-3.0-or-later\n'
@@ -38,7 +41,7 @@ for tag, mhz, who in SDRAM:
     name = 'Probe_SDRAM_DE25_' + tag
     rev(name, 'PROBE 1, SDRAM memtest at %s MHz (%s)' % (mhz, who), 'probe/sdram/probe_sdram.qip',
         ['PROBE_SDRAM_MHZ=%d' % int(f), 'PROBE_SDRAM_TAG=%d' % int(round(f * 100))],
-        '%s %s' % (mhz, phases))
+        '%s %s' % (mhz, phases), ['de25/ip/de25_clksel4.ip'])
     revs.append(name)
 rev('Probe_F2S_DE25', 'PROBE 2, F2SDRAM ram1 and F2H OCRAM latency', 'probe/f2s/probe_f2s.qip',
     ['MISTER_OCRAM=1', 'MISTER_OCRAM_DIAG=1'], '125 62.5')

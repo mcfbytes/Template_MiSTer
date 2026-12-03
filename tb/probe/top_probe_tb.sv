@@ -148,7 +148,7 @@ initial begin
 	chk("page 0: the PLL locked", s1[10] == 1'b1);
 `ifdef PROBE_SDRAM
 	chk("page 0: TAG is the build's", s2[15:0] == 16'd5000);
-	chk("page 0: phase 2 (120 degrees) selected and enabled", s2[18:16] == 3'd2 && s2[27:24] == 4'b0100);
+	chk("page 0: phase 2 (120 degrees) selected", s2[18:16] == 3'd2);
 	// a memtest over 1 KiB at the top of chip 0 and the bottom of chip 1, every pattern, CL2, defaults otherwise
 	command(8'h01, 32'h0000_0002, 32'h03FF_FE00, 32'd1024, 32'h0000_0000, 32'h0000_0000);
 	page(8'd1); chk("RUN at CL2: no errors", s1 == 0);
@@ -164,12 +164,12 @@ initial begin
 	page(8'd6); chk("first error recorded (n_first)", s3[2:0] != 3'd0);
 	// SELECT phase 3, then a SWEEP of the four: a run at each, the table four entries, back at phase 3 after
 	command(8'h02, 0, 0, 0, 0, {13'd0, 3'd3, 16'd0});
-	page(8'd0); chk("SELECT 3: selected and enabled", s2[18:16] == 3'd3 && s2[27:24] == 4'b1000);
+	page(8'd0); chk("SELECT 3: selected", s2[18:16] == 3'd3);
 	command(8'h02, 0, 0, 0, 0, {13'd0, 3'd4, 16'd0});
-	page(8'd0); chk("SELECT 4 (none such): still 3", s2[18:16] == 3'd3 && s2[27:24] == 4'b1000);
+	page(8'd0); chk("SELECT 4 (none such): still 3", s2[18:16] == 3'd3);
 	command(8'h03, 32'h0000_0002, 32'h03FF_FE00, 32'd256, 32'h0000_0010, 32'd0);
-	page(8'd0); chk("SWEEP: back at phase 3", s2[18:16] == 3'd3 && s2[27:24] == 4'b1000);
-	page(8'd3); chk("SELECTs and SWEEP: seven switches, no timeout", s3[15:0] == 16'd7 && s3[31:24] == 8'd0);
+	page(8'd0); chk("SWEEP: back at phase 3", s2[18:16] == 3'd3);
+	page(8'd3); chk("SELECTs and SWEEP: seven switches", s3[15:0] == 16'd7);
 	page(8'd10); chk("SWEEP: four points", s1[2:0] == 3'd4 && s1[10:8] == 3'd3);
 	page(8'd16);
 	$display("  SWEEP table: %0d %0d %0d %0d", s1[15:0], s1[31:16], s2[15:0], s2[31:16]);
@@ -178,7 +178,10 @@ initial begin
 	// reaches the pins.
 	chk("SWEEP: phase 0 reads errors, 1..3 are clean", s1[15:0] != 0 && s1[31:16] == 0 && s2 == 0 && s3 == 0);
 	chk("SDRAM_CLK: no cut pulse at either chip through every switch", chip0.glitches == 0 && chip1.glitches == 0);
-	chk("the selector: phase 3's enable alone", dut.sys_top.emu.clksel.r2 == 4'b1000);
+	begin : ph3 integer m; m = 0;   // SDRAM_CLK at the pin is now the 10 ns copy: high just after its rising edges
+		repeat (4) begin @(posedge dut.sys_top.emu.pll.pll_core.outclk_3); #0.1 if (sclk !== 1'b1) m = m + 1; end
+		chk("SDRAM_CLK at the pin is phase 3 (the 10 ns copy)", m == 0);
+	end
 	$display("PROBE TOP sdram: %s", fails ? "FAIL" : "PASS");
 `else
 	chk("page 0: TAG 12500", s2[15:0] == 16'd12500);
