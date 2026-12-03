@@ -79,7 +79,7 @@ for b in de10 de25; do
 		> "$o/lifetime.$b.err" 2>&1 || true
 	grep 'Static variable initialization' "$o/lifetime.$b.err" | sed "s|^$R/||; s|^\./||" | cut -d: -f1,2 > "$o/lifetime.$b.txt" || true
 done
-want="sys/osd.v:93 sys/osd.v:173 sys/audio_out.sv:149 sys/audio_out.sv:150 sys/audio_out.sv:173 sys/audio_out.sv:208 sys/audio_out.sv:209"
+want="sys/osd.v:93 sys/osd.v:173 sys/audio_out.sv:152 sys/audio_out.sv:153 sys/audio_out.sv:176 sys/audio_out.sv:211 sys/audio_out.sv:212"
 got10=$(tr '\n' ' ' < "$o/lifetime.de10.txt" | sed 's/ $//')
 if [ -s "$o/lifetime.de25.txt" ]; then
 	echo "FAIL same16754 lifetime: Icarus warns of an always-local initial value in the DE25 build: $(tr '\n' ' ' < "$o/lifetime.de25.txt")"; fail=1
