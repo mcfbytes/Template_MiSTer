@@ -25,7 +25,8 @@
 //
 //  * It runs on clk_100m and no fabric reset holds it. It never abandons a transaction it started: a core reset,
 //    a stopped clk_sys or a host that has gone cannot leave one in flight.
-//  * It cannot address anything but the mailbox: every address is {16'hFFFF, off}, and off is a localparam
+//  * It cannot address anything but the mailbox: every address is {base, off}, base the board's (ocram_axi.sv's
+//    LW_OCRAM_AXI_HI: OCRAM at 0xFFFF0000 on the DE10, 0x0 on the DE25), and off is a localparam
 //    (below 0x100), an EVT-ring word, EVT_BASE + ((index & (EVT_WORDS - 1)) << 2), or a consumer's own bounded
 //    offset (hps_ocram_rx.sv, hps_ocram_tsink below). tb/static.sh holds it.
 //  * One transaction at a time, single beat, full 32-bit words. Write: AWVALID and WVALID together, each held
@@ -37,8 +38,8 @@
 //    never in a latch-set or latch-clear cycle. The records, in their own fixed order: BIND, the disc slot's REQUEST,
 //    a mount slot's REQUEST or WRITE, REPLY, the events tier's, MARK, VERDICT.
 //  * The run latch (docs/OCRAM_MAILBOX.md, "The master"): it sets on a rising edge of GPO bit 28 (RUN) seen while
-//    GPO bit 31 is 1 and no HPS reset is seen; it clears on RUN low, bit 31 low or an HPS reset, and bit 31's
-//    return never sets it. Every GPO bit and hps_rst_n enters through an lw_arst cell, never raw.
+//    GPO bit 31 is 1 and no HPS reset is seen (with MISTER_DE25, an edge inside the reset is taken when it ends); it
+//    clears on RUN low, bit 31 low or an HPS reset, and bit 31's return never sets it. Every GPO bit and hps_rst_n enters through an lw_arst cell, never raw.
 //  * On a stop: the transaction in flight completes, a record being written is abandoned (its head is not
 //    stored), then one terminal store C_HELLO = 0x51540000. An HPS reset ends a run with no terminal store.
 //  * An HPS reset makes the master start nothing; a transaction in flight keeps its valids and readies as AXI
@@ -82,7 +83,7 @@
 //    EVT ring's free words) covers n + 1; p_post asks for the record, which opens after an owed BIND, REQUEST and
 //    WRITE and before d's, and stays open while the frame plays.
 //
-// Address map, layout 1 (offsets from 0xFFFF0000): the host half of the control page H_HELLO, H_BIND, H_LINE,
+// Address map, layout 1 (offsets from the board's OCRAM base): the host half of the control page H_HELLO, H_BIND, H_LINE,
 // H_IDX[2], H_IDX[3], H_IDX[4]; the fabric half C_HELLO, C_VERSION, C_CAPS, C_STATE, C_IDX[2], C_IDX[3],
 // C_IDX[4], C_BIND, C_RING[2..4], C_K[8]; the EVT ring at EVT_BASE, 2,048 words; the torture ring at TS_BASE,
 // 8,192 words (the SECTOR span, DIAG test cores only); H_SECTOR and C_K[0..2, 4, 5] with the SECTOR tier;
@@ -370,8 +371,16 @@ lw_arst rn_c  (.clk(clk), .rst_n(gp_out[28]), .q(rn_q));
 lw_arst hrst_c(.clk(clk), .rst_n(hps_rst_n), .q(hrst_q));
 
 reg rn_d = 1'b1;                    // lw_arst's q is high from configuration
+`ifndef MISTER_DE25
 always @(posedge clk) rn_d <= rn_q;
 wire run_rise = rn_d & ~rn_q;       // a fall of lw_arst's q: RUN's 0 store was seen
+`else
+// MISTER_DE25: rn_d holds through the HPS reset and the cycle after it, so a RUN edge stored while the reset is
+// still seen is taken once it ends: the clock starts at the first release, and rn_q's chain can end before hrst_q's.
+reg hrst_d = 1'b1;
+always @(posedge clk) if (~hrst_q & ~hrst_d) rn_d <= rn_q;
+wire run_rise = rn_d & ~rn_q & ~hrst_d;
+`endif
 wire run_set  = run_rise & ~idv_q & ~hrst_q;
 
 reg run = 1'b0;
@@ -380,7 +389,9 @@ always @(posedge clk) begin
 	else if (run_rise) run <= 1'b1;
 end
 
+`ifndef MISTER_DE25
 reg hrst_d = 1'b1;
+`endif
 always @(posedge clk) hrst_d <= hrst_q;
 wire hrst_rise = hrst_q & ~hrst_d;
 wire hrst_fall = ~hrst_q & hrst_d;

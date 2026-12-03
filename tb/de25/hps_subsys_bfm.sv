@@ -471,8 +471,10 @@ assign f2sdram_wready = '1;
 // valid, B and R one to four port cycles later. Every transaction is counted; ocram_bad counts one at or above 0x10000,
 // unaligned, not a single 32-bit INCR beat, not non-secure (AxPROT 3'b010), with AxCACHE other than 0, AxDOMAIN
 // other than System or a WSTRB other than the address's four bytes. The host reads and writes words with ocram_peek
-// and ocram_poke, as its Device mapping does.
+// and ocram_poke, as its Device mapping does. The bench's ocram_stall holds every ready and response low (a port that
+// takes nothing); in reset the port takes nothing either.
 reg [255:0] ocm [0:2047];
+reg         ocram_stall = 1'b0;
 integer     ocram_wr = 0, ocram_rd = 0, ocram_bad = 0;
 reg         o_bv = 1'b0, o_rv = 1'b0, o_aw = 1'b0, o_ar = 1'b0;
 reg  [37:0] o_ra = 38'd0;
@@ -494,7 +496,7 @@ always @(posedge fpga2hps_clk_clk) begin
 	if (fpga2hps_rst_reset) begin
 		o_bv <= 1'b0; o_rv <= 1'b0; o_aw <= 1'b0; o_ar <= 1'b0;
 	end
-	else begin
+	else if (!ocram_stall) begin
 		// a write: AW and W together (the adapter's master raises both at once), held until both readies
 		if (fpga2hps_awvalid && fpga2hps_wvalid && !o_aw) begin
 			o_aw <= 1'b1;
@@ -530,17 +532,18 @@ always @(posedge fpga2hps_clk_clk) begin
 		if (o_rv && fpga2hps_rready) begin o_rv <= 1'b0; o_ar <= 1'b0; end
 	end
 end
-assign fpga2hps_awready = fpga2hps_awvalid && fpga2hps_wvalid && !o_aw;
-assign fpga2hps_wready = fpga2hps_awvalid && fpga2hps_wvalid && !o_aw;
+wire   o_take = !fpga2hps_rst_reset && !ocram_stall;
+assign fpga2hps_awready = o_take && fpga2hps_awvalid && fpga2hps_wvalid && !o_aw;
+assign fpga2hps_wready = o_take && fpga2hps_awvalid && fpga2hps_wvalid && !o_aw;
 assign fpga2hps_bid = '0;
 assign fpga2hps_bresp = '0;
-assign fpga2hps_bvalid = o_bv;
-assign fpga2hps_arready = fpga2hps_arvalid && !o_ar;
+assign fpga2hps_bvalid = o_bv && o_take;
+assign fpga2hps_arready = o_take && fpga2hps_arvalid && !o_ar;
 assign fpga2hps_rid = '0;
 assign fpga2hps_rdata = o_rd;
 assign fpga2hps_rresp = '0;
 assign fpga2hps_rlast = 1'b1;
-assign fpga2hps_rvalid = o_rv;
+assign fpga2hps_rvalid = o_rv && o_take;
 assign fpga2hps_buser = '0;
 assign fpga2hps_ruser = '0;
 `else

@@ -99,3 +99,5 @@ osd_cnt_narrowed|e|sys/osd.v|s@^reg \[21:0\] cnt = 0;@reg [8:0] cnt = 0;@
 aud_div_narrowed|e|sys/audio_out.sv|s@^reg \[8:0\] div = 0;@reg [7:0] div = 0;@
 aud_cnt_valued|e|sys/audio_out.sv|s@^reg \[31:0\] cnt = 0;@reg [31:0] cnt = 20000000;@
 osd_site_back|e|sys/osd.v|/^`ifndef MISTER_DE25$/{N;s/^`ifndef MISTER_DE25\n\treg \[21:0\] cnt = 0;/`ifdef MISTER_LW\n\treg [21:0] cnt = 0;/}
+ocram_run_edge_not_held|o50|sys/hps_ocram_master.sv|s%if (~hrst_q \& ~hrst_d) rn_d <= rn_q;%rn_d <= rn_q;%
+f2h_port_reset_not_held|o50|de25/de25_top.sv|s@assign rst_f2h = f2h_hold;@assign rst_f2h = rst_f2s;@

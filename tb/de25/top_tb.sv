@@ -46,7 +46,10 @@
 //      0xDEADBEEF; a second RELEASE brings the link back (steps 5 and 7 again: CONF_STR readable); the enable is
 //      gone (a pad store changes nothing) until the host enables again
 //  12  (MISTER_OCRAM) GPI[26]; a mailbox hello through de25_f2h_ocram to the BFM's OCRAM model, RUN dropped and the
-//      stop proof read; the f2h_irq map's bits 11 and 12
+//      stop proof read; the f2h_irq map's bits 11 and 12. RUN's rising store made before the first release (while
+//      the master's clock has no edge) arms it after the release. A warm reboot with a transaction in flight (the
+//      OCRAM model stalled): the port stays in reset until the master has dropped it, so nothing it started before
+//      the reboot is taken after; the master does not restart with RUN left high; a hello after the second release
 // Every LW access must be answered within the BFM's bound (no access waits on the core's clock).
 // Parameters: BR_HALF_PS (the bridge clock CLOCK1_50: 10000 = 50 MHz, 5000 = 100 MHz).
 
@@ -958,16 +961,30 @@ task automatic oc_wait(input [31:0] want, input integer us, output integer ok);
 		end
 	end
 endtask
+task automatic ocram_zero;
+	begin
+		dut.hps.ocram_poke(OC_H_HELLO, 32'd0);
+		dut.hps.ocram_poke(OC_H_LINE, 32'd0);
+		dut.hps.ocram_poke(OC_H_IDX3, 32'd0);
+		dut.hps.ocram_poke(OC_C_HELLO, 32'd0);
+	end
+endtask
+// the warm reboot's watch: a port cycle out of reset while the master, still in its reset, holds a VALID (oc_stale),
+// and the cycles the port is held past rst_f2s (oc_held)
+reg     oc_watch = 1'b0;
+integer oc_stale = 0, oc_held = 0, oc_n0 = 0;
+always @(posedge dut.clk_f2h) if (oc_watch) begin
+	if (dut.rst_f2h === 1'b0 && dut.sys_top.ocram_master.hrst_q === 1'b1 &&
+	    (dut.ocram_awvalid | dut.ocram_wvalid | dut.ocram_arvalid) !== 1'b0) oc_stale = oc_stale + 1;
+	if (dut.rst_f2h === 1'b1 && dut.rst_f2s === 1'b0) oc_held = oc_held + 1;
+end
 task automatic ocram_path;
 	reg [31:0] d;
 	integer ok, w0, r0;
 	begin
 		rd(GPI, d);  expect1("GPI[26] the OCRAM floor present", d[26], 1'b1);
 		w0 = dut.hps.ocram_wr; r0 = dut.hps.ocram_rd;
-		dut.hps.ocram_poke(OC_H_HELLO, 32'd0);
-		dut.hps.ocram_poke(OC_H_LINE, 32'd0);
-		dut.hps.ocram_poke(OC_H_IDX3, 32'd0);
-		dut.hps.ocram_poke(OC_C_HELLO, 32'd0);
+		ocram_zero;
 		wr(GPO, IOVIEW);
 		wr(GPO, IOVIEW | OC_RUN);
 		oc_wait(OC_ARMED, 2000, ok);
@@ -1112,9 +1129,23 @@ initial begin
 	expect1("SHELL_CAPS bit 2 (no scan-out block)", d[2], 1'b0);
 `endif
 	h2f_check("before the release: ");
+`ifdef MISTER_OCRAM
+	// RUN's rising store before the release, while the master's clock has no edge: it arms after the release
+	ocram_zero;
+	wr(GPO, IOVIEW);
+	wr(GPO, IOVIEW | OC_RUN);
+`endif
 
 	// 4
 	release_fabric("");
+`ifdef MISTER_OCRAM
+	oc_wait(OC_ARMED, 500, k);
+	expect1("OCRAM: RUN's rising store before the release, then C_HELLO ARMED after it", k[0], 1'b1);
+	wr(GPO, IOVIEW);
+	oc_wait(OC_STOP, 500, k);
+	expect1("OCRAM: that run's stop proof (C_HELLO STOP)", k[0], 1'b1);
+	wr(GPO, 32'd0);
+`endif
 
 `ifdef MISTER_DE25_VIDEO
 	fb_words("");
@@ -1172,6 +1203,20 @@ initial begin
 	video_path;
 `ifdef MISTER_OCRAM
 	ocram_path;
+	// a run left polling into the warm reboot below, its transaction held by a port that takes nothing
+	ocram_zero;
+	wr(GPO, IOVIEW);
+	wr(GPO, IOVIEW | OC_RUN);
+	oc_wait(OC_ARMED, 2000, k);
+	expect1("OCRAM: a run for the warm reboot, ARMED", k[0], 1'b1);
+	dut.hps.ocram_stall = 1'b1;
+	k = 0;
+	while (!(dut.ocram_awvalid === 1'b1 || dut.ocram_arvalid === 1'b1) && k < 100000) begin
+		@(posedge dut.clk_f2h); k = k + 1;
+	end
+	expect1("OCRAM: a transaction in flight at the stalled port", dut.ocram_awvalid | dut.ocram_arvalid, 1'b1);
+	oc_n0 = dut.hps.ocram_wr + dut.hps.ocram_rd;
+	oc_watch = 1'b1;
 `endif
 	wr(FB + 'h08, 32'd1);   // the stream on through the warm reboot below
 	frames(3);
@@ -1182,6 +1227,9 @@ initial begin
 	dut.hps.hrst = 1'b1;
 	repeat (20) @(posedge CLOCK1_50);
 	expect1("rst_shell asserted with h2f_reset", dut.rst_br, 1'b1);
+`ifdef MISTER_OCRAM
+	dut.hps.ocram_stall = 1'b0;   // the port takes again, once out of reset
+`endif
 	n0 = e_sys; n1 = e_50; n2 = e_lw;
 `ifdef MISTER_DE25_VIDEO
 	k = e_ddr; cyc = e_hdmi; bad = e_aud;
@@ -1256,6 +1304,22 @@ initial begin
 `endif
 	dut.hps.hrst = 1'b0;
 	repeat (10) @(posedge CLOCK1_50);
+`ifdef MISTER_OCRAM
+	// RUN is still high: the master stays stopped, and C_HELLO keeps the host's 0
+	dut.hps.ocram_poke(OC_C_HELLO, 32'd0);
+	#20000;
+	oc_watch = 1'b0;
+	dut.hps.ocram_peek(OC_C_HELLO, d);
+	expect32("OCRAM: after the warm reboot with RUN left high, C_HELLO untouched", d, 32'd0);
+	if (oc_stale == 0 && dut.hps.ocram_wr + dut.hps.ocram_rd == oc_n0 && oc_held > 0)
+		$display("  ok OCRAM: the port held in reset %0d cycles past rst_f2s, until the master dropped its transaction %s",
+		         oc_held, "(nothing it started before the reboot taken)");
+	else begin
+		$display("FAIL OCRAM warm reboot: %0d cycles the port out of reset with the master's VALID up in its reset, %0d %s %0d",
+		         oc_stale, dut.hps.ocram_wr + dut.hps.ocram_rd - oc_n0, "transactions taken, held cycles", oc_held);
+		fails = fails + 1;
+	end
+`endif
 	fw_handshake("after a warm reboot, before the release: ");
 	rd(SH + 0, d);      expect32("after the reboot: SHELL_MAGIC", d, 32'h41355348);
 	rd(PMAGIC, d);      expect32("after the reboot: PAIR_MAGIC", d, 32'h5CA623A4);
@@ -1280,6 +1344,9 @@ initial begin
 	pad_dropped("second: a pad store after the reboot, before the enable", 32'h0000_0300);
 	host_enable("second ");
 	pad_lands("second: a pad store under the new enable", 8'h02, 8'd0, 32'h0000_0C00);
+`ifdef MISTER_OCRAM
+	ocram_path;
+`endif
 `ifdef MISTER_DE25_VIDEO
 	wr(FB + 'h08, 32'd1);
 `endif

@@ -40,8 +40,10 @@
 // - Resets: every reset here and in sys_top_de25 is one de25_rst_sync cell: ASSERTED ASYNCHRONOUSLY by its sources
 //   (so while its clock is stopped, whatever its flops woke as) and released synchronously on the third edge of
 //   its clock. rst_br is rst_shell, from ninit_done | h2f_reset; sys_top_de25 makes each stage-2 domain's from
-//   ninit_done | h2f_reset | ~RELEASE (the F2SDRAM port's without RELEASE). hps_subsys's four bridge resets take
-//   rst_br, the synchronised rst_shell, as Altera's baseline feeds them a synchronised reset, never the raw level.
+//   ninit_done | h2f_reset | ~RELEASE, and the F2SDRAM port's (rst_f2s) without RELEASE. hps_subsys's bridge resets
+//   are synchronised, never the raw level, as Altera's baseline feeds them: lwhps2fpga and hps2fpga take rst_br,
+//   f2sdram rst_f2s, and fpga2hps rst_f2s with MISTER_OCRAM (held after it while the mailbox master's VALIDs are
+//   up: f2h_hold, its one register outside a cell), else rst_br.
 // - A warm reboot (h2f_reset, the fabric image kept) resets the shell and ALL of stage 2 with stage 2's clocks
 //   still running: RELEASE reads 0, and the core is HELD IN RESET until a host releases the fabric again.
 // - lwhps2fpga: the firewall in sys_top_de25. hps2fpga: axi4_answer_all, which answers every access. f2sdram: ddr_axi4
@@ -52,7 +54,7 @@
 //   while its master is idle.
 // - f2h_irq0/1: sys_top_de25's 64 lines, the DE10's map. The warm-reset handshake (fpgahsreq/fpgahsack, hps_subsys's
 //   one handshake conduit) is looped combinationally, as the baseline does; the F2SDRAM flush is the HPS's own.
-// No register here depends on its power-up value: each is reset by rst_br or cleared by ninit_done.
+// No register here depends on its power-up value: each is reset by rst_br or rst_f2s, or cleared by ninit_done.
 
 `ifndef DE25_FAB_I
 `ifdef DE25_TB_RS0
@@ -304,7 +306,7 @@ wire [3:0]     f2s_awregion;
 // the shell's.
 `ifdef MISTER_OCRAM
 wire           clk_f2h = clk_f2s;
-wire           rst_f2h = rst_f2s;
+wire           rst_f2h;            // rst_f2s, held until the master's VALIDs are low (f2h_hold below)
 // sys_top_de25's ocram_* bundle (AXI3, 32-bit data)
 wire  [7:0]    ocram_awid, ocram_wid, ocram_arid;
 wire [31:0]    ocram_awaddr, ocram_wdata, ocram_araddr, ocram_rdata;
@@ -328,6 +330,15 @@ wire [4:0]     f2h_awstashlpid;
 wire [5:0]     f2h_awatop;
 wire [255:0]   f2h_wdata;
 wire [31:0]    f2h_wstrb;
+// The port's reset outlasts rst_f2s until the master's AW, W and AR VALIDs are all low. At a warm reboot the
+// master keeps a transaction it started up through its own reset and drops it only as that reset ends, a few
+// cycles after rst_f2s's: a port out of reset in those cycles would take it.
+reg            f2h_hold;
+always @(posedge clk_f2s or posedge rst_f2s) begin
+	if (rst_f2s) f2h_hold <= 1'b1;
+	else if (~(ocram_awvalid | ocram_wvalid | ocram_arvalid)) f2h_hold <= 1'b0;
+end
+assign rst_f2h = f2h_hold;
 `else
 wire           clk_f2h = clk_br;
 wire           rst_f2h = rst_br;
