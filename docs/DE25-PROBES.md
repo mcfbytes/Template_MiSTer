@@ -52,11 +52,16 @@ it, so `gui_en_dps_ports` fails IP generation), and its Avalon reconfiguration's
 A run-time selection between fixed PLL phases (a fabric glitch-free selector, or Intel's clock control IP) is untested
 here: those builds stopped the Fitter with an Internal Error (`u2b2_re_network_tracer.cpp`, line 196, in the HVIO
 output's DDIO port mapping after register packing), but so did a revision with `SDRAM_CLK` straight from a PLL output,
-so the selector was not the trigger. The suspect is the tester's DQ output register: it was the one SDRAM pin
-register with a synchronous reset and an enable that `ALLOW_SYNCH_CTRL_USAGE OFF -to *|SDRAM_*` (`de25_pins.tcl`)
-does not reach, where PSX_DE25's, which fits, loads every edge. It now loads every edge, without a reset. So each
+so the selector was not the trigger, and neither was the DQ output register's reset and enable (it now loads
+every edge, as PSX_DE25's does; the crash stayed). The trigger is unknown; the fit bisect below looks for it. So each
 phase is its own revision, `SDRAM_CLK` straight from one PLL output (lint rule (C)); one phase per bitstream also
 keeps each step exact up to the IP's VCO step.
+
+**Fit bisect.** `Probe_SDRAM_DE25_101M6_P060_V2`..`_V5` are `_P060` with one thing changed each (`probe/mkrev.sh`):
+V2 ties `SDRAM_CKE` high, as PSX_DE25 and NES_DE25 do (`PROBE_SDRAM_CKE_HIGH`); V3 sources
+`probe/sdram/pins_nodqreg.tcl`, `de25_pins.tcl` with no fast output or output-enable register on `SDRAM_DQ`; V4
+drives every SDRAM pin a constant with DQ released (`PROBE_SDRAM_STUB`), so a crash there is in the shell or the PLL
+wiring; V5 drives `SDRAM_CLK` a constant 0 (`PROBE_SDRAM_NOCLK`). None is a measurement core.
 
 **The phase at the pin** is the PLL's plus the route to `SDRAM_CLK`'s pad, which the fit fixes: the timing report's
 clock delay to `SDRAM_CLK` gives it, per revision. The read capture is the other knob, in whole cycles (`--extra`),
