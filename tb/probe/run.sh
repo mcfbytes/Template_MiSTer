@@ -3,7 +3,7 @@
 # The DE25 probes' benches (docs/DE25-PROBES.md), one PASS/FAIL line per case. Run from the repository root.
 #   tb/probe/run.sh [ARMS]    ARMS: R U S F T (default: all)
 #   R  probe/mkrev.sh --check: the revisions and de25/core_mhz.<rev> are what the script writes from Template_DE25.qsf
-#   U  probe_clksel over five phases (no cut pulse, one enable at a time, the output the selected input) and
+#   U  probe_clksel over four phases (no cut pulse, one enable at a time, the output the selected input) and
 #      probe_io's control word and publication (a wrong key, one go per seq, an argument store inside SETTLE)
 #   S  sdram_tester against two sdram_model chips: clean (BL8 CL3, then LFSR twice), CL2 BL1, BL4, capture a cycle
 #      early and late; then the model's faults, each of which must read as errors: a stuck DQ bit, an aliased column

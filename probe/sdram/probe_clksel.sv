@@ -30,8 +30,8 @@
 // The output's delay from each input differs by its routing to the OR: a fit-time constant (docs/DE25-PROBES.md).
 
 module probe_clksel #(
-	parameter integer N   = 6,
-	parameter integer DEF = 3
+	parameter integer N   = 4,
+	parameter integer DEF = 2
 )
 (
 	input  wire         clk,

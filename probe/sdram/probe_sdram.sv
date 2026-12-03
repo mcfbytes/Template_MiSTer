@@ -20,14 +20,15 @@
 // CONTRACT. The emu of the Probe_SDRAM_DE25_* revisions. The revision's qsf sets PROBE_SDRAM_MHZ (the controller
 // clock, whole MHz, for the refresh and init counts) and PROBE_SDRAM_TAG (the clock in 10 kHz units, shown on page
 // 0 so the host knows which bitstream answers).
-// Clocks: clk_mem (outclk_0, F) runs the controller, the host interface and the picture; clk_sys (outclk_1, F/2)
-// runs hps_io; SDRAM_CLK is one of six copies of F, phases 0..5 = -45, 0, 45, 90, 135, 180 degrees (outclk_2, clk_mem
-// itself, outclk_3..6: probe/mkrev.sh), through probe_clksel and de25_sdram_clk. A phase changes only while the tester
-// is idle (CKE low after a run); every run starts with the init.
+// Clocks: clk_mem (outclk_0, F) runs the controller, hps_io, the host interface and the picture; SDRAM_CLK is one of
+// four copies of F, phases 0..3 = 0, 60, 120, 180 degrees (clk_mem itself, outclk_1..3: probe/mkrev.sh), through
+// probe_clksel and de25_sdram_clk. Four outputs, because the core IOPLL's site reaches the fabric with only
+// outclk_0..3 (docs/DE25.md). A phase changes only while the tester is idle (CKE low after a run); every run starts
+// with the init.
 // Commands (j0[23:16]; docs/DE25-PROBES.md has the argument words and the page map):
 //   0x01 RUN     one memtest run with j1..j5's timing, region and patterns, at the selected phase
-//   0x02 SELECT  SDRAM_CLK's phase j5[18:16] (0..5; others: no change); done once the selector shows it
-//   0x03 SWEEP   for phase 0..5: select it, one run, its error count into the table; then the phase selected before
+//   0x02 SELECT  SDRAM_CLK's phase j5[18:16] (0..3; others: no change); done once the selector shows it
+//   0x03 SWEEP   for phase 0..3: select it, one run, its error count into the table; then the phase selected before
 //   0x00        nothing: a host selecting a page with a seq of its own starts no command; any other code finishes at once
 // A command finishes with page 0's done_seq equal to its seq. DDRAM is unused (DDRAM_CLK 0: ram1 stays closed).
 
@@ -44,7 +45,7 @@ module emu
 `endif
 localparam integer MHZ = `PROBE_SDRAM_MHZ;
 localparam [15:0]  TAG = `PROBE_SDRAM_TAG;
-localparam integer NPH = 6;          // SDRAM_CLK phases
+localparam integer NPH = 4;          // SDRAM_CLK phases
 `ifdef PROBE_SIM
 localparam integer INIT_CYC = 64;
 `else
@@ -81,16 +82,16 @@ localparam CONF_STR = {
 };
 
 ///////////////////////   CLOCKS   ///////////////////////////////
-wire clk_mem, clk_sdr, clk_sys, locked;
-wire [4:0] pll_ph;
+wire clk_mem, clk_sdr, locked;
+wire [2:0] pll_ph;
 wire [NPH-1:0] ph_en;
 reg  [2:0] ph_sel;
 reg  [2:0] rst_sr;
 wire rst = rst_sr[2];
-probe_sdram_pll pll(.refclk(CLK_50M), .rst(1'b0), .outclk_0(clk_mem), .outclk_1(clk_sys), .outclk_ph(pll_ph),
+probe_sdram_pll pll(.refclk(CLK_50M), .rst(1'b0), .outclk_0(clk_mem), .outclk_ph(pll_ph),
 	.locked(locked));
-probe_clksel #(.N(NPH), .DEF(3)) clksel(.clk(clk_mem), .rst(rst), .sel(ph_sel),
-	.clk_in({pll_ph[4:1], clk_mem, pll_ph[0]}), .clk_out(clk_sdr), .en(ph_en));
+probe_clksel #(.N(NPH), .DEF(2)) clksel(.clk(clk_mem), .rst(rst), .sel(ph_sel),
+	.clk_in({pll_ph, clk_mem}), .clk_out(clk_sdr), .en(ph_en));
 de25_sdram_clk sdramclk(.clk(clk_sdr), .SDRAM_CLK(SDRAM_CLK));
 
 ///////////////////////   HPS   ///////////////////////////////
@@ -101,7 +102,7 @@ reg          status_set;
 wire   [1:0] buttons;
 hps_io #(.CONF_STR(CONF_STR)) hps_io
 (
-	.clk_sys(clk_sys),
+	.clk_sys(clk_mem),
 	.HPS_BUS(HPS_BUS),
 	.EXT_BUS(),
 	.gamma_bus(),
@@ -204,8 +205,8 @@ always @(posedge clk_mem) begin
 	t_start <= 1'b0;
 	if (rst) begin
 		k_st <= K_IDLE; cmd_q <= 8'd0; done_seq <= 8'd0; cur_seq <= 8'd0; runs <= 8'd0; sw_n <= 3'd0;
-		sel_before <= 3'd3; k_sweep <= 1'b0; table_q <= 96'd0; sel_wait <= 16'd0; switches <= 16'd0; sel_tmo <= 8'd0;
-		wait_go <= 1'b0; ph_sel <= 3'd3;
+		sel_before <= 3'd2; k_sweep <= 1'b0; table_q <= 96'd0; sel_wait <= 16'd0; switches <= 16'd0; sel_tmo <= 8'd0;
+		wait_go <= 1'b0; ph_sel <= 3'd2;
 		a1 <= 32'd0; a2 <= 32'd0; a3 <= 32'd0; a4 <= 32'd0; a5 <= 32'd0;
 	end
 	else case (k_st)
@@ -274,7 +275,7 @@ end
 ///////////////////////   PAGES   ///////////////////////////////
 function [95:0] page(input [7:0] p);
 	case (p)
-		8'd0:  page = {mem_per, 2'd0, ph_en, 5'd0, ph_sel, TAG,
+		8'd0:  page = {mem_per, 4'd0, ph_en, 5'd0, ph_sel, TAG,
 		               done_seq, cmd_q, 2'd0, k_st != K_IDLE, k_st == K_SEL, t_busy, locked, 2'd0, runs};
 		8'd1:  page = {err_c1, err_c0, err_all};
 		8'd2:  page = {words_rd, words_wr, 13'd0, t_pat, dq_fail};

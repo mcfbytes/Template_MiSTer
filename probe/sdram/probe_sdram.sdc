@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # PROBE 1's own constraints, read after the shell's. The SDRAM pins are not timed: the probe's purpose is to find
-# by measurement the SDRAM_CLK phase and capture cycle a static I/O analysis would assume, and it selects one of six
+# by measurement the SDRAM_CLK phase and capture cycle a static I/O analysis would assume, and it selects one of four
 # phases at run time (probe_clksel), so no one phase is the one to analyse. de25_pins.tcl puts every SDRAM_*
 # register in its I/O cell, so the fabric's part of each path is fixed whatever the fit.
 set_false_path -to   [get_ports -nowarn {SDRAM_A[*] SDRAM_BA[*] SDRAM_DQ[*] SDRAM_DQML SDRAM_DQMH SDRAM_nCS SDRAM_nCS2 SDRAM_nRAS SDRAM_nCAS SDRAM_nWE SDRAM_CKE SDRAM_CLK}]

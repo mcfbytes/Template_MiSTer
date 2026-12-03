@@ -15,6 +15,8 @@
 # A phase is fixed at generation: on Agilex 5 the IOPLL IP has no dynamic phase-shift ports (gui_en_dps_ports fails
 # in altera_iopll_init.tcl's interface table), so a core that needs several phases takes one outclk per phase
 # (probe/sdram/probe_clksel.sv selects among them, docs/DE25-PROBES.md).
+# At most FOUR entries: at de25_pll_core's site (IOPLL_X63_Y0_N91) only outclk_0..3 reach the fabric; the IP accepts
+# seven and the Fitter then fails on outclk_4..6 (Error 175006). docs/DE25.md, "At most four clocks".
 #
 # The IOPLLs (altera_iopll, "IOPLL Altera IP"), each Integer-N, direct compensation, with a locked output and no
 # reconfiguration port (the parameters are the baseline's sys_pll.ip's, its src/ip/), ports refclk, rst, outclk_N,
@@ -57,6 +59,8 @@ for f in $CORE_MHZ; do
 		''|*[!0-9.]*) echo "$prog: CORE_MHZ '$CORE_MHZ' is not a list of frequencies in MHz, each optionally F@Pps" >&2; exit 1;;
 	esac
 done
+set -- $CORE_MHZ
+[ $# -le 4 ] || { echo "$prog: CORE_MHZ has $# outputs; de25_pll_core's site reaches the fabric with outclk_0..3 only (docs/DE25.md)" >&2; exit 1; }
 echo "$prog: PLL reference (V16) $REF_MHZ MHz"
 ls *_DE25.qpf >/dev/null 2>&1 || { echo "$prog: run from the project root (no *_DE25.qpf here)" >&2; exit 1; }
 command -v ip-deploy >/dev/null || PATH=/opt/altera/qsys/bin:$PATH

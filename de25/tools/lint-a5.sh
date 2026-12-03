@@ -49,7 +49,9 @@
 # half the 148.5 MHz period + 800..1500 ps, or not what de25_pll_pix's second output is made with, or (after a fit)
 # that output not 148.5 MHz, its phase outside that window or more than half a VCO phase step (1/16 VCO period) from
 # PIX_TX_PS, or (when the qsf lists de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report;
-# (N) a file that includes sys/emu_ports.vh and has `default_nettype none anywhere in it (Error 17440).
+# (N) a file that includes sys/emu_ports.vh and has `default_nettype none anywhere in it (Error 17440); (K) the
+# revision's core PLL list (de25/core_mhz.<rev>, else de25/core_mhz, as build.sh) with more than four outputs: only
+# outclk_0..3 of de25_pll_core's site reach the fabric (Error 175006 in the fit).
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
 # Warning 16746 (an initial value or attribute dropped from a net declared after an implicit use) in the synthesis
 # report, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
@@ -259,6 +261,16 @@ def scan(f):
 
 for f in files:
     scan(f)
+
+# ---- (K) de25_pll_core's outputs: build.sh's choice of file, at most four entries
+for cm in ('de25/core_mhz.' + PROJ, 'de25/core_mhz'):
+    cp = os.path.join(root, cm)
+    if os.path.exists(cp) and os.path.getsize(cp) > 0:
+        n_out = len(open(cp).read().split())
+        if n_out > 4:
+            err('%s: (K) %d outputs for de25_pll_core; its site reaches the fabric with outclk_0..3 only (Error 175006 '
+                'in the fit; docs/DE25.md)' % (cm, n_out))
+        break
 
 # ---- (N) a file that includes sys/emu_ports.vh (the emu port list, declared without net types) and says
 # `default_nettype none anywhere: Quartus Prime Pro applies it to the included list even inside a `default_nettype

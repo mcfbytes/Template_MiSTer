@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The probes' small units (tb/probe/run.sh): probe_clksel over six phases of one clock (+case=clksel: every switch,
+// The probes' small units (tb/probe/run.sh): probe_clksel over four phases of one clock (+case=clksel: every switch,
 // in order and at random times, leaves no pulse shorter than half a period, one enable at a time, the output the
 // selected input), and probe_io's control word and publication (+case=io). One verdict line: "PROBE UNIT <case>: ...".
 `timescale 1ns/1ps
@@ -13,13 +13,13 @@ integer fails = 0;
 reg [8*80-1:0] why = "";
 task fail(input [8*80-1:0] w); begin if (fails == 0) why = w; fails = fails + 1; $display("  check failed: %0s", w); end endtask
 
-// ---- probe_clksel: clk's six copies 7.7, 0, 1.1, 2.2, 3.3 and 4.4 ns late (-45 to 180 degrees)
-reg  [5:0] ph = 6'd0;
-always @(clk) begin ph[0] <= #7.7 clk; ph[1] <= clk; ph[2] <= #1.1 clk; ph[3] <= #2.2 clk; ph[4] <= #3.3 clk; ph[5] <= #4.4 clk; end
-reg  [2:0] sel = 3'd3;
+// ---- probe_clksel: clk's four copies 0, 1.467, 2.933 and 4.4 ns late (0 to 180 degrees)
+reg  [3:0] ph = 4'd0;
+always @(clk) begin ph[0] <= clk; ph[1] <= #1.467 clk; ph[2] <= #2.933 clk; ph[3] <= #4.4 clk; end
+reg  [2:0] sel = 3'd2;
 wire       cko;
-wire [5:0] en;
-probe_clksel #(.N(6), .DEF(3)) csel(.clk(clk), .rst(rst), .sel(sel), .clk_in(ph), .clk_out(cko), .en(en));
+wire [3:0] en;
+probe_clksel #(.N(4), .DEF(2)) csel(.clk(clk), .rst(rst), .sel(sel), .clk_in(ph), .clk_out(cko), .en(en));
 integer  short = 0, multi = 0, wrong = 0;
 realtime t_e = -1.0;
 always @(cko) begin
@@ -29,15 +29,15 @@ always @(cko) begin
 	end
 	t_e = $realtime;
 end
-always @(csel.r2) if ((csel.r2 & (csel.r2 - 6'd1)) != 0) multi = multi + 1;
+always @(csel.r2) if ((csel.r2 & (csel.r2 - 4'd1)) != 0) multi = multi + 1;
 // once settled the output is the selected copy: sample just after each of its rising edges
 task settle_check(input [2:0] k);
 	integer g;
 	begin
 		sel <= k;
 		g = 0;
-		while (en != (6'd1 << k) && g < 200) begin @(posedge clk); g = g + 1; end
-		if (en != (6'd1 << k)) fail("the enable never followed sel");
+		while (en != (4'd1 << k) && g < 200) begin @(posedge clk); g = g + 1; end
+		if (en != (4'd1 << k)) fail("the enable never followed sel");
 		repeat (8) @(posedge clk);
 		repeat (4) begin @(posedge ph[k]); #0.05 if (cko !== 1'b1) wrong = wrong + 1; @(negedge ph[k]); #0.05 if (cko !== 1'b0) wrong = wrong + 1; end
 	end
@@ -69,19 +69,19 @@ initial begin
 	repeat (10) @(posedge clk);
 	if (cs == "clksel") begin : cs_blk
 		integer k, r;
-		begin : rs integer g; g = 0; while (en != 6'b001000 && g < 50) begin @(posedge clk); g = g + 1; end end
-		if (en != 6'b001000) fail("after reset: input 3");
-		for (k = 0; k < 6; k = k + 1) settle_check(k[2:0]);
-		settle_check(3'd0); settle_check(3'd5); settle_check(3'd1);
+		begin : rs integer g; g = 0; while (en != 4'b0100 && g < 50) begin @(posedge clk); g = g + 1; end end
+		if (en != 4'b0100) fail("after reset: input 2");
+		for (k = 0; k < 4; k = k + 1) settle_check(k[2:0]);
+		settle_check(3'd0); settle_check(3'd3); settle_check(3'd1);
 		// sel changing at random times, faster than a switch completes
 		for (k = 0; k < 200; k = k + 1) begin
 			r = $urandom % 23;
 			repeat (r) @(posedge clk);
-			#($urandom % 9) sel <= $urandom % 6;
+			#($urandom % 9) sel <= $urandom % 4;
 		end
 		settle_check(3'd3);
 		sel <= 3'd7; repeat (20) @(posedge clk);
-		if (en != 6'b001000) fail("an out-of-range sel: input DEF");
+		if (en != 4'b0100) fail("an out-of-range sel: input DEF");
 		if (short != 0) fail("a pulse shorter than half a period at clk_out");
 		if (multi != 0) fail("two enables at once");
 		if (wrong != 0) fail("clk_out is not the selected input");

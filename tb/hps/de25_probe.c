@@ -13,9 +13,9 @@
  *   de25_probe page N [M]                 pages N..M as three words each
  *   de25_probe cmd C [J1 J2 J3 J4 J5]     one raw command; waits for it (page 0's done_seq)
  *   de25_probe sdram run [opts]           one memtest run, then its results
- *   de25_probe sdram sweep [opts]         for each SDRAM_CLK phase 0..5 (-45, 0, 45, 90, 135, 180 degrees): a run,
- *                                         its error count into the table; then back to the phase before; the table
- *   de25_probe sdram phase P              select SDRAM_CLK's phase P (0..5; the bitstream starts at 3, 90 degrees)
+ *   de25_probe sdram sweep [opts]         for each SDRAM_CLK phase 0..3 (0, 60, 120, 180 degrees): a run, its error
+ *                                         count into the table; then back to the phase before; the table
+ *   de25_probe sdram phase P              select SDRAM_CLK's phase P (0..3; the bitstream starts at 2, 120 degrees)
  *     run options: --cl N --rcd N --rp N --ras N --wr N --rfc N (clk cycles) --extra N (the capture: CL + N clk
  *                  cycles after the READ's launch; default 1) --bl 1|2|4|8 --emrs V (13 bits) --start B --len B
  *                  (bytes; 0 = to the end of the 128 MB) --pat MASK (bit 0 walk1 1 walk0 2 addr-lo 3 addr-hi
@@ -226,7 +226,7 @@ static int probe_id(void)
 	return (int)(g.w0 >> 24);
 }
 
-static int ph_deg(unsigned p) { return (int)p * 45 - 45; }   /* phase index -> degrees after clk_mem */
+static int ph_deg(unsigned p) { return (int)p * 60; }   /* phase index -> degrees after clk_mem */
 
 static void page0_say(void)
 {
@@ -240,7 +240,7 @@ static void page0_say(void)
 	       g.w[0] & 0xFF, (g.w[0] >> 10) & 1, (g.w[0] >> 13) & 1, "");
 	if (id == ID_SDRAM)
 		printf("  SDRAM_CLK phase %u (%d degrees) selected; the selector's enables 0x%02x\n", (g.w[1] >> 16) & 7,
-		       ph_deg((g.w[1] >> 16) & 7), (g.w[1] >> 24) & 0x3F);
+		       ph_deg((g.w[1] >> 16) & 7), (g.w[1] >> 24) & 0xF);
 }
 
 /* ---- prep ---- */
@@ -360,7 +360,7 @@ static int sd_main(int argc, char **argv)
 		if (command(0x03, j, 3600000000000LL)) return 1;
 		if (page_read(16, &g)) return 1;
 		printf("sweep: one run at each SDRAM_CLK phase\n");
-		for (k = 0; k < 6; k++) {
+		for (k = 0; k < 4; k++) {
 			unsigned e = (g.w[k / 2] >> (16 * (k & 1))) & 0xFFFF;
 			printf("  phase %u  %+4d degrees  errors %u%s\n", k, ph_deg(k), e, e == 0xFFFF ? "+" : "");
 		}
@@ -368,7 +368,7 @@ static int sd_main(int argc, char **argv)
 		if (page_read(3, &g) == 0)
 			printf("selector: %u switches since reset, %u timeouts\n", g.w[2] & 0xFFFF, g.w[2] >> 24);
 	} else if (!strcmp(what, "phase")) {
-		if (n < 0 || n > 5) { fprintf(stderr, "de25_probe: phase P is 0..5\n"); return 2; }
+		if (n < 0 || n > 3) { fprintf(stderr, "de25_probe: phase P is 0..3\n"); return 2; }
 		j[4] = sd_j5(&o, (unsigned)n);
 		if (command(0x02, j, 1000000000LL)) return 1;
 		page0_say();
