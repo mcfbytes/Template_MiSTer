@@ -4,7 +4,7 @@
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../common/probe_io.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../common/probe_hex.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) sdram_tester.sv ]
-set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) probe_dps.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) probe_clksel.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) probe_sdram_pll.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) probe_sdram.sv ]
 set_global_assignment -name SDC_FILE [file join $::quartus(qip_path) probe_sdram.sdc ]

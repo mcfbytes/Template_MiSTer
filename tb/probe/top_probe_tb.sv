@@ -5,7 +5,8 @@
 // the EVT block's STATUS words. Build with PROBE_SDRAM (two sdram_model chips on the SDRAM pins) or PROBE_F2S
 // (without the video macro the shell's stand-in answers ram1's reads with zeros and drops its writes). The core
 // PLL is this file's stand-in (tb/de25/de25_stubs.sv's is removed by run.sh): outclk_0 = the 50 MHz reference,
-// outclk_1 the same 2.5 ns later, outclk_2 half of it; its DPS ports move outclk_1 by 100 ps per phase step.
+// outclk_1 half of it, outclk_2..6 the reference 17.5, 2.5, 5, 7.5 and 10 ns later (-45, 45 .. 180 degrees, as
+// mkrev.sh's).
 // One verdict line: "PROBE TOP <probe>: PASS" or "... FAIL (n checks)".
 `timescale 1ns/1ps
 `default_nettype none
@@ -13,28 +14,16 @@
 module de25_pll_core
 (
 	input  wire refclk, input wire rst,
-	output wire outclk_0, output wire outclk_1, output wire outclk_2, output wire locked,
-	input  wire scanclk, input wire phase_en, input wire updn, input wire [4:0] cntsel, input wire [2:0] num_phase_shifts,
-	output reg  phase_done
+	output wire outclk_0, output wire outclk_1, output wire outclk_2, output wire outclk_3, output wire outclk_4,
+	output wire outclk_5, output wire outclk_6, output wire locked
 );
-real dly = 2.5;
-reg c1 = 1'b0, c2 = 1'b0;
+reg c1 = 1'b0, m1 = 1'b0, p1 = 1'b0, p2 = 1'b0, p3 = 1'b0, p4 = 1'b0;
 assign outclk_0 = refclk;
-always @(refclk) c1 <= #(dly) refclk;
-always @(posedge refclk) c2 <= ~c2;
+always @(posedge refclk) c1 <= ~c1;
+always @(refclk) begin m1 <= #17.5 refclk; p1 <= #2.5 refclk; p2 <= #5.0 refclk; p3 <= #7.5 refclk; p4 <= #10.0 refclk; end
 assign outclk_1 = c1;
-assign outclk_2 = c2;
+assign {outclk_2, outclk_3, outclk_4, outclk_5, outclk_6} = {m1, p1, p2, p3, p4};
 assign locked = 1'b1;
-integer steps = 0;
-initial phase_done = 1'b1;
-always @(posedge phase_en) begin
-	#30 phase_done = 1'b0;
-	#200 begin
-		steps = updn ? steps + num_phase_shifts : steps - num_phase_shifts;
-		dly = 2.5 + 0.1 * steps;
-		phase_done = 1'b1;
-	end
-end
 endmodule
 
 module top_probe_tb;
@@ -69,9 +58,9 @@ end
 wire [12:0] sa_d; wire [1:0] sba_d; wire sdqml_d, sdqmh_d, snwe_d, sncas_d, snras_d, sncs_d, sncs2_d, scke_d;
 assign #1 {sa_d, sba_d, sdqml_d, sdqmh_d, snwe_d, sncas_d, snras_d, sncs_d, sncs2_d, scke_d} =
           {sa, sba, sdqml, sdqmh, snwe, sncas, snras, sncs, sncs2, scke};
-sdram_model chip0(.clk(sclk), .cke(scke_d), .cs_n(sncs_d), .ras_n(snras_d), .cas_n(sncas_d), .we_n(snwe_d),
+sdram_model #(.MIN_PW_NS(9.0)) chip0(.clk(sclk), .cke(scke_d), .cs_n(sncs_d), .ras_n(snras_d), .cas_n(sncas_d), .we_n(snwe_d),
 	.ba(sba_d), .a(sa_d), .dq(sdq), .dqml(sdqml_d), .dqmh(sdqmh_d));
-sdram_model chip1(.clk(sclk), .cke(scke_d), .cs_n(sncs2_d), .ras_n(snras_d), .cas_n(sncas_d), .we_n(snwe_d),
+sdram_model #(.MIN_PW_NS(9.0)) chip1(.clk(sclk), .cke(scke_d), .cs_n(sncs2_d), .ras_n(snras_d), .cas_n(sncas_d), .we_n(snwe_d),
 	.ba(sba_d), .a(sa_d), .dq(sdq), .dqml(sdqml_d), .dqmh(sdqmh_d));
 localparam [7:0] PID = 8'h51;
 `else
@@ -163,7 +152,7 @@ initial begin
 	chk("page 0: the PLL locked", s1[10] == 1'b1);
 `ifdef PROBE_SDRAM
 	chk("page 0: TAG is the build's", s2[15:0] == 16'd5000);
-	chk("page 0: DPS built", s1[14] == 1'b1);
+	chk("page 0: phase 3 (90 degrees) selected and enabled", s2[18:16] == 3'd3 && s2[29:24] == 6'b001000);
 	// a memtest over 1 KiB at the top of chip 0 and the bottom of chip 1, every pattern, CL2, defaults otherwise
 	command(8'h01, 32'h0000_0002, 32'h03FF_FE00, 32'd1024, 32'h0000_0000, 32'h0000_0000);
 	page(8'd1); chk("RUN at CL2: no errors", s1 == 0);
@@ -177,16 +166,23 @@ initial begin
 	command(8'h01, 32'h0010_0003, 32'h03FF_FE00, 32'd256, 32'h0000_0001, 32'h0000_0000);
 	page(8'd1); chk("RUN with a capture a cycle early: errors seen", s1 != 0);
 	page(8'd6); chk("first error recorded (n_first)", s3[2:0] != 3'd0);
-	// a sweep of 4 points, one phase step each up: four table entries, the phase position 4
-	command(8'h04, 0, 0, 0, 0, 0);
-	command(8'h03, 32'h0000_0002, 32'h03FF_FE00, 32'd256, 32'h0000_0010, {2'b00, 1'b1, 5'd1, 8'd4, 16'd0});
-	page(8'd0); chk("SWEEP: the phase position moved 4 steps", s2[31:16] == 16'd4);
-	page(8'd3); chk("SWEEP: four DPS operations, no timeout", s3[15:0] == 16'd4 && s3[31:24] == 8'd0);
-	chk("SWEEP: the PLL stand-in moved 4 steps", dut.sys_top.emu.pll.pll_core.steps == 4);
-	page(8'd10); chk("SWEEP: four points", s1[7:0] == 8'd4);
-	page(8'd16); chk("SWEEP: the table's points 0..5 are 0 (clean at each phase)", s1 == 0 && s2 == 0 && s3 == 0);
-	command(8'h02, 0, 0, 0, 0, {2'b01, 1'b0, 5'd1, 8'd2, 16'd0});
-	page(8'd0); chk("STEP down 2 x 2: the phase position 0", s2[31:16] == 16'd0);
+	// SELECT phase 5, then a SWEEP of the six: a run at each, the table six entries, back at phase 5 after
+	command(8'h02, 0, 0, 0, 0, {13'd0, 3'd5, 16'd0});
+	page(8'd0); chk("SELECT 5: selected and enabled", s2[18:16] == 3'd5 && s2[29:24] == 6'b100000);
+	command(8'h02, 0, 0, 0, 0, {13'd0, 3'd6, 16'd0});
+	page(8'd0); chk("SELECT 6 (none such): still 5", s2[18:16] == 3'd5 && s2[29:24] == 6'b100000);
+	command(8'h03, 32'h0000_0002, 32'h03FF_FE00, 32'd256, 32'h0000_0010, 32'd0);
+	page(8'd0); chk("SWEEP: back at phase 5", s2[18:16] == 3'd5 && s2[29:24] == 6'b100000);
+	page(8'd3); chk("SELECTs and SWEEP: nine switches, no timeout", s3[15:0] == 16'd9 && s3[31:24] == 8'd0);
+	page(8'd10); chk("SWEEP: six points", s1[2:0] == 3'd6 && s1[10:8] == 3'd5);
+	page(8'd16);
+	$display("  SWEEP table: %0d %0d %0d %0d %0d %0d", s1[15:0], s1[31:16], s2[15:0], s2[31:16], s3[15:0], s3[31:16]);
+	// the chips see the commands 1 ns late: at -45 and 0 degrees SDRAM_CLK's edge comes first, so each command is taken
+	// an edge later and the capture at extra 1 misses; 45..180 degrees are clean. So the table is per phase, and the
+	// phase reaches the pins.
+	chk("SWEEP: phases 0 and 1 read errors, 2..5 are clean", s1[15:0] != 0 && s1[31:16] != 0 && s2 == 0 && s3 == 0);
+	chk("SDRAM_CLK: no cut pulse at either chip through every switch", chip0.glitches == 0 && chip1.glitches == 0);
+	chk("the selector: phase 5's enable alone", dut.sys_top.emu.clksel.r2 == 6'b100000);
 	$display("PROBE TOP sdram: %s", fails ? "FAIL" : "PASS");
 `else
 	chk("page 0: TAG 12500", s2[15:0] == 16'd12500);

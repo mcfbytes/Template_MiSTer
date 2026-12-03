@@ -12,11 +12,9 @@
 # CORE_MHZ (default "20", the Template's rtl/pll.v): the core's `pll` outputs, one frequency per outclk, in order. An
 # entry may carry a phase, `F@Pps` (the clock at F MHz, P ps after the others' rising edge, whole ps; the IP takes
 # the nearest step of its VCO): a core's SDRAM_CLK, e.g. "85.909091 85.909091@2909ps" (de25_sdram_clk.sv).
-# The token `dps` in CORE_MHZ (anywhere in the list; it is not a clock) gives de25_pll_core the IOPLL's dynamic
-# phase-shift ports (gui_en_dps_ports: scanclk, phase_en, updn, cntsel, num_phase_shifts, phase_done) and nothing
-# else: reconfiguration stays off (gui_en_reconf=false), the other three PLLs never take it. It is for a test
-# core that sweeps an output's phase at run time (probe/sdram, docs/DE25-PROBES.md); a core's `pll` that names the
-# ports needs it, one that does not must not have it.
+# A phase is fixed at generation: on Agilex 5 the IOPLL IP has no dynamic phase-shift ports (gui_en_dps_ports fails
+# in altera_iopll_init.tcl's interface table), so a core that needs several phases takes one outclk per phase
+# (probe/sdram/probe_clksel.sv selects among them, docs/DE25-PROBES.md).
 #
 # The IOPLLs (altera_iopll, "IOPLL Altera IP"), each Integer-N, direct compensation, with a locked output and no
 # reconfiguration port (the parameters are the baseline's sys_pll.ip's, its src/ip/), ports refclk, rst, outclk_N,
@@ -52,7 +50,6 @@ CORE_MHZ=${2:-20}
 case $REF_MHZ in ''|*[!0-9.]*) echo "$prog: REF_MHZ '$REF_MHZ' is not a frequency in MHz" >&2; exit 1;; esac
 for f in $CORE_MHZ; do
 	case $f in
-		dps) ;;
 		*@*ps) fq=${f%@*}; ph=${f#*@}; ph=${ph%ps}
 			case $fq in ''|*[!0-9.]*) fq=bad;; esac
 			case $ph in ''|*[!0-9]*) ph=bad;; esac
@@ -78,7 +75,6 @@ mkpll() {
 	name=$1; n=0; set --
 	for f in $freqs; do
 		case $f in
-			dps) set -- "$@" --component-parameter=gui_en_dps_ports=true; continue;;
 			*@*ps) ph=${f#*@}; ph=${ph%ps}
 				case $ph in ''|*[!0-9]*) echo "$prog: phase '$ph' is not whole ps" >&2; exit 1;; esac
 				set -- "$@" --component-parameter=gui_output_clock_frequency$n=${f%@*} \

@@ -26,6 +26,7 @@
 //    REFRESH each, MODE REGISTER SET with the run's CL and burst length, sequential, burst writes; then, if asked,
 //    the mobile EXTENDED MODE REGISTER with BA = 2'b10), then for each pattern of the mask in order, `passes` times:
 //    a write pass over the region, burst by burst, then a read pass that compares every word.
+//    CKE falls when the run ends and stays low until the next run's init, so SDRAM_CLK may change in between.
 //  * Each burst: ACTIVE, tRCD, READ or WRITE (write data from the command's cycle on), then PRECHARGE of that bank no
 //    sooner than tRAS after the ACTIVE, tWR after the last write word or after the last read word is compared, and
 //    tRP before the next ACTIVE. Every REFI cycles a refresh is due; it is served between bursts: REFRESH chip 0,
@@ -334,7 +335,7 @@ always @(posedge clk) begin
 				wr_pass <= 1'b1;
 				st <= S_NEXT;
 			end
-			else begin busy <= 1'b0; done <= 1'b1; st <= S_IDLE; end
+			else begin busy <= 1'b0; done <= 1'b1; SDRAM_CKE <= 1'b0; st <= S_IDLE; end   // CKE low until the next init
 		end
 		default: st <= S_IDLE;
 	endcase

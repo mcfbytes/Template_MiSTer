@@ -37,7 +37,6 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
 # the probe (docs/DE25-PROBES.md)
 set_global_assignment -name VERILOG_MACRO "PROBE_SDRAM_MHZ=85"
 set_global_assignment -name VERILOG_MACRO "PROBE_SDRAM_TAG=8591"
-set_global_assignment -name VERILOG_MACRO "PROBE_SDRAM_DPS=1"
 # Not on this board: MISTER_DUAL_SDRAM. MISTER_OCRAM* (the OCRAM mailbox, docs/DE25.md) needs MISTER_DE25_VIDEO.
 # The framework's other LW macros (Template.qsf) apply as they do there.
 

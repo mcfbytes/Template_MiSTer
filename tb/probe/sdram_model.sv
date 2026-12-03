@@ -7,12 +7,15 @@
 // with a bank open; a gap between two REFRESHes longer than TREF_MAX_NS. A command that violates one is still
 // carried out, but its data is corrupted (a write stores data ^ 0x5A5A, a read returns data ^ 0xA5A5, so the two
 // never cancel), and a probe that breaks a timing reads errors. Faults: STUCK_MASK/STUCK_VAL force read bits; ALIAS_COL ignores one column bit.
+// MIN_PW_NS > 0: every high or low pulse of clk shorter than it counts in `glitches` (a clock switch that cuts a pulse),
+// whatever CKE is; low pulses longer than the period are a stopped clock, allowed.
 `timescale 1ns/1ps
 module sdram_model #(
 	parameter real TRCD_NS = 17.0, TRP_NS = 17.0, TRAS_NS = 40.0, TWR_NS = 12.0, TRFC_NS = 60.0,
 	parameter real TAC_NS = 6.0, TOH_NS = 2.5, TREF_MAX_NS = 7900.0,
 	parameter [15:0] STUCK_MASK = 16'h0000, STUCK_VAL = 16'h0000,
-	parameter integer ALIAS_COL = -1
+	parameter integer ALIAS_COL = -1,
+	parameter real MIN_PW_NS = 0.0
 )
 (
 	input  wire        clk,
@@ -45,6 +48,15 @@ reg [15:0] rq_data [0:63];
 reg        rq_valid [0:63];
 reg [15:0] dq_r = 16'hzzzz;
 assign dq = dq_r;
+integer    glitches = 0;
+realtime   t_edge = -1.0;
+always @(clk) begin
+	if (MIN_PW_NS > 0.0 && t_edge >= 0.0 && $realtime - t_edge < MIN_PW_NS) begin
+		glitches = glitches + 1;
+		if (glitches <= 4) $display("sdram_model %m: %0t a %0.3f ns clock pulse", $time, $realtime - t_edge);
+	end
+	t_edge = $realtime;
+end
 integer i;
 initial for (i = 0; i < 4; i = i + 1) begin open_b[i] = 0; t_act[i] = -1e9; t_pre[i] = -1e9; t_wrend[i] = -1e9; end
 initial for (i = 0; i < 64; i = i + 1) rq_valid[i] = 0;

@@ -1,51 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The probes' small units (tb/probe/run.sh): probe_dps against an IOPLL phase-shift model (+case=dps, dps_high,
-// dps_low), and probe_io's control word and publication (+case=io). One verdict line: "PROBE UNIT <case>: ...".
+// The probes' small units (tb/probe/run.sh): probe_clksel over six phases of one clock (+case=clksel: every switch,
+// in order and at random times, leaves no pulse shorter than half a period, one enable at a time, the output the
+// selected input), and probe_io's control word and publication (+case=io). One verdict line: "PROBE UNIT <case>: ...".
 `timescale 1ns/1ps
 module units_tb;
 
-reg clk = 0, scan = 0;
+reg clk = 0;
 always #4.4 clk = ~clk;      // 113.6 MHz
-always #10 scan = ~scan;     // 50 MHz
-reg rst = 1, rst_s = 1;
-reg [8*16-1:0] cs = "dps";
+reg rst = 1;
+reg [8*16-1:0] cs = "clksel";
 integer fails = 0;
 reg [8*80-1:0] why = "";
 task fail(input [8*80-1:0] w); begin if (fails == 0) why = w; fails = fails + 1; $display("  check failed: %0s", w); end endtask
 
-// ---- probe_dps and the model
-reg        go = 0, updn = 1;
-reg  [4:0] csel = 5'd1;
-reg  [2:0] nsh = 3'd2;
-wire       busy, saw_low, pen, pupdn, pdone;
-wire [15:0] ops;
-wire [7:0] tmo;
-wire [4:0] pcs;
-wire [2:0] pnum;
-probe_dps #(.DONE_MAX(500)) dps(.clk(clk), .rst(rst), .req_go(go), .req_updn(updn), .req_cntsel(csel), .req_nshift(nsh),
-	.busy(busy), .ops(ops), .timeouts(tmo), .saw_low(saw_low), .scanclk(scan), .rst_scan(rst_s),
-	.phase_en(pen), .updn(pupdn), .cntsel(pcs), .num_phase_shifts(pnum), .phase_done(pdone));
-// the model: phase_en's rise drops phase_done after 30 ns, raises it 200 ns later, and moves the phase
-integer mode = 0;   // 0 normal, 1 phase_done stuck high, 2 stuck low
-integer phase = 0, ens = 0;
-reg done_r = 1;
-assign pdone = (mode == 1) ? 1'b1 : (mode == 2) ? 1'b0 : done_r;
-always @(posedge pen) begin
-	ens = ens + 1;
-	if (pcs != 5'd1) begin $display("  cntsel %0d", pcs); end
-	#30 done_r = 0;
-	#200 begin phase = pupdn ? phase + pnum : phase - pnum; done_r = 1; end
+// ---- probe_clksel: clk's six copies 7.7, 0, 1.1, 2.2, 3.3 and 4.4 ns late (-45 to 180 degrees)
+reg  [5:0] ph = 6'd0;
+always @(clk) begin ph[0] <= #7.7 clk; ph[1] <= clk; ph[2] <= #1.1 clk; ph[3] <= #2.2 clk; ph[4] <= #3.3 clk; ph[5] <= #4.4 clk; end
+reg  [2:0] sel = 3'd3;
+wire       cko;
+wire [5:0] en;
+probe_clksel #(.N(6), .DEF(3)) csel(.clk(clk), .rst(rst), .sel(sel), .clk_in(ph), .clk_out(cko), .en(en));
+integer  short = 0, multi = 0, wrong = 0;
+realtime t_e = -1.0;
+always @(cko) begin
+	if (t_e >= 0.0 && $realtime - t_e < 4.3) begin
+		short = short + 1;
+		if (short <= 3) $display("  %0t a %0.3f ns pulse", $time, $realtime - t_e);
+	end
+	t_e = $realtime;
 end
-
-task dps_op(input u);
+always @(csel.r2) if ((csel.r2 & (csel.r2 - 6'd1)) != 0) multi = multi + 1;
+// once settled the output is the selected copy: sample just after each of its rising edges
+task settle_check(input [2:0] k);
 	integer g;
 	begin
-		@(posedge clk) begin go <= 1; updn <= u; end
-		@(posedge clk) go <= 0;
+		sel <= k;
 		g = 0;
-		@(posedge clk);
-		while (busy && g < 100000) begin @(posedge clk); g = g + 1; end
-		if (busy) fail("dps never finished");
+		while (en != (6'd1 << k) && g < 200) begin @(posedge clk); g = g + 1; end
+		if (en != (6'd1 << k)) fail("the enable never followed sel");
+		repeat (8) @(posedge clk);
+		repeat (4) begin @(posedge ph[k]); #0.05 if (cko !== 1'b1) wrong = wrong + 1; @(negedge ph[k]); #0.05 if (cko !== 1'b0) wrong = wrong + 1; end
 	end
 endtask
 
@@ -69,29 +63,28 @@ integer takes = 0;
 always @(posedge clk) begin st_old <= st_set; if (!st_old && st_set) begin taken <= st_in; takes = takes + 1; end end
 
 initial begin
-	if (!$value$plusargs("case=%s", cs)) cs = "dps";
-	if (cs == "dps_high") mode = 1;
-	if (cs == "dps_low") mode = 2;
-	repeat (4) @(posedge scan);
-	rst <= 0; rst_s <= 0;
+	if (!$value$plusargs("case=%s", cs)) cs = "clksel";
+	repeat (4) @(posedge clk);
+	rst <= 0;
 	repeat (10) @(posedge clk);
-	if (cs == "dps" || cs == "dps_high" || cs == "dps_low") begin
-		dps_op(1); dps_op(1); dps_op(1); dps_op(0);
-		if (ops != 4) fail("four operations counted");
-		if (mode == 0) begin
-			if (phase != 4) fail("the model moved +2 +2 +2 -2");
-			if (tmo != 0) fail("no timeouts");
-			if (!saw_low) fail("phase_done seen low");
-			if (ens != 4) fail("one phase_en rise per operation");
+	if (cs == "clksel") begin : cs_blk
+		integer k, r;
+		begin : rs integer g; g = 0; while (en != 6'b001000 && g < 50) begin @(posedge clk); g = g + 1; end end
+		if (en != 6'b001000) fail("after reset: input 3");
+		for (k = 0; k < 6; k = k + 1) settle_check(k[2:0]);
+		settle_check(3'd0); settle_check(3'd5); settle_check(3'd1);
+		// sel changing at random times, faster than a switch completes
+		for (k = 0; k < 200; k = k + 1) begin
+			r = $urandom % 23;
+			repeat (r) @(posedge clk);
+			#($urandom % 9) sel <= $urandom % 6;
 		end
-		else if (mode == 1) begin
-			if (saw_low) fail("stuck high: never low");
-			if (tmo != 0) fail("stuck high: done, so no timeout");
-		end
-		else begin
-			if (tmo != 4) fail("stuck low: four timeouts");
-		end
-		if (pen) fail("phase_en left high");
+		settle_check(3'd3);
+		sel <= 3'd7; repeat (20) @(posedge clk);
+		if (en != 6'b001000) fail("an out-of-range sel: input DEF");
+		if (short != 0) fail("a pulse shorter than half a period at clk_out");
+		if (multi != 0) fail("two enables at once");
+		if (wrong != 0) fail("clk_out is not the selected input");
 	end
 	else if (cs == "io") begin
 		// a wrong key: nothing

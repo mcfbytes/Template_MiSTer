@@ -48,7 +48,8 @@
 # IOPLL's SDC is read); (T) de25/ip/make-ip.sh's PIX_TX_PS (HDMI_TX_CLK's phase) not one whole number of ps inside
 # half the 148.5 MHz period + 800..1500 ps, or not what de25_pll_pix's second output is made with, or (after a fit)
 # that output not 148.5 MHz, its phase outside that window or more than half a VCO phase step (1/16 VCO period) from
-# PIX_TX_PS, or (when the qsf lists de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report.
+# PIX_TX_PS, or (when the qsf lists de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report;
+# (N) a file that includes sys/emu_ports.vh and has `default_nettype none anywhere in it (Error 17440).
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
 # Warning 16746 (an initial value or attribute dropped from a net declared after an implicit use) in the synthesis
 # report, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
@@ -258,6 +259,17 @@ def scan(f):
 
 for f in files:
     scan(f)
+
+# ---- (N) a file that includes sys/emu_ports.vh (the emu port list, declared without net types) and says
+# `default_nettype none anywhere: Quartus Prime Pro applies it to the included list even inside a `default_nettype
+# wire bracket (Error 17440 on every port); iverilog accepts it. An error in any file: the build stops at elaboration.
+for f in files:
+    p_ = os.path.join(root, f)
+    if not os.path.exists(p_): continue
+    raw = re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', '', open(p_, errors='replace').read(), flags=re.S))
+    if re.search(r'`include\s+"(?:[^"]*/)?emu_ports\.vh"', raw) and re.search(r'`default_nettype\s+none\b', raw):
+        err('%s: (N) includes emu_ports.vh and sets `default_nettype none: Quartus Prime Pro refuses every included port '
+            '(Error 17440)' % f)
 
 # ---- (1) after synthesis: Warning 16754 in the synthesis report. It names the file by its path (File: ...), or by
 # its name only in the summary table; a path under sys/de25/ or de25/ is ours, the rest of sys/ shared, else the core.

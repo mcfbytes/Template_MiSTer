@@ -10,10 +10,11 @@ cd "$(dirname "$0")/.."
 exec python3 -I - "$@" <<'PYEOF'
 import sys
 check = sys.argv[1:] == ['--check']
-# name, MHz as Quartus takes it, SDRAM_CLK's starting phase (ps: 90 degrees), the label
-SDRAM = [('062M5', '62.5', 'N64'), ('085M9', '85.909091', 'NES'), ('101M6', '101.6', 'PSX'),
-         ('106M75', '106.75', 'Saturn'), ('107M5', '107.5', 'Saturn'), ('113M75', '113.75', 'Saturn'),
-         ('114M55', '114.55', 'Saturn')]
+# name, MHz as Quartus takes it, the label; in the order to compile (the clocks a core ships first). Each IOPLL carries
+# F, F/2 and F at 315 (-45), 45, 90, 135 and 180 degrees: with F itself, SDRAM_CLK's six phases (probe_clksel.sv)
+SDRAM = [('101M6', '101.6', 'PSX'), ('114M55', '114.55', 'Saturn'), ('107M5', '107.5', 'Saturn'),
+         ('062M5', '62.5', 'N64'), ('085M9', '85.909091', 'NES'), ('106M75', '106.75', 'Saturn'),
+         ('113M75', '113.75', 'Saturn')]
 tmpl = open('Template_DE25.qsf').read()
 QIP = 'set_global_assignment -name QIP_FILE de25/files_de25.qip\n'
 VID = 'set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"\n'
@@ -32,11 +33,11 @@ def rev(name, what, qip, macros, mhz):
 revs = []
 for tag, mhz, who in SDRAM:
     f = float(mhz)
-    ps = int(round(250000.0 / f))
+    phases = ' '.join('%s@%dps' % (mhz, int(round(k * 125000.0 / f))) for k in (7, 1, 2, 3, 4))
     name = 'Probe_SDRAM_DE25_' + tag
     rev(name, 'PROBE 1, SDRAM memtest at %s MHz (%s)' % (mhz, who), 'probe/sdram/probe_sdram.qip',
-        ['PROBE_SDRAM_MHZ=%d' % int(f), 'PROBE_SDRAM_TAG=%d' % int(round(f * 100)), 'PROBE_SDRAM_DPS=1'],
-        '%s %s@%dps %s dps' % (mhz, mhz, ps, ('%.6f' % (f / 2)).rstrip('0').rstrip('.')))
+        ['PROBE_SDRAM_MHZ=%d' % int(f), 'PROBE_SDRAM_TAG=%d' % int(round(f * 100))],
+        '%s %s %s' % (mhz, ('%.6f' % (f / 2)).rstrip('0').rstrip('.'), phases))
     revs.append(name)
 rev('Probe_F2S_DE25', 'PROBE 2, F2SDRAM ram1 and F2H OCRAM latency', 'probe/f2s/probe_f2s.qip',
     ['MISTER_OCRAM=1', 'MISTER_OCRAM_DIAG=1'], '125 62.5')

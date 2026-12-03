@@ -13,10 +13,9 @@
  *   de25_probe page N [M]                 pages N..M as three words each
  *   de25_probe cmd C [J1 J2 J3 J4 J5]     one raw command; waits for it (page 0's done_seq)
  *   de25_probe sdram run [opts]           one memtest run, then its results
- *   de25_probe sdram sweep [opts] --points N [--down] [--nshift K] [--cnt C]
- *                                         N x (a run, its error count into the table, K phase steps); the table
- *   de25_probe sdram step N [--down] [--nshift K] [--cnt C]     N x K phase steps of SDRAM_CLK
- *   de25_probe sdram zero                 the phase position counter to 0
+ *   de25_probe sdram sweep [opts]         for each SDRAM_CLK phase 0..5 (-45, 0, 45, 90, 135, 180 degrees): a run,
+ *                                         its error count into the table; then back to the phase before; the table
+ *   de25_probe sdram phase P              select SDRAM_CLK's phase P (0..5; the bitstream starts at 3, 90 degrees)
  *     run options: --cl N --rcd N --rp N --ras N --wr N --rfc N (clk cycles) --extra N (the capture: CL + N clk
  *                  cycles after the READ's launch; default 1) --bl 1|2|4|8 --emrs V (13 bits) --start B --len B
  *                  (bytes; 0 = to the end of the 128 MB) --pat MASK (bit 0 walk1 1 walk0 2 addr-lo 3 addr-hi
@@ -227,6 +226,8 @@ static int probe_id(void)
 	return (int)(g.w0 >> 24);
 }
 
+static int ph_deg(unsigned p) { return (int)p * 45 - 45; }   /* phase index -> degrees after clk_mem */
+
 static void page0_say(void)
 {
 	struct pg g;
@@ -236,8 +237,10 @@ static void page0_say(void)
 	printf("probe 0x%02x (%s): clock tag %.2f MHz, measured %.3f MHz; last cmd 0x%02x seq %u done; runs %u;"
 	       " locked %u, busy %u%s\n", id, id == ID_SDRAM ? "PROBE 1, SDRAM" : id == ID_F2S ? "PROBE 2, F2SDRAM" : "?",
 	       (g.w[1] & 0xFFFF) / 100.0, g.w[2] * 50.0 / 1048576.0, (g.w[0] >> 16) & 0xFF, g.w[0] >> 24,
-	       g.w[0] & 0xFF, (g.w[0] >> 10) & 1, (g.w[0] >> 13) & 1, id == ID_SDRAM && ((g.w[0] >> 14) & 1) ? ", DPS built" : "");
-	if (id == ID_SDRAM) printf("  SDRAM_CLK phase position %d steps from the last zero\n", (int16_t)(g.w[1] >> 16));
+	       g.w[0] & 0xFF, (g.w[0] >> 10) & 1, (g.w[0] >> 13) & 1, "");
+	if (id == ID_SDRAM)
+		printf("  SDRAM_CLK phase %u (%d degrees) selected; the selector's enables 0x%02x\n", (g.w[1] >> 16) & 7,
+		       ph_deg((g.w[1] >> 16) & 7), (g.w[1] >> 24) & 0x3F);
 }
 
 /* ---- prep ---- */
@@ -271,7 +274,7 @@ static int prep(void)
 static const char *const pat_names[7] = { "walk1", "walk0", "addr-lo", "addr-hi", "lfsr", "~addr-lo", "checker" };
 
 struct sdopt {
-	unsigned cl, rcd, rp, ras, wr, rfc, extra, bl, emrs, emrs_en, pat, passes, seed, points, down, nshift, cnt;
+	unsigned cl, rcd, rp, ras, wr, rfc, extra, bl, emrs, emrs_en, pat, passes, seed;
 	uint32_t start, len;
 	int extra_set;
 };
@@ -284,10 +287,9 @@ static uint32_t sd_j1(const struct sdopt *o)
 	       (o->emrs_en ? 1u : 0u) << 31;
 }
 
-static uint32_t sd_j5(const struct sdopt *o, unsigned n)
+static uint32_t sd_j5(const struct sdopt *o, unsigned phase)
 {
-	unsigned ns = o->nshift ? o->nshift : 1;
-	return (o->seed & 0xFFFF) | (n & 0xFF) << 16 | (o->cnt & 31) << 24 | (o->down ? 0u : 1u) << 29 | ((ns - 1) & 3) << 30;
+	return (o->seed & 0xFFFF) | (phase & 7) << 16;
 }
 
 static void sd_results(void)
@@ -324,14 +326,12 @@ static int sd_main(int argc, char **argv)
 	const char *what;
 	int i, n = 0;
 	memset(&o, 0, sizeof o);
-	o.cnt = 1;
 	if (argc < 1) return 2;
 	what = argv[0];
-	if (!strcmp(what, "step")) { if (argc < 2) return 2; n = atoi(argv[1]); i = 2; } else i = 1;
+	if (!strcmp(what, "phase")) { if (argc < 2) return 2; n = atoi(argv[1]); i = 2; } else i = 1;
 	for (; i < argc; i++) {
 		const char *a = argv[i];
 		unsigned long v = i + 1 < argc ? strtoul(argv[i + 1], NULL, 0) : 0;
-		if (!strcmp(a, "--down")) { o.down = 1; continue; }
 		if (i + 1 >= argc) { fprintf(stderr, "de25_probe: %s needs a value\n", a); return 2; }
 		i++;
 		if (!strcmp(a, "--cl")) o.cl = v; else if (!strcmp(a, "--rcd")) o.rcd = v; else if (!strcmp(a, "--rp")) o.rp = v;
@@ -340,52 +340,37 @@ static int sd_main(int argc, char **argv)
 		else if (!strcmp(a, "--bl")) o.bl = v; else if (!strcmp(a, "--emrs")) { o.emrs = v; o.emrs_en = 1; }
 		else if (!strcmp(a, "--start")) o.start = v; else if (!strcmp(a, "--len")) o.len = v;
 		else if (!strcmp(a, "--pat")) o.pat = v; else if (!strcmp(a, "--passes")) o.passes = v;
-		else if (!strcmp(a, "--seed")) o.seed = v; else if (!strcmp(a, "--points")) o.points = v;
-		else if (!strcmp(a, "--nshift")) o.nshift = v; else if (!strcmp(a, "--cnt")) o.cnt = v;
+		else if (!strcmp(a, "--seed")) o.seed = v;
 		else { fprintf(stderr, "de25_probe: unknown option %s\n", a); return 2; }
 	}
 	if (o.extra_set && o.extra > 14) { fprintf(stderr, "de25_probe: --extra is 0..14\n"); return 2; }
-	if (o.nshift > 4) { fprintf(stderr, "de25_probe: --nshift is 1..4\n"); return 2; }
 	if (probe_id() != ID_SDRAM) { fail("page 0 is not PROBE 1's (load a Probe_SDRAM_DE25_* .rbf, then prep)\n"); return 1; }
 	j[0] = sd_j1(&o);
 	j[1] = o.start;
 	j[2] = o.len;
 	j[3] = (o.pat & 0x7F) | (o.passes & 0xFF) << 8 | (o.emrs & 0x1FFF) << 16;
 	if (!strcmp(what, "run")) {
-		j[4] = sd_j5(&o, 1);
+		j[4] = sd_j5(&o, 0);
 		if (command(0x01, j, 600000000000LL)) return 1;
 		sd_results();
 	} else if (!strcmp(what, "sweep")) {
 		struct pg g;
-		unsigned k, p, pts = o.points ? o.points : 16;
-		int pos0;
-		if (pts > 128) { fprintf(stderr, "de25_probe: --points is 1..128\n"); return 2; }
-		if (page_read(0, &g)) return 1;
-		pos0 = (int16_t)(g.w[1] >> 16);
-		j[4] = sd_j5(&o, pts);
+		unsigned k;
+		j[4] = sd_j5(&o, 0);
 		if (command(0x03, j, 3600000000000LL)) return 1;
-		printf("sweep: %u points from phase position %d, %s %u step(s) each (cntsel %u)\n", pts, pos0,
-		       o.down ? "down" : "up", o.nshift ? o.nshift : 1, o.cnt);
-		for (p = 0; p * 6 < pts; p++) {
-			if (page_read(16 + p, &g)) return 1;
-			for (k = 0; k < 6 && p * 6 + k < pts; k++) {
-				unsigned e = (g.w[k / 2] >> (16 * (k & 1))) & 0xFFFF;
-				int pos = pos0 + (o.down ? -1 : 1) * (int)((p * 6 + k) * (o.nshift ? o.nshift : 1));
-				printf("  point %3u  phase %+5d  errors %u%s\n", p * 6 + k, pos, e, e == 0xFFFF ? "+" : "");
-			}
+		if (page_read(16, &g)) return 1;
+		printf("sweep: one run at each SDRAM_CLK phase\n");
+		for (k = 0; k < 6; k++) {
+			unsigned e = (g.w[k / 2] >> (16 * (k & 1))) & 0xFFFF;
+			printf("  phase %u  %+4d degrees  errors %u%s\n", k, ph_deg(k), e, e == 0xFFFF ? "+" : "");
 		}
 		page0_say();
 		if (page_read(3, &g) == 0)
-			printf("DPS: %u operations, %u timeouts, phase_done seen low %u\n", g.w[2] & 0xFFFF, g.w[2] >> 24,
-			       (g.w[2] >> 16) & 1);
-	} else if (!strcmp(what, "step")) {
-		if (n < 1 || n > 255) { fprintf(stderr, "de25_probe: step N is 1..255\n"); return 2; }
+			printf("selector: %u switches since reset, %u timeouts\n", g.w[2] & 0xFFFF, g.w[2] >> 24);
+	} else if (!strcmp(what, "phase")) {
+		if (n < 0 || n > 5) { fprintf(stderr, "de25_probe: phase P is 0..5\n"); return 2; }
 		j[4] = sd_j5(&o, (unsigned)n);
-		if (command(0x02, j, 10000000000LL)) return 1;
-		page0_say();
-	} else if (!strcmp(what, "zero")) {
-		j[4] = 0;
-		if (command(0x04, j, 1000000000LL)) return 1;
+		if (command(0x02, j, 1000000000LL)) return 1;
 		page0_say();
 	} else return 2;
 	return n_fail != 0;
@@ -642,7 +627,7 @@ stop:
 
 static void usage(void)
 {
-	fputs("usage: de25_probe prep | stop | page N [M] | cmd C [J1..J5] | sdram run|sweep|step N|zero [opts] |\n"
+	fputs("usage: de25_probe prep | stop | page N [M] | cmd C [J1..J5] | sdram run|sweep|phase P [opts] |\n"
 	      "       f2s rdlat|wrtp|rdtp|raw [opts] | scanout off|tiny|fb1080|show | status | ocram [--seconds N]\n"
 	      "       (the options and what each does: the comment at the top of tb/hps/de25_probe.c)\n", stderr);
 }
