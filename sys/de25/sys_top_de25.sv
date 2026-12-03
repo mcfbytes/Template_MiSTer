@@ -1544,9 +1544,10 @@ lw_link lw_link
 ////////////////////////////  OCRAM MAILBOX (MISTER_OCRAM)  ////////////////////////////
 // sys_top.v's OCRAM floor and tiers (docs/OCRAM_MAILBOX.md), the shared modules unchanged. The master and the rings'
 // consumer run on clk_ddr (pll_ddr's 100 MHz through gate_ddr: no edge before the first release), the DE10's clk_100m
-// slot, so MISTER_OCRAM_POLL keeps its period; their bus leaves as the ocram_* ports on the same clock (clk_ddr_f,
-// the ungated net) for de25_top's de25_f2h_ocram. GPO reaches them as lw_gp's clk_br word, a register: the master's
-// own lw_arst cells and hps_ocram_rx's ocram_xing take its bits as they take the Cyclone V's GPO.
+// slot, so MISTER_OCRAM_POLL keeps its period. Their bus, registered on clk_ddr, leaves as the ocram_* ports for
+// de25_top's de25_f2h_ocram on the port's clock, clk_ddr_f: the same pll_ddr output ungated, so the path is timed.
+// GPO reaches them as lw_gp's clk_br word, a register: the master's own lw_arst cells and hps_ocram_rx's
+// ocram_xing take its bits as they take the Cyclone V's GPO.
 `ifdef MISTER_OCRAM
 hps_ocram_master #(.SEC_SLOT(OCRAM_SEC_SLOT), .SEC_FRAME(OCRAM_SEC_FRAME), .SEC_GAP(OCRAM_SEC_GAP),
                    .SEC_BLKSZ(OCRAM_BLKSZ), .FIO_RING(OCRAM_FIO_RING), .FIO_GAP(OCRAM_FIO_GAP),
