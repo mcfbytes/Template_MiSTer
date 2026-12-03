@@ -41,7 +41,7 @@ a revision shares the Template's pins, baseline, IP and every build step unchang
 - `lint-a5.sh` rule (K) and `make-ip.sh`: a core PLL list of more than four entries is an error, because only
   `outclk_0`..`outclk_3` of `de25_pll_core`'s site reach the fabric (`docs/DE25.md`, "At most four clocks").
 - `lint-a5.sh` rule (C): `de25_sdram_clk`'s clock must be a plain net that nothing in its file assigns, writes or
-  takes from a clock selector, because any run-time selection on the `SDRAM_CLK` path stops the Fitter (below).
+  takes from a clock selector, so each phase stays a bitstream's until a selector on that path has fit (below).
 
 Each probe's IOPLL sits at the Template's site (`IOPLL_X63_Y0_N91`, instance `emu|pll`), and the HPS IP is the
 baseline's, so the HPS IO hash stays generation 1; the build's hash step shows it.
@@ -49,12 +49,14 @@ baseline's, so the HPS IO hash stays generation 1; the build's hash step shows i
 **The phase is a bitstream's, because nothing else builds.** Agilex 5's IOPLL IP has no dynamic phase-shift ports
 (`altera_iopll_init.tcl`, lines 1784–1796 in the 26.3 image, builds no `phase_en`/`updn`/`cntsel`/`phase_done` for
 it, so `gui_en_dps_ports` fails IP generation), and its Avalon reconfiguration's register map is not in the image.
-Selecting among fixed PLL phases at run time stops this Quartus's Fitter with an Internal Error
-(`u2b2_re_network_tracer.cpp`, line 196, after register packing), whether the selector is a fabric AND/OR glitch-free
-one or Intel's clock control IP (`intelclkctrl`, four inputs, glitch-free switchover, its output on a `GLOBAL` buffer),
-each driving `SDRAM_CLK`. The trace is in the I/O's output mapping. So each phase is its own revision, `SDRAM_CLK`
-straight from one PLL output, and lint rule (C) keeps it that way. Only `de25_pll_core`'s four fabric outputs limit
-what one bitstream could carry; one phase per bitstream also keeps each step exact up to the IP's VCO step.
+A run-time selection between fixed PLL phases (a fabric glitch-free selector, or Intel's clock control IP) is untested
+here: those builds stopped the Fitter with an Internal Error (`u2b2_re_network_tracer.cpp`, line 196, in the HVIO
+output's DDIO port mapping after register packing), but so did a revision with `SDRAM_CLK` straight from a PLL output,
+so the selector was not the trigger. The suspect is the tester's DQ output register: it was the one SDRAM pin
+register with a synchronous reset and an enable that `ALLOW_SYNCH_CTRL_USAGE OFF -to *|SDRAM_*` (`de25_pins.tcl`)
+does not reach, where PSX_DE25's, which fits, loads every edge. It now loads every edge, without a reset. So each
+phase is its own revision, `SDRAM_CLK` straight from one PLL output (lint rule (C)); one phase per bitstream also
+keeps each step exact up to the IP's VCO step.
 
 **The phase at the pin** is the PLL's plus the route to `SDRAM_CLK`'s pad, which the fit fixes: the timing report's
 clock delay to `SDRAM_CLK` gives it, per revision. The read capture is the other knob, in whole cycles (`--extra`),

@@ -13,8 +13,8 @@
 # entry may carry a phase, `F@Pps` (the clock at F MHz, P ps after the others' rising edge, whole ps; the IP takes
 # the nearest step of its VCO): a core's SDRAM_CLK, e.g. "85.909091 85.909091@2909ps" (de25_sdram_clk.sv).
 # A phase is fixed at generation: on Agilex 5 the IOPLL IP has no dynamic phase-shift ports (gui_en_dps_ports fails
-# in altera_iopll_init.tcl's interface table), and run-time selection between outclks on the SDRAM_CLK path stops
-# the Fitter (docs/DE25.md, "SDRAM"): a phase is a bitstream's (probe/sdram's revisions, docs/DE25-PROBES.md).
+# in altera_iopll_init.tcl's interface table), and no run-time selection between outclks on the SDRAM_CLK path
+# has fit (docs/DE25.md, "SDRAM"): a phase is a bitstream's (probe/sdram's revisions, docs/DE25-PROBES.md).
 # At most FOUR entries: at de25_pll_core's site (IOPLL_X63_Y0_N91) only outclk_0..3 reach the fabric; the IP accepts
 # seven and the Fitter then fails on outclk_4..6 (Error 175006). docs/DE25.md, "At most four clocks".
 #

@@ -21,9 +21,8 @@
 // clock, whole MHz, for the refresh and init counts), PROBE_SDRAM_TAG (the clock in 10 kHz units) and
 // PROBE_SDRAM_PHASE (SDRAM_CLK's phase in degrees), both shown on page 0 so the host knows which bitstream answers.
 // Clocks: clk_mem (outclk_0, F) runs the controller, hps_io, the host interface and the picture; SDRAM_CLK is
-// outclk_1, F at the revision's fixed phase, straight through de25_sdram_clk. The phase is per bitstream: any run-time
-// selection between PLL phases on the SDRAM_CLK path (fabric gating or the clock control IP) stops this Quartus's
-// Fitter (docs/DE25-PROBES.md), so a phase sweep is a load of each revision.
+// outclk_1, F at the revision's fixed phase, straight through de25_sdram_clk. The phase is per bitstream (no
+// run-time selection on the SDRAM_CLK path has fit; docs/DE25-PROBES.md), so a phase sweep is a load of each revision.
 // Commands (j0[23:16]; docs/DE25-PROBES.md has the argument words and the page map):
 //   0x01 RUN     one memtest run with j1..j5's timing, region and patterns
 //   0x00         nothing: a host selecting a page with a seq of its own starts no command; any other code finishes at once

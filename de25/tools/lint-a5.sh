@@ -53,8 +53,8 @@
 # revision's core PLL list (de25/core_mhz.<rev>, else de25/core_mhz, as build.sh) with more than four outputs: only
 # outclk_0..3 of de25_pll_core's site reach the fabric (Error 175006 in the fit); (C) logic between a clock and
 # de25_sdram_clk: its .clk an expression rather than a net, or a net its file drives with an assign or a procedural
-# write, or takes from a clock mux or clock control instance (run-time phase selection on the SDRAM_CLK path stops
-# the Fitter, an Internal Error in u2b2_re_network_tracer.cpp; docs/DE25.md).
+# write, or takes from a clock mux or clock control instance (no run-time phase selection on the SDRAM_CLK path has
+# fit on this Quartus; docs/DE25.md, "SDRAM").
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
 # Warning 16746 (an initial value or attribute dropped from a net declared after an implicit use) in the synthesis
 # report, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
@@ -296,7 +296,7 @@ for f in files:
         if why:
             ln = t_.count('\n', 0, m.start()) + 1
             err('%s:%d: (C) de25_sdram_clk takes %s: SDRAM_CLK must come straight from a PLL output (a selector or '
-                'logic on its path stops the Fitter; docs/DE25.md)' % (f, ln, why))
+                'logic on its path has not fit on this Quartus; docs/DE25.md)' % (f, ln, why))
 
 # ---- (N) a file that includes sys/emu_ports.vh (the emu port list, declared without net types) and says
 # `default_nettype none anywhere: Quartus Prime Pro applies it to the included list even inside a `default_nettype

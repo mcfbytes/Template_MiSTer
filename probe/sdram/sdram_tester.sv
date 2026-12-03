@@ -175,6 +175,7 @@ always @(posedge clk) begin
 	done <= 1'b0;
 	{SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= C_NOP;
 	dq_oe <= 1'b0;
+	dq_o <= pat_word(cur_pat, wa, lfsr_w);   // every edge, no reset: a plain register in the DQ pin's output buffer
 	SDRAM_DQML <= 1'b0;
 	SDRAM_DQMH <= 1'b0;
 	if (ras_cnt != 5'd31) ras_cnt <= ras_cnt + 5'd1;
@@ -206,7 +207,7 @@ always @(posedge clk) begin
 		rd_mark <= 32'd0; rd_push <= 4'd0; ref_due <= 1'b0; refi_cnt <= 16'd0; cur_pat <= 3'd0;
 		err_all <= 32'd0; err_c0 <= 32'd0; err_c1 <= 32'd0; err_pat <= 112'd0; dq_fail <= 16'd0;
 		first_err <= 256'd0; n_first <= 3'd0; words_wr <= 32'd0; words_rd <= 32'd0; refreshes <= 32'd0;
-		run_cycles <= 32'd0; dq_o <= 16'd0; mask_left <= 7'd0; pass_n <= 8'd0; wr_pass <= 1'b0; wa <= 26'd0;
+		run_cycles <= 32'd0; mask_left <= 7'd0; pass_n <= 8'd0; wr_pass <= 1'b0; wa <= 26'd0;
 		left <= 27'd0; dcnt <= 4'd0; lfsr_w <= 32'd0; lfsr_r <= 32'd0; ca <= 26'd0; chip <= 1'b0; iref <= 4'd0;
 		wcnt <= 24'd0; st_ret <= S_IDLE; b_chip <= 1'b0; b_bank <= 2'd0; ras_cnt <= 5'd0;
 	end
@@ -281,7 +282,6 @@ always @(posedge clk) begin
 			if (wr_pass) begin
 				cmd(C_WR, wa[25], wa[11:10], {3'b000, wa[9:0]});
 				dq_oe <= 1'b1;
-				dq_o <= pat_word(cur_pat, wa, lfsr_w);
 				lfsr_w <= lfsr_step(lfsr_w);
 				words_wr <= words_wr + 32'd1;
 				dcnt <= bl - 4'd1;
@@ -301,7 +301,6 @@ always @(posedge clk) begin
 		S_RWAIT: begin  // a write's remaining words, then tWR; a read waits for its last compare
 			if (dcnt != 4'd0) begin
 				dq_oe <= 1'b1;
-				dq_o <= pat_word(cur_pat, wa, lfsr_w);
 				lfsr_w <= lfsr_step(lfsr_w);
 				words_wr <= words_wr + 32'd1;
 				wa <= wa + 26'd1;

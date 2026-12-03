@@ -25,8 +25,8 @@
 // is a board measurement (Retro25, GPL-3.0, cores/nes/README.md: +90 degrees of an 85.9 MHz clock). This is a wire to
 // the pin, the way HDMI_TX_CLK is one, so the clock reaches the pad from the PLL and not through a LUT.
 // The controller's own clock (clk85 in NES) is another outclk of the same PLL at phase 0, so the two share the VCO.
-// `clk` is a PLL output, straight: a run-time selection between PLL outputs on this path, in fabric or through the
-// clock control IP, stops the Fitter (docs/DE25.md, "SDRAM"; lint-a5.sh rule C).
+// `clk` is a PLL output, straight: no run-time selection between PLL outputs on this path has fit on this Quartus
+// (docs/DE25.md, "SDRAM"; lint-a5.sh rule C).
 
 module de25_sdram_clk
 (
