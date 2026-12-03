@@ -16,7 +16,6 @@
 //  with this program.  If not, see <https://www.gnu.org/licenses/>.
 //============================================================================
 
-`default_nettype none
 
 // CONTRACT. The emu of Probe_F2S_DE25. clk_ram (outclk_0, 125 MHz) is DDRAM_CLK and runs f2s_engine, the host
 // interface and the picture; clk_sys (outclk_1, 62.5 MHz) runs hps_io. Every DDRAM address is inside the 16 MiB at
@@ -29,9 +28,7 @@
 
 module emu
 (
-`default_nettype wire
 	`include "sys/emu_ports.vh"
-`default_nettype none
 );
 
 localparam [15:0] TAG = 16'd12500;   // clk_ram in 10 kHz units
@@ -221,4 +218,3 @@ assign LED_USER = (mism != 32'd0);
 
 endmodule
 
-`default_nettype wire

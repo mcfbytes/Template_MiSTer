@@ -16,7 +16,6 @@
 //  with this program.  If not, see <https://www.gnu.org/licenses/>.
 //============================================================================
 
-`default_nettype none
 
 // CONTRACT. The emu of the Probe_SDRAM_DE25_* revisions. The revision's qsf sets PROBE_SDRAM_MHZ (the controller
 // clock, whole MHz, for the refresh and init counts) and PROBE_SDRAM_TAG (the clock in 10 kHz units, shown on page
@@ -33,9 +32,7 @@
 
 module emu
 (
-`default_nettype wire
 	`include "sys/emu_ports.vh"
-`default_nettype none
 );
 
 `ifndef PROBE_SDRAM_MHZ
@@ -349,4 +346,3 @@ assign LED_USER = (err_all != 32'd0);
 
 endmodule
 
-`default_nettype wire
