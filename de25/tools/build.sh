@@ -77,8 +77,12 @@ sof=$out/$rev.sof rbf=$out/$rev.core.rbf
 # the image quartus_pfg wrote, once the pfg step has run (DESIGN.md 2.9: hps=ON may double the token)
 [ -s "$out/$rev.rbf-name" ] && rbf=$out/$(cat "$out/$rev.rbf-name")
 info=$rbf.info
-# the core's own `pll` frequencies, one per outclk (make-ip.sh's CORE_MHZ): de25/core_mhz if the core has one
-core_mhz=; [ -s de25/core_mhz ] && core_mhz=$(cat de25/core_mhz)
+# the core's own `pll` frequencies, one per outclk (make-ip.sh's CORE_MHZ): de25/core_mhz.<REVISION> if the revision
+# has one (a project whose revisions make different PLLs), else de25/core_mhz if the core has one
+core_mhz=
+if [ -s "de25/core_mhz.$rev" ]; then core_mhz=$(cat "de25/core_mhz.$rev"); elif [ -s de25/core_mhz ]; then core_mhz=$(cat de25/core_mhz); fi
+# the revision's core qips (every QIP_FILE of the qsf but de25/de25.qip): clock-ip.py's file list
+core_qips=$(sed -n 's/^[[:space:]]*set_global_assignment[[:space:]]*-name[[:space:]]*QIP_FILE[[:space:]]*"\{0,1\}\([^" ]*\)"\{0,1\}[[:space:]]*$/\1/p' "$rev.qsf" | grep -v '^de25/de25\.qip$' || true)
 ref_set=${DE25_REFCLK_MHZ:+1}
 : "${DE25_REFCLK_MHZ:=50}"
 GEN1_OFFSET=0x6A374
@@ -211,10 +215,11 @@ if want reports; then
 	say "$out/$rev.fwdref.txt: $(wc -l < "$out/$rev.fwdref.txt") lines (Warnings 16746, 16749, 16788)"
 	sed 's/^/  /' "$out/$rev.fwdref.txt"
 	python3 -I de25/tools/powerup.py "$out/$rev.powerup.txt" "$out/$rev.syn.rpt" "$out/$rev.flow.rpt" "$out/compile.log"
-	python3 -I de25/tools/clock-ip.py "$out/$rev.clocks.txt" "$out/$rev.fit.rpt" de25/de25.qip de25/files_de25.qip
+	# shellcheck disable=SC2086
+	python3 -I de25/tools/clock-ip.py "$out/$rev.clocks.txt" "$out/$rev.fit.rpt" de25/de25.qip $core_qips
 	# every PLL and clock-control cell with its site and bank, and a location for each PLL of ours: lint-a5.sh's post-fit
 	# mode; the synthesis report is named, and a missing or unrecognisable one fails it
-	de25/tools/lint-a5.sh --fit-report "$out/$rev.fit.rpt" --syn-report "$out/$rev.syn.rpt" > "$out/$rev.lint.txt" 2>&1 ||
+	de25/tools/lint-a5.sh --rev "$rev" --fit-report "$out/$rev.fit.rpt" --syn-report "$out/$rev.syn.rpt" > "$out/$rev.lint.txt" 2>&1 ||
 		{ cat "$out/$rev.lint.txt" >&2; die "lint-a5.sh fails after the fit (see $out/$rev.lint.txt)"; }
 	grep '^lint-a5: (1) ' "$out/$rev.lint.txt" || true
 	sed -n '/^lint-a5: (P)/,/^lint-a5: [0-9]* files/p' "$out/$rev.lint.txt" | sed '$d'

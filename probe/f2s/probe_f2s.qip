@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# PROBE 2 (docs/DE25-PROBES.md): the F2SDRAM measurement core's files, in place of de25/files_de25.qip in
+# Probe_F2S_DE25 (probe/mkrev.sh writes the qsf).
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../common/probe_io.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../common/probe_hex.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) f2s_engine.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) probe_f2s_pll.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) probe_f2s.sv ]
+set_global_assignment -name SDC_FILE [file join $::quartus(qip_path) probe_f2s.sdc ]

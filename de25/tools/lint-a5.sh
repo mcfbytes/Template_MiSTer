@@ -3,7 +3,10 @@
 # Checks the DE25-Nano build's sources for the Agilex 5 / Quartus Prime Pro traps (de25/README.md, "Traps") and its
 # pins for their I/O banks. No Quartus needed; python3 only.
 #
-# usage: de25/tools/lint-a5.sh [--strict] [--allow-missing] [--pin-report FILE] [--baseline-pin FILE] [--manual FILE]
+# usage: de25/tools/lint-a5.sh [--rev REVISION] [--strict] [--allow-missing] [--pin-report FILE] [--baseline-pin FILE]
+#                              [--manual FILE]
+#   --rev R           the revision to check: R.qsf, its QIP_FILE list and output_files/R.* (default: the project's own
+#                     revision, the one *_DE25.qpf's name, as build.sh; build.sh passes the revision it builds)
 #   --strict          a finding in the core is an error too (by default it is listed); (3) in a shared file likewise
 #   --allow-missing   a listed file that does not exist yet, or a fetched baseline that is absent, is listed, not an
 #                     error (before a unit is merged, or before de25/tools/fetch-baseline.sh)
@@ -24,8 +27,9 @@
 #   (a .pin older than de25/de25_pins.tcl lists, not fails, a port added since whose pin it shows unused)
 #   --manual F        the board manual as text: each assigned pin's line in it is printed beside the pin
 #
-# The file list is the build's: every SYSTEMVERILOG_FILE, VERILOG_FILE and SOURCE_FILE of de25/de25.qip and
-# de25/files_de25.qip, in that order, each read as the build reads it: preprocessed with the qsf's VERILOG_MACROs
+# The file list is the build's: every SYSTEMVERILOG_FILE, VERILOG_FILE and SOURCE_FILE of de25/de25.qip and of the
+# revision's other QIP_FILEs (de25/files_de25.qip for the Template's own revision), in the qsf's order, each read as
+# the build reads it: preprocessed with the qsf's VERILOG_MACROs
 # (MISTER_DE25 among them) and the `define/`undef of the files before it. Ours = de25/ and sys/de25/; shared = the
 # rest of sys/; core = everything else.
 # Errors (exit 1): in OUR files and the SHARED sys/ files, (1) a register, integer or logic declared with an initial
@@ -57,7 +61,7 @@ import os, re, sys
 root = sys.argv[1]
 args = sys.argv[2:]
 strict = allow_missing = False
-pin_report = manual = fit_report = syn_report = None
+pin_report = manual = fit_report = syn_report = rev = None
 base_pin = os.environ.get('DE25_BASELINE_PIN') or None
 while args:
     a = args.pop(0)
@@ -68,6 +72,7 @@ while args:
     elif a == '--fit-report': fit_report = args.pop(0)
     elif a == '--syn-report': syn_report = args.pop(0)
     elif a == '--manual': manual = args.pop(0)
+    elif a == '--rev': rev = args.pop(0)
     else: sys.exit('lint-a5.sh: unknown argument ' + a)
 
 errors, notes = [], []
@@ -75,9 +80,19 @@ def rel(x): return os.path.relpath(x, root) if os.path.abspath(x).startswith(roo
 def err(m): errors.append(m)
 def note(m): notes.append(m)
 
-# ---- the file list
+# ---- the project and revision (build.sh's rule), then the file list: de25/de25.qip, then the revision's core qips
+import glob as _glob
+_q = sorted(_glob.glob(os.path.join(root, '*_DE25.qpf')))
+PROJ = rev or (os.path.basename(_q[0])[:-4] if len(_q) == 1 else 'Template_DE25')   # the one *_DE25.qpf, as build.sh
+if not re.fullmatch(r'\w+', PROJ) or not os.path.exists(os.path.join(root, PROJ + '.qsf')):
+    sys.exit('lint-a5.sh: no revision ' + PROJ + ' (' + PROJ + '.qsf)')
+CORE_QIPS = []
+for l in open(os.path.join(root, PROJ + '.qsf')):
+    m = re.match(r'\s*set_global_assignment\s+-name\s+QIP_FILE\s+("?)(\S+?)\1\s*$', l)
+    if m and m.group(2) != 'de25/de25.qip': CORE_QIPS.append(m.group(2))
+QIPS = ['de25/de25.qip'] + CORE_QIPS
 files = []
-for qip in ('de25/de25.qip', 'de25/files_de25.qip'):
+for qip in QIPS:
     d = os.path.dirname(qip)
     for l in open(os.path.join(root, qip)):
         m = re.match(r'\s*set_global_assignment\s+-name\s+(SYSTEMVERILOG_FILE|VERILOG_FILE|SOURCE_FILE)\s+'
@@ -91,9 +106,6 @@ def kind(f):
 
 # the build's macros: the qsf's VERILOG_MACROs, then each file's `define and `undef in file-list order
 DEFS = set()
-import glob as _glob
-_q = sorted(_glob.glob(os.path.join(root, '*_DE25.qpf')))
-PROJ = os.path.basename(_q[0])[:-4] if len(_q) == 1 else 'Template_DE25'   # the one *_DE25.qpf, as build.sh
 for l in open(os.path.join(root, PROJ + '.qsf')):
     m = re.match(r'\s*set_global_assignment\s+-name\s+VERILOG_MACRO\s+"(\w+)(=[^"]*)?"', l)
     if m: DEFS.add(m.group(1))
@@ -338,7 +350,7 @@ for l in sp: err('(W) ' + PROJ + '.qsf carries a CLOCK_SPINE line (a PLL of ours
 qn = no_comment(qsf)
 sdc_at = [i for i, l in enumerate(qn) if re.fullmatch(r'set_global_assignment\s+-name\s+SDC_FILE\s+("?)de25/de25\.sdc\1', l)]
 ip_at = [i for i, l in enumerate(qn) if re.match(r'set_global_assignment\s+-name\s+(VDS_)?IP_FILE\b', l)]
-in_qip = [q for q in ('de25/de25.qip', 'de25/files_de25.qip')
+in_qip = [q for q in QIPS
           if any(re.search(r'-name\s+SDC_FILE\s+.*\bde25\.sdc\b', l) for l in no_comment(open(os.path.join(root, q)).read().splitlines()))]
 if len(sdc_at) != 1:
     err('(S) ' + PROJ + '.qsf lists de25/de25.sdc %d times, not once' % len(sdc_at))

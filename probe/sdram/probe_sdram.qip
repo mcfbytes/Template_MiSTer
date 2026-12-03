@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# PROBE 1 (docs/DE25-PROBES.md): the SDRAM memtest core's files, in place of de25/files_de25.qip in every
+# Probe_SDRAM_DE25_* revision (probe/mkrev.sh writes the qsfs).
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../common/probe_io.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../common/probe_hex.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) sdram_tester.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) probe_dps.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) probe_sdram_pll.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) probe_sdram.sv ]
+set_global_assignment -name SDC_FILE [file join $::quartus(qip_path) probe_sdram.sdc ]

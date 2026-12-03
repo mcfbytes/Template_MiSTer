@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# PROBE 1, SDRAM memtest at 113.75 MHz (Saturn): a DE25-Nano measurement revision of the Template project (docs/DE25-PROBES.md).
+# Written by probe/mkrev.sh from Template_DE25.qsf: do not edit; change the Template or the script and rerun it.
+# Build: de25/tools/build.sh Probe_SDRAM_DE25_113M75
+set_global_assignment -name TOP_LEVEL_ENTITY de25_top
+set_global_assignment -name LAST_QUARTUS_VERSION "26.3.0 Pro Edition"
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
+# the assembler runs as its own step (de25/tools/build.sh), as in Altera's baseline
+set_global_assignment -name FLOW_DISABLE_ASSEMBLER ON
+set_global_assignment -name FLOW_ENABLE_INTERACTIVE_TIMING_ANALYZER OFF
+# a pin without a location assignment is an error
+set_global_assignment -name PROMOTE_WARNING_TO_ERROR 12677
+# Power-up values: no register's initial value may be treated as don't-care (26.3's default is On), and the synthesis
+# report lists every register whose power-up setting it ignored, all of them (de25/tools/build.sh copies the list
+# to output_files/<rev>.powerup.txt). The baseline's synthesis report names both settings.
+set_global_assignment -name ALLOW_POWER_UP_DONT_CARE OFF
+set_global_assignment -name DISABLE_REGISTER_POWER_UP_INITIALIZATION OFF
+set_global_assignment -name SIZE_OF_IGNORED_POWER_UP_REPORT 100000
+
+# The device, its configuration and HPS-first boot, every HPS I/O and EMIF pin assignment, and the HPS subsystem,
+# its EMIF IP and the reset-release IP: Altera's baseline, unchanged (written by de25/tools/fetch-baseline.sh).
+# No assignment in this project touches an HPS or EMIF pin, the HPS or EMIF IP, or a PLL in an HPS I/O bank.
+set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/baseline_hps.tcl
+# the fabric pins the shell uses (manual-checked; de25/tools/lint-a5.sh lists their banks)
+set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/de25_pins.tcl
+
+# The board and the LW link: every DE25 core builds the LW floor (the pair is its link to the HPS).
+set_global_assignment -name VERILOG_MACRO "MISTER_DE25=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_LW=1"
+# the Template's LW tiers: pads (L1) and the status back-channel (L2)
+set_global_assignment -name VERILOG_MACRO "MISTER_LW_PAD=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
+# Video, audio and DDR (ascal, the scan-out block, de25_hdmi_out, audio_out, ddr_axi4, the PLLs) with SHELL_CAPS bits
+# 1-3; without it the build is compile 1's shape (no picture, no DDR master).
+set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
+# the probe (docs/DE25-PROBES.md)
+set_global_assignment -name VERILOG_MACRO "PROBE_SDRAM_MHZ=113"
+set_global_assignment -name VERILOG_MACRO "PROBE_SDRAM_TAG=11375"
+set_global_assignment -name VERILOG_MACRO "PROBE_SDRAM_DPS=1"
+# Not on this board: MISTER_DUAL_SDRAM. MISTER_OCRAM* (the OCRAM mailbox, docs/DE25.md) needs MISTER_DE25_VIDEO.
+# The framework's other LW macros (Template.qsf) apply as they do there.
+
+# The shell's clocks first, before any IP's SDC: each IOPLL's SDC derives its clocks from a clock already on V16's
+# pad, and creates one of its own there only if there is none (de25/de25.sdc). de25.qip lists the other two SDC files.
+set_global_assignment -name SDC_FILE de25/de25.sdc
+# the shell's clock gate (de25/ip/make-ip.sh writes the variant, quartus_ipgenerate its RTL); a qip may not list it
+set_global_assignment -name IP_FILE de25/ip/de25_clkgate.ip
+# the IOPLLs (de25/ip/make-ip.sh), each placed by hand outside bank 3A (DESIGN.md 2.2; no CLOCK_SPINE line):
+# pll_ddr at V16's own bank-6 site (the baseline's sys_pll site), the others at the bottom IO96B sites a third-party
+# DE25 port fits its PLLs to. The fit report names each fitted site (lint-a5.sh --fit prints them).
+set_global_assignment -name IP_FILE de25/ip/de25_pll_ddr.ip
+set_global_assignment -name IP_FILE de25/ip/de25_pll_pix.ip
+set_global_assignment -name IP_FILE de25/ip/de25_pll_audio.ip
+set_global_assignment -name IP_FILE de25/ip/de25_pll_core.ip
+set_location_assignment IOPLL_X106_Y53_N346 -to "sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll"
+set_location_assignment IOPLL_X63_Y0_N84    -to "sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll"
+set_location_assignment IOPLL_X63_Y0_N0     -to "sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll"
+set_location_assignment IOPLL_X63_Y0_N91    -to "sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll"
+# Quartus Prime Pro reads .v strictly as Verilog-2001 (no [N] array ranges, 16959); the shared sys/ text and most
+# cores rely on the Standard edition's leniency, which SystemVerilog-2005 parsing gives back
+set_global_assignment -name VERILOG_INPUT_VERSION SYSTEMVERILOG_2005
+# the framework, then the core
+set_global_assignment -name QIP_FILE de25/de25.qip
+set_global_assignment -name QIP_FILE probe/sdram/probe_sdram.qip
