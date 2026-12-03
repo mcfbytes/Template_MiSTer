@@ -3,9 +3,7 @@
 # The DE25 probes' benches (docs/DE25-PROBES.md), one PASS/FAIL line per case. Run from the repository root.
 #   tb/probe/run.sh [ARMS]    ARMS: R U S F T (default: all)
 #   R  probe/mkrev.sh --check: the revisions and de25/core_mhz.<rev> are what the script writes from Template_DE25.qsf
-#   U  de25_clksel4 over four phases (no cut pulse, the output the selected input; the IP's generated Verilog when
-#      ipgen has written de25/ip/de25_clksel4/, else tb/probe/de25_clksel4_tb.sv; the line says which) and
-#      probe_io's control word and publication (a wrong key, one go per seq, an argument store inside SETTLE)
+#   U  probe_io's control word and publication (a wrong key, one go per seq, an argument store inside SETTLE)
 #   S  sdram_tester against two sdram_model chips: clean (BL8 CL3, then LFSR twice), CL2 BL1, BL4, capture a cycle
 #      early and late; then the model's faults, each of which must read as errors: a stuck DQ bit, an aliased column
 #      bit, a chip slower than the tester's tRCD
@@ -13,8 +11,8 @@
 #      latency at burst 1 and 8, write and read throughput, read-after-write, random addresses over the 16 MiB, the
 #      window clamp, a vbuf client raising the latency; and a slave that corrupts reads, which must read as mismatches
 #   T  each probe inside de25_top (without the video macro) against hps_subsys_bfm, driven over the LW bridge as the
-#      host tool does: PROBE 1 with two sdram_model chips on the pins (RUN, a capture fault, SELECT, SWEEP with its
-#      window edge, no cut SDRAM_CLK pulse), PROBE 2
+#      host tool does: PROBE 1 with two sdram_model chips on the pins (RUN, a capture fault, the build's phase on page 0,
+#      no short SDRAM_CLK pulse; then a 0-degree build whose RUN must read errors), PROBE 2
 #      against the shell's DDRAM stand-in, then PROBE 2 as built (video, OCRAM, DIAG) through ddr_axi4 to the bench's
 #      F2SDRAM slave with every probe address checked at the port (needs tb/de25/top.sh's generated video files)
 # Icarus 12 or later; without it here, the run moves into $PROBE_TB_IMAGE (default de25-tb-iv:local).
@@ -29,10 +27,6 @@ fi
 O=tb/out/probe
 mkdir -p "$O"
 ARMS=${*:-R U S F T}
-# the clock control IP's model: its own generated Verilog (de25/ip is gitignored, ipgen writes it), else the stand-in
-CSEL=$(find de25/ip/de25_clksel4 -path '*synth*' -name '*.v' 2>/dev/null | sort | tr '\n' ' ')
-if [ -n "$CSEL" ]; then CSEL="$CSEL tb/probe/global_stub.v"; CSEL_IS="the IP's generated Verilog"
-else CSEL=tb/probe/de25_clksel4_tb.sv; CSEL_IS="the stand-in tb/probe/de25_clksel4_tb.sv"; fi
 fails=0
 verdict() {   # log, pattern of the PASS line
 	if grep -q "$2: PASS" "$1"; then grep "$2: PASS" "$1"
@@ -49,10 +43,9 @@ R)
 		if probe/mkrev.sh --check; then echo "PROBE R: PASS"; else echo "PROBE R: FAIL"; fails=$((fails + 1)); fi
 	else echo "PROBE R: checked outside the image (no python3 here)"; fi;;
 U)
-	build "$O/u.vvp" -DMISTER_LW -DLW_TB_CDC sys/lw_cdc.sv $CSEL probe/common/probe_io.sv \
+	build "$O/u.vvp" -DMISTER_LW -DLW_TB_CDC sys/lw_cdc.sv probe/common/probe_io.sv \
 		tb/probe/units_tb.sv || continue
-	echo "PROBE UNIT clksel: de25_clksel4 is $CSEL_IS"
-	for c in clksel io; do vvp -n "$O/u.vvp" +case=$c > "$O/u_$c.log" 2>&1; verdict "$O/u_$c.log" "PROBE UNIT $c"; done;;
+	for c in io; do vvp -n "$O/u.vvp" +case=$c > "$O/u_$c.log" 2>&1; verdict "$O/u_$c.log" "PROBE UNIT $c"; done;;
 S)
 	F="tb/probe/timescale.vh probe/sdram/sdram_tester.sv tb/probe/sdram_model.sv tb/probe/sdram_tb.sv"
 	build "$O/s.vvp" $F || continue
@@ -76,10 +69,13 @@ T)
 	 sys/hps_io.sv sys/de25/de25_sdram_clk.sv probe/common/probe_io.sv probe/common/probe_hex.sv"
 	TXPS=$(sed -n 's/^PIX_TX_PS=\([0-9][0-9]*\)$/\1/p' de25/ip/make-ip.sh)
 	D="-DMISTER_DE25=1 -DMISTER_LW=1 -DMISTER_LW_PAD=1 -DMISTER_LW_EVT=1 -DDE25_PIX_TX_PS=$TXPS"
-	build "$O/t_sdram.vvp" $D -DPROBE_SDRAM -DPROBE_SIM -DPROBE_SDRAM_MHZ=50 -DPROBE_SDRAM_TAG=5000 \
-		-I . -I "$O" -I sys/de25 -I sys -s top_probe_tb $SH probe/sdram/sdram_tester.sv $CSEL \
-		probe/sdram/probe_sdram_pll.sv probe/sdram/probe_sdram.sv tb/probe/sdram_model.sv tb/probe/top_probe_tb.sv &&
+	SD="-DPROBE_SDRAM -DPROBE_SIM -DPROBE_SDRAM_MHZ=50 -DPROBE_SDRAM_TAG=5000 -I . -I $O -I sys/de25 -I sys -s top_probe_tb
+	 $SH probe/sdram/sdram_tester.sv probe/sdram/probe_sdram_pll.sv probe/sdram/probe_sdram.sv tb/probe/sdram_model.sv
+	 tb/probe/top_probe_tb.sv"
+	build "$O/t_sdram.vvp" $D -DPROBE_SDRAM_PHASE=120 $SD &&
 		{ vvp -n "$O/t_sdram.vvp" > "$O/t_sdram.log" 2>&1; verdict "$O/t_sdram.log" "PROBE TOP sdram"; }
+	build "$O/t_sdram0.vvp" $D -DPROBE_SDRAM_PHASE=0 -DTB_PH_NS=0 -DTB_PH0 $SD &&
+		{ vvp -n "$O/t_sdram0.vvp" > "$O/t_sdram0.log" 2>&1; verdict "$O/t_sdram0.log" "PROBE TOP sdram_p0"; }
 	build "$O/t_f2s.vvp" $D -DPROBE_F2S -I . -I "$O" -I sys/de25 -I sys -s top_probe_tb $SH probe/f2s/f2s_engine.sv \
 		probe/f2s/probe_f2s_pll.sv probe/f2s/probe_f2s.sv tb/probe/top_probe_tb.sv &&
 		{ vvp -n "$O/t_f2s.vvp" > "$O/t_f2s.log" 2>&1; verdict "$O/t_f2s.log" "PROBE TOP f2s"; }

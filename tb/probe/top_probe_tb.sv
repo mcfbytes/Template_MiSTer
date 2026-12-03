@@ -5,20 +5,23 @@
 // the EVT block's STATUS words. Build with PROBE_SDRAM (two sdram_model chips on the SDRAM pins) or PROBE_F2S
 // (without the video macro the shell's stand-in answers ram1's reads with zeros and drops its writes). The core
 // PLL is this file's stand-in (tb/de25/de25_stubs.sv's is removed by run.sh): outclk_0 = the 50 MHz reference,
-// outclk_1..3 the reference 3.33, 6.67 and 10 ns later (60, 120 and 180 degrees, as mkrev.sh's).
+// outclk_1 the reference TB_PH_NS later (default 6.667 ns, 120 degrees; run.sh also builds 0 ns, PROBE_SDRAM_PHASE 0).
 // One verdict line: "PROBE TOP <probe>: PASS" or "... FAIL (n checks)".
 `timescale 1ns/1ps
 `default_nettype none
 
+`ifndef TB_PH_NS
+`define TB_PH_NS 6.667
+`endif
 module de25_pll_core
 (
 	input  wire refclk, input wire rst,
-	output wire outclk_0, output wire outclk_1, output wire outclk_2, output wire outclk_3, output wire locked
+	output wire outclk_0, output wire outclk_1, output wire locked
 );
-reg p1 = 1'b0, p2 = 1'b0, p3 = 1'b0;
+reg p1 = 1'b0;
 assign outclk_0 = refclk;
-always @(refclk) begin p1 <= #3.333 refclk; p2 <= #6.667 refclk; p3 <= #10.0 refclk; end
-assign {outclk_1, outclk_2, outclk_3} = {p1, p2, p3};
+always @(refclk) p1 <= #(`TB_PH_NS) refclk;
+assign outclk_1 = p1;
 assign locked = 1'b1;
 endmodule
 
@@ -148,7 +151,15 @@ initial begin
 	chk("page 0: the PLL locked", s1[10] == 1'b1);
 `ifdef PROBE_SDRAM
 	chk("page 0: TAG is the build's", s2[15:0] == 16'd5000);
-	chk("page 0: phase 2 (120 degrees) selected", s2[18:16] == 3'd2);
+	chk("page 0: the build's phase", s2[31:16] == `PROBE_SDRAM_PHASE);
+`ifdef TB_PH0
+	// SDRAM_CLK at 0 degrees: the chips see each command 1 ns after their clock edge, take it an edge later, and the
+	// capture at extra 1 misses: the bitstream's phase reaches the pins
+	command(8'h01, 32'h0000_0002, 32'h03FF_FE00, 32'd256, 32'h0000_0010, 32'h0000_0000);
+	page(8'd1); chk("RUN at 0 degrees: errors", s1 != 0);
+	chk("SDRAM_CLK: no pulse under 9 ns at either chip", chip0.glitches == 0 && chip1.glitches == 0);
+	$display("PROBE TOP sdram_p0: %s", fails ? "FAIL" : "PASS");
+`else
 	// a memtest over 1 KiB at the top of chip 0 and the bottom of chip 1, every pattern, CL2, defaults otherwise
 	command(8'h01, 32'h0000_0002, 32'h03FF_FE00, 32'd1024, 32'h0000_0000, 32'h0000_0000);
 	page(8'd1); chk("RUN at CL2: no errors", s1 == 0);
@@ -162,27 +173,9 @@ initial begin
 	command(8'h01, 32'h0010_0003, 32'h03FF_FE00, 32'd256, 32'h0000_0001, 32'h0000_0000);
 	page(8'd1); chk("RUN with a capture a cycle early: errors seen", s1 != 0);
 	page(8'd6); chk("first error recorded (n_first)", s3[2:0] != 3'd0);
-	// SELECT phase 3, then a SWEEP of the four: a run at each, the table four entries, back at phase 3 after
-	command(8'h02, 0, 0, 0, 0, {13'd0, 3'd3, 16'd0});
-	page(8'd0); chk("SELECT 3: selected", s2[18:16] == 3'd3);
-	command(8'h02, 0, 0, 0, 0, {13'd0, 3'd4, 16'd0});
-	page(8'd0); chk("SELECT 4 (none such): still 3", s2[18:16] == 3'd3);
-	command(8'h03, 32'h0000_0002, 32'h03FF_FE00, 32'd256, 32'h0000_0010, 32'd0);
-	page(8'd0); chk("SWEEP: back at phase 3", s2[18:16] == 3'd3);
-	page(8'd3); chk("SELECTs and SWEEP: seven switches", s3[15:0] == 16'd7);
-	page(8'd10); chk("SWEEP: four points", s1[2:0] == 3'd4 && s1[10:8] == 3'd3);
-	page(8'd16);
-	$display("  SWEEP table: %0d %0d %0d %0d", s1[15:0], s1[31:16], s2[15:0], s2[31:16]);
-	// the chips see the commands 1 ns late: at 0 degrees SDRAM_CLK's edge comes first, so each command is taken an edge
-	// later and the capture at extra 1 misses; 60..180 degrees are clean. So the table is per phase, and the phase
-	// reaches the pins.
-	chk("SWEEP: phase 0 reads errors, 1..3 are clean", s1[15:0] != 0 && s1[31:16] == 0 && s2 == 0 && s3 == 0);
-	chk("SDRAM_CLK: no cut pulse at either chip through every switch", chip0.glitches == 0 && chip1.glitches == 0);
-	begin : ph3 integer m; m = 0;   // SDRAM_CLK at the pin is now the 10 ns copy: high just after its rising edges
-		repeat (4) begin @(posedge dut.sys_top.emu.pll.pll_core.outclk_3); #0.1 if (sclk !== 1'b1) m = m + 1; end
-		chk("SDRAM_CLK at the pin is phase 3 (the 10 ns copy)", m == 0);
-	end
+	chk("SDRAM_CLK: no pulse under 9 ns at either chip", chip0.glitches == 0 && chip1.glitches == 0);
 	$display("PROBE TOP sdram: %s", fails ? "FAIL" : "PASS");
+`endif
 `else
 	chk("page 0: TAG 12500", s2[15:0] == 16'd12500);
 	// without the video macro the stand-in answers each ram1 read with zeros: RDLAT and RAW run to the end

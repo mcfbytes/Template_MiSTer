@@ -18,18 +18,15 @@
 
 
 // CONTRACT. The emu of the Probe_SDRAM_DE25_* revisions. The revision's qsf sets PROBE_SDRAM_MHZ (the controller
-// clock, whole MHz, for the refresh and init counts) and PROBE_SDRAM_TAG (the clock in 10 kHz units, shown on page
-// 0 so the host knows which bitstream answers).
-// Clocks: clk_mem (outclk_0, F) runs the controller, hps_io, the host interface and the picture; SDRAM_CLK is one of
-// four copies of F, phases 0..3 = 0, 60, 120, 180 degrees (clk_mem itself, outclk_1..3: probe/mkrev.sh), through
-// de25_clksel4 (Intel's clock control IP, glitch-free four-input switchover, make-ip.sh) and de25_sdram_clk. Four outputs, because the core IOPLL's site reaches the fabric with only
-// outclk_0..3 (docs/DE25.md). A phase changes only while the tester is idle (CKE low after a run); every run starts
-// with the init.
+// clock, whole MHz, for the refresh and init counts), PROBE_SDRAM_TAG (the clock in 10 kHz units) and
+// PROBE_SDRAM_PHASE (SDRAM_CLK's phase in degrees), both shown on page 0 so the host knows which bitstream answers.
+// Clocks: clk_mem (outclk_0, F) runs the controller, hps_io, the host interface and the picture; SDRAM_CLK is
+// outclk_1, F at the revision's fixed phase, straight through de25_sdram_clk. The phase is per bitstream: any run-time
+// selection between PLL phases on the SDRAM_CLK path (fabric gating or the clock control IP) stops this Quartus's
+// Fitter (docs/DE25-PROBES.md), so a phase sweep is a load of each revision.
 // Commands (j0[23:16]; docs/DE25-PROBES.md has the argument words and the page map):
-//   0x01 RUN     one memtest run with j1..j5's timing, region and patterns, at the selected phase
-//   0x02 SELECT  SDRAM_CLK's phase j5[18:16] (0..3; others: no change); done 1024 cycles later
-//   0x03 SWEEP   for phase 0..3: select it, one run, its error count into the table; then the phase selected before
-//   0x00        nothing: a host selecting a page with a seq of its own starts no command; any other code finishes at once
+//   0x01 RUN     one memtest run with j1..j5's timing, region and patterns
+//   0x00         nothing: a host selecting a page with a seq of its own starts no command; any other code finishes at once
 // A command finishes with page 0's done_seq equal to its seq. DDRAM is unused (DDRAM_CLK 0: ram1 stays closed).
 
 module emu
@@ -45,7 +42,10 @@ module emu
 `endif
 localparam integer MHZ = `PROBE_SDRAM_MHZ;
 localparam [15:0]  TAG = `PROBE_SDRAM_TAG;
-localparam integer NPH = 4;          // SDRAM_CLK phases
+`ifndef PROBE_SDRAM_PHASE
+`define PROBE_SDRAM_PHASE 90
+`endif
+localparam [15:0]  PHASE = `PROBE_SDRAM_PHASE;
 `ifdef PROBE_SIM
 localparam integer INIT_CYC = 64;
 `else
@@ -83,15 +83,9 @@ localparam CONF_STR = {
 
 ///////////////////////   CLOCKS   ///////////////////////////////
 wire clk_mem, clk_sdr, locked;
-wire [2:0] pll_ph;
-reg  [2:0] ph_sel;
 reg  [2:0] rst_sr;
 wire rst = rst_sr[2];
-probe_sdram_pll pll(.refclk(CLK_50M), .rst(1'b0), .outclk_0(clk_mem), .outclk_ph(pll_ph),
-	.locked(locked));
-// the select changes only in K_IDLE/K_SWRUN's hand-over to K_SEL, with the tester idle and CKE low, then holds
-de25_clksel4 clksel(.inclk0x(clk_mem), .inclk1x(pll_ph[0]), .inclk2x(pll_ph[1]), .inclk3x(pll_ph[2]),
-	.clkselect(ph_sel[1:0]), .outclk(clk_sdr));
+probe_sdram_pll pll(.refclk(CLK_50M), .rst(1'b0), .outclk_0(clk_mem), .outclk_1(clk_sdr), .locked(locked));
 de25_sdram_clk sdramclk(.clk(clk_sdr), .SDRAM_CLK(SDRAM_CLK));
 
 ///////////////////////   HPS   ///////////////////////////////
@@ -190,21 +184,14 @@ sdram_tester #(.INIT_CYC(INIT_CYC), .REFI_DEF(MHZ * 78 / 10)) tester
 );
 
 ///////////////////////   COMMANDS   ///////////////////////////////
-localparam [2:0] K_IDLE = 3'd0, K_RUN = 3'd1, K_SEL = 3'd2, K_SWRUN = 3'd3, K_FIN = 3'd4;
-reg   [2:0] k_st;
+localparam [1:0] K_IDLE = 2'd0, K_RUN = 2'd1, K_FIN = 2'd2;
+reg   [1:0] k_st;
 reg   [7:0] cmd_q, done_seq, cur_seq, runs;
-reg   [2:0] sw_n;              // SWEEP: the phase now
-reg   [2:0] sel_before;        // SWEEP: the phase to return to
-reg         k_sweep;           // K_SEL is part of a SWEEP
-reg  [95:0] table_q;           // the sweep: NPH x 16-bit error counts
-reg  [15:0] sel_wait, switches;
 reg         wait_go;
 always @(posedge clk_mem) begin
 	t_start <= 1'b0;
 	if (rst) begin
-		k_st <= K_IDLE; cmd_q <= 8'd0; done_seq <= 8'd0; cur_seq <= 8'd0; runs <= 8'd0; sw_n <= 3'd0;
-		sel_before <= 3'd2; k_sweep <= 1'b0; table_q <= 96'd0; sel_wait <= 16'd0; switches <= 16'd0;
-		wait_go <= 1'b0; ph_sel <= 3'd2;
+		k_st <= K_IDLE; cmd_q <= 8'd0; done_seq <= 8'd0; cur_seq <= 8'd0; runs <= 8'd0; wait_go <= 1'b0;
 		a1 <= 32'd0; a2 <= 32'd0; a3 <= 32'd0; a4 <= 32'd0; a5 <= 32'd0;
 	end
 	else case (k_st)
@@ -212,42 +199,12 @@ always @(posedge clk_mem) begin
 			{a5, a4, a3, a2, a1} <= args;
 			cmd_q <= go_cmd;
 			cur_seq <= go_seq;
-			sel_wait <= 16'd0;
-			case (go_cmd)
-				8'h01: begin t_start <= 1'b1; wait_go <= 1'b1; k_st <= K_RUN; end
-				8'h02: begin
-					ph_sel <= (args[146:144] < 3'(NPH)) ? args[146:144] : ph_sel;
-					k_sweep <= 1'b0; k_st <= K_SEL;
-				end
-				8'h03: begin
-					table_q <= 96'd0; sw_n <= 3'd0; sel_before <= ph_sel; ph_sel <= 3'd0; k_sweep <= 1'b1; k_st <= K_SEL;
-				end
-				default: k_st <= K_FIN;
-			endcase
+			if (go_cmd == 8'h01) begin t_start <= 1'b1; wait_go <= 1'b1; k_st <= K_RUN; end
+			else k_st <= K_FIN;
 		end
 		K_RUN: begin
 			wait_go <= 1'b0;
 			if (!wait_go && t_done) begin runs <= runs + 8'd1; k_st <= K_FIN; end
-		end
-		// 1024 cycles for the switchover: the IP drops the old input within three of its cycles and enables the new
-		// one three of its own later (its two-flop synchroniser and falling-edge enable); it shows no completion
-		K_SEL:
-			if (sel_wait == 16'd1023) begin
-				switches <= switches + 16'd1;
-				sel_wait <= 16'd0;
-				if (!k_sweep || sw_n == 3'(NPH)) k_st <= K_FIN;   // a sweep ends back at the phase from before
-				else begin t_start <= 1'b1; wait_go <= 1'b1; k_st <= K_SWRUN; end
-			end
-			else sel_wait <= sel_wait + 16'd1;
-		K_SWRUN: begin
-			wait_go <= 1'b0;
-			if (!wait_go && t_done) begin
-				runs <= runs + 8'd1;
-				table_q[16 * sw_n +: 16] <= (err_all[31:16] != 16'd0) ? 16'hFFFF : err_all[15:0];
-				sw_n <= sw_n + 3'd1;
-				ph_sel <= (sw_n == 3'(NPH - 1)) ? sel_before : sw_n + 3'd1;
-				k_st <= K_SEL;
-			end
 		end
 		default: begin done_seq <= cur_seq; k_st <= K_IDLE; end
 	endcase
@@ -272,21 +229,19 @@ end
 ///////////////////////   PAGES   ///////////////////////////////
 function [95:0] page(input [7:0] p);
 	case (p)
-		8'd0:  page = {mem_per, 13'd0, ph_sel, TAG,
-		               done_seq, cmd_q, 2'd0, k_st != K_IDLE, k_st == K_SEL, t_busy, locked, 2'd0, runs};
+		8'd0:  page = {mem_per, PHASE, TAG,
+		               done_seq, cmd_q, 2'd0, k_st != K_IDLE, 1'b0, t_busy, locked, 2'd0, runs};
 		8'd1:  page = {err_c1, err_c0, err_all};
 		8'd2:  page = {words_rd, words_wr, 13'd0, t_pat, dq_fail};
-		8'd3:  page = {16'd0, switches, run_cycles, refreshes};
+		8'd3:  page = {32'd0, run_cycles, refreshes};
 		8'd4:  page = err_pat[95:0];
 		8'd5:  page = {a4, a1, 16'd0, err_pat[111:96]};
 		8'd6:  page = {29'd0, n_first, first_err[63:0]};
 		8'd7:  page = {32'd0, first_err[127:64]};
 		8'd8:  page = {32'd0, first_err[191:128]};
 		8'd9:  page = {32'd0, first_err[255:192]};
-		8'd10: page = {5'd0, w_len, 6'd0, w_start, 21'd0, sel_before, 5'd0, sw_n};
-		default:
-			if (p == 8'd16) page = table_q;
-			else page = 96'd0;
+		8'd10: page = {5'd0, w_len, 6'd0, w_start, 32'd0};
+		default: page = 96'd0;
 	endcase
 endfunction
 // both views registered: the host's page changes rarely, a row's page a whole line before it is drawn

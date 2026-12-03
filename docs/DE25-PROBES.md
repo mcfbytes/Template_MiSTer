@@ -14,15 +14,17 @@ number a probe exists to measure is unmeasured until the board run.
 
 | revision (in compile order) | `de25/core_mhz.<rev>` | measures |
 |---|---|---|
-| `Probe_SDRAM_DE25_101M6` | `101.6 101.6@1640ps 101.6@3281ps 101.6@4921ps` | PSX's SDRAM clock, at CL2 |
-| `Probe_SDRAM_DE25_114M55`, `_107M5` | likewise | Saturn's, with RASCAS_DELAY 2 (tRCD 17.46 ns at 114.55) |
-| `Probe_SDRAM_DE25_062M5` | likewise | N64's |
-| `Probe_SDRAM_DE25_085M9` | likewise | NES's (the NES port runs at +90 degrees: a control) |
-| `Probe_SDRAM_DE25_106M75`, `_113M75` | likewise | Saturn's other candidates |
+| `Probe_SDRAM_DE25_101M6_P060`, `_101M6_P120` | `101.6 101.6@1640ps`, `101.6 101.6@3281ps` | PSX's SDRAM clock, at CL2 |
+| `Probe_SDRAM_DE25_114M55_P060`, `_114M55_P120` | likewise | Saturn's, with RASCAS_DELAY 2 (tRCD 17.46 ns at 114.55) |
+| `Probe_SDRAM_DE25_085M9_P090` | `85.909091 85.909091@2910ps` | NES's clock at the NES port's +90 degrees: the control |
+| `_107M5_P060`, `_107M5_P120`, `_062M5_P060`, `_062M5_P120` | likewise | Saturn's other clock, N64's |
+| `_101M6_P000`, `_P180`; the same for `114M55`, `107M5`, `062M5` | likewise | the window's edges |
 | `Probe_F2S_DE25` | `125 62.5` | ram1 latency and throughput, OCRAM latency (`MISTER_OCRAM`, `MISTER_OCRAM_DIAG`) |
 
-Each SDRAM revision's IOPLL makes F and F at 60, 120 and 180 degrees (`round(k × 10^6 / 6F)` ps); F itself is phase
-0, and also runs the controller and `hps_io`. The first four revisions are the ones the big cores need; the last three can wait.
+Each SDRAM revision's IOPLL makes two outputs: F (the controller and `hps_io`) and F at the revision's phase, `_Pddd`
+degrees (`round(ddd / 360 × 10^6 / F)` ps), wired to `SDRAM_CLK` by `de25_sdram_clk` as the NES and PSX ports wire
+theirs. **A phase sweep is a load of each revision:** 0, 60, 120 and 180 degrees at 101.6, 114.55, 107.5 and 62.5 MHz
+(16) and the control (17). 60 and 120 come first: they bracket the NES port's 90 and say whether a window exists.
 
 Build one with `de25/tools/build.sh <revision>`; the manifest lands beside the `.rbf` as for any core. All of them
 live in `Template_DE25.qpf`, the Template's own revision last (the default). `probe/mkrev.sh` writes each `.qsf`
@@ -38,32 +40,25 @@ a revision shares the Template's pins, baseline, IP and every build step unchang
   bracket (Error 17440 on every port); Icarus accepts it, so only the lint catches it before a compile.
 - `lint-a5.sh` rule (K) and `make-ip.sh`: a core PLL list of more than four entries is an error, because only
   `outclk_0`..`outclk_3` of `de25_pll_core`'s site reach the fabric (`docs/DE25.md`, "At most four clocks").
+- `lint-a5.sh` rule (C): `de25_sdram_clk`'s clock must be a plain net that nothing in its file assigns, writes or
+  takes from a clock selector, because any run-time selection on the `SDRAM_CLK` path stops the Fitter (below).
 
 Each probe's IOPLL sits at the Template's site (`IOPLL_X63_Y0_N91`, instance `emu|pll`), and the HPS IP is the
 baseline's, so the HPS IO hash stays generation 1; the build's hash step shows it.
 
-**The phase is chosen at run time without reconfiguring the PLL.** Agilex 5's IOPLL IP has no dynamic phase-shift
-ports: `altera_iopll_init.tcl` (lines 1784–1796 in the 26.3 image) builds its interface table for Agilex 5 without
-`phase_en`, `updn`, `cntsel` or `phase_done`, which exist only for other families, so `gui_en_dps_ports` fails IP
-generation; a phase change there goes through the IOPLL's Avalon reconfiguration, whose register map is not in the
-image. So the PLL makes four fixed phases and `de25_clksel4` picks one: Intel's clock control IP (`intelclkctrl`,
-`NUM_CLOCKS` 4, `GLITCH_FREE_SWITCHOVER` on), which `make-ip.sh` generates and only the SDRAM revisions list. Its
-output leaves through a `GLOBAL` clock-network buffer, so `SDRAM_CLK` reaches the pad from the clock network as a PLL
-output does. A hand-built fabric AND/OR selector driving the pin crashed the Fitter (Internal Error in
-`u2b2_re_network_tracer.cpp`, after register packing), so this is not a detail. The IP's rule is one select change at
-a time between running clocks; `probe_sdram` changes the select only from an idle tester with CKE low, holds it 1024
-`clk_mem` cycles before the next run, and every run starts with the full init.
+**The phase is a bitstream's, because nothing else builds.** Agilex 5's IOPLL IP has no dynamic phase-shift ports
+(`altera_iopll_init.tcl`, lines 1784–1796 in the 26.3 image, builds no `phase_en`/`updn`/`cntsel`/`phase_done` for
+it, so `gui_en_dps_ports` fails IP generation), and its Avalon reconfiguration's register map is not in the image.
+Selecting among fixed PLL phases at run time stops this Quartus's Fitter with an Internal Error
+(`u2b2_re_network_tracer.cpp`, line 196, after register packing), whether the selector is a fabric AND/OR glitch-free
+one or Intel's clock control IP (`intelclkctrl`, four inputs, glitch-free switchover, its output on a `GLOBAL` buffer),
+each driving `SDRAM_CLK`. The trace is in the I/O's output mapping. So each phase is its own revision, `SDRAM_CLK`
+straight from one PLL output, and lint rule (C) keeps it that way. Only `de25_pll_core`'s four fabric outputs limit
+what one bitstream could carry; one phase per bitstream also keeps each step exact up to the IP's VCO step.
 
-**Why these phases.** Four is all `de25_pll_core` can give the fabric at its site, so F/2 is gone (`hps_io` runs on
-F: in the F2S fit its clock domain closes at 224 MHz) and F itself is a phase. The NES port runs its SDRAM at +90
-degrees and 180 degrees fails on 1.8 V parts; 0 and 180 bracket that so the window's two edges can show at each
-frequency, in 60-degree steps (1.64 ns at 101.6 MHz, 1.46 ns at 114.55, 2.67 ns at 62.5). A second IOPLL for more
-phases was not taken: its phase against the first is fixed only to the two PLLs' static phase errors, unmeasured,
-which would blur the very steps the sweep resolves; four phases from one PLL are exact up to the IP's VCO step and
-the routes below. The read capture is the other knob, in whole cycles (`--extra`). **The phase at the pin is the
-PLL's plus the route through the selector to `SDRAM_CLK`'s pad,** which the fit fixes per input: the timing report's
-clock delays to `SDRAM_CLK` give it. `de25_sdram_clk` still takes one clock to the pin; here that clock is
-`de25_clksel4`'s output, not a PLL output.
+**The phase at the pin** is the PLL's plus the route to `SDRAM_CLK`'s pad, which the fit fixes: the timing report's
+clock delay to `SDRAM_CLK` gives it, per revision. The read capture is the other knob, in whole cycles (`--extra`),
+and it does sweep inside one bitstream.
 
 ## Driving a probe from Linux
 
@@ -105,12 +100,12 @@ devmem 0x20080800 32 0xA5010801; devmem 0x2004300C   # page 1 (same cmd and seq:
 
 **The picture.** Each probe also shows its pages as hex on HDMI, through ascal: 30 rows of
 `PP WWWWWWWW WWWWWWWW WWWWWWWW` (the page number, then words 1..3), the host's selected page in yellow. PROBE 1
-shows pages 0–29, or from ten below the selected page when that is 30 or more (the sweep table); PROBE 2 pages 0–29.
+shows pages 0–29, or from ten below the selected page when that is 30 or more; PROBE 2 pages 0–29.
 
 ## PROBE 1: the SDRAM memtest (§7 item 3)
 
 `probe/sdram/sdram_tester.sv` drives the two IS42VM16320G chips as MiSTer's 128 MB module (chip 1 on `addr[26]`,
-`SDRAM_nCS` high) on the controller clock F; `SDRAM_CLK` is one of four phases of F through `de25_clksel4` and
+`SDRAM_nCS` high) on the controller clock F; `SDRAM_CLK` is F at the revision's phase, straight through
 `de25_sdram_clk`. Every burst is ACTIVE, READ or WRITE, PRECHARGE (closed page), refresh every 7.8 µs served before
 the next burst, both chips refreshed together. A run writes the region with one pattern and reads it back, for
 each pattern in the mask: walking one, walking zero, address low, address high, LFSR, ~address low, checkerboard.
@@ -122,40 +117,38 @@ register at controller edge L + CL + extra + k, L the edge that launched the REA
 1), says which edge captures; the SDRAM_CLK phase decides whether the data is valid at that edge. The answer the
 board gives for each frequency is the pair (extra, phase window) that reads zero errors at the chosen CL.
 
-**Commands.** `0x01` RUN at the selected phase; `0x02` SELECT phase j5[18:16] (0..3, 0 to 180 degrees; any other
-value leaves it), done 1024 cycles later (the IP shows no completion); `0x03` SWEEP: for phases 0..3 a run and its
-error count into the table, then back to the phase from before. The bitstream starts at phase 2 (120 degrees).
+**Commands.** `0x01` RUN; every other code finishes at once. `de25_probe sdram sweep` is host-side: one RUN at each
+`--extra` 0..2 for CL 2 and 3 (or the `--cl` given), the error counts printed.
 
 | word | bits |
 |---|---|
 | j1 | CL[3:0] (3), tRCD[7:4] (3), tRP[11:8] (3), tRAS[15:12] (6), tWR[19:16] (2), extra+1[23:20] (0: extra 1), tRFC[27:24] (10), BL[30:28] (1→1, 2→2, 3→4, else 8), EMRS[31] (all in clk cycles; 0 = the default in brackets) |
 | j2, j3 | the region: start and length in bytes (0 length: to the end of the 128 MB), whole bursts |
 | j4 | pattern mask [6:0] (0: bits 0–5), passes [15:8] (0: one), EMRS value [28:16] (BA 2: the partial-array and drive-strength word) |
-| j5 | seed [15:0], phase [18:16] (SELECT) |
+| j5 | seed [15:0] |
 
 | page | words 1, 2, 3 |
 |---|---|
-| 0 | `{done_seq, cmd, 00, busy, switching, run busy, locked, 00, runs}`, `{phase[18:16], clock tag (10 kHz)}`, F's cycles per 2^20 CLOCK1_50 cycles (F = word × 50 / 2^20 MHz if V16 is 50) |
+| 0 | `{done_seq, cmd, 00, busy, 0, run busy, locked, 00, runs}`, `{SDRAM_CLK's phase in degrees[31:16], clock tag (10 kHz)}`, F's cycles per 2^20 CLOCK1_50 cycles (F = word × 50 / 2^20 MHz if V16 is 50) |
 | 1 | errors, chip 0's, chip 1's |
 | 2 | `{pattern now, failing DQ mask}`, words written, words read |
-| 3 | refreshes, run cycles, `{switches since reset[15:0]}` |
+| 3 | refreshes, run cycles, 0 |
 | 4, 5 | per-pattern errors (16 bits each, walk1 first); page 5 words 2, 3: the run's j1 and j4 |
 | 6–9 | first errors 0–3: `{pattern[63:61], chip..address[57:32] (word address), expected[31:16], read[15:0]}` (page 6 word 3: how many) |
-| 10 | `{the phase before the sweep[10:8], points done[2:0]}`, the region's first word, its length in words |
-| 16 | the sweep table: phase 0..3's error counts, 16 bits each (word 3 is 0) |
+| 10 | 0, the region's first word, its length in words |
 
-**The recipe for one frequency**, e.g. PSX at CL2:
+**The recipe for one frequency**, e.g. PSX at CL2: load each of its four revisions (`_P000` .. `_P180`) in turn, and
+in each
 
 ```sh
-./de25_probe sdram sweep --cl 2 --pat 0x10 --len 0x100000   # LFSR on 1 MiB at each of the four phases
-./de25_probe sdram sweep --cl 2 --pat 0x10 --len 0x100000 --extra 0
-./de25_probe sdram sweep --cl 2 --pat 0x10 --len 0x100000 --extra 2
-./de25_probe sdram phase 2                                  # the middle of the clean phases
-./de25_probe sdram run --cl 2                               # every pattern, all 128 MB
+./de25_probe prep
+./de25_probe sdram sweep --cl 2 --pat 0x10 --len 0x100000   # LFSR on 1 MiB at extra 0, 1, 2
+./de25_probe stop
 ```
 
-A clean window is a run of zero-error phases; the answer is the (extra, phases) pair with the widest one. Saturn's
-revisions are run with `--rcd 2` (RASCAS_DELAY 2): its tRCD of 17.46 ns at
+A clean window is a run of zero-error phases at one (CL, extra); the answer is the pair with the widest one, then
+`sdram run --cl 2 --extra N` (every pattern, all 128 MB) in the revision at its middle. Saturn's revisions are run
+with `--rcd 2` (RASCAS_DELAY 2): its tRCD of 17.46 ns at
 114.55 MHz is the question, and a chip that needs more reads errors on the address patterns first.
 
 ## PROBE 2: F2SDRAM ram1 and the OCRAM (§7 items 1 and 2)
@@ -228,11 +221,7 @@ loading anything else.
 `tb/probe/run.sh` (Icarus 12; it moves into `de25-tb-iv:local` when the host has none), one line per case:
 
 - **R** `probe/mkrev.sh --check`.
-- **U** `de25_clksel4` over four phases of one clock: each phase in turn and 40 more at random times, each held as
-  `probe_sdram` holds it; no pulse at the output shorter than half a period, the output the selected input once
-  settled. The model is the IP's own generated Verilog when ipgen has written `de25/ip/de25_clksel4/` (with a wire
-  for `GLOBAL`), else the stand-in `tb/probe/de25_clksel4_tb.sv`, and the arm's first line says which (stand-ins that
-  move the enable on the rising edge, or drop the other-enables qualification, both fail it); `probe_io`: a wrong key starts nothing, one start per seq, an argument stored inside
+- **U** `probe_io`: a wrong key starts nothing, one start per seq, an argument stored inside
   the settle window is taken.
 - **S** `sdram_tester` against two `tb/probe/sdram_model.sv` chips (CL and BL from the mode register, tRCD, tRP,
   tRAS, tWR, tRFC and the refresh gap checked, read data valid from tAC to tOH): clean at BL8 CL3, CL2 BL1, BL4, and
@@ -245,8 +234,8 @@ loading anything else.
   back (the mean latency must rise); a slave that corrupts reads must give mismatches.
 - **T** each probe inside `de25_top` against `hps_subsys_bfm`, driven over the LW bridge as `de25_probe` drives the
   board: PROBE 1 with two model chips on the pins (RUN at CL2 with every pattern over both chips, a capture fault,
-  SELECT, SWEEP: the chips see commands 1 ns late, so 0 degrees reads errors and 60..180 are clean, and each
-  chip counts any `SDRAM_CLK` pulse under 9 ns), PROBE 2 against the no-video stand-in, then as its revision builds it (video, OCRAM, DIAG) through
+  the build's phase on page 0, each chip counting any `SDRAM_CLK` pulse under 9 ns; then a 0-degree build, whose RUN
+  must read errors because the chips see each command 1 ns after their clock edge), PROBE 2 against the no-video stand-in, then as its revision builds it (video, OCRAM, DIAG) through
   `ddr_axi4` to the BFM's F2SDRAM slave with every probe address checked at the port (needs `tb/de25/top.sh`'s
   generated video files, else DID NOT RUN).
 

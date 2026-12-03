@@ -51,7 +51,10 @@
 # PIX_TX_PS, or (when the qsf lists de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report;
 # (N) a file that includes sys/emu_ports.vh and has `default_nettype none anywhere in it (Error 17440); (K) the
 # revision's core PLL list (de25/core_mhz.<rev>, else de25/core_mhz, as build.sh) with more than four outputs: only
-# outclk_0..3 of de25_pll_core's site reach the fabric (Error 175006 in the fit).
+# outclk_0..3 of de25_pll_core's site reach the fabric (Error 175006 in the fit); (C) logic between a clock and
+# de25_sdram_clk: its .clk an expression rather than a net, or a net its file drives with an assign or a procedural
+# write, or takes from a clock mux or clock control instance (run-time phase selection on the SDRAM_CLK path stops
+# the Fitter, an Internal Error in u2b2_re_network_tracer.cpp; docs/DE25.md).
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
 # Warning 16746 (an initial value or attribute dropped from a net declared after an implicit use) in the synthesis
 # report, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
@@ -271,6 +274,29 @@ for cm in ('de25/core_mhz.' + PROJ, 'de25/core_mhz'):
             err('%s: (K) %d outputs for de25_pll_core; its site reaches the fabric with outclk_0..3 only (Error 175006 '
                 'in the fit; docs/DE25.md)' % (cm, n_out))
         break
+
+# ---- (C) de25_sdram_clk's clock straight from a PLL output: nothing in the same file makes it
+for f in files:
+    p_ = os.path.join(root, f)
+    if not os.path.exists(p_): continue
+    t_ = re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', '', open(p_, errors='replace').read(), flags=re.S))
+    for m in re.finditer(r'\bde25_sdram_clk\s+\w+\s*\((.*?)\)\s*;', t_, re.S):
+        c = re.search(r'\.clk\s*\(\s*([^()]*?)\s*\)', m.group(1))
+        if not c: continue
+        net = c.group(1)
+        why = None
+        if not re.fullmatch(r'[A-Za-z_]\w*', net): why = 'an expression, %r' % net
+        elif re.search(r'\bassign\s+%s\s*=' % re.escape(net), t_): why = 'a net this file assigns'
+        elif re.search(r'(^|[;\s])%s\s*<?=(?!=)' % re.escape(net), t_): why = 'a net this file writes in a block'
+        else:
+            for inst in re.finditer(r'\b(\w+)\s+(?:#\s*\(.*?\)\s*)?\w+\s*\(([^;]*?)\)\s*;', t_, re.S):
+                if re.search(r'clksel|clkctrl|clk_?mux|clkmux', inst.group(1), re.I) and \
+                   re.search(r'\.\w+\s*\(\s*%s\s*\)' % re.escape(net), inst.group(2)):
+                    why = 'the output of %s, a clock selector' % inst.group(1); break
+        if why:
+            ln = t_.count('\n', 0, m.start()) + 1
+            err('%s:%d: (C) de25_sdram_clk takes %s: SDRAM_CLK must come straight from a PLL output (a selector or '
+                'logic on its path stops the Fitter; docs/DE25.md)' % (f, ln, why))
 
 # ---- (N) a file that includes sys/emu_ports.vh (the emu port list, declared without net types) and says
 # `default_nettype none anywhere: Quartus Prime Pro applies it to the included list even inside a `default_nettype
