@@ -27,8 +27,11 @@ VID = 'set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"\n'
 assert tmpl.count(QIP) == 1 and tmpl.count(VID) == 1, 'Template_DE25.qsf: the core qip or the video macro line moved'
 head_end = tmpl.index('\nset_global_assignment')
 out = {}
-def rev(name, what, qip, macros, mhz):
+def rev(name, what, qip, macros, mhz, edits=()):
     body = tmpl[head_end + 1:].replace(QIP, 'set_global_assignment -name QIP_FILE %s\n' % qip)
+    for a, b in edits:
+        assert body.count(a) == 1, 'Template_DE25.qsf: ' + a.strip() + ' moved'
+        body = body.replace(a, b)
     body = body.replace(VID, VID + '# the probe (docs/DE25-PROBES.md)\n' +
                         ''.join('set_global_assignment -name VERILOG_MACRO "%s"\n' % m for m in macros))
     out[name + '.qsf'] = ('# SPDX-License-Identifier: GPL-3.0-or-later\n'
@@ -50,6 +53,17 @@ for tag, deg in ORDER:
 rev('Probe_F2S_DE25', 'PROBE 2, F2SDRAM ram1 and F2H OCRAM latency', 'probe/f2s/probe_f2s.qip',
     ['MISTER_OCRAM=1', 'MISTER_OCRAM_DIAG=1'], '125 62.5')
 revs.append('Probe_F2S_DE25')
+# E1 (SCOPE.md, section 4): the pixel IOPLL with HVIO reconfiguration (de25/ip/make-ip.Template_DE25_E1.sh) and an idle master on its
+# core_avl_* port (de25/files_e1.qip); pll_pix has no location assignment, so the Fitter picks its HVIO site
+PIXIP = 'set_global_assignment -name IP_FILE de25/ip/de25_pll_pix.ip\n'
+PIXLOC = 'set_location_assignment IOPLL_X63_Y0_N84    -to "sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll"\n'
+CQIP = 'set_global_assignment -name QIP_FILE de25/files_de25.qip\n'
+rev('Template_DE25_E1', 'EXPERIMENT E1, a reconfigurable HVIO pixel IOPLL (de25/ip/make-ip.Template_DE25_E1.sh) at a Fitter-chosen site',
+    'de25/files_de25.qip', ['MISTER_DE25_E1=1'], '20',
+    [(PIXIP, 'set_global_assignment -name IP_FILE de25/ip/de25_pll_pix_e1.ip\n'),
+     (PIXLOC, '# E1: pll_pix has no location assignment; the fit report names its site\n'),
+     (CQIP, CQIP + 'set_global_assignment -name QIP_FILE de25/files_e1.qip\n')])
+revs.append('Template_DE25_E1')
 qpf = open('Template_DE25.qpf').read().split('\n')
 keep = [l for l in qpf if not l.startswith('PROJECT_REVISION')]
 while keep and keep[-1] == '': keep.pop()

@@ -643,7 +643,20 @@ always @(posedge clk_sys) begin
 end
 `endif
 
+`ifdef MISTER_DE25_E1
+// Template_DE25_E1: an idle master for pll_pix's core_avl_* port (de25/rtl/de25_e1_avl_stub.sv); GPO[21] sdat, [22] sclk,
+// [23] go in; GPI[21] xor and GPI[27] and-reduce of its readdata out. Needs MISTER_DE25_VIDEO (pll_pix is there).
+wire [8:0] e1_avl_address;
+wire       e1_avl_read, e1_avl_write, e1_rd_xor, e1_rd_all;
+wire [7:0] e1_avl_writedata, e1_avl_readdata;
+de25_e1_avl_stub e1_stub (.clk(clk50), .rst(rst_50), .sdat(gp_out[21]), .sclk(gp_out[22]), .go(gp_out[23]),
+                          .avl_address(e1_avl_address), .avl_read(e1_avl_read), .avl_write(e1_avl_write),
+                          .avl_writedata(e1_avl_writedata), .avl_readdata(e1_avl_readdata),
+                          .clk_rep(clk_sys), .rd_xor(e1_rd_xor), .rd_all(e1_rd_all));
+assign gp_in    = {1'b0, btn_user | btn[1], btn_osd | btn[0], io_dig, e1_rd_all, 1'b0, 4'b0000, e1_rd_xor, ~hdmi_tx_int_n, io_ver, io_ack, io_wide, io_dout | io_dout_sys};
+`else
 assign gp_in    = {1'b0, btn_user | btn[1], btn_osd | btn[0], io_dig, 2'b00, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, ~hdmi_tx_int_n, io_ver, io_ack, io_wide, io_dout | io_dout_sys};
+`endif
 `ifdef MISTER_OCRAM
 assign gp_in_lw = {5'd0, ocram_present, lw_present, lw_idle_w, 1'b0, lw_held, 22'd0};
 `else
@@ -1959,8 +1972,15 @@ end
 // text clk_ddr with no edge before the release, as gate_fab does for the rest of stage 2.
 de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr), .outclk_0(clk_ddr_f), .locked(ddr_locked));
 de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
+`ifdef MISTER_DE25_E1
+de25_pll_pix_e1 pll_pix (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
+                         .locked(pix_locked), .core_avl_clk(clk50), .core_avl_address(e1_avl_address),
+                         .core_avl_read(e1_avl_read), .core_avl_write(e1_avl_write),
+                         .core_avl_writedata(e1_avl_writedata), .core_avl_readdata(e1_avl_readdata));
+`else
 de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
                          .locked(pix_locked));
+`endif
 de25_pll_audio pll_audio(.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_audio), .locked(aud_locked));
 
 wire [23:0] vga_data_sl;

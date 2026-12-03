@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Template_DE25_E1's one extra file: the idle master for the pixel IOPLL's reconfiguration port (probe/mkrev.sh writes the qsf).
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) rtl/de25_e1_avl_stub.sv ]

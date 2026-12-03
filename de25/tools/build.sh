@@ -157,6 +157,8 @@ fi
 if want ipgen; then
 	step ipgen "the shell's IP variants, then quartus_ipgenerate"
 	q sh de25/ip/make-ip.sh "$DE25_REFCLK_MHZ" ${core_mhz:+"$core_mhz"}
+	# a revision's own extra IP (Template_DE25_E1's reconfigurable pixel PLL): de25/ip/make-ip.<REVISION>.sh, if there is one
+	[ ! -f "de25/ip/make-ip.$rev.sh" ] || q sh "de25/ip/make-ip.$rev.sh" "$DE25_REFCLK_MHZ"
 	q quartus_ipgenerate "$proj" -c "$rev" --synthesis=verilog --clear_ip_generation_dirs
 fi
 
