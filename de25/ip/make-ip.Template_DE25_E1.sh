@@ -14,8 +14,10 @@ if [ "${2:-}" = --e2 ]; then mode=e2; e2dir=${3:?"$prog: --e2 needs a scratch di
 ls *_DE25.qpf >/dev/null 2>&1 || { echo "$prog: run from the project root (no *_DE25.qpf here)" >&2; exit 1; }
 command -v ip-deploy >/dev/null || PATH=/opt/altera/qsys/bin:$PATH
 command -v ip-deploy >/dev/null || { echo "$prog: no ip-deploy (run inside the Quartus container)" >&2; exit 1; }
-PIX_TX_PS=$(sed -n 's/^PIX_TX_PS=\([0-9][0-9]*\)$/\1/p' de25/ip/make-ip.sh)
-[ -n "$PIX_TX_PS" ] || { echo "$prog: no PIX_TX_PS in de25/ip/make-ip.sh" >&2; exit 1; }
+# its own phase, not make-ip.sh's 4840: the compile of this revision (pll_pix at IOPLL_X106_Y2_N346) failed hdmi_tx_clk setup
+# by 0.200 ns at 4840 ps with 0.992 ns of hold slack; +420 ps (10 steps of 1/8 VCO) moves both by about that much.
+# lint-a5.sh (T) checks it against 180 degrees + 0.8..1.95 ns for this revision.
+PIX_TX_PS=5260
 if [ $mode = e1 ]; then
 	ip-deploy --component-name=altera_iopll --output-name=de25_pll_pix_e1 --output-directory=de25/ip \
 		--family="Agilex 5" --part=A5EB013BB23BE4SCS \

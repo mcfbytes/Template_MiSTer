@@ -563,6 +563,20 @@ if tx_ps is not None:
     print('lint-a5: (T) HDMI_TX_CLK: pll_pix outclk1 at %d ps (%.2f degrees), window %d..%d ps' % (
         tx_ps, tx_ps * 360.0 / (2 * TX_HALF_PS), TX_LO_PS, TX_HI_PS))
 
+# a revision's own pixel IOPLL (de25/ip/make-ip.<rev>.sh, E1's de25_pll_pix_e1): its PIX_TX_PS has its own window, the
+# 1.5 ns above widened to 1.95 ns because its site (IOPLL_X106_Y2_N346) puts outclk0's register clock 2.4 ns later than
+# the forwarded outclk1 path takes up, which 4840 ps failed by 0.2 ns in that fit (hold slack 0.99 ns)
+ek = os.path.join(root, 'de25/ip/make-ip.%s.sh' % PROJ)
+if os.path.exists(ek):
+    ed = [l for l in open(ek).read().splitlines() if re.match(r'\s*PIX_TX_PS=', l)]
+    if len(ed) != 1 or not re.fullmatch(r'\s*PIX_TX_PS=(\d+)\s*', ed[0]):
+        err('(T) %s: PIX_TX_PS must be set once, to whole ps (found %s)' % (ek, ed or 'none'))
+    else:
+        eps = int(ed[0].split('=')[1])
+        if not TX_LO_PS <= eps <= 3367 + 1950:
+            err('(T) %s: PIX_TX_PS %d ps is outside %d..%d (180 degrees + 0.8..1.95 ns)' % (ek, eps, TX_LO_PS, 3367 + 1950))
+        print('lint-a5: (T) %s: HDMI_TX_CLK at %d ps, window %d..%d ps' % (os.path.basename(ek), eps, TX_LO_PS, 3367 + 1950))
+
 # ---- (P) after a fit: every PLL and clock-control cell, its site and bank; BR's hash-preservation rule
 fit = fit_report or os.path.join(root, 'output_files', PROJ + '.fit.rpt')
 if fit_report and not os.path.exists(fit_report): err('(P) no fit report at %s' % fit_report)

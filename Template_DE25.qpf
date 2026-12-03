@@ -1,7 +1,34 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-# The DE25-Nano (Agilex 5) revision of the Template, for Quartus Prime Pro 26.3 (de25/README.md).
-# The DE10-Nano revision is Template.qpf; the two never share a build directory's output.
+# -------------------------------------------------------------------------- #
+#
+# Copyright (C) 2026  Altera Corporation. All rights reserved.
+# Your use of Altera Corporation's design tools, logic functions 
+# and other software and tools, and any partner logic 
+# functions, and any output files from any of the foregoing 
+# (including device programming or simulation files), and any 
+# associated documentation or information are expressly subject 
+# to the terms and conditions of the Altera Program License 
+# Subscription Agreement, the Altera Quartus Prime License Agreement,
+# the Altera IP License Agreement, or other applicable license
+# agreement, including, without limitation, that your use is for
+# the sole purpose of programming logic devices manufactured by
+# Altera and sold by Altera or its authorized distributors.  Please
+# refer to the Altera Software License Subscription Agreements 
+# on the Quartus Prime software download page.
+#
+# -------------------------------------------------------------------------- #
+#
+# Quartus Prime
+# Version 26.3.0 Build 114 10/14/2026 SC Pro Edition
+# Date created = 23:38:22  December 03, 2026
+#
+# -------------------------------------------------------------------------- #
+
 QUARTUS_VERSION = "26.3"
+DATE = "23:38:22  December 03, 2026"
+
+# Revisions
+
+PROJECT_REVISION = "Template_DE25_E1"
 PROJECT_REVISION = "Probe_SDRAM_DE25_101M6_P060"
 PROJECT_REVISION = "Probe_SDRAM_DE25_101M6_P120"
 PROJECT_REVISION = "Probe_SDRAM_DE25_114M55_P060"
@@ -20,5 +47,4 @@ PROJECT_REVISION = "Probe_SDRAM_DE25_107M5_P180"
 PROJECT_REVISION = "Probe_SDRAM_DE25_062M5_P000"
 PROJECT_REVISION = "Probe_SDRAM_DE25_062M5_P180"
 PROJECT_REVISION = "Probe_F2S_DE25"
-PROJECT_REVISION = "Template_DE25_E1"
 PROJECT_REVISION = "Template_DE25"
