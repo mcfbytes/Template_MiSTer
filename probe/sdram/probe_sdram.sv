@@ -33,7 +33,9 @@
 
 module emu
 (
+`default_nettype wire
 	`include "sys/emu_ports.vh"
+`default_nettype none
 );
 
 `ifndef PROBE_SDRAM_MHZ

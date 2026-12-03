@@ -29,7 +29,9 @@
 
 module emu
 (
+`default_nettype wire
 	`include "sys/emu_ports.vh"
+`default_nettype none
 );
 
 localparam [15:0] TAG = 16'd12500;   // clk_ram in 10 kHz units
