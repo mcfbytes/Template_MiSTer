@@ -23,7 +23,7 @@ set_global_assignment -name SIZE_OF_IGNORED_POWER_UP_REPORT 100000
 # No assignment in this project touches an HPS or EMIF pin, the HPS or EMIF IP, or a PLL in an HPS I/O bank.
 set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/baseline_hps.tcl
 # the fabric pins the shell uses (manual-checked; de25/tools/lint-a5.sh lists their banks)
-set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/de25_pins.tcl
+set_global_assignment -name SOURCE_TCL_SCRIPT_FILE probe/sdram/probe_sdram_pins.tcl
 
 # The board and the LW link: every DE25 core builds the LW floor (the pair is its link to the HPS).
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25=1"

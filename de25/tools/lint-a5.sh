@@ -54,7 +54,9 @@
 # outclk_0..3 of de25_pll_core's site reach the fabric (Error 175006 in the fit); (C) logic between a clock and
 # de25_sdram_clk: its .clk an expression rather than a net, or a net its file drives with an assign or a procedural
 # write, or takes from a clock mux or clock control instance (no run-time phase selection on the SDRAM_CLK path has
-# fit on this Quartus; docs/DE25.md, "SDRAM").
+# fit on this Quartus; docs/DE25.md, "SDRAM"); (Q) a revision built with probe/sdram's sdram_tester.sv whose pin
+# scripts (SOURCE_TCL_SCRIPT_FILE, in qsf order) leave FAST_OUTPUT_REGISTER or FAST_OUTPUT_ENABLE_REGISTER ON on
+# SDRAM_DQ: with that DQ register in the I/O cell the Fitter stops (an Internal Error; docs/DE25.md, "SDRAM").
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
 # Warning 16746 (an initial value or attribute dropped from a net declared after an implicit use) in the synthesis
 # report, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
@@ -93,7 +95,8 @@ PROJ = rev or (os.path.basename(_q[0])[:-4] if len(_q) == 1 else 'Template_DE25'
 if not re.fullmatch(r'\w+', PROJ) or not os.path.exists(os.path.join(root, PROJ + '.qsf')):
     sys.exit('lint-a5.sh: no revision ' + PROJ + ' (' + PROJ + '.qsf)')
 CORE_QIPS = []
-for l in open(os.path.join(root, PROJ + '.qsf')):
+qsf_lines = open(os.path.join(root, PROJ + '.qsf')).read().splitlines()
+for l in qsf_lines:
     m = re.match(r'\s*set_global_assignment\s+-name\s+QIP_FILE\s+("?)(\S+?)\1\s*$', l)
     if m and m.group(2) != 'de25/de25.qip': CORE_QIPS.append(m.group(2))
 QIPS = ['de25/de25.qip'] + CORE_QIPS
@@ -297,6 +300,24 @@ for f in files:
             ln = t_.count('\n', 0, m.start()) + 1
             err('%s:%d: (C) de25_sdram_clk takes %s: SDRAM_CLK must come straight from a PLL output (a selector or '
                 'logic on its path has not fit on this Quartus; docs/DE25.md)' % (f, ln, why))
+
+# ---- (Q) the SDRAM tester's DQ outside the I/O cell: the pin scripts the qsf reads, in order, leave no fast output or
+# output-enable register on SDRAM_DQ (the last matching assignment counts) when the files include sdram_tester.sv
+if any(os.path.basename(f) == 'sdram_tester.sv' for f in files):
+    fast = {}
+    for l in qsf_lines:
+        m = re.match(r'\s*set_global_assignment\s+-name\s+SOURCE_TCL_SCRIPT_FILE\s+("?)(\S+?)\1\s*$', l)
+        if not m or not os.path.exists(os.path.join(root, m.group(2))): continue
+        for t in open(os.path.join(root, m.group(2))):
+            a_ = re.match(r'\s*set_instance_assignment\s+-name\s+(FAST_OUTPUT_(?:ENABLE_)?REGISTER)\s+(ON|OFF)\s+-to\s+'
+                          r'"?([^"\s]+)"?\s*$', t)
+            if a_ and re.fullmatch(re.escape(a_.group(3)).replace(r'\*', '.*'), 'SDRAM_DQ[0]'):
+                fast[a_.group(1)] = (a_.group(2), m.group(2))
+    for n_, (v_, src_) in sorted(fast.items()):
+        if v_ == 'ON':
+            err('%s.qsf: (Q) %s ON reaches SDRAM_DQ (from %s): with the SDRAM tester\'s DQ in the I/O cell this '
+                'Quartus\'s Fitter stops (u2b2_re_network_tracer.cpp; docs/DE25.md, "SDRAM"; probe/mkrev.sh writes the '
+                'pin script without it)' % (PROJ, n_, src_))
 
 # ---- (N) a file that includes sys/emu_ports.vh (the emu port list, declared without net types) and says
 # `default_nettype none anywhere: Quartus Prime Pro applies it to the included list even inside a `default_nettype

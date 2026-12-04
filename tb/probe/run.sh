@@ -76,9 +76,6 @@ T)
 		{ vvp -n "$O/t_sdram.vvp" > "$O/t_sdram.log" 2>&1; verdict "$O/t_sdram.log" "PROBE TOP sdram"; }
 	build "$O/t_sdram0.vvp" $D -DPROBE_SDRAM_PHASE=0 -DTB_PH_NS=0 -DTB_PH0 $SD &&
 		{ vvp -n "$O/t_sdram0.vvp" > "$O/t_sdram0.log" 2>&1; verdict "$O/t_sdram0.log" "PROBE TOP sdram_p0"; }
-	for v in CKE_HIGH STUB NOCLK; do   # the fit-bisect revisions' macros (probe/mkrev.sh): elaborate, not run
-		build "$O/t_sdram_$v.vvp" $D -DPROBE_SDRAM_PHASE=60 -DPROBE_SDRAM_$v $SD && echo "PROBE TOP sdram $v: builds"
-	done
 	build "$O/t_f2s.vvp" $D -DPROBE_F2S -I . -I "$O" -I sys/de25 -I sys -s top_probe_tb $SH probe/f2s/f2s_engine.sv \
 		probe/f2s/probe_f2s_pll.sv probe/f2s/probe_f2s.sv tb/probe/top_probe_tb.sv &&
 		{ vvp -n "$O/t_f2s.vvp" > "$O/t_f2s.log" 2>&1; verdict "$O/t_f2s.log" "PROBE TOP f2s"; }

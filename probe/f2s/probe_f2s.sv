@@ -94,6 +94,8 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 reg [2:0] rst_sr;
 wire rst = rst_sr[2];
+reg  [1:0] locked_sr;              // locked into clk_ram for the pages: the first flop samples an asynchronous level
+always @(posedge clk_ram) locked_sr <= {locked_sr[0], locked};
 always @(posedge clk_ram or negedge locked)
 	if (!locked) rst_sr <= 3'b111;
 	else rst_sr <= {rst_sr[1:0], RESET};
@@ -181,7 +183,7 @@ end
 wire [1055:0] hist_x = {32'd0, hist};
 function [95:0] page(input [7:0] p);
 	case (p)
-		8'd0:  page = {ram_per, 16'd0, TAG, done_seq, cmd_q, 2'd0, running, 1'b0, e_busy, locked, 2'd0, runs};
+		8'd0:  page = {ram_per, 16'd0, TAG, done_seq, cmd_q, 2'd0, running, 1'b0, e_busy, locked_sr[1], 2'd0, runs};
 		8'd1:  page = {sum_last, sum_first, count};
 		8'd2:  page = {wait_sum, max_last, wait_max, max_first, min_first};
 		8'd3:  page = {words, t_done, t_acc};

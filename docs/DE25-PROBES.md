@@ -42,6 +42,9 @@ a revision shares the Template's pins, baseline, IP and every build step unchang
   `outclk_0`..`outclk_3` of `de25_pll_core`'s site reach the fabric (`docs/DE25.md`, "At most four clocks").
 - `lint-a5.sh` rule (C): `de25_sdram_clk`'s clock must be a plain net that nothing in its file assigns, writes or
   takes from a clock selector, so each phase stays a bitstream's until a selector on that path has fit (below).
+- The SDRAM revisions read `probe/sdram/probe_sdram_pins.tcl`, which `probe/mkrev.sh` writes from `de25_pins.tcl`
+  with no fast output or output-enable register on `SDRAM_DQ`: with them the Fitter stops (`docs/DE25.md`, "SDRAM").
+  `lint-a5.sh` rule (Q) refuses a revision built with `sdram_tester.sv` whose pin scripts leave either ON on DQ.
 
 Each probe's IOPLL sits at the Template's site (`IOPLL_X63_Y0_N91`, instance `emu|pll`), and the HPS IP is the
 baseline's, so the HPS IO hash stays generation 1; the build's hash step shows it.
@@ -49,19 +52,15 @@ baseline's, so the HPS IO hash stays generation 1; the build's hash step shows i
 **The phase is a bitstream's, because nothing else builds.** Agilex 5's IOPLL IP has no dynamic phase-shift ports
 (`altera_iopll_init.tcl`, lines 1784–1796 in the 26.3 image, builds no `phase_en`/`updn`/`cntsel`/`phase_done` for
 it, so `gui_en_dps_ports` fails IP generation), and its Avalon reconfiguration's register map is not in the image.
-A run-time selection between fixed PLL phases (a fabric glitch-free selector, or Intel's clock control IP) is untested
-here: those builds stopped the Fitter with an Internal Error (`u2b2_re_network_tracer.cpp`, line 196, in the HVIO
-output's DDIO port mapping after register packing), but so did a revision with `SDRAM_CLK` straight from a PLL output,
-so the selector was not the trigger, and neither was the DQ output register's reset and enable (it now loads
-every edge, as PSX_DE25's does; the crash stayed). The trigger is unknown; the fit bisect below looks for it. So each
-phase is its own revision, `SDRAM_CLK` straight from one PLL output (lint rule (C)); one phase per bitstream also
-keeps each step exact up to the IP's VCO step.
+A run-time selection between fixed PLL phases (a fabric glitch-free selector, or Intel's clock control IP) is untested:
+those builds also carried the tester's DQ in the I/O cell, which alone stops the Fitter (`docs/DE25.md`, "SDRAM").
+So each phase is its own revision, `SDRAM_CLK` straight from one PLL output (lint rule (C)); one phase per bitstream
+also keeps each step exact up to the IP's VCO step.
 
-**Fit bisect.** `Probe_SDRAM_DE25_101M6_P060_V2`..`_V5` are `_P060` with one thing changed each (`probe/mkrev.sh`):
-V2 ties `SDRAM_CKE` high, as PSX_DE25 and NES_DE25 do (`PROBE_SDRAM_CKE_HIGH`); V3 sources
-`probe/sdram/pins_nodqreg.tcl`, `de25_pins.tcl` with no fast output or output-enable register on `SDRAM_DQ`; V4
-drives every SDRAM pin a constant with DQ released (`PROBE_SDRAM_STUB`), so a crash there is in the shell or the PLL
-wiring; V5 drives `SDRAM_CLK` a constant 0 (`PROBE_SDRAM_NOCLK`). None is a measurement core.
+**DQ's write side is the fit's.** With no I/O register on the DQ outputs, `dq_o` and `dq_oe` are fabric registers and
+their route to the pads changes with each fit and each bit. No SDRAM pin carries an output or input delay here (as
+in PSX_DE25), so the timing report does not bound it: a write-side error at one revision is not a property of the
+phase alone. At 114.55 MHz the period is 8.73 ns, and nothing yet says how much of it the route takes.
 
 **The phase at the pin** is the PLL's plus the route to `SDRAM_CLK`'s pad, which the fit fixes: the timing report's
 clock delay to `SDRAM_CLK` gives it, per revision. The read capture is the other knob, in whole cycles (`--extra`),

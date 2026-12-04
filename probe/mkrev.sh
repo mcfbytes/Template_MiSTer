@@ -21,14 +21,10 @@ ORDER = [('101M6', 60), ('101M6', 120), ('114M55', 60), ('114M55', 120), ('085M9
          ('107M5', 60), ('107M5', 120), ('062M5', 60), ('062M5', 120),
          ('101M6', 0), ('101M6', 180), ('114M55', 0), ('114M55', 180),
          ('107M5', 0), ('107M5', 180), ('062M5', 0), ('062M5', 180)]
-# The fit-bisect revisions: 101M6_P060 with one thing changed each (docs/DE25-PROBES.md, "Fit bisect"): (suffix,
-# what, extra macros, pin script). V3's pin script is de25_pins.tcl with no fast output or output-enable register on DQ.
+# The SDRAM revisions' pin script: de25_pins.tcl with no fast output or output-enable register on SDRAM_DQ, written
+# here (with them, this Quartus's Fitter stops on the tester's DQ: docs/DE25.md, "SDRAM"; lint-a5.sh rule Q).
 PINS = 'set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/de25_pins.tcl\n'
-PINS_V3 = 'probe/sdram/pins_nodqreg.tcl'
-BISECT = [('V2', 'SDRAM_CKE tied high', ['PROBE_SDRAM_CKE_HIGH=1'], None),
-          ('V3', 'no fast output or output-enable register on SDRAM_DQ', [], PINS_V3),
-          ('V4', 'every SDRAM pin a constant, the tester on no pin', ['PROBE_SDRAM_STUB=1'], None),
-          ('V5', 'SDRAM_CLK a constant 0, no PLL clock to the pin', ['PROBE_SDRAM_NOCLK=1'], None)]
+SD_PINS = 'probe/sdram/probe_sdram_pins.tcl'
 tmpl = open('Template_DE25.qsf').read()
 QIP = 'set_global_assignment -name QIP_FILE de25/files_de25.qip\n'
 VID = 'set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"\n'
@@ -55,12 +51,7 @@ for tag, deg in ORDER:
     rev(name, 'PROBE 1, SDRAM memtest at %s MHz (%s), SDRAM_CLK at %d degrees (%d ps)' % (mhz, who, deg, ps),
         'probe/sdram/probe_sdram.qip',
         ['PROBE_SDRAM_MHZ=%d' % int(f), 'PROBE_SDRAM_TAG=%d' % int(round(f * 100)), 'PROBE_SDRAM_PHASE=%d' % deg],
-        '%s %s@%dps' % (mhz, mhz, ps))
-    revs.append(name)
-for suf, what, extra, pins in BISECT:
-    name = 'Probe_SDRAM_DE25_101M6_P060_' + suf
-    rev(name, 'PROBE 1 fit bisect, 101M6_P060 with %s' % what, 'probe/sdram/probe_sdram.qip',
-        ['PROBE_SDRAM_MHZ=101', 'PROBE_SDRAM_TAG=10160', 'PROBE_SDRAM_PHASE=60'] + extra, '101.6 101.6@1640ps', pins)
+        '%s %s@%dps' % (mhz, mhz, ps), SD_PINS)
     revs.append(name)
 pt = open('de25/de25_pins.tcl').read()
 FOR = 'set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_*\n'
@@ -70,7 +61,7 @@ pt = pt.replace(FOR, ''.join(FOR.replace('SDRAM_*', t) for t in
     ['SDRAM_A[*]', 'SDRAM_BA[*]', 'SDRAM_CKE', 'SDRAM_DQML', 'SDRAM_DQMH', 'SDRAM_nCS', 'SDRAM_nCS2', 'SDRAM_nRAS',
      'SDRAM_nCAS', 'SDRAM_nWE']) + FOR.replace(' ON ', ' OFF ').replace('SDRAM_*', 'SDRAM_DQ[*]'))
 pt = pt.replace(FOE, FOE.replace(' ON ', ' OFF '))
-out[PINS_V3] = ('# Written by probe/mkrev.sh from de25/de25_pins.tcl for Probe_SDRAM_DE25_101M6_P060_V3: do not edit.\n'
+out[SD_PINS] = ('# Written by probe/mkrev.sh from de25/de25_pins.tcl for the Probe_SDRAM_DE25_* revisions: do not edit.\n'
                 + pt)
 rev('Probe_F2S_DE25', 'PROBE 2, F2SDRAM ram1 and F2H OCRAM latency', 'probe/f2s/probe_f2s.qip',
     ['MISTER_OCRAM=1', 'MISTER_OCRAM_DIAG=1'], '125 62.5')

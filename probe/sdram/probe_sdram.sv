@@ -85,16 +85,7 @@ wire clk_mem, clk_sdr, locked;
 reg  [2:0] rst_sr;
 wire rst = rst_sr[2];
 probe_sdram_pll pll(.refclk(CLK_50M), .rst(1'b0), .outclk_0(clk_mem), .outclk_1(clk_sdr), .locked(locked));
-`ifdef PROBE_SDRAM_NOCLK
-assign SDRAM_CLK = 1'b0;   // a fit-bisect revision only: no clock reaches the pin
-`else
 de25_sdram_clk sdramclk(.clk(clk_sdr), .SDRAM_CLK(SDRAM_CLK));
-`endif
-
-wire        p_cke, p_dqml, p_dqmh, p_ncs, p_nras, p_ncas, p_nwe;
-wire [12:0] p_a;
-wire  [1:0] p_ba;
-wire [15:0] p_dq;                 // the tester's DQ in PROBE_SDRAM_STUB, on no pin
 
 ///////////////////////   HPS   ///////////////////////////////
 wire [127:0] status;
@@ -122,6 +113,8 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 );
 
 // the core reset (the GPO latch) and the PLL's lock, onto clk_mem
+reg  [1:0] locked_sr;              // locked into clk_mem for the pages: the first flop samples an asynchronous level
+always @(posedge clk_mem) locked_sr <= {locked_sr[0], locked};
 always @(posedge clk_mem or negedge locked)
 	if (!locked) rst_sr <= 3'b111;
 	else rst_sr <= {rst_sr[1:0], RESET};
@@ -186,31 +179,10 @@ sdram_tester #(.INIT_CYC(INIT_CYC), .REFI_DEF(MHZ * 78 / 10)) tester
 	.err_all(err_all), .err_c0(err_c0), .err_c1(err_c1), .err_pat(err_pat), .dq_fail(dq_fail),
 	.first_err(first_err), .n_first(n_first), .words_wr(words_wr), .words_rd(words_rd),
 	.refreshes(refreshes), .run_cycles(run_cycles),
-	.SDRAM_CKE(p_cke), .SDRAM_A(p_a), .SDRAM_BA(p_ba),
-`ifdef PROBE_SDRAM_STUB
-	.SDRAM_DQ(p_dq),
-`else
-	.SDRAM_DQ(SDRAM_DQ),
-`endif
-	.SDRAM_DQML(p_dqml), .SDRAM_DQMH(p_dqmh), .SDRAM_nCS(p_ncs), .SDRAM_nRAS(p_nras),
-	.SDRAM_nCAS(p_ncas), .SDRAM_nWE(p_nwe)
+	.SDRAM_CKE(SDRAM_CKE), .SDRAM_A(SDRAM_A), .SDRAM_BA(SDRAM_BA), .SDRAM_DQ(SDRAM_DQ),
+	.SDRAM_DQML(SDRAM_DQML), .SDRAM_DQMH(SDRAM_DQMH), .SDRAM_nCS(SDRAM_nCS), .SDRAM_nRAS(SDRAM_nRAS),
+	.SDRAM_nCAS(SDRAM_nCAS), .SDRAM_nWE(SDRAM_nWE)
 );
-
-// The pins. The fit-bisect revisions (docs/DE25-PROBES.md, "Fit bisect") change one thing each: PROBE_SDRAM_CKE_HIGH
-// ties CKE high (as PSX and NES do); PROBE_SDRAM_STUB drives every pin a constant, DQ released, the tester on no pin.
-`ifdef PROBE_SDRAM_STUB
-assign SDRAM_DQ = 16'hZZZZ;
-assign {SDRAM_CKE, SDRAM_A, SDRAM_BA, SDRAM_DQML, SDRAM_DQMH} = {1'b1, 13'd0, 2'd0, 2'b00};
-assign {SDRAM_nCS, SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} = 4'b0111;
-`else
-`ifdef PROBE_SDRAM_CKE_HIGH
-assign SDRAM_CKE = 1'b1;
-`else
-assign SDRAM_CKE = p_cke;
-`endif
-assign {SDRAM_A, SDRAM_BA, SDRAM_DQML, SDRAM_DQMH} = {p_a, p_ba, p_dqml, p_dqmh};
-assign {SDRAM_nCS, SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} = {p_ncs, p_nras, p_ncas, p_nwe};
-`endif
 
 ///////////////////////   COMMANDS   ///////////////////////////////
 localparam [1:0] K_IDLE = 2'd0, K_RUN = 2'd1, K_FIN = 2'd2;
@@ -259,7 +231,7 @@ end
 function [95:0] page(input [7:0] p);
 	case (p)
 		8'd0:  page = {mem_per, PHASE, TAG,
-		               done_seq, cmd_q, 2'd0, k_st != K_IDLE, 1'b0, t_busy, locked, 2'd0, runs};
+		               done_seq, cmd_q, 2'd0, k_st != K_IDLE, 1'b0, t_busy, locked_sr[1], 2'd0, runs};
 		8'd1:  page = {err_c1, err_c0, err_all};
 		8'd2:  page = {words_rd, words_wr, 13'd0, t_pat, dq_fail};
 		8'd3:  page = {32'd0, run_cycles, refreshes};

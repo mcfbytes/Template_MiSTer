@@ -1,4 +1,4 @@
-# Written by probe/mkrev.sh from de25/de25_pins.tcl for Probe_SDRAM_DE25_101M6_P060_V3: do not edit.
+# Written by probe/mkrev.sh from de25/de25_pins.tcl for the Probe_SDRAM_DE25_* revisions: do not edit.
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The DE25-Nano fabric pins the shell uses, read by Template_DE25.qsf (SOURCE_TCL_SCRIPT_FILE). The HPS I/O and EMIF
 # pins are NOT here: they come from Altera's baseline, unchanged, through de25/baseline_hps.tcl.
