@@ -11,6 +11,9 @@ skip to [section 5](#5-the-plan-for-the-de25) or [section 6](#6-for-experts).
   or a measurement someone else made on their own board (the source is named).
 - **COMPUTED**: arithmetic, mostly from the scripts named in [Sources](#sources). Anyone can re-run them.
 - **PLANNED**: designed but not yet built or tested.
+- **VERIFIED in source**: read in the code at the cited file:line (this repository's `sys/`, or Main). It says what
+  the code does, not that anyone has watched it happen on a screen. A `file:line` citation without another mark
+  means this.
 
 ## Contents
 
@@ -40,8 +43,20 @@ skip to [section 5](#5-the-plan-for-the-de25) or [section 6](#6-for-experts).
   reprograms it, and teach Main (the MiSTer firmware on the ARM processor) to pick whole-number settings. With small
   changes to the length of each line and frame, the screen's refresh can be brought to within about 2 parts per
   million (ppm) of the game's. At 60 Hz that is one repeated or skipped frame about every 2.3 hours (COMPUTED).
-- `vsync_adjust=2`'s smooth, continuous trim cannot be copied. Its job can be done another way: variable refresh rate
-  (VRR) on screens that support it, or by adjusting the length of each frame by a pixel or two.
+- How the output keeps in step with the core, in one line each
+  ([1.4](#14-how-the-output-keeps-in-step-with-the-core-vsync_adjust)): `vsync_adjust=0` runs the screen at its own
+  rate and repeats or drops a frame now and then; `vsync_adjust=1` retunes the pixel clock once so frames are repeated
+  only rarely, with one to two frames of lag; `vsync_adjust=2` also keeps the screen a few lines behind the core, for
+  well under a frame of lag, by trimming the clock all the time.
+- **VRR** (variable refresh rate, [1.5](#15-what-vrr-is) and [1.6](#16-vrr-in-mister)) makes the screen wait for each
+  of the core's frames by stretching the blank lines at the bottom of the frame, so the pixel clock does not have to
+  move. In MiSTer it removes repeated frames and gives a steady lag of about one frame. It is **not** the low lag of
+  `vsync_adjust=2`: the scaler still shows only complete frames.
+- `vsync_adjust=2`'s smooth, continuous trim cannot be copied on the DE25. VRR replaces its smoothness on screens that
+  support VRR; its very low lag has no replacement yet ([5.8](#58-what-vsync_adjust2-and-vrr-become-on-the-de25)).
+  The DE25 cannot yet tell a screen to switch VRR on (no VRR packet is sent). Once it can, VRR with
+  `vsync_adjust=0` is the DE25's best setting on a VRR screen; on other screens, `vsync_adjust=1` with the planned
+  reconfigurable PLL.
 - A compile has shown that the reprogrammable clock generator fits, connects and meets timing (MEASURED, compile only).
   The reprogramming block, Main's part and every board test are still to do.
 
@@ -61,6 +76,8 @@ Each term is also explained where it is first used.
 | **pixel clock** | The clock that sends pixels to the screen, one per tick. Written Fpix. |
 | **Htotal, Vtotal** | The number of pixel times in one line, and of lines in one frame, *including* the invisible margins ("blanking"). 1080p: 2200 × 1125. |
 | **front porch** | Part of the invisible margin before each sync pulse. Lengthening it by a pixel or line lengthens the line or frame without changing the visible picture. |
+| **vertical sync, VFP** | The vertical sync pulse tells the screen "new frame". The vertical front porch (VFP) is the run of blank lines between the last visible line and that pulse; VRR varies its length. |
+| **line time** | How long one line lasts: Htotal ÷ Fpix. At 1080p, 2200 ÷ 148.5 MHz = 14.81 µs. |
 | **refresh rate** | Frames per second (Hz). Refresh = Fpix ÷ (Htotal × Vtotal). |
 | **ppm** | Parts per million. 1 ppm of 60 Hz is 0.00006 Hz. Used to say how far a clock is from where it should be. |
 | **PLL** | Phase-locked loop: a circuit that makes a new clock from a reference clock by multiplying and dividing its frequency. Explained in [1.2](#12-what-a-pll-is). |
@@ -78,11 +95,25 @@ Each term is also explained where it is first used.
 | **ADV7513** | The HDMI transmitter chip on both boards. The FPGA sends it pixels, syncs and the pixel clock; it makes the HDMI signal. |
 | **scaler (ascal)** | The FPGA block that resizes the core's picture to the HDMI mode, using a frame buffer in memory. |
 | **frame buffer** | Memory holding one or more whole pictures, so the input and the output can run at slightly different rates. |
+| **triple buffering** | Three frame buffers: the core writes one, the output reads another, the third holds the newest complete frame. The output never shows a half-written frame. |
+| **single buffer** | The core writes and the output reads the same frame buffer. Safe only while the read stays just behind the write. MiSTer's "low latency mode". |
+| **phase** | Where one frame sequence is in its frame when the other starts one. Two streams can have the same rate and any phase. |
+| **latency, lag** | Here: the time from the core producing a line to that line leaving the HDMI port. One frame at 60 Hz is 16.7 ms. |
+| **tearing** | The screen shows the top of one frame above the bottom of another, split at a line: the read overtook the write, or the reverse. |
+| **judder** | Uneven motion. Here mostly from slips: one frame stays up twice as long as its neighbours. |
 | **slip** | A frame shown twice, or skipped, because the output ran faster or slower than the input. |
 | **`video_mode`** | The `MiSTer.ini` setting for the HDMI resolution and timing, including fully custom timings. |
-| **`vsync_adjust`** | The `MiSTer.ini` setting: 0 = fixed output rate, 1 = match the core's refresh, 2 = match it with the lowest lag. See [1.3](#13-why-mister-changes-the-pixel-clock-while-it-runs). |
+| **`vsync_adjust`** | The `MiSTer.ini` setting: 0 = fixed output rate, 1 = match the core's refresh, 2 = match it with the lowest lag. See [1.4](#14-how-the-output-keeps-in-step-with-the-core-vsync_adjust). |
 | **direct video** | `direct_video=1`: send the core's own picture and timing to HDMI unscaled, for HDMI-to-VGA adapters. |
-| **VRR** | Variable refresh rate: the screen accepts each frame when it comes, so the source sets the rate. |
+| **VRR** | Variable refresh rate: the screen starts each refresh when the source's frame comes, so the source sets the rate. See [1.5](#15-what-vrr-is). |
+| **VRR range** | The slowest and fastest refresh a VRR screen accepts, e.g. 48–60 Hz. The screen states it in its EDID. |
+| **`vrr_mode`** | The `MiSTer.ini` setting: 0 = off, 1 = detect from the EDID, 2 = FreeSync, 3 = HDMI Forum VRR (the ini says "VESA"), 4 = "MiSTer VRR", no packet. See [1.6](#16-vrr-in-mister). |
+| **EDID** | A block of data the screen sends the source over the HDMI cable, listing the modes and features it accepts, including VRR and its range. |
+| **InfoFrame, packet** | Small blocks of data the source sends in the blanking, beside the picture. The VRR switch-on messages are packets. |
+| **SPD InfoFrame** | "Source product description", a standard packet; AMD's FreeSync over HDMI puts its VRR fields in it. |
+| **VTEM** | The HDMI Forum's VRR packet (an "extended metadata packet", type 0x7F): VRR on, the base front porch and the base refresh rate. |
+| **LFC** | Low framerate compensation: below the VRR range's floor, the source sends each frame two or more times so the screen stays in range. MiSTer does not do it. |
+| **lltune** | The scaler's raw frame-timing signals (`o_lltune`) that the DE10's low-lag loop measures. See [2](#2-how-the-de10-nano-does-it). |
 | **STA** | Static timing analysis: the compiler's check that every signal arrives in time for the clock tick that reads it. |
 | **slack** | STA's margin. Positive: in time, with this much to spare. Negative: late by this much. |
 | **sdc** | The constraint files that tell STA what the clocks are and what the outside chips need. |
@@ -149,23 +180,235 @@ second, a Mega Drive about 59.92, a PAL machine about 50. A modern screen runs a
 the screen's rate.
 
 If the two rates differ, the scaler must now and then show a frame twice or skip one. That is a **slip**, and on
-scrolling games it is visible as a stutter. Main offers these settings in `MiSTer.ini` (comments in
-[Main's `MiSTer.ini`](#sources), lines 89–122):
+scrolling games it is visible as a stutter (judder). Main offers these settings in `MiSTer.ini` (comments in
+[Main's `MiSTer.ini`](#sources), lines 89–138):
 
 - **`video_mode`** picks the HDMI resolution and timing: one of the listed modes, or fully custom numbers, including
   the pixel clock in kHz (`video_mode=1280,110,40,220,720,5,5,20,74250`). Every mode has its own pixel clock, so
   every mode change can mean a new pixel clock.
-- **`vsync_adjust=0`**: the output runs at the mode's own rate. Slips happen whenever the core's rate differs.
-- **`vsync_adjust=1`**: Main measures the core's frame time and sets a new pixel clock so that the screen's refresh
-  equals the core's. The scaler still buffers, so slips vanish but the buffering adds some delay. Main does this each
-  time the core's video changes (`video.cpp:3389-3426`).
-- **`vsync_adjust=2`**: as 1, and the FPGA keeps nudging the pixel clock every frame so the output frame stays lined
-  up with the input frame. The scaler can then work from a single buffer: the `MiSTer.ini` comment calls it "low
-  latency mode (single buffer)".
+- **`vsync_adjust`** (0, 1 or 2) decides how the output keeps in step with the core:
+  [1.4](#14-how-the-output-keeps-in-step-with-the-core-vsync_adjust). Settings 1 and 2 change the pixel clock while a
+  core runs.
+- **`vrr_mode`** (0 to 4) switches on variable refresh rate, which keeps the output in step without moving the
+  pixel clock: [1.5](#15-what-vrr-is) and [1.6](#16-vrr-in-mister).
 - **`direct_video=1`**: the scaler is bypassed and the core's own pixels and clock go to the HDMI chip unchanged, for
-  HDMI-to-VGA adapters that feed CRTs. Here the "pixel clock" is the core's clock, not a PLL's.
-- **`vrr_mode`** (variable refresh rate) is the other route to the same goal: the screen follows the source frame by
-  frame, so no PLL change is needed. Main does not use VRR together with `vsync_adjust` (`video.cpp:2194`).
+  HDMI-to-VGA adapters that feed CRTs. Here the "pixel clock" is the core's clock, not a PLL's. Main switches
+  `vsync_adjust` off with it (`video.cpp:2614-2618`) and does not set up VRR (`video.cpp:2206-2221`).
+
+### 1.4 How the output keeps in step with the core: `vsync_adjust`
+
+**The frame buffer.** The core never drives the HDMI output directly. The scaler (ascal) writes each of the core's
+frames, line by line as the core produces it, into a frame buffer in the DDR memory. A separate part of the scaler
+reads frames back out of that memory, resizes them, and sends them to the HDMI chip at the output's own pixel clock.
+Writing and reading run on different clocks and at different speeds; the buffer is what lets them. The scaler has
+two buffer modes, chosen by one bit that follows `vsync_adjust` (`sys/ascal.vhd:89-91`; the shell sets it to "not
+low latency", `sys/sys_top.v:1256`, from the flag Main sends only for `vsync_adjust=2`, `video.cpp:2285`):
+
+- **Three buffers** (triple buffering) for `vsync_adjust` 0 and 1. The core writes into one buffer, the output reads
+  another, and the third holds the newest complete frame. When the core finishes a frame, the core moves on to a free
+  buffer. When the output finishes its vertical sync, it switches to the newest complete frame if there is one it has
+  not shown yet (`sys/ascal.vhd:1915-1977`). So the output never shows a half-written frame. If no new frame has
+  finished, it shows the same one again; if two have finished, the older one is never shown.
+- **One buffer** for `vsync_adjust=2`. Core and output use the same memory (`sys/ascal.vhd:1979-1985`). The output
+  shows whatever is there when it gets to it, so this works only while the read stays just behind the write.
+
+**Latency with three buffers.** Follow one line. It waits for the core to finish the rest of its frame, then for the
+output to start its next frame (anywhere from no time to one whole output frame), then for the output to reach that
+line. The first and the last wait add up to about one frame, so the total is **between one and two frames**: 17 to
+33 ms at 60 Hz. Where it falls depends on the phase, that is, on where the output is in its frame when the core
+finishes one.
+
+**`vsync_adjust=0`: the screen's own rate, three buffers.** The output runs at the video mode's refresh, 60.000 Hz for
+1080p60. Take a core at 59.82 Hz. Its frames last 16.717 ms and the output's 16.667 ms, so the output gains 0.18
+frames every second and catches up a whole frame every 1 ÷ 0.18 = **5.6 s** (about 333 frames). At that moment it has
+no new frame and shows the last one twice. Between repeats the phase slides steadily, so the lag slides from about
+two frames down to about one, then jumps back (COMPUTED). A core faster than the output, an NES at 60.0988 Hz, has a
+frame skipped instead, every 1 ÷ 0.0988 = 10 s.
+
+```
+vsync_adjust=0   59.82 Hz core, 60.00 Hz output, buffers A B C   (drawn compressed: ~333 frames between repeats)
+
+core writes   | frame 1 → A  | frame 2 → B  | frame 3 → C  | frame 4 → A  |
+HDMI shows         | A: 1       | B: 2       | C: 3       | C: 3       | A: 4       |
+                                                           ^ repeat: the output has caught up a whole frame
+```
+
+**`vsync_adjust=1`: retune the clock once, three buffers.** Main reads the core's frame time from a counter of
+100 MHz ticks in the FPGA (`video.cpp:2844`) and works out the pixel clock that makes one output frame last exactly
+as long: Fpix = Htotal × Vtotal ÷ frame time (`video.cpp:3404-3405`). For the 59.82 Hz core at 1080p that is
+2200 × 1125 × 59.82 = 148.0545 MHz instead of 148.5 (COMPUTED). Main does this when the core's video changes, not
+continuously (`video.cpp:3389-3426`). The rates now match, so slips become rare: only the leftover error remains,
+which on the DE10 is the 0.6 ppm resolution of the frame-time count (4.4), and on the DE25 plan about 2 ppm, one
+slip every 2.3 hours at worst (4.4). The phase, however, is whatever it happened to be when the clock changed, and
+nothing pulls it anywhere: the lag is fixed but lands **anywhere between one and two frames**, differently each time
+the core's video changes.
+
+```
+vsync_adjust=1   output retuned to 59.82 Hz, buffers A B C
+
+core writes   | frame 1 → A  | frame 2 → B  | frame 3 → C  | frame 4 → A  |
+HDMI shows            | A: 1         | B: 2         | C: 3         |
+              |<----->| phase: set by chance when the clock changed, then stays put
+```
+
+**`vsync_adjust=2`: match the rate and hold the phase, one buffer.** As 1, but the scaler uses one buffer, and a loop
+in the fabric keeps the output's picture a few lines behind the core's write, frame after frame. On the DE10 the loop
+starts the output's picture 4 of the core's lines after the core's picture starts (section 2). The lag is then a
+fraction of a frame: for a 15.7 kHz core shown at 1080p, the top line leaves 4 × 63.6 µs = 0.25 ms after the core
+wrote it, and the bottom line about 2 ms after, because the output spends 16.0 ms on its 1080 lines and the core
+14.3 ms on its 224 (COMPUTED).
+
+Matching the rate once is not enough for this. Any leftover error moves the phase steadily, and here there is no
+whole frame to absorb it, only those 4 lines. At 0.6 ppm a 1080p output drifts by 0.6 × 10⁻⁶ × 60 × 1125 = 0.04 lines
+a second, so the 4-line margin is gone in about 100 s (COMPUTED). Then the read overtakes the write, or the write the
+read, and the picture tears. So the rate **and** the phase must be held for as long as the core runs. The DE10 does
+it by nudging its fractional PLL every fourth frame, using timing signals the scaler exports (`o_lltune`); section 2
+has the detail.
+
+```
+vsync_adjust=2   output locked to the core in rate and phase, one buffer
+
+core writes   | frame 1 → buf | frame 2 → buf | frame 3 → buf |
+HDMI shows      | buf: 1        | buf: 2        | buf: 3        |
+              |>| 4 core lines, held there by the PLL loop
+```
+
+### 1.5 What VRR is
+
+A normal screen refreshes on a fixed beat, for example every 16.67 ms. A source whose new picture is ready at other
+times has two bad choices: wait for the next beat, so some pictures stay up for one beat and some for two (judder), or
+switch pictures in the middle of a refresh (tearing). PC and console games, whose frame rate changes from moment to
+moment, hit this all the time. **Variable refresh rate (VRR)** lets the source set the beat: the screen starts a
+refresh when a new frame arrives.
+
+The pixel clock and the line length stay fixed. What changes is the number of blank lines at the bottom of each
+frame, the vertical front porch: the source keeps sending blank lines until its next picture is ready, then sends the
+vertical sync. Each frame therefore lasts as long as the source needs, to the nearest line.
+
+```
+fixed refresh:  | visible lines | porch |sync| visible lines | porch |sync| ...     every frame the same length
+VRR:            | visible lines | porch ....... |sync| visible lines | porch |sync| ...
+                                  ^ extra blank lines until the next picture is ready
+```
+
+**What the screen does differently.** A fixed-rate screen locks onto the line and frame timing it is sent. If the
+frame length changes, it takes that as a new video mode: it blanks and re-syncs, or rejects the signal. In VRR mode
+the screen expects the front porch to vary, waits in it, and starts drawing the panel when the vertical sync comes.
+
+**The range.** A VRR screen has a fastest rate (its panel cannot refresh faster) and a slowest (an LCD cannot hold its
+picture for ever, so it must refresh again even if nothing new came). Typical ranges are 48–60 Hz, or a floor of
+40–48 Hz with a ceiling of 120 Hz or more. Below the floor, PC graphics drivers use **LFC** (low framerate
+compensation): they send each frame two or more times, so 25 frames a second reach the screen as 50 Hz. That needs a
+ceiling of at least about twice the floor.
+
+**Why the screen must be told, and how.** Because a changing front porch looks like a broken signal to a screen that
+is not expecting it, VRR is negotiated. The screen lists VRR and its range in its EDID; the source switches VRR on
+for its stream by sending a small packet in the blanking. Two variants exist over HDMI, and Main supports both
+(`video.cpp:1757-1785` read the EDID, `2152-2186` build the packets):
+
+- **FreeSync over HDMI** (AMD). The screen's EDID carries an AMD block (vendor ID 00-00-1A) with the range. The
+  source sends a vendor-specific SPD InfoFrame that carries AMD's ID, a "supported, enabled, active" flag byte and
+  the range it will use.
+- **HDMI Forum VRR** (HDMI 2.1). The EDID's HDMI Forum block (vendor ID C4-5D-D8) carries the range. The source sends
+  a VTEM packet (packet type 0x7F) with VRR on, the base front porch and the base refresh rate. Main and its
+  `MiSTer.ini` call this "VESA VRR"; VESA's own Adaptive-Sync is a DisplayPort standard. (The VTEM field names come
+  from the HDMI 2.1 specification, not quoted here; the bytes are Main's.)
+
+### 1.6 VRR in MiSTer
+
+For MiSTer the core's rate is steady but rarely a standard one: 59.82, 50.007 or 59.19 Hz. VRR lets the screen run at
+exactly that rate with no change to the pixel clock.
+
+**The settings** (`MiSTer.ini:124-138`; `video.cpp:2096-2140`, `3430-3437`):
+
+| `vrr_mode` | what Main sends the screen | range used |
+|---|---|---|
+| 0 | nothing; VRR off | – |
+| 1 | detect: the first variant the EDID offers, FreeSync before HDMI Forum; needs a readable EDID | the EDID's |
+| 2 | FreeSync SPD, without checking the EDID | `refresh_min`/`refresh_max` if set, else the EDID's, else 47–62 Hz |
+| 3 | HDMI Forum VTEM, without checking the EDID | as 2 |
+| 4 | "MiSTer VRR": **no packet** | narrow, around the core: 59.82 Hz gives 58–61 Hz |
+
+Main caps any range's top at 62 Hz (`video.cpp:1762, 1776`), and switches VRR off in the menu core
+(`video.cpp:2065-2075`). `vrr_mode=4` tells the screen nothing; it simply sends a signal whose frame length follows the
+core. Whether a given screen follows that untold is up to the screen (not tested here).
+
+**What Main does when VRR is on** (`video.cpp:2224-2263`, at every video mode set):
+
+1. It sets the pixel clock so that the mode's normal frame lasts as long as one frame at the range's top:
+   Fpix = Htotal × Vtotal × max. 1080p with a 60 Hz top: 148.5 MHz.
+2. It lengthens the front porch so that the longest frame lasts as long as one at the range's bottom: extra lines =
+   Fpix ÷ (min × Htotal) − Vtotal + 1. 1080p, 48 Hz floor: 148.5 MHz ÷ (48 × 2200) = 1406.25, so 282 extra lines,
+   1407 in all, 47.97 Hz (COMPUTED).
+3. It sets the VRR bit in the video command (bit 14 of the first word, `video.cpp:2270`).
+
+**What the scaler does with the VRR bit** (`sys/ascal.vhd:2788-2795, 2827-2843`). It counts output lines from the
+moment the core last finished a frame. While the output is in its front porch, as soon as the core finishes a new
+frame, the scaler cuts the porch short and starts the vertical sync: a new output frame begins. If the core has not
+finished, the porch runs on to its full, stretched length and the output starts a frame anyway, showing the last
+frame again (the floor). If the core's frames come faster than the shortest output frame, the porch ends at its first
+line every time and the output runs at its fastest, skipping frames (the ceiling). The shortest output frame is the
+visible lines, one porch line, the sync and the back porch (`vrrmax`, `sys/sys_top.v:1253`): 1080 + 1 + 5 + 36 = 1122
+lines at 1080p.
+
+So each output frame lasts as long as one core frame, to the nearest output line (14.81 µs at 1080p): the output's
+frames alternate between two lengths whose average is exactly the core's. Inside the range there are no slips at
+all, and no PLL has to move.
+
+**Does VRR read the frame being written?** No. VRR in MiSTer is **frame-buffered**, with three buffers:
+
+- Main drops the scaler's VRR bit whenever `vsync_adjust` is not 0 (`video.cpp:2194`), so the scaler's VRR runs only
+  with `vsync_adjust=0`, where the low-latency flag is clear and the scaler uses three buffers (1.4).
+- The output frame starts when the core **finishes** a frame, and at the end of its sync the output switches to the
+  buffer the core has just completed (`sys/ascal.vhd:1915-1951`). It never reads a buffer the core is writing.
+
+The lag is therefore about **one frame, and the same every frame**: the output starts drawing a frame 5 + 36 = 41
+lines (0.6 ms) after the core finishes it (COMPUTED, 1080p). That is the best case of `vsync_adjust=1`, held
+permanently, but not the few lines of `vsync_adjust=2`.
+
+```
+VRR (vsync_adjust=0)   output frame starts when the core finishes one, buffers A B C
+
+core writes   | frame 1 → A        | frame 2 → B        | frame 3 → C        |
+HDMI shows                         |sb| A: 1      |porch |sb| B: 2      |porch |sb| C: 3 ...
+                                    ^ sync + back porch, 0.6 ms     ^ front porch, stretched until the core is done
+```
+
+**How `vrr_mode` and `vsync_adjust` combine** (`video.cpp:2194, 2285`):
+
+| `vsync_adjust` | `vrr_mode` | packet to the screen | buffers | output frame timing | lag |
+|---|---|---|---|---|---|
+| 0 | 0 | none | 3 | free-running at the mode's rate | 1–2 frames, sliding; slips |
+| 0 | 1–4 | FreeSync, VTEM or none (mode 4) | 3 | each frame ends when the core's does | ~1 frame, steady |
+| 1 | any | as `vrr_mode` says, still sent | 3 | free-running at the retuned rate | 1–2 frames, fixed by chance |
+| 2 | any | as `vrr_mode` says, still sent | 1 | rate and phase locked by the PLL loop | a few lines to ~2 ms |
+
+With `vsync_adjust` 1 or 2, Main still sends the VRR packet (the packet is written before line 2194 clears the flag)
+but does not set the scaler's VRR bit or stretch the porch: the screen is told to expect VRR and receives a steady
+rate, which a VRR screen accepts as long as the rate is inside its range.
+
+### 1.7 The choices side by side, and what VRR does not cover
+
+For a 59.82 Hz core on a 1080p60 mode (COMPUTED from 1.4–1.6):
+
+| setting | rate matched by | buffers | lag | slips |
+|---|---|---|---|---|
+| `vsync_adjust=0` | nothing | 3 | 17–33 ms, sliding | a repeated frame every 5.6 s |
+| `vsync_adjust=1` | pixel clock, retuned once | 3 | 17–33 ms, fixed by chance | rare: hours apart (4.4) |
+| `vsync_adjust=2` | pixel clock, trimmed every 4th frame | 1 | 0.25–2 ms | none while locked |
+| VRR, `vsync_adjust=0` | front porch, every frame | 3 | ~17 ms, steady | none inside the range |
+
+VRR does not help:
+
+- **for cores faster than the ceiling.** Main's ceiling is the range's top, capped at 62 Hz; on the DE25 with a fixed
+  148.5 MHz clock it is 60.16 Hz (5.8). Above it the scaler skips frames.
+- **on screens and capture devices without VRR.** A fixed-rate screen sees a front porch that keeps changing and may
+  blank or reject the signal; capture cards and video converters usually expect a fixed rate. These need
+  `vsync_adjust=1`.
+- **on screens whose floor is above the core's rate.** A screen with a 56–60 Hz range cannot follow a 50 Hz core.
+  MiSTer has no LFC: below the floor the output runs at its slowest and shows a frame twice now and then, like
+  `vsync_adjust=0`.
+- **with direct video**, and in the menu core, where Main does not use it (1.3, 1.6).
 
 ## 2. How the DE10-Nano does it
 
@@ -177,7 +420,7 @@ PLL with a 32-bit K (`sys/pll_hdmi/pll_hdmi_0002.v:24-26`: `fractional_vco_multi
 flowchart LR
   ini[MiSTer.ini<br/>video_mode, vsync_adjust] --> main[Main on the HPS<br/>findPLLpar: M, K, C]
   main -- "command 0x20:<br/>8 timing words +<br/>6 PLL register writes" --> top[sys_top.v<br/>decodes the frame]
-  top --> adj[pll_hdmi_adj<br/>passes writes through;<br/>trims K every frame<br/>when vsync_adjust=2]
+  top --> adj[pll_hdmi_adj<br/>passes writes through;<br/>trims K every 4th frame<br/>when vsync_adjust=2]
   adj --> cfg[pll_cfg_hdmi<br/>Cyclone V PLL<br/>reconfiguration block]
   cfg --> pll[pll_hdmi<br/>fractional PLL<br/>50 MHz in]
   pll --> scaler[ascal output,<br/>OSD, HDMI pins]
@@ -200,13 +443,31 @@ of the first address word is the low-latency flag, set when `vsync_adjust=2` (`v
 Altera's Cyclone V PLL reconfiguration block, and the new settings are started in step with the HDMI vertical sync
 (`sys/sys_top.v:1538-1590`).
 
-**`vsync_adjust=2` trims K every frame.** `pll_hdmi_adj` (`sys/pll_hdmi_adj.vhd`) watches the scaler's timing
-signals (`lltune`: the input's vertical sync, delayed four lines, and the output's frame start). It counts both frame
-periods in 50 MHz ticks, works out how far the output's rate and phase are from the input's, and then nudges the
-fractional multiplier (the 41-bit value M.K) by a power-of-two fraction of itself, alternating between correcting
-the rate and correcting the phase (`pll_hdmi_adj.vhd:205-225, 257-428`). It writes the new M and K and the start
-register (addresses 4, 7 and 2). Because the change is tiny, the PLL follows it without losing lock, and the HDMI
-signal never stops. That is the whole trick: a fractional PLL that can be steered by a hair, continuously.
+**`vsync_adjust=2` trims K every fourth frame.** Main's low-latency flag (`video.cpp:2285`) does two things in the
+shell: it switches the scaler to one buffer (`mode` bit 3, `sys/sys_top.v:1256`) and enables `pll_hdmi_adj`
+(`llena`, `sys/sys_top.v:1469`). The loop works like this:
+
+- **What the scaler exports.** `o_lltune` is not an error value; it is eight raw timing signals
+  (`sys/ascal.vhd:3038-3047`): bit 0 "the input is on its picture's rows", 1 the input's data enable, 2 interlaced,
+  3 field, 4 "the output is on its picture's rows", 5 the input pixel enable, 6 and 7 the input and output clocks;
+  bits 8–15 are 0. (The header comment of `pll_hdmi_adj.vhd:6-14` swaps bits 0 and 1; the code, `:86-87`, agrees
+  with ascal.)
+- **What `pll_hdmi_adj` measures.** It measures the input's line length from the data enable and delays the input's
+  "picture rows" signal by 4 input lines (`pll_hdmi_adj.vhd:91-118`). Then, in 50 MHz ticks, it measures the input
+  and output frame periods and the offset between the two pictures (`:145-195`). When the output's picture takes
+  longer than the input's (an upscale, the usual case) it lines up the picture **starts**, so the output begins
+  4 input lines after the input and, reading more slowly, never catches up. When it takes less, it lines up the
+  **ends** instead (`:181-195`).
+- **How it steers.** Once per input frame it turns the rate error and the phase error, each as a fraction of the frame
+  period, into a power of two, 2^-n (`:199-229`). On every fourth frame it applies one step: the 41-bit multiplier M.K
+  moves by itself divided by about 2^n (`:304-372`). It corrects the rate for at least ten steps, until the rate step
+  is 2^-16 or finer, then corrects the phase for ten steps, and repeats. Rate steps move the reference value; phase
+  steps are temporary detours around it (`:369-372`), so that the output speeds up or slows down only until the phase
+  is right. When both step sizes reach 2^-18 the loop reports itself locked (`:296-300`, the `locked` LED).
+- **How it writes.** It sends the new M (if changed), K and the start register (addresses 4, 7 and 2,
+  `:374-428`). Because the change is tiny, the PLL follows it without losing lock, and the HDMI signal never stops.
+  That is the whole trick: a fractional PLL that can be steered by a hair, continuously. When the flag is cleared it
+  restores the M.K that Main last wrote (`:304-313`).
 
 **Direct video** switches the HDMI clock pin from the PLL to the core's own video clock `clk_vid` through a
 clock-select block (`sys/sys_top.v:1733-1762`, `cyclonev_clkselect hdmi_clk_sw`); the clock leaves the chip through
@@ -247,9 +508,10 @@ fine enough step existed, each step would blank the screen.
 
 `pll_pix`, the DE25 shell's pixel PLL, makes a fixed 148.5 MHz from 50 MHz (M 297, N 5, C 20, VCO 2970 MHz) and a
 second, delayed copy of it that is sent out as `HDMI_TX_CLK` (`de25/ip/make-ip.sh`, header comment;
-`sys/de25/sys_top_de25.sv:1976-1983`). It has no reconfiguration port. The PLL words of command `0x20` are accepted and
-ignored (`sys/de25/sys_top_de25.sv:897-912`), the low-latency flag is tied to 0 (`:690`), and there is no direct video
-(`:680`). So only the 1080p60 timing family is right ([DE25.md](DE25.md), "Video and audio in this version").
+`sys/de25/sys_top_de25.sv:1954-1963`). It has no reconfiguration port. The PLL words of command `0x20` are accepted
+and ignored (`sys/de25/sys_top_de25.sv:884-898`), the low-latency flag is tied to 0 (`:677`), so the scaler always
+uses three buffers (`:2260`), and there is no direct video (`:667`). So only the 1080p60 timing family is right
+([DE25.md](DE25.md), "Video and audio in this version").
 
 ### 3.4 "The board is mis-wired": what is and is not true
 
@@ -392,7 +654,7 @@ hours at worst, and most cores much less often.
 
 There is a floor from the measurement itself. Main learns the core's frame time from a counter of 100 MHz ticks
 (10 ns each) in the FPGA (`video.cpp:2844`; on the DE25 the counter's clock is `clk_ddr`,
-`sys/de25/sys_top_de25.sv:324-327`). One 60 Hz frame is about 1,666,667 ticks, so one tick is 0.6 ppm (COMPUTED).
+`sys/de25/sys_top_de25.sv:320-324`). One 60 Hz frame is about 1,666,667 ticks, so one tick is 0.6 ppm (COMPUTED).
 Beyond that the PLL's precision does not help, on either board.
 
 ### 4.5 The shared-oscillator caveat
@@ -402,7 +664,7 @@ their own. That is fair only if all three come from the **same** oscillator. A c
 but if every clock is derived from it, they are all off by the same fraction and the match is unaffected.
 
 On the DE25 the shell takes `pll_pix`'s reference, the core PLL's reference and the counter's PLL reference all from
-pin V16 (`sys/de25/sys_top_de25.sv:1967-1983`; `de25/de25_top.sv:178`), and the board manual draws all three 50 MHz
+pin V16 (`sys/de25/sys_top_de25.sv:1954-1963`; `de25/de25_top.sv:178`), and the board manual draws all three 50 MHz
 inputs from one clock chip (DE25-Nano User Manual rev B, fig. 3-12). So they should track each other. **This is not
 yet checked on a board.** A core that takes its clock from another pin (`CLOCK0_50` or `CLOCK2_50`) still shares the
 Si5332 but not the same output; that too should be checked.
@@ -535,28 +797,82 @@ tight. Retro25 takes a different approach: it forwards the clock unshifted and l
 right phase per frequency range needs a board measurement. The ADV7513's own input-clock delay (register `0xBA`) can
 already be set from the host as a trim (`docs/DE25.md`, "Video and audio in this version").
 
-### 5.8 What `vsync_adjust=2` becomes
+### 5.8 What `vsync_adjust=2` and VRR become on the DE25
 
-The DE10 method (continuous K trim) has no equivalent (3.1, 3.2). The goal, a screen locked to the core with almost
-no buffering, can be reached in other ways:
+The DE10 method (continuous K trim) has no equivalent (3.1, 3.2), and the shell ties the low-latency flag to 0, so
+on the DE25 the scaler always uses three buffers (3.3). Below: what VRR gives on this board, the other routes to the
+low-lag goal, and a proposal for what Main should do with each setting.
 
-1. **VRR, where the screen supports it.** With VRR the screen accepts each frame when it arrives, so the scaler can
-   send each output frame when the input frame arrives, and no clock needs to move. The DE25 shell already decodes
-   the VRR bit of command `0x20` and passes it to the scaler (`sys/de25/sys_top_de25.sv:901, 2276-2277`), and replies
-   to Main that VRR is supported. What is missing is the HDMI "packet" that tells the screen to use VRR (the FreeSync
-   or VESA/HDMI-Forum VRR packet): the shell's ADV7513 table writes no packets, and there is no host I2C on this board
-   to send them. Plan: a small window through which Main hands the packet bytes to the fabric, which writes them to
-   the ADV7513 and re-sends them after every re-initialisation. With the pixel clock fixed at 148.5 MHz, VRR covers
-   cores at 60 Hz and below (down to the screen's minimum); with a reconfigurable PLL the maximum could follow the
-   core too. **Status: PLANNED, not yet tested on a screen.**
-2. **A frame-length servo.** Keep the pixel clock fixed after the mode change, and instead let the fabric add or
-   remove a pixel or two on one blanking line per frame, steered by the same input/output timing (`lltune`) that
-   `pll_hdmi_adj` uses on the DE10. One pixel time is 0.4 ppm of a 1080p frame, and after 4.3 the remaining error is
-   under 2 ppm, so a few pixels per frame are enough. This needs the scaler to accept a per-frame Htotal, and a screen
-   that tolerates one line of slightly different length. **Status: PLANNED, an idea only; no screen tested.**
-3. **Steer the board's clock chip.** Wire the Si5332's `SDA`/`SCL` test pads to a GPIO pin (the bridge board of 3.4)
+**VRR on the DE25 today.** The fabric side is present: the shell decodes the VRR bit of command `0x20`
+(`sys/de25/sys_top_de25.sv:888`), passes it and the same `vrrmax` to the scaler (`:2256-2257`), and replies to Main
+that VRR is supported (`:855-862`). With the pixel clock fixed at 148.5 MHz, one 1080p line lasts 2200 ÷ 148.5 MHz =
+14.81 µs, and (COMPUTED):
+
+| core | frame | output lines per frame | front porch beyond the standard 4 lines |
+|---|---|---|---|
+| 60 Hz | 16.667 ms | 1125 (the standard frame) | 0 |
+| NES, 60.0988 Hz | 16.639 ms | 1123.1 | −1.9: inside, since the scaler can cut the porch to 1 line |
+| 59.82 Hz | 16.717 ms | 1128.4: frames of 1128 and 1129 | +3.4 |
+| PAL, 50 Hz | 20.000 ms | 1350 | +225 |
+
+The ceiling is the shortest frame the scaler makes, 1122 lines (1.6): 148.5 MHz ÷ (2200 × 1122) = **60.16 Hz**. There
+is no pixel clock to raise, so cores above that are not covered. The floor is the screen's.
+
+What VRR buys here is the smoothness of `vsync_adjust=1` (no slips, inside the range) without a reconfigurable PLL,
+with a steady lag of about one frame (1.6). It does **not** buy the few-line lag of `vsync_adjust=2`: the scaler's
+VRR shows complete frames.
+
+What is missing:
+
+- **No VRR packet.** The shell's ADV7513 table writes only the main register map and sets register 0x40 (packet
+  enables) to 0 on every walk (`sys/de25/de25_hdmi_out.sv:127-140, 195`), and the DE25 has no I2C path from Main to
+  the ADV7513, so Main cannot write the packet itself. `vrr_mode` 2 and 3 therefore tell the screen nothing yet. Plan
+  (PLANNED, from the VRR scope note kept with the study notes): a small window through which Main hands the packet
+  bytes to the fabric, which writes them to the ADV7513's packet memory and writes them again after every table walk.
+- **No EDID.** For the same reason Main cannot read the screen's EDID, so `vrr_mode=1` (detect) cannot work; 2, 3
+  and 4 do not need it.
+- **`vrr_mode=4` needs no packet**, so the fabric side of it works today, if the screen follows an untold changing
+  front porch. Not tested on any screen.
+- **Main's arithmetic assumes its PLL request takes effect.** With VRR on, it asks for Fpix = Htotal × Vtotal × top of
+  range (1.6) and computes the porch stretch from that clock. The DE25 ignores the request, so the ceiling stays
+  60.16 Hz and the floor lands lower than Main meant. For a 48–62 Hz range Main computes for 153.45 MHz, adds 329
+  lines, and the longest frame (1454 lines at 148.5 MHz) is 46.4 Hz, not 48 Hz (COMPUTED, if Main's VRR code runs
+  unchanged). Main on the DE25 should compute the stretch from 148.5 MHz.
+
+**A low-lag VRR (an idea, PLANNED).** Because the scaler can already start an output frame when the core asks, it
+could instead start it a few lines after the core *starts* a frame and read from one buffer, as `vsync_adjust=2`
+does, with VRR holding the phase instead of a PLL. When the output's picture takes longer than the core's (240p shown
+at 1080p: 16.0 ms against 14.3 ms) a read that starts behind the write stays behind. This is not in ascal today
+(1.6) and needs a scaler change and Main's consent to combine VRR with `vsync_adjust=2`.
+
+**Other routes, without VRR:**
+
+1. **A frame-length servo.** Keep the rate matched as `vsync_adjust=1` does (the reconfigurable PLL with the
+   Htotal/Vtotal trim of 4.3), use one buffer, and hold the phase by lengthening or shortening one frame now and then,
+   steered by the same input/output timing (`lltune`) that `pll_hdmi_adj` uses on the DE10. In effect it is VRR in
+   small steps, without telling the screen. One line is 14.81 µs, 1/1125 of a frame (889 ppm); one pixel is 6.7 ns,
+   0.4 ppm. The rate error left after 4.3 is at most about 2 ppm, which moves the phase by 2 × 10⁻⁶ × 60 × 1125 =
+   0.135 lines a second, so one line of correction every 7.4 s, or a pixel or two per frame, keeps the read a few
+   lines behind (COMPUTED). Steps of whole lines are simpler (the porch is already variable in the scaler); steps of
+   pixels need a per-frame Htotal but are 2200 times smaller. Which screens and capture devices accept either is not
+   known; strict ones may lose sync for a moment. **Status: PLANNED, an idea only; no screen tested.**
+2. **Steer the board's clock chip.** Wire the Si5332's `SDA`/`SCL` test pads to a GPIO pin (the bridge board of 3.4)
    and trim one of its outputs. That is a board modification, and whether the Si5332 can trim an output without a
    glitch has not been checked.
+
+**Proposal: what Main on the DE25 does with each setting (PLANNED).** The DE10 column is VERIFIED against
+`video.cpp:2194, 2224-2285`. The rows describe the ini settings; a "VRR on" row means `vrr_mode` 1–4.
+
+| settings | DE10 (today) | DE25 (proposed) |
+|---|---|---|
+| VRR on, `vsync_adjust=0` | Fixed-rate clock (Fpix for the range's top), porch stretched, packet sent; the scaler starts each output frame when the core finishes one; three buffers, ~1 frame of lag | The same at 148.5 MHz, once the packet window exists; Main computes the stretch from 148.5 MHz. **The best DE25 setup today**: no slips, ~1 frame of lag, no PLL change |
+| VRR on, `vsync_adjust=2` | **Not VRR in the scaler.** Main sends the packet but drops the scaler's VRR bit (`:2194`): it is plain `vsync_adjust=2` (PLL loop, one buffer) to a screen told to expect VRR | Treat as VRR on with `vsync_adjust=0` until the low-lag VRR idea above exists; then this pairing would select it |
+| VRR off, `vsync_adjust=1` | Retuned fractional PLL; three buffers; 1–2 frames of lag, fixed by chance | The same through the reconfigurable integer PLL and the Htotal/Vtotal trim, ≤ about 2 ppm (one slip in 2.3 h at worst) |
+| VRR off, `vsync_adjust=2` | Retuned PLL plus the continuous K trim; one buffer; a few lines to ~2 ms of lag | Cannot be done the DE10 way. (1) Behave as `vsync_adjust=1` (1–2 frames of lag) and **say so** (in the OSD's video info, for example) rather than degrade silently. (2) The frame-length servo above |
+
+**Recommendation:** ship (1) first; offer the servo as an experiment under its own value (for example
+`vsync_adjust=3`), so no screen breaks by default. On a VRR screen, VRR with `vsync_adjust=0` is the setting to
+recommend.
 
 ### 5.9 Direct video
 
@@ -609,6 +925,8 @@ packet window (5.8).
 4. `vsync_adjust=1`: count slips against the core's own vertical sync over a long run.
 5. A core with its own HVIO PLL running while `pll_pix` retunes.
 6. The shared-oscillator assumption (4.5) and the clock phase at the HDMI chip across frequencies (5.7).
+7. VRR, possible before any PLL work: `vrr_mode=4` (no packet) with a 50 Hz and a 59.82 Hz core on a VRR screen that
+   shows its live refresh; then `vrr_mode` 2 and 3 once the packet window exists (5.8).
 
 ## 6. For experts
 
@@ -691,7 +1009,28 @@ setting for reconfiguration". The port is `core_avl_clk`, `core_avl_address[8:0]
   `core_avl_clk` at 50 MHz, as Intel advises (the data sheet's limit is 100 MHz), and prove the byte protocol on a
   bench and then on the board (read back the written registers).
 
-### 6.5 Open questions
+### 6.5 The scaler's buffers and VRR pacing, signal by signal
+
+All in `sys/ascal.vhd`, unchanged between the two shells; the shells differ only in the inputs (3.3).
+
+- **Buffer indices.** `o_ibuf0/1` (written) and `o_obuf0/1` (read) are 0–2, one pair per field for interlaced input;
+  progressive input copies 0 to 1 (`:1974-1977`). `buf_next(a, b)` returns the index that is neither (`:429-436`).
+  The input moves on at the rising edge of `i_endframe0/1`, the core's vertical sync (`:1256-1258, 1924-1937`), and
+  sets `o_bufup`. The output takes the newest buffer at the falling edge of its own vertical sync (`o_vsv(1)='1' AND
+  o_vsv(0)='0'`) when `o_bufup` is set (`:1939-1951`); a simultaneous input edge hands the just-finished buffer
+  straight over (`:1961-1971`). `mode(3)='0'` forces all four indices to 0 (`:1979-1985`): the single buffer.
+  `freeze` stops the input from moving on (`:431`).
+- **VRR pacing.** `o_isync` pulses at each input end of frame (`:1929, 1936`). `o_vcpt_sync` counts output lines and
+  is cleared by it (`:2784-2787, 2833-2834`); at the clear, `o_vrr_min` (the input frame lasted fewer than `vtotal`
+  output lines) sets `o_sync`, and `o_vrr_max` (fewer than `vrrmax` lines) is latched into `o_sync_max`
+  (`:2827-2839`). `o_vrr_sync` is true when VRR is on, `o_sync OR o_sync_max`, and the line counter is in the front
+  porch (`vdisp <= o_vcpt2 < vsstart`, `:2842`). Then the counter jumps to `vsstart` and `o_sync` clears
+  (`:2790-2792`): sync starts. `o_sync_max` is not cleared by the jump, so while the input is faster than the ceiling
+  every porch is cut at its first line. Without `o_sync` the counter wraps at `vtotal` on its own: the floor.
+- **`vrrmax`** is `HEIGHT + VBP + VS + 1` in both shells (`sys/sys_top.v:1253`, `sys/de25/sys_top_de25.sv:2257`),
+  the frame length when the porch is cut at its first line.
+
+### 6.6 Open questions
 
 1. Does a write of only C1's preset fields shift the phase without a PLL reset? (UG says dynamic phase shift exists
    only through reconfiguration; unverified.)
@@ -699,8 +1038,8 @@ setting for reconfiguration". The port is `core_avl_clk`, `core_avl_address[8:0]
 3. Is there a level shifter on `HDMI_TX_CLK`, and what is its delay?
 4. Can the Si5332 change an output frequency without a glitch? (Its data sheet is in Terasic's resource package; not
    read for this document.)
-5. Which screens accept a frame-length servo (5.8, option 2), and which accept VRR packets from the ADV7513 on this
-   board?
+5. Which screens accept a frame-length servo (5.8), or an untold changing front porch (`vrr_mode=4`), and which accept
+   VRR packets from the ADV7513 on this board?
 6. Should the generated (timed) frequency be 148.5 or 165 MHz?
 
 ## Sources
@@ -709,10 +1048,15 @@ setting for reconfiguration". The port is `core_avl_clk`, `core_avl_address[8:0]
 
 - `sys/sys_top.v` (DE10 shell): `pll_hdmi` 1507-1515, `pll_cfg_hdmi` and its start logic 1538-1590, `pll_hdmi_adj`
   1463-1479, command `0x20` decode 634-664, HDMI clock select and DDR output 1733-1762.
-- `sys/pll_hdmi_adj.vhd`, `sys/pll_hdmi/pll_hdmi_0002.v`.
-- `sys/de25/sys_top_de25.sv` (DE25 shell): `pll_pix` 1967-1983, `0x20` decode 897-912, fixed flags 676-690, VRR to
-  the scaler 2276-2277, frame counter clock 324-327, E1 stub 646-656.
-- `sys/de25/de25_hdmi_out.sv` (ADV7513 table and re-walk), `de25/de25_lw.sdc:94-105` (HDMI output constraints).
+- `sys/pll_hdmi_adj.vhd` (the low-lag loop), `sys/pll_hdmi/pll_hdmi_0002.v`.
+- `sys/ascal.vhd` (the scaler): buffer mode bit 89-91, `buf_next` 429-436, input end of frame 1256-1258, buffer
+  switching 1915-1985, VRR pacing 2784-2795 and 2827-2843, `o_lltune` 3038-3047. `sys/sys_top.v`: scaler `vrr`,
+  `vrrmax` and `mode` 1252-1256, `pll_hdmi_adj` enable 1469-1470.
+- `sys/de25/sys_top_de25.sv` (DE25 shell): `pll_pix` 1954-1963, `0x20` decode 884-898, fixed flags 664-677, `0x20`
+  reply (VRR supported) 855-862, VRR and `vrrmax` to the scaler 2256-2257, buffer mode 2260, frame counter clock
+  320-324. The E1 stub is on the experiment branch (below).
+- `sys/de25/de25_hdmi_out.sv` (ADV7513 table 127-140, its one device address 195, and re-walk),
+  `de25/de25_lw.sdc:94-105` (HDMI output constraints).
 - `de25/ip/make-ip.sh` (shipped IP and `PIX_TX_PS`), `de25/ip/make-ip.Template_DE25_E1.sh` (E1 and E2),
   `de25/rtl/de25_e1_avl_stub.sv`, `de25/tools/lint-a5.sh`, `de25/de25_pins.tcl`, `Template_DE25.qsf`,
   `Template_DE25_E1.qsf`.
@@ -727,8 +1071,10 @@ setting for reconfiguration". The port is `core_avl_clk`, `core_avl_address[8:0]
 finer, neither worth it against the Htotal/Vtotal method) are short and self-contained; their method is stated in 4.
 
 **Main (the MiSTer firmware)**, MiSTer-devel Main_MiSTer at de592e31: `video.cpp` (`getPLLdiv` 218-222,
-`findPLLpar` 224-260, `setPLL` 262-315, VRR and the `0x20` frame 2059-2291, direct video 2614-2618, `vsync_adjust`
-3091-3426), `MiSTer.ini` (`video_mode`, `vsync_adjust`, `vrr_mode` comments, lines 89-138).
+`findPLLpar` 224-260, `setPLL` 262-315, EDID VRR blocks 1757-1785, `set_vrr_mode` 2059-2195, VRR timing and the
+`0x20` frame 2224-2291, direct video 2614-2618, frame-time read 2844, `vsync_adjust` 3091-3426, `vrr_mode=4` range
+3430-3437), `MiSTer.ini` (`video_mode`, `vsync_adjust`, `vrr_mode`, `refresh_min`/`refresh_max` comments, lines
+89-138).
 
 **Altera**
 
