@@ -580,12 +580,15 @@ with two HVIO PLLs reprogrammed together, writes were lost and the HDMI picture 
 - The IOPLL IP generates with the HVIO reconfiguration port (E1; `e1-ip.log`, IP `de25_pll_pix_e1`).
 - It fits at an HVIO fabric-feeding site, `IOPLL_X106_Y2_N346`, from the shell's V16 reference (fit report
   `:2754-2774`; `e1b-build.log`, lint section).
-- Its `core_avl_*` port is routed: STA lists the PLL's 28 `core_avl` pins, and the netlist shows `core_avl_clk` fed
-  from `CLOCK1_50` and the write, address and write-data pins fed from the stub's registers (`e1b-avl.log:202-231`;
-  `e1b-fanin.log`).
-- Its output drives `HDMI_TX_CLK` from that site, and the design meets timing with the phase at 5260 ps (setup
-  +0.220 ns, hold +0.572 ns); at 4840 ps it missed setup by 0.200 ns (`e1b-build.log:2170-2189`;
-  `build-Template_DE25_E1.log:2162-2181`).
+- Its `core_avl_*` port is driven by fabric registers. A `get_fanins` query on the fitted netlist shows
+  `core_avl_address[0]` driven by the stub's `avl_address[0]`, `core_avl_write` by `avl_write`,
+  `core_avl_writedata[0..7]` by `avl_writedata[0..7]`, and `core_avl_clk` by `CLOCK1_50` (`e1b-fanin.log`). STA
+  lists all 28 of the PLL's `core_avl` pins (`e1b-avl.log:202-231`). STA reports no timed paths into the port. That
+  is expected, because the IOPLL's Avalon port has no timing arcs in STA (6.4).
+- Its output drives `HDMI_TX_CLK` from that site. The first E1 build, at 4840 ps, missed setup by 0.200 ns
+  (`build-Template_DE25_E1.log:2162-2181`). The second (commit 346acb7, TX phase 5260 ps) met timing on every clock:
+  setup +0.220 ns and hold +0.572 ns on `hdmi_tx_clk` (`e1b-build.log:2170-2189`). Its lint failed only rule P
+  (no location for `pll_pix`), as designed, since E1 left the site to the Fitter (5.2; `e1b-build.log`, last lines).
 - Moving the PLL does not change the HPS I/O configuration: the HPS IO hash is `DF9589F2…4B1F`, the expected one
   (`e1b-build.log:2372,2401`; `e1b.sh`).
 
@@ -682,9 +685,11 @@ setting for reconfiguration". The port is `core_avl_clk`, `core_avl_address[8:0]
 - **Charge-pump table** transcribed from a preliminary UG section.
 - **Retune versus warnings.** The IP generator warns that changing M or N at run time "may cause unintended phase
   shifts" (`e1-ip.log`), which the sequencer's rewrite of C1's presets must cover; untested.
-- **The `core_avl` path's own timing.** The E1 STA query found no timed paths from the stub into the port
-  (`e1b-avl.log`: it lists the stub's 9 address registers and the PLL's pins, but prints no path), so how the
-  timing analyser constrains this interface is still to be settled for the real sequencer.
+- **The reconfiguration interface's timing is outside STA.** The port's connections are MEASURED (5.11). STA,
+  though, carries no timing arcs into the IOPLL's Avalon port, so no compile reports its timing (`e1b-avl.log`
+  lists the pins but prints no path). The sequencer's timing therefore has to be checked another way. Run
+  `core_avl_clk` at 50 MHz, as Intel advises (the data sheet's limit is 100 MHz), and prove the byte protocol on a
+  bench and then on the board (read back the written registers).
 
 ### 6.5 Open questions
 
