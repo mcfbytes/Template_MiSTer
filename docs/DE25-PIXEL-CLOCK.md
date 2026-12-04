@@ -309,7 +309,7 @@ HVIO fabric-feeding site and use `core_avl_*`, which is what Retro25 does and wh
 
 ## 4. How close can an integer PLL get?
 
-All figures in this section are **COMPUTED** by `pll_precision.py`: every M (4–320), N (1–5, because the
+All figures in this section are **COMPUTED** by `de25/tools/pixclk/pll_precision.py`: every M (4–320), N (1–5, because the
 divided reference must stay at or above 10 MHz) and C (1–510) with the VCO between 600 and 3200 MHz, from a 50 MHz
 reference (limits from the Agilex 5 data sheet and UG 813671; see 6.1).
 
@@ -478,7 +478,7 @@ Main's `findPLLpar` cannot be reused on the DE25: it assumes a K, fixes N = 1 an
   as in section 4.3, and send the adjusted timing words with the PLL words;
 - respect `refresh_min` and `refresh_max` and the mode's limits as today.
 
-The search is small: `pll_precision.py` runs its whole table, joint searches included, in about a tenth of a second
+The search is small: `de25/tools/pixclk/pll_precision.py` runs its whole table, joint searches included, in about a tenth of a second
 on a desktop processor (COMPUTED); Main would precompute or cache the frequency list.
 
 **Status: PLANNED.** Retro25 carries such a solver as a patch to Main (`linux/main/de25/pll_fit.cpp`, per its
@@ -716,12 +716,14 @@ setting for reconfiguration". The port is `core_avl_clk`, `core_avl_address[8:0]
 - `de25/ip/make-ip.sh` (shipped IP and `PIX_TX_PS`), `de25/ip/make-ip.Template_DE25_E1.sh` (E1 and E2),
   `de25/rtl/de25_e1_avl_stub.sv`, `de25/tools/lint-a5.sh`, `de25/de25_pins.tcl`, `Template_DE25.qsf`,
   `Template_DE25_E1.qsf`.
-- Commits 0bf47f8 (experiment E1) and 346acb7 (phase 5260 ps, lint window).
+- Commits 0bf47f8 (experiment E1) and 346acb7 (phase 5260 ps, lint window). E1's files (`Template_DE25_E1.qsf`,
+  `de25/ip/make-ip.Template_DE25_E1.sh`, `de25/rtl/de25_e1_avl_stub.sv`, `de25/tools/e1-avl.tcl`) live on the
+  experiment branch `de25-e1-pllpix`, not on `de25-framework`.
 - [DE25.md](DE25.md) and [de25/README.md](../de25/README.md).
 
 **Experiment logs** (kept with the study notes, not in this repository): `e1-ip.log`, `e2-ip.log`, `e1b-build.log`,
 `e1b-avl.log`, `e1b-fanin.log`, `e1b.sh`, and the first E1 compile's `build-Template_DE25_E1.log`. The scripts
-`pll_precision.py` (sections 4.1-4.4) and `pll_cascade.py` (a cascaded-PLL and 166.67 MHz-reference comparison: both
+`de25/tools/pixclk/pll_precision.py` (sections 4.1-4.4) and `de25/tools/pixclk/pll_cascade.py` (a cascaded-PLL and 166.67 MHz-reference comparison: both
 finer, neither worth it against the Htotal/Vtotal method) are short and self-contained; their method is stated in 4.
 
 **Main (the MiSTer firmware)**, MiSTer-devel Main_MiSTer at de592e31: `video.cpp` (`getPLLdiv` 218-222,
