@@ -7,7 +7,9 @@
 //   ...      HDMI_ST after the walk, a host sweep, BA alone, back-to-back requests during a walk, a re-plug, an INT
 //            glitch, an INT held low, the periodic readback, a NACKing chip, HDMI_CTL's byte enables; then HDMI_CTL bits
 //            17 (no INT walks) and 18 (no periodic readback), each also set mid-walk and mid-readback, and the
-//            state outside the encoding (rows below; rows 11 on run after the default rows, so these are unchanged)
+//            state outside the encoding (rows below; rows 11 on run after the default rows, so these are unchanged);
+//            rows 16 to 18: the fan controller (a second model at 0x2E) gets its table once per rst, CONF1 last, and
+//            a missing one sets STATUS bit 9 alone
 // HDMI_BASE builds the bench around that revision's module (no LW side) and writes the two golden files' contents to
 // +wlog= and +edges= instead of comparing; tb/de25/hdmi.sh --golden does it from git.
 `timescale 1ns/1ps
@@ -29,8 +31,10 @@ pullup(scl);
 pullup(sda);
 pullup(int_n);
 adv7513_model adv(.scl(scl), .sda(sda), .int_n(int_n));
+wire fan_int_n;
+adv7513_model #(.ADDR(7'h2E)) fanc(.scl(scl), .sda(sda), .int_n(fan_int_n));
 
-wire init_done, init_nack;
+wire init_done, init_nack, fan_nack;
 integer fails = 0;
 
 `ifdef HDMI_BASE
@@ -54,7 +58,7 @@ de25_fb_regs regs
 (
 	.clk(lw_clk), .rst(lw_rst), .raddr(raddr), .rdata(rdata), .waddr(waddr), .write(write), .wdata(wdata), .be(be),
 	.fb_show(), .fb_base(), .fb_width(), .fb_height(), .fb_stride(),
-	.st_frames(16'd0), .st_nack(init_nack), .st_done(init_done), .st_scale(3'd0), .st_accepted(1'b0), .st_idle(1'b0),
+	.st_frames(16'd0), .st_fan_nack(fan_nack), .st_nack(init_nack), .st_done(init_done), .st_scale(3'd0), .st_accepted(1'b0), .st_idle(1'b0),
 	.ev_rd_err(1'b0), .ev_underrun(1'b0),
 	.hdmi_ba(hdmi_ba), .hdmi_rewalk(hdmi_rewalk), .hdmi_no_int(hdmi_no_int), .hdmi_no_poll(hdmi_no_poll),
 	.st_hdmi(hdmi_st)
@@ -66,7 +70,7 @@ de25_hdmi_out #(.CLK_HZ(CLK_HZ), .I2C_HZ(I2C_HZ), .WAIT_CY(WAIT_CY), .DEB_CY(DEB
 	.d(24'd0), .hs(1'b0), .vs(1'b0), .de(1'b0),
 	.HDMI_TX_CLK(), .HDMI_TX_D(), .HDMI_TX_DE(), .HDMI_TX_HS(), .HDMI_TX_VS(),
 	.HDMI_I2C_SCL(scl), .HDMI_I2C_SDA(sda), .int_n(int_n),
-	.init_done(init_done), .init_nack(init_nack),
+	.init_done(init_done), .init_nack(init_nack), .fan_nack(fan_nack),
 	.lw_clk(lw_clk), .lw_rst(lw_rst), .lw_ba(hdmi_ba), .lw_rewalk(hdmi_rewalk), .lw_no_int(hdmi_no_int),
 	.lw_no_poll(hdmi_no_poll), .lw_stat(hdmi_st)
 );
@@ -91,6 +95,13 @@ end endtask
 
 // the golden walk, by entry: the default table, as captured
 reg [15:0] gold [0:53];
+// the fan controller's table (de25_hdmi_out entries 54 to 63)
+reg [15:0] fan_gold [0:9];
+initial begin
+	fan_gold[0] = 16'h04_88; fan_gold[1] = 16'h01_3F; fan_gold[2] = 16'h20_3D; fan_gold[3] = 16'h1C_00;
+	fan_gold[4] = 16'h21_4D; fan_gold[5] = 16'h25_8A; fan_gold[6] = 16'h24_53; fan_gold[7] = 16'h23_D2;
+	fan_gold[8] = 16'h1A_64; fan_gold[9] = 16'h00_79;
+end
 integer    ng = 0;
 
 `ifndef HDMI_BASE
@@ -372,6 +383,41 @@ initial begin : main
 	wait_idle(w0 + 1, 3000, s);
 	check_walk("  and the next walk is the golden table", n0, 8'h60);
 	wr(W_CTL, 32'h0, 4'b0100);
+
+	// ---- 16. the fan controller: its table once, on the first walk after rst, in order, CONF1 last; no NACK
+	chk("the fan controller got exactly its 10 writes, all on the first walk", fanc.nw == 10);
+	k = 0;
+	for (i = 0; i < 10; i = i + 1) if (fanc.wlog[i] !== fan_gold[i]) k = k + 1;
+	chk("  the fan table in order, CONF1 (0x00 = 0x79) last", k == 0 && fanc.wlog[9] === 16'h00_79);
+	rd(4'd9, s);
+	chk("  STATUS bit 9 (fan NACKed) reads 0, fan_nack 0", s[9] === 1'b0 && fan_nack === 1'b0);
+	chk("  and the fan model saw no protocol error", fanc.perr == 0);
+
+	// ---- 17. no fan controller: after rst the walk ends, STATUS bit 9 set; the HDMI side unaffected
+	fanc.nack_all = 1'b1;
+	n0 = adv.nw;
+	rst = 1; lw_rst = 1; repeat (5) @(posedge clk); rst = 0; @(posedge lw_clk) lw_rst = 0;
+	wait_idle(1, 3000, s);
+	check_walk("a missing fan controller: the HDMI table still walked whole, 0xBA = 0x60", n0, 8'h60);
+	rd(4'd9, s2);
+	chk("  STATUS bit 9 set, init NACKed (8) clear; HDMI_ST WALK NACK clear, VALID",
+	       s2[9] === 1'b1 && s2[8] === 1'b0 && !s[26] && s[24] && fan_nack === 1'b1 && init_nack === 1'b0);
+	n0 = adv.nw;
+	wr(W_CTL, REWALK | 32'h60, 4'b0101);
+	wait_idle(2, 3000, s);
+	chk("  a later walk writes the ADV7513 alone (54 writes), STATUS bit 9 stays (sticky)",
+	       adv.nw == n0 + 54 && fan_nack === 1'b1 && fanc.nw == 10);
+
+	// ---- 18. the fan controller back: the next rst writes its table again and clears bit 9
+	fanc.nack_all = 1'b0;
+	rst = 1; lw_rst = 1; repeat (5) @(posedge clk); rst = 0; @(posedge lw_clk) lw_rst = 0;
+	wait_idle(1, 3000, s);
+	k = 0;
+	for (i = 0; i < 10; i = i + 1) if (fanc.wlog[10 + i] !== fan_gold[i]) k = k + 1;
+	rd(4'd9, s2);
+	chk("after rst with the fan controller answering: its table again, STATUS bit 9 clear",
+	       fanc.nw == 20 && k == 0 && s2[9] === 1'b0 && fan_nack === 1'b0);
+	chk("no protocol error on either model in rows 16 to 18", adv.perr == 0 && fanc.perr == 0);
 
 	// ---- the protocol, all run long
 	check_reads("every readback reads 0x42, 0x3E, 0x9E in order");

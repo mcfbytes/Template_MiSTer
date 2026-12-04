@@ -39,7 +39,8 @@
 //                                               hdmi_rewalk pulse), reads 0; 17 NO_INT (hdmi_no_int) and
 //                                               18 NO_POLL (hdmi_no_poll), RW, reset 0; other bits read 0
 //                                               (de25_hdmi_out)
-//   9     STATUS   R, W1C 1:0                   31:16 frame count, 8 init NACKed, 7 init done, 6:4 scale, 3 accepted,
+//   9     STATUS   R, W1C 1:0                   31:16 frame count, 9 fan controller NACKed, 8 init NACKed, 7 init
+//                                               done, 6:4 scale, 3 accepted,
 //                                               2 idle, 1 sticky read error, 0 sticky underrun (the inputs below;
 //                                               a 1 written to bit 1 or 0 clears it, a new event the same cycle wins)
 //   10    HDMI_ST  R                            st_hdmi: de25_hdmi_out's readback and walk status (its lw_stat)
@@ -66,6 +67,7 @@ module de25_fb_regs
 	output wire [15:0] fb_stride,    // 256-byte aligned
 
 	input  wire [15:0] st_frames,    // STATUS 31:16
+	input  wire        st_fan_nack,  // 9
 	input  wire        st_nack,      // 8
 	input  wire        st_done,      // 7
 	input  wire  [2:0] st_scale,     // 6:4
@@ -153,7 +155,7 @@ always @(*) begin
 		4'd6: rdata = {20'd0, height_q};
 		4'd7: rdata = {16'd0, stride_q, 8'd0};
 		4'd8: rdata = {13'd0, hmode_q, 9'd0, hba_q};
-		4'd9: rdata = {st_frames, 7'd0, st_nack, st_done, st_scale, st_accepted, st_idle, sticky_q};
+		4'd9: rdata = {st_frames, 6'd0, st_fan_nack, st_nack, st_done, st_scale, st_accepted, st_idle, sticky_q};
 		4'd10: rdata = st_hdmi;
 		default: rdata = 32'd0;
 	endcase

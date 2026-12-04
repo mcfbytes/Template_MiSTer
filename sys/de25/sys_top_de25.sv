@@ -478,7 +478,7 @@ wire  [15:0] vbuf_byteenable;
 wire        ddr_rerr;
 wire [15:0] ddr_oob;
 wire  [1:0] ddr_port_open;       // ddr_axi4's port_open (clk_ddr_f): {ram2, ram1}
-wire        hdmi_init_done, hdmi_init_nack;
+wire        hdmi_init_done, hdmi_init_nack, hdmi_fan_nack;
 wire  [7:0] hdmi_ba;             // scan-out HDMI_CTL 7:0 (clk_lw): the ADV7513's 0xBA for every later walk
 wire        hdmi_rewalk;         // a store of 1 to HDMI_CTL bit 16 (clk_lw, one cycle)
 wire        hdmi_no_int;         // HDMI_CTL bit 17 (clk_lw): HDMI_TX_INT starts no walk
@@ -1109,8 +1109,9 @@ assign sysw_write  = win_write  & ~fbr_wsel;
 assign sysw_wburst = win_wburst & ~fbr_wsel;
 
 wire [15:0] scan_frames;
-wire        scan_accepted, scan_idle, scan_black, scan_rd_err, hdmi_done_lw, hdmi_nack_lw;
-lw_sync #(.W(2)) hdmi_st_sync(.clk(clk_lw), .d({hdmi_init_done, hdmi_init_nack}), .q({hdmi_done_lw, hdmi_nack_lw}));
+wire        scan_accepted, scan_idle, scan_black, scan_rd_err, hdmi_done_lw, hdmi_nack_lw, hdmi_fan_nack_lw;
+lw_sync #(.W(3)) hdmi_st_sync(.clk(clk_lw), .d({hdmi_init_done, hdmi_init_nack, hdmi_fan_nack}),
+                              .q({hdmi_done_lw, hdmi_nack_lw, hdmi_fan_nack_lw}));
 
 de25_fb_scan #(.SCR_LO(ASCAL_RAMBASE), .SCR_HI(ASCAL_RAMBASE + 3 * ASCAL_RAMSIZE), .TOP(DDR_WIN_HI), .OFS(DDR_WIN_OFS),
                .BURST(ASCAL_BURST)) fb_scan
@@ -1161,6 +1162,7 @@ de25_fb_regs fb_regs
 	.fb_height(fbr_height),
 	.fb_stride(fbr_stride),
 	.st_frames(scan_frames),
+	.st_fan_nack(hdmi_fan_nack_lw),
 	.st_nack(hdmi_nack_lw),
 	.st_done(hdmi_done_lw),
 	.st_scale(3'd0),             // the scaler scales
@@ -2401,6 +2403,7 @@ de25_hdmi_out #(.CLK_HZ(24_576_000)) hdmi_out
 	.int_n(hdmi_tx_int_n),
 	.init_done(hdmi_init_done),
 	.init_nack(hdmi_init_nack),
+	.fan_nack(hdmi_fan_nack),
 	.lw_clk(clk_lw),
 	.lw_rst(rst_lw),
 	.lw_ba(hdmi_ba),

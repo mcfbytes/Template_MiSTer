@@ -25,11 +25,16 @@
 // CONTRACT. The HDMI transmitter on the DE25-Nano (DESIGN.md 2.6): its I2C is on fabric pins, so the fabric
 // programs it from a fixed table: 24-bit RGB 4:4:4 in with separate syncs, HDMI mode, I2S audio 16-bit 48 kHz (N 6144;
 // CTS measured by the chip, 0x0A bit 7 = 0). Nothing else writes the chip (no host I2C on this board).
+// The same bus carries the board's fan controller, a TI AMC6821 at 0x2E (0x5C write; DE25-Nano user manual rev B,
+// Table 3-7), which nothing else configures either: from power-on it runs one fixed duty with no temperature loop.
+// The first walk after rst ends with N_FAN writes to it that start its stand-alone auto temperature-fan mode (the
+// curve lives in the chip and survives every later core load; only a power cycle clears it), CONF1 last.
 // - The video is registered twice on pclk, as sys_top.v's HDMI output; the second stage is the I/O cell's register
 //   (FAST_OUTPUT_REGISTER in the pin script). HDMI_TX_CLK is pclk_tx, pll_pix's second output: pclk delayed by
 //   de25/ip/make-ip.sh's PIX_TX_PS (later than the inverted pixel clock Buildroot's base image forwards, so its edge
 //   sits near the middle of the bus's window at the pins), from the PLL and not a LUT inversion.
-// - A WALK writes the whole table, entry by entry, each as START 0x72 reg value STOP. The first walk starts WAIT_CY clk
+// - A WALK writes the whole table, entry by entry, each as START 0x72 reg value STOP; the first walk after rst then
+//   writes the fan entries, each as START 0x5C reg value STOP, and later walks do not. The first walk starts WAIT_CY clk
 //   cycles (200 ms at 50 MHz by default) after rst, so the chip has left power-on. Register 0xBA (the input clock
 //   delay, table entry 38) takes the walk's BA value: lw_ba as last delivered when the walk starts, 0x60 (the table's)
 //   from reset. With no store to lw_ba or lw_rewalk and no INT, the bus carries exactly the table, once, then reads.
@@ -46,7 +51,9 @@
 //   next one: a change during a walk or readback lets it complete, bit for bit. Clearing lw_no_poll after RD_CY has
 //   passed starts a readback at the next idle cycle. A state outside the encoding returns to idle, the bus released.
 // - init_done / init_nack: clk levels (STATUS bits 7 and 8 of the scan-out block): done while the last walk is
-//   complete and none is running; nack, a walk byte was NACKed since rst (sticky to rst).
+//   complete and none is running; nack, a walk byte was NACKed since rst (sticky to rst). A fan entry's NACK sets
+//   fan_nack instead (STATUS bit 9, sticky to rst) and neither of these nor HDMI_ST's WALK NACK: no fan chip is no
+//   HDMI fault.
 // - lw_clk side (the scan-out block's clock): lw_ba, lw_no_int, lw_no_poll and a request count (one per lw_rewalk) cross
 //   to clk in one continuous lw_xfer; the status crosses back in another, and lw_stat is scan-out word 10:
 //   7:0 0x42, 15:8 0x3E, 23:16 0x9E (the last readback's bytes), 24 VALID (the last readback after the last walk
@@ -89,6 +96,7 @@ module de25_hdmi_out #(
 
 	output reg         init_done = 1'b0,
 	output reg         init_nack = 1'b0,
+	output reg         fan_nack  = 1'b0,    // a fan controller write was NACKed since rst
 
 	input  wire        lw_clk,
 	input  wire        lw_rst,
@@ -122,9 +130,11 @@ localparam QDIV = CLK_HZ / (I2C_HZ * 4);
 if (DEB_CY < 1) begin : deb_cy_below_1
 	de25_hdmi_out_DEB_CY_must_be_at_least_1 refused();
 end
-localparam N    = 54;
+localparam N_HDMI = 54;
+localparam N_FAN  = 10;
+localparam N      = N_HDMI + N_FAN;
 
-function automatic [15:0] entry(input [5:0] i);
+function automatic [15:0] entry(input [6:0] i);
 	case (i)
 		// Buildroot's de25_adv7513_init.v (after Main_MiSTer's hdmi_config_init): 1080p RGB 4:4:4 in, HDMI out
 		0: entry = 16'h98_03;  1: entry = 16'hD6_C0;  2: entry = 16'h41_10;  3: entry = 16'h9A_70;
@@ -144,6 +154,18 @@ function automatic [15:0] entry(input [5:0] i);
 		50: entry = 16'h07_01; 51: entry = 16'h08_22; 52: entry = 16'h09_0A;
 		// HDMI mode, unencrypted: the last write, as both sources end
 		53: entry = 16'hAF_06;
+		// the AMC6821 (TI SBAS386C): its auto temperature-fan mode, CONF1 last. Starting values, to tune on the board;
+		// raw remote = FPGA die + about 21 C (Terasic's board-information demo).
+		54: entry = 16'h04_88;   // CONF4: MODE = 1 (required)
+		55: entry = 16'h01_3F;   // CONF2: PWM and TACH on, TACH-MODE 1 (4-wire fan), interrupt enables as at power-on
+		56: entry = 16'h20_3D;   // FAN-CHAR: 40 kHz PWM, 2 s spin-up (Terasic's value)
+		57: entry = 16'h1C_00;   // PSV-Temp 0 C: the fan never stops
+		58: entry = 16'h21_4D;   // DCY-LOW-TEMP: 30% at or below the low temperatures
+		59: entry = 16'h25_8A;   // remote loop: from 68 C raw (~47 C die), 3.14 %/C, so 100% at ~90 C raw
+		60: entry = 16'h24_53;   // local loop: from 40 C board, 1.57 %/C
+		61: entry = 16'h23_D2;   // DCY-RAMP: ramp on, 4/256 per step, one step a second
+		62: entry = 16'h1A_64;   // remote THERM limit 100 C raw: full speed above it (CONF3 THERM-FAN-EN, 1 at power-on)
+		63: entry = 16'h00_79;   // CONF1: the faster of both loops, FAN-FAULT on, PWMINV 1 (Terasic's), START
 		default: entry = 16'h00_00;
 	endcase
 endfunction
@@ -152,7 +174,8 @@ localparam [2:0] S_WAIT = 0, S_START = 1, S_BIT = 2, S_STOP = 3, S_GAP = 4, S_ID
 reg  [2:0] st      = S_WAIT;
 reg [31:0] cnt     = 32'd0;
 reg  [1:0] q       = 2'd0;
-reg  [5:0] idx     = 6'd0;
+reg  [6:0] idx     = 7'd0;
+reg        fan_due = 1'b1;       // the next walk writes the fan entries: the first after rst
 reg  [1:0] byte_n  = 2'd0;
 reg  [3:0] bit_n   = 4'd0;
 reg        scl_oe  = 1'b0, sda_oe = 1'b0;
@@ -189,10 +212,11 @@ lw_xfer #(.W(14)) x_ctl(.s_clk(lw_clk), .s_go(1'b1), .s_d({lw_no_poll, lw_no_int
 wire  [7:0] ba_now = ctl_v ? ctl_q[7:0] : ba_nx;   // a walk starting now takes a word delivered now
 
 wire [15:0] et  = entry(idx);
-wire [15:0] e   = (et[15:8] == 8'hBA) ? {8'hBA, ba_w} : et;
+wire        fan = !job_rd && idx >= N_HDMI;   // the byte being sent is a fan controller write's
+wire [15:0] e   = (!fan && et[15:8] == 8'hBA) ? {8'hBA, ba_w} : et;
 wire  [7:0] rrg = (rd_i == 2'd0) ? 8'h42 : (rd_i == 2'd1) ? 8'h3E : 8'h9E;
 wire        rdb = job_rd && byte_n == 2'd3;   // the byte the chip sends
-wire  [7:0] cur = byte_n == 2'd0 ? 8'h72 : byte_n == 2'd1 ? (job_rd ? rrg : e[15:8]) :
+wire  [7:0] cur = byte_n == 2'd0 ? (fan ? 8'h5C : 8'h72) : byte_n == 2'd1 ? (job_rd ? rrg : e[15:8]) :
                   byte_n == 2'd2 ? (job_rd ? 8'h73 : e[7:0]) : 8'hFF;
 wire        int_lo = int_cnt == DEB_CY;
 wire        int_go = int_lo && hold_cnt == 0 && !no_int;   // an INT walk is due
@@ -200,7 +224,7 @@ wire        int_go = int_lo && hold_cnt == 0 && !no_int;   // an INT walk is due
 always @(posedge clk) begin
 	if (rst) begin
 		st <= S_WAIT; cnt <= 0; q <= 0; idx <= 0; byte_n <= 0; bit_n <= 0;
-		scl_oe <= 0; sda_oe <= 0; init_done <= 0; init_nack <= 0;
+		scl_oe <= 0; sda_oe <= 0; init_done <= 0; init_nack <= 0; fan_nack <= 0; fan_due <= 1;
 		job_rd <= 0; rd_i <= 0; rd_sh <= 0; rd_nk <= 0; r42 <= 0; r3e <= 0; r9e <= 0;
 		rd_valid <= 0; rd_nack <= 0; walk_nack <= 0; rd_due <= 0; walks <= 0;
 		ba_nx <= 8'h60; ba_w <= 8'h60; rq_done <= 0; rw_pend <= 0; int_cnt <= 0; hold_cnt <= 0; rd_tmr <= 0;
@@ -255,6 +279,7 @@ always @(posedge clk) begin
 					end
 					else if (!rdb && sda_s) begin
 						if (job_rd) rd_nk <= 1;
+						else if (fan) fan_nack <= 1;
 						else begin init_nack <= 1; walk_nack <= 1; end
 					end
 					3: begin
@@ -284,10 +309,11 @@ always @(posedge clk) begin
 				endcase
 				S_GAP: if (q == 2'd3) begin
 					if (!job_rd) begin
-						if (idx == N - 1) begin
+						if (idx == N - 1 || (idx == N_HDMI - 1 && !fan_due)) begin
 							st <= S_IDLE; init_done <= 1; walks <= walks + 4'd1; rd_due <= 1; hold_cnt <= HOLD_CY;
+							fan_due <= 0;
 						end
-						else begin idx <= idx + 6'd1; st <= S_START; end
+						else begin idx <= idx + 7'd1; st <= S_START; end
 					end
 					else if (rd_nk || rd_i == 2'd2) begin
 						st <= S_IDLE; rd_valid <= ~rd_nk; rd_nack <= rd_nk; rd_tmr <= RD_CY;

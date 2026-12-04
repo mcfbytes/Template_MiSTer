@@ -374,6 +374,11 @@ rest of the block.
   merge into it; one that arrives during a walk is held, and exactly one more walk runs after that walk's readback,
   with `BA` as stored last. `BA` stored without `REWALK` changes the chip at the next walk of any kind. Storing the
   value already there and `REWALK` walks again all the same.
+- **The fan controller.** The same bus carries the board's AMC6821 at `0x2E` (`0x5C` write). The first walk after
+  the audio domain's reset ends with its 10 writes (`de25_hdmi_out` entries 54 to 63, CONF1 last), which start the
+  chip's stand-alone auto temperature-fan mode; later walks skip them, and the chip keeps the curve across core
+  loads until a power cycle. A fan NACK sets STATUS bit 9 (sticky to reset) and nothing else: not bit 8, not
+  `WALK_NACK`. The values are starting points; polarity, remote-sensor offset and the minimum duty want the board.
 - **The readback** reads `0x42`, `0x3E` and `0x9E` (START `0x72` register, repeated START, `0x73`, one byte, NACK,
   STOP) after every walk, and about once a second when nothing else is due unless `NO_POLL` is set. A NACK ends it
   at once.

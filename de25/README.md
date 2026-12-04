@@ -393,6 +393,8 @@ STATUS bits, the bench arms and their limits.
 ## 9. The ADV7513 words
 
 The fabric sets up the ADV7513 itself, from a fixed table of 54 registers (RGB 4:4:4, HDMI mode, I2S 16-bit 48 kHz).
+The first walk after reset also starts the board's fan controller (an AMC6821 on the same I2C bus) in its own
+temperature-driven mode, so the fan follows the FPGA's temperature instead of the chip's fixed power-on duty.
 Main cannot write the chip; it gets two words of the scan-out page, present when `SHELL_CAPS` bit 4 is set. A host
 that knows only BR's scan-out block (version 3) is unaffected: `VERSION` stays 3, and BR's block reads 0 there.
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A bench ADV7513 on the I2C pins, as far as de25_hdmi_out uses it: the 7-bit address 0x39 (0x72 write, 0x73 read).
+// ADDR moves it, so a second instance at 0x2E stands in for the board's AMC6821 fan controller (writes only).
 // A write is START 0x72 reg value STOP; a read is START 0x72 reg, a repeated START, 0x73, one byte from the chip, the
 // master's NACK, STOP. Anything else this master must never do counts in perr: a START, repeated START or STOP inside
 // a byte; a repeated START other than after a two-byte write; a write of other than three bytes; a third byte in a read
@@ -8,7 +9,7 @@
 // only while nack_all is 0, and drives int_n low while irq is set; a write of 1s to 0x96 clears irq (the chip's
 // interrupt bits are cleared by writing 1 to them) unless int_stuck is set.
 `timescale 1ns/1ps
-module adv7513_model
+module adv7513_model #(parameter [6:0] ADDR = 7'h39)
 (
 	inout wire  scl,
 	inout wire  sda,
@@ -71,7 +72,7 @@ always @(negedge scl) begin
 			if (rb == 8) begin
 			case (bytec)
 				0: begin
-					sel = sh[7:1] == 7'h39 && !nack_all;
+					sel = sh[7:1] == ADDR && !nack_all;
 					rd  = sh[0];
 					if (rd && sel && !ptr_set) bad("a read with no register pointer set before the repeated START");
 				end
