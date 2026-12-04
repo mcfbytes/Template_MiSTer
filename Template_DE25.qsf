@@ -40,6 +40,8 @@ set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
 # Video, audio and DDR (ascal, the scan-out block, de25_hdmi_out, audio_out, ddr_axi4, the PLLs) with SHELL_CAPS bits
 # 1-4; without it the build is compile 1's shape (no picture, no DDR master).
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
+# ascal builds with OHRES 2048 (the output is 1920 wide); uncomment for upstream's 2304 (a custom mode of 2049-2304 pixels without pr)
+#set_global_assignment -name VERILOG_MACRO "MISTER_DE25_FULL_HRES=1"
 # Not on this board: MISTER_DUAL_SDRAM. MISTER_OCRAM* (the OCRAM mailbox, docs/DE25.md) needs MISTER_DE25_VIDEO.
 # The framework's other LW macros (Template.qsf) apply as they do there.
 

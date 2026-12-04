@@ -13,6 +13,7 @@ The framework also builds for the Terasic DE25-Nano: the files are in `de25/`, `
 edits in a few shared files that leave the DE10 build's text unchanged. [docs/DE25.md](docs/DE25.md) is the guide for
 porting a core and for writing HPS-side software against it; [de25/README.md](de25/README.md) is the builder's document
 (files, benches, clocks, video path, build). Nothing in it has run on a board yet.
+On the DE25-Nano `ascal` is built with `OHRES` 2048 (the output is 1920 wide, 4 M10K saved); `MISTER_DE25_FULL_HRES` keeps upstream's 2304.
 
 ## Source structure
 

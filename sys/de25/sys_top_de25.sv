@@ -2182,7 +2182,7 @@ always @(posedge clk_vid) begin
 end
 
 // ascal, upstream's file: its scratch at core address 0x1E00_0000 (CPU 0x9E00_0000, BR's mister-scaler region),
-// the burst one named parameter (ASCAL_BURST), the DE10's other generics
+// the burst one named parameter (ASCAL_BURST), OHRES 2048 (the output is 1920 wide; MISTER_DE25_FULL_HRES keeps upstream's 2304), the DE10's other generics
 ascal
 #(
 	.RAMBASE(ASCAL_RAMBASE),
@@ -2202,6 +2202,9 @@ ascal
 `endif
 `ifdef MISTER_DISABLE_DOWNSCALE
 	.DOWNSCALE(1'b0),
+`endif
+`ifndef MISTER_DE25_FULL_HRES
+	.OHRES(2048),
 `endif
 	.FRAC(8),
 	.N_BURST(ASCAL_BURST),
