@@ -285,12 +285,16 @@ Template uses it only as its PLL's reference), and the key debouncer (a sample e
   the core passes such a PLL's outputs through a `de25_clkgate` whose enable is a register on `CLK_50M`, set on its
   second edge (the gate's negative latch takes the asynchronous enable, as `gate_ddr`'s does). A core PLL at one of
   the bottom-edge IO96B sites keeps the `CLK_50M` rule above.
-- `HDMI_TX_CLK` is `pll_pix` outclk1, `make-ip.sh`'s `PIX_TX_PS` = 4840 ps after `clk_hdmi` (a time, the same for
-  both references; at a 2970 MHz VCO the IP's step is 42.09 ps and 4840 is 115 steps, 258.75 degrees): 180 degrees
-  (3367 ps) + 1473 ps. At 180 degrees compile 3 had the ADV7513's edge 1.78 ns before the middle of the pixel bus's
+- `HDMI_TX_CLK` is `pll_pix` outclk1, `make-ip.sh`'s `PIX_TX_PS` = 5008 ps after `clk_hdmi` (a time, the same for
+  both references; at a 2970 MHz VCO the IP's step is 42.09 ps and 5008 is 119 steps, 267.75 degrees): 180 degrees
+  (3367 ps) + 1641 ps. At 180 degrees compile 3 had the ADV7513's edge 1.78 ns before the middle of the pixel bus's
   window at the pins (worst of all corners: setup -0.531 ns at Slow 100C, hold +3.038 ns at Slow 0C, against
-  1.0/0.7 ns output delays); the later edge is held to 180 degrees + 0.8..1.5 ns, so 1473 ps is the last step
-  inside; compile 3 at 4840 ps met setup by +0.942 ns and hold by +1.565 ns in both reference variants against
+  1.0/0.7 ns output delays); the later edge is held to 180 degrees + 0.8..1.7 ns. Until 2026-12-06 the phase was
+  1473 ps (4840 ps), for `pll_pix` at `IOPLL_X63_Y0_N84`. A project with the fabric-side LPDDR4 gives that site to the
+  memory's controller and has `pll_pix` at `IOPLL_X63_Y0_N0`, where the forwarded clock arrives 0.16 ns earlier
+  against the data and 4840 ps missed setup by 0.018 ns; four steps later serves both sites (the PSX core's fits: at
+  N84 and 4840 ps setup +0.180 and hold +0.926 ns, at N0 and 5008 ps +0.160 and +0.882 ns);
+  compile 3 at 4840 ps met setup by +0.942 ns and hold by +1.565 ns in both reference variants against
   1.0/0.7 ns. `de25_lw.sdc`'s output delays are the ADV7513's setup 1.8 ns and hold 1.3 ns, another project's
   reading of the datasheet paired with its board sweep (de25-nano-debian, MIT: `fpga/constraints/hdmi_io.sdc:4-6,13-14`;
   we do not hold the sheet): on compile 3's paths they give +0.142 ns setup and +0.965 ns hold, by arithmetic, until

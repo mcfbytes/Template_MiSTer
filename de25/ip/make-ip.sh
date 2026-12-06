@@ -37,10 +37,12 @@
 #
 # PIX_TX_PS: HDMI_TX_CLK's phase, ps after clk_hdmi's rising edge, a TIME, so every REF_MHZ gets the same one; the
 # IP takes the nearest step of its VCO (2970 MHz at a 50 MHz reference: 1/8 VCO period = 42.09 ps). 3367 (180
-# degrees) + 1473 (35 steps): 115 steps = 4840.1 ps = 258.75 degrees. 180 degrees put the ADV7513's edge 1.78 ns
+# degrees) + 1641 (39 steps): 119 steps = 5008.4 ps = 267.75 degrees. 180 degrees put the ADV7513's edge 1.78 ns
 # before the middle of the pixel bus's window at the pins (compile 3, worst of all corners: setup -0.531, hold +3.038 ns);
-# the later edge is limited to 180 degrees + 0.8..1.5 ns, which de25/tools/lint-a5.sh (T) checks, here and in a fit.
-PIX_TX_PS=4840
+# the later edge is limited to 180 degrees + 0.8..1.7 ns, which de25/tools/lint-a5.sh (T) checks, here and in a fit.
+# One figure for pll_pix's two sites: IOPLL_X63_Y0_N84, and N0 in a project whose fabric memory takes N84 (there
+# 4840 ps, the figure until 2026-12-06, missed setup by 0.018 ns).
+PIX_TX_PS=5008
 set -eu
 prog=${0##*/}
 REF_MHZ=${1:-50}

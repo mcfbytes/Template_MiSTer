@@ -484,7 +484,7 @@ for port, p in sorted(pins.items(), key=lambda x: x[1]):
             err('(B) %s (PIN_%s): I/O standard %s, the baseline\'s %s' % (port, p, std_of(port), row['std']))
 
 # ---- (T) HDMI_TX_CLK's phase: pll_pix outclk1 PIX_TX_PS after clk_hdmi, inside the window de25/ip/make-ip.sh states
-TX_HALF_PS, TX_LO_PS, TX_HI_PS = 3367, 3367 + 800, 3367 + 1500
+TX_HALF_PS, TX_LO_PS, TX_HI_PS = 3367, 3367 + 800, 3367 + 1700
 mk = open(os.path.join(root, 'de25/ip/make-ip.sh')).read().splitlines()
 tx_defs = [l for l in mk if re.match(r'\s*PIX_TX_PS=', l)]
 tx_ps = None
@@ -493,7 +493,7 @@ if len(tx_defs) != 1 or not re.fullmatch(r'\s*PIX_TX_PS=(\d+)\s*', tx_defs[0]):
 else:
     tx_ps = int(tx_defs[0].split('=')[1])
     if not TX_LO_PS <= tx_ps <= TX_HI_PS:
-        err('(T) de25/ip/make-ip.sh: PIX_TX_PS %d ps is outside %d..%d (180 degrees + 0.8..1.5 ns)' % (tx_ps, TX_LO_PS, TX_HI_PS))
+        err('(T) de25/ip/make-ip.sh: PIX_TX_PS %d ps is outside %d..%d (180 degrees + 0.8..1.7 ns)' % (tx_ps, TX_LO_PS, TX_HI_PS))
 pix = [l for l in no_comment(mk) if re.search(r'\bmkpll\s+de25_pll_pix\b', l)]
 if len(pix) != 1 or not re.search(r'freqs="148\.5 148\.5@\$\{?PIX_TX_PS\}?ps"', pix[0]):
     err('(T) de25/ip/make-ip.sh: de25_pll_pix is not made once as "148.5 148.5@${PIX_TX_PS}ps" (found %s)' % (pix or 'none'))
@@ -578,7 +578,7 @@ if os.path.exists(fit):
                 err('(T) %s: no second output at 148.5 MHz with a phase in ps, or no VCO frequency, in the fit report '
                     '(outputs %s, VCO %s)' % (q['name'], outs, q.get('vco', '?')))
             elif not TX_LO_PS <= int(ph.group(1)) <= TX_HI_PS:
-                err('(T) %s: HDMI_TX_CLK fitted at %s ps, outside %d..%d (180 degrees + 0.8..1.5 ns)' % (
+                err('(T) %s: HDMI_TX_CLK fitted at %s ps, outside %d..%d (180 degrees + 0.8..1.7 ns)' % (
                     q['name'], ph.group(1), TX_LO_PS, TX_HI_PS))
             elif abs(int(ph.group(1)) - tx_ps) > 1e12 / vco / 16:
                 err('(T) %s: HDMI_TX_CLK fitted at %s ps, not PIX_TX_PS %d ps to the nearest step of %.1f ps (VCO %s): '

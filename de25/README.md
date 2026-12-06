@@ -353,7 +353,7 @@ generated for it, the SDC constrains V16 at it, and the manifest records it. Bef
 | PLL | output | VCO ÷ C | feeds |
 |---|---|---|---|
 | `pll_ddr` | 100 MHz | 3200 ÷ 32 | the DDR port, `ddr_axi4`, `ascal`'s memory side |
-| `pll_pix` | 148.5 MHz, twice | 2970 ÷ 20 | the HDMI pixel clock, and `HDMI_TX_CLK` 4840 ps later |
+| `pll_pix` | 148.5 MHz, twice | 2970 ÷ 20 | the HDMI pixel clock, and `HDMI_TX_CLK` 5008 ps later |
 | `pll_audio` | 24.5763 MHz | 2900 ÷ 118 | audio, the ADV7513's audio clock and I2C (24.576 is wanted: +11 ppm) |
 | core `pll` | 20 MHz (Template) | 3200 ÷ 160 | the core |
 
@@ -390,9 +390,10 @@ limit is `BASE + (HEIGHT + 1) × STRIDE + ceil(WIDTH × 4 ÷ N_BURST) × N_BURST
 `0xBF81_3400`.
 
 **The HDMI clock's phase.** The ADV7513 samples the pixel bus on `HDMI_TX_CLK`, a second output of `pll_pix`
-4840 ps after the pixel clock: 180 degrees (3367 ps) plus 1473 ps. COMPILE: at 180 degrees compile 3 missed setup by
-0.531 ns; at 4840 ps it met setup by 0.942 ns and hold by 1.565 ns. `lint-a5.sh` (T) keeps the phase inside
-180 degrees + 0.8 to 1.5 ns.
+5008 ps after the pixel clock: 180 degrees (3367 ps) plus 1641 ps. COMPILE: at 180 degrees compile 3 missed setup by
+0.531 ns. One figure serves both sites `pll_pix` can have: `IOPLL_X63_Y0_N84`, and `IOPLL_X63_Y0_N0` in a project
+that gives N84 to the fabric-side LPDDR4's controller (`DDRAM2`, [docs/DE25.md](../docs/DE25.md)). `lint-a5.sh` (T)
+keeps the phase inside 180 degrees + 0.8 to 1.7 ns.
 
 [CLAUDE.md](CLAUDE.md), "The video path", holds the rest: `ddr_axi4`'s parameters and clock limits, `DDR_STAT`, the
 STATUS bits, the bench arms and their limits.
