@@ -33,8 +33,8 @@ shell() {
 split() {
 	iverilog -g2012 -s ddram_split_tb -o "$O/$1.vvp" tb/de25/ddram_split_tb.sv "$2" > "$O/$1.err" 2>&1
 }
-# green LOG: the verdict line is PASS and nothing failed before it
-green() { [ "$(tail -n 1 "$1")" = PASS ] && ! grep -q '^FAIL\|VIOLATION\|MISMATCH\|^TIMEOUT' "$1"; }
+# green LOG: the verdict line is PASS (the last line but for vvp's own "$finish called" notice) and nothing failed
+green() { [ "$(grep -v '\$finish called' "$1" | tail -n 1)" = PASS ] && ! grep -q '^FAIL\|VIOLATION\|MISMATCH\|^TIMEOUT' "$1"; }
 
 bad=0
 for arm in $ARMS; do
