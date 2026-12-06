@@ -369,6 +369,13 @@ puts it at an HVIO site (bank 6, where `pll_ddr` is), give it emu's `PLL_REFCLK`
 PLL never locked (the PSX core's video clock ran free near 20 MHz); on `PLL_REFCLK` it locked on every load.
 [CLAUDE.md](CLAUDE.md), "Clocks and resets", has the detail.
 
+**A second rate for that clock.** No IOPLL here can be retuned, so a core that switches a clock between two rates
+(the PSX core's NTSC and PAL video clocks) lists the second rate in `de25/vid_alt_mhz`. `make-ip.sh` then also makes
+`de25_pll_vid_alt` and `de25_clkmux`, the clock-control block with two inputs and a glitch-free select. The core's
+module puts the selector after the two PLLs, in place of the clock gate (its `ena` is the gate's). Give the second
+PLL a site in the qsf: left to itself the fitter took one in bank 3A, which changes the HPS IO hash (COMPILE, the PSX
+core, 2026-12-06; both free bank-6 sites fit). BOARD: not yet run.
+
 What still runs at V16's own rate: the shell, the LW window, the core's `CLK_50M` (a core that clocks logic from it
 directly sees 100 MHz in a 100 MHz image), and the key debouncer.
 

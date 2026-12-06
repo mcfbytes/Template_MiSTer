@@ -21,7 +21,7 @@ for q in qips:
             out.append('ip file: %s' % path)
         elif m.group(1) in ('SYSTEMVERILOG_FILE', 'VERILOG_FILE'):
             srcs.append(path)
-CLOCKISH = re.compile(r'(clkgate|clkctrl|clk_gate|iopll|_pll$|^pll$|altera_pll|fpll)', re.I)
+CLOCKISH = re.compile(r'(clkgate|clkmux|clkctrl|clk_gate|iopll|_pll$|^pll$|altera_pll|fpll)', re.I)
 INST = re.compile(r'^\s*(\w+)\s*(#\s*\(.*?\)\s*)?(\w+)\s*\(', re.M | re.S)
 KEYWORDS = {'module', 'if', 'for', 'case', 'always', 'assign', 'initial', 'function', 'task', 'begin', 'else'}
 for f in srcs:

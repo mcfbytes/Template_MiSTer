@@ -24,6 +24,7 @@
 #                                is what the build reports
 #   de25_pll_core   CORE_MHZ     the core's `pll` (de25/rtl/pll.sv wraps it)
 #   de25_pll_vid    de25/vid_mhz a core's second PLL, only when that file exists (the core's own module wraps it)
+#   de25_pll_vid_alt  de25/vid_alt_mhz  a second fixed rate for that clock, only when that file exists (below)
 #
 # de25_clkgate: one clock input through an Agilex 5 clock-control block with a clock enable (intelclkctrl,
 # "Clock Control Altera IP"): ports inclk, ena (active high), outclk. de25_top puts each fabric clock pin that feeds
@@ -34,6 +35,14 @@
 #   ENABLE_TYPE 1           "Root Level": the gate at the clock network's root, so the whole network is stopped
 #   ENABLE_REGISTER_TYPE 1  "Negative Latch": the enable is latched while the clock is low, so the asynchronous
 #                           enable cannot make a runt pulse (root-level gating requires it)
+#
+# de25_clkmux (only with de25/vid_alt_mhz): the same IP with two clock inputs, for a core that switches its second
+# clock between two fixed rates, since no IOPLL here can be retuned: ports inclk0x, inclk1x, clkselect (1 = inclk1x),
+# ena, outclk. It takes the place of that clock's de25_clkgate (the same enable settings).
+#   NUM_CLOCKS 2                 two inputs
+#   GLITCH_FREE_SWITCHOVER true  the select is taken into each input's own domain and the output stops low between
+#                                the two, so clkselect may be asynchronous and no runt pulse reaches the core; the
+#                                IP builds this from a few registers and gates ahead of the clock-control block
 #
 # PIX_TX_PS: HDMI_TX_CLK's phase, ps after clk_hdmi's rising edge, a TIME, so every REF_MHZ gets the same one; the
 # IP takes the nearest step of its VCO (2970 MHz at a 50 MHz reference: 1/8 VCO period = 42.09 ps). 3367 (180
@@ -108,6 +117,25 @@ if [ -s de25/vid_mhz ]; then
 		case $f in ''|*[!0-9.]*) echo "$prog: de25/vid_mhz entry '$f' is not a frequency in MHz" >&2; exit 1;; esac
 	done
 	mkpll de25_pll_vid
+fi
+# a second fixed rate for that clock (the PSX core's PAL video clock): de25/vid_alt_mhz, the same form, and the
+# two-input selector de25_clkmux (above) that the core's module puts after the two PLLs
+if [ -s de25/vid_alt_mhz ]; then
+	[ -s de25/vid_mhz ] || { echo "$prog: de25/vid_alt_mhz without de25/vid_mhz" >&2; exit 1; }
+	freqs=$(cat de25/vid_alt_mhz)
+	for f in $freqs; do
+		case $f in ''|*[!0-9.]*) echo "$prog: de25/vid_alt_mhz entry '$f' is not a frequency in MHz" >&2; exit 1;; esac
+	done
+	mkpll de25_pll_vid_alt
+	ip-deploy --component-name=intelclkctrl --output-name=de25_clkmux --output-directory=de25/ip \
+		--family="Agilex 5" --part=A5EB013BB23BE4SCS \
+		--component-parameter=NUM_CLOCKS=2 \
+		--component-parameter=GLITCH_FREE_SWITCHOVER=true \
+		--component-parameter=ENABLE=true \
+		--component-parameter=ENABLE_TYPE=1 \
+		--component-parameter=ENABLE_REGISTER_TYPE=1
+	[ -f de25/ip/de25_clkmux.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/de25_clkmux.ip" >&2; exit 1; }
+	echo "$prog: de25/ip/de25_clkmux.ip written"
 fi
 
 # de25_emif_b (only when the project lists it): the fabric-side LPDDR4's EMIF, "External Memory Interfaces
