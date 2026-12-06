@@ -272,6 +272,19 @@ Template uses it only as its PLL's reference), and the key debouncer (a sample e
   `pll_pix` 2970/20 = 148.5 MHz on both outputs, `pll_audio` 2900/118 = 24.5763 MHz (+11 ppm), the core's `pll` 3200/160
   = 20 MHz. Each IOPLL cell is `<instance>|de25_pll_<name>| tennm_ph2_iopll`, the names the qsf's location assignments
   use.
+- **A core's PLL at an HVIO site takes `PLL_REFCLK`, not `CLK_50M`.** emu has two DE25 ports for it: `PLL_REFCLK`
+  (`clk_br`: V16 from user mode and through every warm reboot) and `PLL_REFRST` (`rst_pllddr`), the pair `pll_ddr`
+  runs on. The PSX core's second PLL (its `de25/rtl/pll2.sv` around `de25_pll_vid`, `de25/vid_mhz`) sits at
+  `IOPLL_X106_Y2_N346`, an HVIO fabric-feeding IOPLL in bank 6F, the type of `pll_ddr`'s site. On `CLK_50M` with the
+  core `pll`'s `por` rule that IOPLL never locked on the board: its output ran free near 20 MHz and moved 0.16%
+  between 100 ms windows, while `pll_pix`, `pll_audio` and the core's `pll` locked. On `PLL_REFCLK` and `PLL_REFRST`
+  it locked on every load on the bench (2026-12-05), and again after a reset pulse. Altera's rule is that every IOPLL
+  reference is stable and free-running when configuration starts, because the I/O manager calibrates the PLL then
+  (Agilex 5 Clocking and PLL User Guide, PLL calibration). `clk_br` starts at user mode, which the board shows is
+  soon enough; `CLK_50M` starts at the release, seconds later. Stage 2 must still have no edge before the release:
+  the core passes such a PLL's outputs through a `de25_clkgate` whose enable is a register on `CLK_50M`, set on its
+  second edge (the gate's negative latch takes the asynchronous enable, as `gate_ddr`'s does). A core PLL at one of
+  the bottom-edge IO96B sites keeps the `CLK_50M` rule above.
 - `HDMI_TX_CLK` is `pll_pix` outclk1, `make-ip.sh`'s `PIX_TX_PS` = 4840 ps after `clk_hdmi` (a time, the same for
   both references; at a 2970 MHz VCO the IP's step is 42.09 ps and 4840 is 115 steps, 258.75 degrees): 180 degrees
   (3367 ps) + 1473 ps. At 180 degrees compile 3 had the ADV7513's edge 1.78 ns before the middle of the pixel bus's
@@ -420,6 +433,12 @@ rest of the block.
 
 ## Open items
 
+- The IOPLLs on `CLK_50M` (`pll_pix`, `pll_audio`, the core's `pll`) take a reference that starts at the release,
+  outside Altera's rule that a reference runs when configuration starts. They locked in every load on record but
+  one: on 2026-12-05 one load showed all three unlocked (VCOs near 1.0 GHz, lock never seen), on a boot where the
+  host had loaded twice 25 ms apart and which later panicked; twelve loads after a power cycle did not repeat it.
+  Moving them to `PLL_REFCLK` with gated outputs would put every PLL inside the rule; a core's SDRAM clock phase
+  against a gated clock must then be measured again. No PLL's lock is reported to the host.
 - No write fence on `vbuf`: the scaler's writes stay in its scratch by `ascal`'s arithmetic (the generics
   check in the bench wrapper, `ascal_ddr`'s measurement, the top bench's scratch rule), not by construction;
   `ddr_axi4`'s window reaches only tiles reserved from Linux.
@@ -459,6 +478,7 @@ rest of the block.
 - P: `sys/ocram_axi.sv` `LW_OCRAM_AXI_HI` (`16'hFFFF` on the DE10, `16'h0000` here) and its AxPROT non-secure here;
   `sys/hps_ocram_master.sv` holds the RUN edge through the HPS reset; `sys/ocram_cfg.vh` `OCRAM_FIO_SELS` `0111` with
   `MISTER_OCRAM_UIO` (one osd). `tb/offstate.sh` checks the DE10 text of L, N, O (and J, K).
+- Q: `sys/emu_ports.vh` has ports more under `MISTER_DE25`: `PLL_REFCLK` and `PLL_REFRST` (Clocks and resets).
 - Not edited, listed: `rtl/lfsr.v` (the Template core's) is a free-running `lcell` ring oscillator: it runs
   from configuration, before the release, which the gates cannot stop; it is the core's text, not the shell's.
 
@@ -474,7 +494,9 @@ rest of the block.
    it with a module of the same name and ports around `de25_pll_core`, the IOPLL make-ip.sh generates (as
    `de25/rtl/pll.sv` does for the Template's one 20 MHz output); its frequencies are `de25/core_mhz` (make-ip.sh's
    `CORE_MHZ`, `F@Pps` for a phase). Its reference is `CLK_50M` (V16), gated until the release; build.sh generates it
-   for `DE25_REFCLK_MHZ`. Each extra PLL of the core needs a location assignment outside bank 3A. MiSTer's
+   for `DE25_REFCLK_MHZ`. Each extra PLL of the core needs a location assignment outside bank 3A; a second PLL
+   (`de25/vid_mhz`) at an HVIO site takes `PLL_REFCLK` and `PLL_REFRST` and gates its outputs (Clocks and resets).
+   MiSTer's
    `rtl/dpram.vhd` wrappers: list `de25/rtl/ram_a5.{vhd,sv}` instead.
 3. Run `de25/tools/lint-a5.sh`: no `altsyncram`, `altddio_*` or `cyclonev_*`; no register declared with an
    initial value inside an `always` block; no true-dual-port RAM on two clocks.

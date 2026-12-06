@@ -7,14 +7,15 @@ rules a core author must follow, and how to build and check. The first sections 
 FPGAs; later sections go deeper. The dense, exact reference (flag lists, invariants, file-by-file facts, lint rule
 letters) is [CLAUDE.md](CLAUDE.md) in this directory.
 
-**Where things stand.** Nothing in this framework has run on a DE25-Nano board yet. Claims about behaviour are
-marked:
+**Where things stand.** The framework first ran on a DE25-Nano on 2026-12-04; most of this guide was written before
+that, and its UNMEASURED marks have not all been revisited. Claims about behaviour are marked:
 
 - **COMPILE**: a Quartus Prime Pro 26.3 compile of this framework reported it ("compile 3" names the third such
   compile whose reports are cited).
 - **BENCH**: a simulation bench in `tb/de25/` shows it. Anyone can re-run it.
 - **COMPUTED**: arithmetic from numbers in the scripts.
 - **UNMEASURED**: a fact about the real board that nobody has checked here yet.
+- **BOARD**: seen on a DE25-Nano on the bench.
 
 ## Contents
 
@@ -358,6 +359,12 @@ generated for it, the SDC constrains V16 at it, and the manifest records it. Bef
 
 Every PLL takes a gated copy of V16, never the pin: the V16 pad can drive only two clock loads (COMPILE: compile 3's
 first try failed, Error 24419, when it drove three). Each PLL has a fixed site in the qsf.
+
+**A core's extra PLL.** A core whose clocks one PLL cannot make lists a second one in `de25/vid_mhz`. If the fitter
+puts it at an HVIO site (bank 6, where `pll_ddr` is), give it emu's `PLL_REFCLK` and `PLL_REFRST` instead of
+`CLK_50M`, and gate its outputs until `CLK_50M` runs. BOARD: on `CLK_50M`, which starts only at the release, such a
+PLL never locked (the PSX core's video clock ran free near 20 MHz); on `PLL_REFCLK` it locked on every load.
+[CLAUDE.md](CLAUDE.md), "Clocks and resets", has the detail.
 
 What still runs at V16's own rate: the shell, the LW window, the core's `CLK_50M` (a core that clocks logic from it
 directly sees 100 MHz in a 100 MHz image), and the key debouncer.

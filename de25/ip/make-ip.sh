@@ -23,6 +23,7 @@
 #                                it exactly, so the IP's actual frequency (its .ip, gui_actual_output_clock_frequency0)
 #                                is what the build reports
 #   de25_pll_core   CORE_MHZ     the core's `pll` (de25/rtl/pll.sv wraps it)
+#   de25_pll_vid    de25/vid_mhz a core's second PLL, only when that file exists (the core's own module wraps it)
 #
 # de25_clkgate: one clock input through an Agilex 5 clock-control block with a clock enable (intelclkctrl,
 # "Clock Control Altera IP"): ports inclk, ena (active high), outclk. de25_top puts each fabric clock pin that feeds
@@ -96,6 +97,16 @@ freqs=100;       mkpll de25_pll_ddr
 freqs="148.5 148.5@${PIX_TX_PS}ps"; mkpll de25_pll_pix
 freqs=24.576;    mkpll de25_pll_audio
 freqs=$CORE_MHZ; mkpll de25_pll_core
+# a core's second PLL, when it has a clock no output of de25_pll_core can make (one VCO): de25/vid_mhz, a list as
+# CORE_MHZ, read here (build.sh passes only CORE_MHZ). At an HVIO site it takes emu's PLL_REFCLK and PLL_REFRST
+# (sys/emu_ports.vh), and the core gates its outputs until CLK_50M runs (the PSX core's de25/rtl/pll2.sv).
+if [ -s de25/vid_mhz ]; then
+	freqs=$(cat de25/vid_mhz)
+	for f in $freqs; do
+		case $f in ''|*[!0-9.]*) echo "$prog: de25/vid_mhz entry '$f' is not a frequency in MHz" >&2; exit 1;; esac
+	done
+	mkpll de25_pll_vid
+fi
 
 # the reference the PLLs were made for: de25.sdc constrains V16 at it, build.sh's manifest step records it as refclk_hz
 echo "$REF_MHZ" > de25/ip/refclk_mhz

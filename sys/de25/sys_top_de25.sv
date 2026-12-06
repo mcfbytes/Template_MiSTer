@@ -507,6 +507,9 @@ de25_rst_sync rst50_sync(.clk(clk50), .src(fab_src), .q(rst_50));
 de25_rst_sync rstsys_sync(.clk(clk_sys), .src(fab_src), .q(rst_sys));
 de25_rst_sync rstvid_sync(.clk(clk_vid), .src(fab_src), .q(rst_vid));
 de25_rst_sync rstram_sync(.clk(ram_clk), .src(fab_src), .q(rst_ram));
+// The reset of every IOPLL whose reference is clk_br: pll_ddr, and a core PLL on emu's PLL_REFCLK.
+wire rst_pllddr;
+de25_rst_sync rstpllddr_sync(.clk(clk_br), .src(ninit_done), .q(rst_pllddr));
 `ifdef MISTER_DE25_VIDEO
 // pll_pix and pll_audio take clk50 as their reference (stage 2's gated V16), so it starts at the release: their reset
 // (rst_pllref) is pll_rst, the stage-2 gate's own enable, released on the third edge of that reference, so each IOPLL
@@ -517,9 +520,8 @@ de25_rst_sync rstram_sync(.clk(ram_clk), .src(fab_src), .q(rst_ram));
 // reset (rst_pllddr) is ninit_done through a de25_rst_sync on clk_br: the same rule as rst_pllref, and never
 // h2f_reset, so the port's clock runs through a warm reboot. A warm reboot resets every domain with its clock
 // running, and each domain's reset also holds until its PLL has locked.
-wire rst_port, rst_pllref, rst_pllddr;
+wire rst_port, rst_pllref;
 de25_rst_sync rstpll_sync(.clk(clk50), .src(pll_rst), .q(rst_pllref));
-de25_rst_sync rstpllddr_sync(.clk(clk_br), .src(ninit_done), .q(rst_pllddr));
 de25_rst_sync rstport_sync(.clk(clk_ddr_f), .src(ninit_done | ~hps_rst_n | ~ddr_locked), .q(rst_port));
 // rst_ddr also holds while rst_lw does: the clients' reset requests (reset_req, on clk_lw) are established, so
 // ddr_axi4 never leaves reset reading reset_req's power-up value through rrv_sync
@@ -2630,6 +2632,8 @@ assign SDRAM_nCS2 = ~SDRAM_nCS;
 emu emu
 (
 	.CLK_50M(clk50),
+	.PLL_REFCLK(clk_br),
+	.PLL_REFRST(rst_pllddr),
 	.RESET(reset),
 	// HPS_BUS[383:46]: the LW window's clk_sys lines (lw_sys_window's hps_lw; bit map: docs/LW_BRIDGE.md)
 	.HPS_BUS({lw_bus, f1, hdmi_tx_vs,
