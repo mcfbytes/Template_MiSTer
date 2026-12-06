@@ -50,6 +50,12 @@
 
 module de25_fb_regs
 (
+`ifdef MISTER_DE25_PROBE
+	input  wire [159:0] st_probe,  // bench: words 11 to 15, low word first (on clk)
+	output wire   [7:0] probe_ctl, // bench: word 11's stored byte 0, reset 0
+	input  wire [191:0] st_vbp,    // bench: words 16 to 21, low word first (on clk)
+	output reg          vbp_clr,   // bench: a store to word 16 changes it
+`endif
 	input  wire        clk,          // clk_lw
 	input  wire        rst,          // synchronous to clk: the window domain's reset (rst_lw)
 
@@ -95,6 +101,10 @@ reg  [7:0] stride_q;     // stride bits 15:8
 reg  [1:0] sticky_q;     // {read error, underrun}
 reg  [7:0] hba_q;        // HDMI_CTL 7:0
 reg  [1:0] hmode_q;      // HDMI_CTL 18:17
+`ifdef MISTER_DE25_PROBE
+reg  [7:0] pctl_q;
+assign probe_ctl = pctl_q;
+`endif
 
 wire [3:0] wword = waddr[5:2];
 wire       wtop  = (waddr[11:6] == 6'd0);   // the sixteen words; the rest of the page ignores stores
@@ -112,9 +122,16 @@ always @(posedge clk) begin
 		hba_q     <= 8'h60;
 		hmode_q   <= 2'b00;
 		hdmi_rewalk <= 1'b0;
+`ifdef MISTER_DE25_PROBE
+		pctl_q    <= 8'd0;
+		vbp_clr   <= 1'b0;
+`endif
 	end
 	else begin
 		hdmi_rewalk <= write && wtop && wword == 4'd8 && be[2] && wdata[16];
+`ifdef MISTER_DE25_PROBE
+		if (write && waddr[11:2] == 10'd16) vbp_clr <= ~vbp_clr;
+`endif
 		if (write && wtop) case (wword)
 			4'd2: if (be[0]) ctrl_q <= wdata[0];
 			4'd3: begin
@@ -136,6 +153,9 @@ always @(posedge clk) begin
 				if (be[0]) hba_q <= wdata[7:0];
 				if (be[2]) hmode_q <= wdata[18:17];
 			end
+`ifdef MISTER_DE25_PROBE
+			4'd11: if (be[0]) pctl_q <= wdata[7:0];
+`endif
 			default: ;
 		endcase
 		// write 1 to clear, and an event in the same cycle wins
@@ -157,8 +177,19 @@ always @(*) begin
 		4'd8: rdata = {13'd0, hmode_q, 9'd0, hba_q};
 		4'd9: rdata = {st_frames, 6'd0, st_fan_nack, st_nack, st_done, st_scale, st_accepted, st_idle, sticky_q};
 		4'd10: rdata = st_hdmi;
+`ifdef MISTER_DE25_PROBE
+		4'd11: rdata = st_probe[31:0];
+		4'd12: rdata = st_probe[63:32];
+		4'd13: rdata = st_probe[95:64];
+		4'd14: rdata = st_probe[127:96];
+		4'd15: rdata = st_probe[159:128];
+`endif
 		default: rdata = 32'd0;
 	endcase
+`ifdef MISTER_DE25_PROBE
+	else if (raddr[11:4] == 8'd4) rdata = st_vbp[{raddr[3:2], 5'd0} +: 32];
+	else if (raddr[11:3] == 9'd10) rdata = raddr[2] ? st_vbp[191:160] : st_vbp[159:128];
+`endif
 end
 
 assign fb_show   = ctrl_q;

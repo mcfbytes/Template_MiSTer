@@ -1263,8 +1263,32 @@ de25_fb_scan #(.SCR_LO(ASCAL_RAMBASE), .SCR_HI(ASCAL_RAMBASE + 3 * ASCAL_RAMSIZE
 	.oob(ddr_oob)
 );
 
+`ifdef MISTER_DE25_PROBE
+// bench: words 11-15 = emu's low word, clk_ddr_f, clk_hdmi, clk_audio, emu's high word; word 11's store = probe_ctl
+wire [63:0] probe_emu;
+wire  [7:0] probe_ctl;       // bit 0: emu's PROBE_CTL (the core's choice), bit 1: pll_audio's reset
+wire [31:0] probe_ddr, probe_pix, probe_aud;
+// bench: words 16-21 = the scaler's read timing (de25_vbuf_probe, clk_ddr_f); a store to word 16 clears it
+wire         vbp_clr;
+wire  [31:0] vbp_n = ({18'd0, fbr_width, 2'b00} + ASCAL_BURST - 1) / ASCAL_BURST;   // bursts per line
+wire [191:0] vbp_w;
+reg  [191:0] vbp_s, vbp_lw;
+always @(posedge clk_lw) {vbp_lw, vbp_s} <= {vbp_s, vbp_w};
+de25_vbuf_probe vbuf_probe(.clk(clk_ddr_f), .rst(rst_ddr), .address(vbuf_address), .read(vbuf_read),
+                           .waitrequest(vbuf_waitrequest), .burstcount(vbuf_burstcount),
+                           .line_bursts(vbp_n[7:0]),
+                           .readdatavalid(vbuf_readdatavalid), .clr_tgl(vbp_clr),
+                           .w_max(vbp_w[31:0]), .w_min(vbp_w[63:32]), .w_avg(vbp_w[95:64]), .w_span(vbp_w[127:96]),
+                           .w_slow(vbp_w[159:128]), .w_lines(vbp_w[191:160]));
+`endif
 de25_fb_regs fb_regs
 (
+`ifdef MISTER_DE25_PROBE
+	.st_probe({probe_emu[63:32], probe_aud, probe_pix, probe_ddr, probe_emu[31:0]}),
+	.probe_ctl(probe_ctl),
+	.st_vbp(vbp_lw),
+	.vbp_clr(vbp_clr),
+`endif
 	.clk(clk_lw),
 	.rst(rst_lw),
 	.raddr(lw_raddr),
@@ -2131,6 +2155,12 @@ de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), 
 de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
                          .locked(pix_locked));
 `endif
+// Bench: PROBE_CTL bit 1 holds pll_audio in reset. Without the macro the reset reads as the clean branch's.
+`ifdef MISTER_DE25_PROBE
+`define DE25_AUD_HOLD | probe_ctl[1]
+`else
+`define DE25_AUD_HOLD
+`endif
 `ifdef DE25_LP4B_PINS
 // The memory's controller takes pll_pix's IOPLL, pll_pix takes pll_audio's, and pll_audio goes to an HVIO IOPLL. An
 // IOPLL there locks only on a reference that runs from user mode (de25/CLAUDE.md, Clocks and resets): clk_br. Its
@@ -2138,9 +2168,14 @@ de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), 
 // take the one a core's PLL in bank 6F can reach (the PSX core's gate_vid then has no site).
 wire rst_pllaud;
 de25_rst_sync rstpllaud_sync(.clk(clk_br), .src(pll_rst), .q(rst_pllaud));
-de25_pll_audio pll_audio(.refclk(clk_br), .rst(rst_pllaud), .outclk_0(clk_audio), .locked(aud_locked));
+de25_pll_audio pll_audio(.refclk(clk_br), .rst(rst_pllaud `DE25_AUD_HOLD), .outclk_0(clk_audio), .locked(aud_locked));
 `else
-de25_pll_audio pll_audio(.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_audio), .locked(aud_locked));
+de25_pll_audio pll_audio(.refclk(clk50), .rst(rst_pllref `DE25_AUD_HOLD), .outclk_0(clk_audio), .locked(aud_locked));
+`endif
+`ifdef MISTER_DE25_PROBE
+de25_fmeter pr_ddr(.clk(clk50), .clk_x(clk_ddr_f), .locked(ddr_locked), .stat(probe_ddr[31:28]), .win(probe_ddr[27:20]), .cnt(probe_ddr[19:0]));
+de25_fmeter pr_pix(.clk(clk50), .clk_x(clk_hdmi),  .locked(pix_locked), .stat(probe_pix[31:28]), .win(probe_pix[27:20]), .cnt(probe_pix[19:0]));
+de25_fmeter pr_aud(.clk(clk50), .clk_x(clk_audio), .locked(aud_locked), .stat(probe_aud[31:28]), .win(probe_aud[27:20]), .cnt(probe_aud[19:0]));
 `endif
 
 wire [23:0] vga_data_sl;
@@ -2978,6 +3013,10 @@ assign SDRAM_nCS2 = ~SDRAM_nCS;
 
 emu emu
 (
+`ifdef MISTER_DE25_PROBE
+	.PROBE_STATUS(probe_emu),
+	.PROBE_CTL(probe_ctl),
+`endif
 	.CLK_50M(clk50),
 	.PLL_REFCLK(clk_br),
 	.PLL_REFRST(rst_pllddr),
