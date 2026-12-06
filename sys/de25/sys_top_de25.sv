@@ -57,6 +57,24 @@
 `endif
 `endif
 
+// The fabric-side LPDDR4 (bank B). MISTER_DE25_DDRAM2: the core's DDRAM2 port is on it (and the core is held in
+// reset until it serves). MISTER_DE25_DDRAM2_CPU: the HPS-to-FPGA bridge window is it. Either one builds it.
+// MISTER_DE25_DDRAM2_FB (with DDRAM2): the core's FB_BASE is a DDRAM2 address. The bench probe brings its own.
+`ifdef MISTER_DE25_DDRAM2
+`define DE25_LP4B
+`endif
+`ifdef MISTER_DE25_DDRAM2_CPU
+`define DE25_LP4B
+`define DE25_LP4B_H2F
+`endif
+`ifdef DE25_LP4B
+`define DE25_LP4B_PINS
+`endif
+`ifdef MISTER_DE25_LP4B_PROBE
+`define DE25_LP4B_PINS
+`define DE25_LP4B_H2F
+`endif
+
 module sys_top_de25
 #(
 	parameter [20:0] INIT_HOLD = 21'd1999999,  // clk_lw cycles of core reset after the release, less one
@@ -233,6 +251,40 @@ module sys_top_de25
 	output wire         HDMI_SCLK,
 	output wire         HDMI_LRCLK,
 	output wire         HDMI_I2S
+`ifdef DE25_LP4B_PINS
+	// the fabric-side LPDDR4 (bank B, I/O bank 2A): de25_lp4b's, or the bench's de25_lp4b_probe's
+	,
+	input  wire         LPDDR4B_REFCLK_p,
+	output wire         LPDDR4B_CS_n,
+	output wire   [5:0] LPDDR4B_CA,
+	output wire         LPDDR4B_CK,
+	output wire         LPDDR4B_CK_n,
+	output wire         LPDDR4B_CKE,
+	inout  wire   [3:0] LPDDR4B_DM,
+	inout  wire  [31:0] LPDDR4B_DQ,
+	inout  wire   [3:0] LPDDR4B_DQS,
+	inout  wire   [3:0] LPDDR4B_DQS_n,
+	output wire         LPDDR4B_RESET_n,
+	input  wire         LPDDR4B_RZQ
+`endif
+`ifdef DE25_LP4B_H2F
+	// the bridge's memory port (de25_top's de25_h2f_ram), on clk_br
+	,
+	output wire         h2f_ram_en,
+	input  wire  [26:0] h2f_ram_address,
+	input  wire   [7:0] h2f_ram_burstcount,
+	output wire         h2f_ram_waitrequest,
+	output wire  [63:0] h2f_ram_readdata,
+	output wire         h2f_ram_readdatavalid,
+	input  wire         h2f_ram_read,
+	input  wire  [63:0] h2f_ram_writedata,
+	input  wire   [7:0] h2f_ram_byteenable,
+	input  wire         h2f_ram_write
+`endif
+`ifdef MISTER_DE25_DDRAM2_CPU
+	,
+	input  wire         h2f_ram_nr_ev    // clk_br, one cycle: the bridge answered an access without the memory
+`endif
 );
 
 // ascal's scratch and ddr_axi4's window (core byte addresses; CPU = core + DDR_WIN_OFS): ascal uses three buffers
@@ -1045,11 +1097,55 @@ always @(posedge clk_lw) begin
 	end
 end
 
+// The fabric-side memory's status for the shell page (clk_br): SHELL_STAT's two bits and CRAM_STAT.
+wire        cram_clr;
+`ifdef MISTER_DE25_DDRAM2_FB
+`ifndef MISTER_DE25_DDRAM2
+MISTER_DE25_DDRAM2_FB_needs_MISTER_DE25_DDRAM2 de25_ddram2_fb_guard();
+`endif
+`endif
+`ifdef DE25_LP4B
+`ifndef MISTER_DE25_VIDEO
+MISTER_DE25_DDRAM2_needs_MISTER_DE25_VIDEO de25_lp4b_guard();
+`endif
+`ifdef MISTER_DE25_DDRAM2_CPU
+wire        cram_nr_ev = h2f_ram_nr_ev;
+`else
+wire        cram_nr_ev = 1'b0;
+`endif
+wire        cram_ready, cram_fail, cram_rerr, cram_core_open;
+wire [15:0] cram_tcal;
+reg         cram_nr_q      `DE25_I(1'b0);   // CRAM_STAT bit 0
+reg         cram_ready_lwx `DE25_I(1'b0);   // cram_ready, registered for its crossing to clk_lw
+always @(posedge clk_br) begin
+	if(rst_br) begin
+		cram_nr_q      <= 1'b0;
+		cram_ready_lwx <= 1'b0;
+	end
+	else begin
+		cram_nr_q      <= (cram_nr_q & ~cram_clr) | cram_nr_ev;
+		cram_ready_lwx <= cram_ready;
+	end
+end
+wire  [1:0] cram_st   = {cram_fail, cram_ready};
+wire [31:0] cram_stat = {cram_tcal, 13'd0, cram_core_open, cram_rerr, cram_nr_q};
+`else
+wire  [1:0] cram_st   = 2'd0;
+wire [31:0] cram_stat = 32'd0;
+`endif
+
 reg       reset_req `DE25_I(1'b1);
 reg [1:0] resetd    `DE25_I(2'd0);
 reg [1:0] resetd2   `DE25_I(2'd0);
 reg       old_reset `DE25_I(1'b1);
+`ifdef MISTER_DE25_DDRAM2
+// the core is held until its DDRAM2 serves (and again for good if the memory fails)
+wire        cram_ok_lw;
+lw_sync #(.W(1)) cram_ok_sync(.clk(clk_lw), .d(cram_ready_lwx), .q(cram_ok_lw));
+assign reset = ~init_done | hps_hold | reset_req | ~cram_ok_lw;
+`else
 assign reset = ~init_done | hps_hold | reset_req;
+`endif
 
 always @(posedge clk_lw) begin
 	if(rst_lw) begin
@@ -1097,8 +1193,17 @@ wire        sysw_write, sysw_wburst; // the stores lw_sys_window takes
 // block, under MISTER_DE25_VIDEO; everything else is lw_sys_window's. Without the macro the page is the window's,
 // which answers 0xDEADBEEF there, and SHELL_CAPS bit 2 is 0.
 `ifdef MISTER_DE25_VIDEO
+`ifdef DE25_LP4B
+`ifdef MISTER_DE25_DDRAM2_CPU
+localparam [31:0] DE25_CAP_CRAM = (32'd1 << `DE25_CAP_CORE_RAM) | (32'd1 << `DE25_CAP_CORE_RAM_CPU);
+`else
+localparam [31:0] DE25_CAP_CRAM = 32'd1 << `DE25_CAP_CORE_RAM;
+`endif
+`else
+localparam [31:0] DE25_CAP_CRAM = 32'd0;
+`endif
 localparam [31:0] DE25_CAPS = (32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_DDR) | (32'd1 << `DE25_CAP_HDMI) |
-                              (32'd1 << `DE25_CAP_AUDIO) | (32'd1 << `DE25_CAP_HDMI_CTL);
+                              (32'd1 << `DE25_CAP_AUDIO) | (32'd1 << `DE25_CAP_HDMI_CTL) | DE25_CAP_CRAM;
 wire        fbr_rsel = (lw_raddr[20:12] == `DE25_FB_PAGE);
 wire        fbr_wsel = (lw_waddr[20:12] == `DE25_FB_PAGE);
 wire [31:0] fbr_rdata;
@@ -1106,9 +1211,19 @@ wire        fbr_show;
 wire [39:0] fbr_base;
 wire [11:0] fbr_width, fbr_height;
 wire [15:0] fbr_stride;
+`ifdef MISTER_DE25_LP4B_PROBE
+// bench: page 0x1_4000 (DE25_LP4B_PAGE) is de25_lp4b_probe's
+wire        lp4b_rsel = (lw_raddr[20:12] == `DE25_LP4B_PAGE);
+wire        lp4b_wsel = (lw_waddr[20:12] == `DE25_LP4B_PAGE);
+wire [31:0] lp4b_rdata;
+assign win_rdata   = fbr_rsel ? fbr_rdata : lp4b_rsel ? lp4b_rdata : sysw_rdata;
+assign sysw_write  = win_write  & ~fbr_wsel & ~lp4b_wsel;
+assign sysw_wburst = win_wburst & ~fbr_wsel & ~lp4b_wsel;
+`else
 assign win_rdata   = fbr_rsel ? fbr_rdata : sysw_rdata;
 assign sysw_write  = win_write  & ~fbr_wsel;
 assign sysw_wburst = win_wburst & ~fbr_wsel;
+`endif
 
 wire [15:0] scan_frames;
 wire        scan_accepted, scan_idle, scan_black, scan_rd_err, hdmi_done_lw, hdmi_nack_lw, hdmi_fan_nack_lw;
@@ -1178,6 +1293,46 @@ de25_fb_regs fb_regs
 	.hdmi_no_poll(hdmi_no_poll),
 	.st_hdmi(hdmi_st)
 );
+`ifdef MISTER_DE25_LP4B_PROBE
+// Bench: the fabric-side LPDDR4 behind its own EMIF, its calibration timer and a memory test (clk_ddr_f, clk_br).
+de25_lp4b_probe lp4b
+(
+	.clk_br(clk_br),
+	.ninit_done(ninit_done),
+	.clk_axi(clk_ddr_f),
+	.axi_locked(ddr_locked),
+	.clk_lw(clk_lw),
+	.rst_lw(rst_lw),
+	.raddr(lw_raddr),
+	.rdata(lp4b_rdata),
+	.waddr(lw_waddr),
+	.write(win_write & lp4b_wsel),
+	.wdata(lw_wdata),
+	.rst_br(rst_br),
+	.h2f_en(h2f_ram_en),
+	.h2f_address(h2f_ram_address),
+	.h2f_burstcount(h2f_ram_burstcount),
+	.h2f_waitrequest(h2f_ram_waitrequest),
+	.h2f_readdata(h2f_ram_readdata),
+	.h2f_readdatavalid(h2f_ram_readdatavalid),
+	.h2f_read(h2f_ram_read),
+	.h2f_writedata(h2f_ram_writedata),
+	.h2f_byteenable(h2f_ram_byteenable),
+	.h2f_write(h2f_ram_write),
+	.LPDDR4B_REFCLK_p(LPDDR4B_REFCLK_p),
+	.LPDDR4B_CS_n(LPDDR4B_CS_n),
+	.LPDDR4B_CA(LPDDR4B_CA),
+	.LPDDR4B_CK(LPDDR4B_CK),
+	.LPDDR4B_CK_n(LPDDR4B_CK_n),
+	.LPDDR4B_CKE(LPDDR4B_CKE),
+	.LPDDR4B_DM(LPDDR4B_DM),
+	.LPDDR4B_DQ(LPDDR4B_DQ),
+	.LPDDR4B_DQS(LPDDR4B_DQS),
+	.LPDDR4B_DQS_n(LPDDR4B_DQS_n),
+	.LPDDR4B_RESET_n(LPDDR4B_RESET_n),
+	.LPDDR4B_RZQ(LPDDR4B_RZQ)
+);
+`endif
 `else
 localparam [31:0] DE25_CAPS = 32'd1 << `DE25_CAP_PAIR;
 assign win_rdata   = sysw_rdata;
@@ -1289,7 +1444,10 @@ lw_gp #(.CAPS(DE25_CAPS)) lw_gp
 	.core_magic(core_magic),
 	.ddr_run(ddr_run),
 	.ddr_idle(ddr_idle | ~released),   // while stage 2 is held RUN is 0 and the master in reset: nothing outstanding
-	.ddr_stat(ddr_stat)
+	.ddr_stat(ddr_stat),
+	.cram(cram_st),
+	.cram_stat(cram_stat),
+	.cram_clr(cram_clr)
 );
 
 // GPO[31] = 0, the ID view or the core reset through GPO, as a clk_lw level: it clears the LW host enable and
@@ -1965,7 +2123,17 @@ de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr), .outclk_0(clk_ddr_f)
 de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
 de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
                          .locked(pix_locked));
+`ifdef DE25_LP4B_PINS
+// The memory's controller takes pll_pix's IOPLL, pll_pix takes pll_audio's, and pll_audio goes to an HVIO IOPLL. An
+// IOPLL there locks only on a reference that runs from user mode (de25/CLAUDE.md, Clocks and resets): clk_br. Its
+// reset holds it until the release, the rule of pll_pix's rst_pllref on that reference; a clock gate after it would
+// take the one a core's PLL in bank 6F can reach (the PSX core's gate_vid then has no site).
+wire rst_pllaud;
+de25_rst_sync rstpllaud_sync(.clk(clk_br), .src(pll_rst), .q(rst_pllaud));
+de25_pll_audio pll_audio(.refclk(clk_br), .rst(rst_pllaud), .outclk_0(clk_audio), .locked(aud_locked));
+`else
 de25_pll_audio pll_audio(.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_audio), .locked(aud_locked));
+`endif
 
 wire [23:0] vga_data_sl;
 wire        vga_de_sl, vga_ce_sl, vga_vs_sl, vga_hs_sl;
@@ -2467,6 +2635,167 @@ lw_sync #(.W(1), .INIT(1'b1)) rr1_sync(.clk(ram_clk),   .d(reset_req), .q(rr_ram
 lw_sync #(.W(1), .INIT(1'b1)) rr2_sync(.clk(clk_audio), .d(reset_req), .q(rr_ram2));
 lw_sync #(.W(1), .INIT(1'b1)) rrv_sync(.clk(clk_ddr_f), .d(reset_req), .q(rr_vbuf));
 
+`ifdef MISTER_DE25_DDRAM2
+// The core's DDRAM2 port (emu's, on its DDRAM2_CLK): de25_lp4b's ram1.
+wire        dd2_clk;
+wire [28:0] dd2_address;
+wire  [7:0] dd2_burstcount;
+wire        dd2_waitrequest;
+wire [63:0] dd2_readdata;
+wire        dd2_readdatavalid;
+wire        dd2_read;
+wire [63:0] dd2_writedata;
+wire  [7:0] dd2_byteenable;
+wire        dd2_write;
+wire        rst_dd2, rr_dd2;
+de25_rst_sync rstdd2_sync(.clk(dd2_clk), .src(fab_src), .q(rst_dd2));
+lw_sync #(.W(1), .INIT(1'b1)) rrd2_sync(.clk(dd2_clk), .d(reset_req), .q(rr_dd2));
+`endif
+
+`ifdef MISTER_DE25_DDRAM2_FB
+// A framebuffer the core draws is in its DDRAM2: de25_vbuf_route sends the scaler's reads of it there (fb_core:
+// not the scan-out's). The scaler's scratch and the surfaces Main draws stay ddr_axi4's.
+wire         va_waitrequest, va_readdatavalid, va_read, va_write;
+wire [127:0] va_readdata;
+wire         vb_waitrequest, vb_readdatavalid, vb_read, vb_ok;
+wire [127:0] vb_readdata;
+reg          fb_core_lwx `DE25_I(1'b0);
+wire         fb_core_d;
+always @(posedge clk_sys) fb_core_lwx <= ~rst_sys & ~scan_en & fb_en;
+lw_sync #(.W(1)) fbcore_sync(.clk(clk_ddr_f), .d(fb_core_lwx), .q(fb_core_d));
+
+de25_vbuf_route #(.SCR_LO(ASCAL_RAMBASE[31:4]), .SCR_HI(ASCAL_RAMBASE[31:4] + 28'd3 * ASCAL_RAMSIZE[31:4])) vbuf_route
+(
+	.clk(clk_ddr_f),
+	.rst(rst_ddr),
+	.core_fb(fb_core_d),
+	.s_address(vbuf_address),
+	.s_burstcount(vbuf_burstcount),
+	.s_waitrequest(vbuf_waitrequest),
+	.s_readdata(vbuf_readdata),
+	.s_readdatavalid(vbuf_readdatavalid),
+	.s_read(vbuf_read),
+	.s_write(vbuf_write),
+	.a_waitrequest(va_waitrequest),
+	.a_readdata(va_readdata),
+	.a_readdatavalid(va_readdatavalid),
+	.a_read(va_read),
+	.a_write(va_write),
+	.b_ok(vb_ok),
+	.b_waitrequest(vb_waitrequest),
+	.b_readdata(vb_readdata),
+	.b_readdatavalid(vb_readdatavalid),
+	.b_read(vb_read)
+);
+`endif
+
+`ifdef DE25_LP4B
+// The fabric-side LPDDR4 (de25_lp4b): the core's DDRAM2, the CPU's path to it through the HPS-to-FPGA bridge, the
+// scaler's reads of a framebuffer in it; each only with its macro. The core's DDRAM stays ddr_axi4's.
+`ifdef MISTER_DE25_DDRAM2_CPU
+de25_lp4b #(.CPU(1)) lp4b
+`else
+de25_lp4b #(.CPU(0)) lp4b
+`endif
+(
+
+	.clk_br(clk_br),
+	.ninit_done(ninit_done),
+	.rst_br(rst_br),
+	.clk_axi(clk_ddr_f),
+	.axi_locked(ddr_locked),
+	.rst_ddr(rst_ddr),
+	.ready(cram_ready),
+	.fail(cram_fail),
+	.rerr(cram_rerr),
+	.t_cal(cram_tcal),
+	.core_open(cram_core_open),
+`ifdef MISTER_DE25_DDRAM2
+	.ram1_clk(dd2_clk),
+	.rst_ram1(rst_dd2),
+	.ram1_reset_req(rr_dd2),
+	.ram1_address(dd2_address),
+	.ram1_burstcount(dd2_burstcount),
+	.ram1_waitrequest(dd2_waitrequest),
+	.ram1_readdata(dd2_readdata),
+	.ram1_readdatavalid(dd2_readdatavalid),
+	.ram1_read(dd2_read),
+	.ram1_writedata(dd2_writedata),
+	.ram1_byteenable(dd2_byteenable),
+	.ram1_write(dd2_write),
+`else
+	// no core port on this memory: closed (no clock)
+	.ram1_clk(1'b0),
+	.rst_ram1(1'b1),
+	.ram1_reset_req(1'b0),
+	.ram1_address(29'd0),
+	.ram1_burstcount(8'd0),
+	.ram1_waitrequest(),
+	.ram1_readdata(),
+	.ram1_readdatavalid(),
+	.ram1_read(1'b0),
+	.ram1_writedata(64'd0),
+	.ram1_byteenable(8'd0),
+	.ram1_write(1'b0),
+`endif
+`ifdef MISTER_DE25_DDRAM2_CPU
+	.h2f_address(h2f_ram_address),
+	.h2f_burstcount(h2f_ram_burstcount),
+	.h2f_waitrequest(h2f_ram_waitrequest),
+	.h2f_readdata(h2f_ram_readdata),
+	.h2f_readdatavalid(h2f_ram_readdatavalid),
+	.h2f_read(h2f_ram_read),
+	.h2f_writedata(h2f_ram_writedata),
+	.h2f_byteenable(h2f_ram_byteenable),
+	.h2f_write(h2f_ram_write),
+`else
+	.h2f_address(27'd0),
+	.h2f_burstcount(8'd0),
+	.h2f_waitrequest(),
+	.h2f_readdata(),
+	.h2f_readdatavalid(),
+	.h2f_read(1'b0),
+	.h2f_writedata(64'd0),
+	.h2f_byteenable(8'd0),
+	.h2f_write(1'b0),
+`endif
+`ifdef MISTER_DE25_DDRAM2_FB
+	.vbuf_reset_req(rr_vbuf),
+	.vbuf_address(vbuf_address),
+	.vbuf_burstcount(vbuf_burstcount),
+	.vbuf_waitrequest(vb_waitrequest),
+	.vbuf_readdata(vb_readdata),
+	.vbuf_readdatavalid(vb_readdatavalid),
+	.vbuf_read(vb_read),
+	.vbuf_ok(vb_ok),
+`else
+	.vbuf_reset_req(1'b0),
+	.vbuf_address(28'd0),
+	.vbuf_burstcount(8'd0),
+	.vbuf_waitrequest(),
+	.vbuf_readdata(),
+	.vbuf_readdatavalid(),
+	.vbuf_read(1'b0),
+	.vbuf_ok(),
+`endif
+	.LPDDR4B_REFCLK_p(LPDDR4B_REFCLK_p),
+	.LPDDR4B_CS_n(LPDDR4B_CS_n),
+	.LPDDR4B_CA(LPDDR4B_CA),
+	.LPDDR4B_CK(LPDDR4B_CK),
+	.LPDDR4B_CK_n(LPDDR4B_CK_n),
+	.LPDDR4B_CKE(LPDDR4B_CKE),
+	.LPDDR4B_DM(LPDDR4B_DM),
+	.LPDDR4B_DQ(LPDDR4B_DQ),
+	.LPDDR4B_DQS(LPDDR4B_DQS),
+	.LPDDR4B_DQS_n(LPDDR4B_DQS_n),
+	.LPDDR4B_RESET_n(LPDDR4B_RESET_n),
+	.LPDDR4B_RZQ(LPDDR4B_RZQ)
+);
+`ifdef MISTER_DE25_DDRAM2_CPU
+assign h2f_ram_en = cram_ready;
+`endif
+`endif
+
 ddr_axi4 #(.DDR_LO(ASCAL_RAMBASE), .DDR_HI(DDR_WIN_HI), .DDR_OFS(DDR_WIN_OFS), .RD_OUT(4), .WR_OUT(4),
            .MAXB(16)) ddr_axi4
 (
@@ -2507,6 +2836,15 @@ ddr_axi4 #(.DDR_LO(ASCAL_RAMBASE), .DDR_HI(DDR_WIN_HI), .DDR_OFS(DDR_WIN_OFS), .
 	.vbuf_reset_req(rr_vbuf),
 	.vbuf_address(vbuf_address),
 	.vbuf_burstcount(vbuf_burstcount),
+`ifdef MISTER_DE25_DDRAM2_FB
+	.vbuf_waitrequest(va_waitrequest),
+	.vbuf_readdata(va_readdata),
+	.vbuf_readdatavalid(va_readdatavalid),
+	.vbuf_read(va_read),
+	.vbuf_writedata(vbuf_writedata),
+	.vbuf_byteenable(vbuf_byteenable),
+	.vbuf_write(va_write),
+`else
 	.vbuf_waitrequest(vbuf_waitrequest),
 	.vbuf_readdata(vbuf_readdata),
 	.vbuf_readdatavalid(vbuf_readdatavalid),
@@ -2514,6 +2852,7 @@ ddr_axi4 #(.DDR_LO(ASCAL_RAMBASE), .DDR_HI(DDR_WIN_HI), .DDR_OFS(DDR_WIN_OFS), .
 	.vbuf_writedata(vbuf_writedata),
 	.vbuf_byteenable(vbuf_byteenable),
 	.vbuf_write(vbuf_write),
+`endif
 
 	.m_awid(f2s_awid), .m_awaddr(f2s_awaddr), .m_awlen(f2s_awlen), .m_awsize(f2s_awsize), .m_awburst(f2s_awburst),
 	.m_awlock(f2s_awlock), .m_awcache(f2s_awcache), .m_awprot(f2s_awprot), .m_awqos(f2s_awqos),
@@ -2717,6 +3056,18 @@ emu emu
 	.DDRAM_DIN(ram_writedata),
 	.DDRAM_BE(ram_byteenable),
 	.DDRAM_WE(ram_write),
+`ifdef MISTER_DE25_DDRAM2
+	.DDRAM2_CLK(dd2_clk),
+	.DDRAM2_ADDR(dd2_address),
+	.DDRAM2_BURSTCNT(dd2_burstcount),
+	.DDRAM2_BUSY(dd2_waitrequest),
+	.DDRAM2_DOUT(dd2_readdata),
+	.DDRAM2_DOUT_READY(dd2_readdatavalid),
+	.DDRAM2_RD(dd2_read),
+	.DDRAM2_DIN(dd2_writedata),
+	.DDRAM2_BE(dd2_byteenable),
+	.DDRAM2_WE(dd2_write),
+`endif
 
 	.SDRAM_DQ(SDRAM_DQ),
 	.SDRAM_A(SDRAM_A),
@@ -2773,6 +3124,15 @@ emu emu
 `endif
 `ifdef DE25_SEC_XNETS
 `undef DE25_SEC_XNETS
+`endif
+`ifdef DE25_LP4B
+`undef DE25_LP4B
+`endif
+`ifdef DE25_LP4B_PINS
+`undef DE25_LP4B_PINS
+`endif
+`ifdef DE25_LP4B_H2F
+`undef DE25_LP4B_H2F
 `endif
 
 endmodule

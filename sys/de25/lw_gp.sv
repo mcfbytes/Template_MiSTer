@@ -121,7 +121,10 @@ module lw_gp #(
 
 	output wire        ddr_run,      // clk: DDR_CTRL.RUN
 	input wire         ddr_idle,     // clk: the DDR master holds no transaction
-	input wire  [31:0] ddr_stat      // clk: DDR_STAT's word (the top crosses it from the DDR clock; 0 at idle)
+	input wire  [31:0] ddr_stat,     // clk: DDR_STAT's word (the top crosses it from the DDR clock; 0 at idle)
+	input wire   [1:0] cram,         // clk: SHELL_STAT's {CRAM_FAIL, CRAM_READY}; 0 without the fabric-side memory
+	input wire  [31:0] cram_stat,    // clk: CRAM_STAT's word (the top's)
+	output wire        cram_clr      // clk: a store of 1 to CRAM_STAT bit 0
 );
 
 `ifndef MISTER_LW
@@ -148,6 +151,7 @@ wire        st_gpo   = wfull && wo == `DE25_SH_GPO && !lw_hrst;
 wire        st_pstat = wfull && wo == `DE25_SH_PAIR_STAT;
 wire        st_ddr   = wfull && wo == `DE25_SH_DDR_CTRL;
 wire        st_fab   = wfull && wo == `DE25_SH_FABRIC_CTRL;
+assign      cram_clr = wfull && wo == `DE25_SH_CRAM_STAT && lw_wdata[`DE25_CS_NOT_READY];
 wire        wsel     = (lw_waddr[20:12] == `DE25_SHELL_PAGE);
 
 /////////////////////////////// GPO queue ////////////////////////////////
@@ -260,11 +264,12 @@ always @(*) begin
 		`DE25_SH_MAGIC:       word = `DE25_SHELL_MAGIC;
 		`DE25_SH_GEN:         word = {`DE25_LW_MAP_GENERATION, `DE25_SHELL_VERSION};
 		`DE25_SH_CAPS:        word = CAPS;
-		`DE25_SH_STAT:        word = {29'd0, released, ddr_idle, 1'b0};
+		`DE25_SH_STAT:        word = {27'd0, cram, released, ddr_idle, 1'b0};
 		`DE25_SH_DDR_CTRL:    word = {31'd0, run_q};
 		`DE25_SH_FABRIC_CTRL: word = {31'd0, rel_q};
 		`DE25_SH_TICKS:       word = ticks;
 		`DE25_SH_DDR_STAT:    word = ddr_stat;
+		`DE25_SH_CRAM_STAT:   word = cram_stat;
 		`DE25_SH_GPO:         word = gpo_q;
 		`DE25_SH_GPI:         word = gpi;
 		`DE25_SH_PAIR_STATUS: word = {30'd0, ~gpi_x[31], gpi_x[17]};

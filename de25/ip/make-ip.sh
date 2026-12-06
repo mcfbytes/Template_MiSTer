@@ -110,6 +110,44 @@ if [ -s de25/vid_mhz ]; then
 	mkpll de25_pll_vid
 fi
 
+# de25_emif_b (only when the project lists it): the fabric-side LPDDR4's EMIF, "External Memory Interfaces
+# (EMIF) IP - LPDDR4", with the parameters of Terasic's bank-B variant (RTL_LPDDR4_AXI4_Test, EMIF_Qsys_emif_ddr4a_0),
+# except the two equalisation stages of calibration, which are off (as in the HPS's EMIF): with them the board took
+# 5.75 s from user mode to "calibrated" on every core load, without them 1.19 s (docs/DE25.md, DDRAM2).
+if grep -q '^set_global_assignment -name IP_FILE de25/ip/de25_emif_b.ip' ./*_DE25.qsf; then
+	ip-deploy --component-name=emif_io96b_lpddr4 --output-name=de25_emif_b --output-directory=de25/ip \
+		--family="Agilex 5" --part=A5EB013BB23BE4SCS \
+		--component-parameter=MEM_NUM_CHANNELS=1 \
+		--component-parameter=MEM_CHANNEL_DATA_DQ_WIDTH=32 \
+		--component-parameter=MEM_DIE_DENSITY_GBITS=4 \
+		--component-parameter=MEM_CHANNEL_CS_WIDTH=1 \
+		--component-parameter=MEM_OPERATING_FREQ_MHZ_AUTOSET_EN=false \
+		--component-parameter=MEM_OPERATING_FREQ_MHZ=1066.667 \
+		--component-parameter=CTRL_DM_EN=true \
+		--component-parameter=CTRL_RD_DBI_EN=true \
+		--component-parameter=PHY_REFCLK_FREQ_MHZ_AUTOSET_EN=false \
+		--component-parameter=PHY_REFCLK_ADVANCED_SELECT_EN=true \
+		--component-parameter=PHY_REFCLK_FREQ_MHZ=166.6667 \
+		--component-parameter=PHY_AC_PLACEMENT=BOT \
+		--component-parameter=DEBUG_TOOLS_EN=false \
+		--component-parameter=INSTANCE_ID=1 \
+		--component-parameter=ADV_CAL_ENABLE_REQ=false \
+		--component-parameter=ADV_CAL_ENABLE_WEQ=false \
+		--component-parameter=JEDEC_OVERRIDE_TABLE_PARAM_NAME=MEM_TRFCPB_NS,MEM_TCCD_NS,MEM_TCMDCKE_NS,MEM_TCKCKEH_NS,MEM_TZQCKE_NS,MEM_TESCKE_NS,MEM_RD_POSTAMBLE_CYC,MEM_WR_POSTAMBLE_CYC,MEM_TRFCAB_NS \
+		--component-parameter=MEM_TCCD_NS=16.0 \
+		--component-parameter=MEM_TCMDCKE_NS=2.81 \
+		--component-parameter=MEM_TCKCKEH_NS=2.81 \
+		--component-parameter=MEM_TZQCKE_NS=2.81 \
+		--component-parameter=MEM_TESCKE_NS=2.81 \
+		--component-parameter=MEM_RD_POSTAMBLE_CYC=0 \
+		--component-parameter=MEM_WR_POSTAMBLE_CYC=0 \
+		--component-parameter=MEM_TRFCPB_NS=90.0 \
+		--component-parameter=MEM_TRFCAB_NS=180.0 \
+		"--component-parameter=PHY_SWIZZLE_MAP=PIN_SWIZZLE_CH0_DQS0=0,1,6,7,2,4,5,3;PIN_SWIZZLE_CH0_DQS1=15,14,8,9,13,12,10,11;PIN_SWIZZLE_CH0_DQS2=18,17,21,19,20,16,22,23;PIN_SWIZZLE_CH0_DQS3=26,28,27,29,25,24,31,30;"
+	[ -f de25/ip/de25_emif_b.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/de25_emif_b.ip" >&2; exit 1; }
+	echo "$prog: de25/ip/de25_emif_b.ip written"
+fi
+
 # the reference the PLLs were made for: de25.sdc constrains V16 at it, build.sh's manifest step records it as refclk_hz
 echo "$REF_MHZ" > de25/ip/refclk_mhz
 echo "$prog: de25/ip/refclk_mhz = $REF_MHZ"

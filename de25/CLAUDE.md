@@ -44,6 +44,12 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `sys/de25/de25_fb_scan.sv` | the scan-out block's words to `ascal`'s framebuffer nets at a frame boundary; STATUS's inputs |
 | `sys/de25/de25_hdmi_out.sv` | the ADV7513: its init table over I2C (re-walks, the host's `0xBA`, the readback), the pixel bus registers, the forwarded clock |
 | `sys/de25/ddr_axi4.sv` | the one fabric master into HPS DDR: ram1, ram2, vbuf onto F2SDRAM (FB's) |
+| `sys/de25/de25_lp4b.sv` | the fabric-side LPDDR4 (`MISTER_DE25_DDRAM2*`): its EMIF (`de25_emif_b`) and a second `ddr_axi4` on it; ready, fail, the calibration time, the warm-reboot drain |
+| `sys/de25/de25_h2f_ram.sv` | the HPS-to-FPGA bridge window as that memory (`MISTER_DE25_DDRAM2_CPU`); answers by itself while the memory does not serve |
+| `sys/de25/de25_vbuf_route.sv` | the scaler's reads of a core framebuffer go to the fabric memory (`MISTER_DE25_DDRAM2_FB`), the rest to the HPS's |
+| `sys/de25/de25_ddram_split.sv` | for a core with one DDR master: word addresses in `[A_LO, A_HI)` to `DDRAM`, the rest to `DDRAM2` |
+| `sys/de25/de25_lp4b_probe.sv` | bench (`MISTER_DE25_LP4B_PROBE`): pattern passes, rates and latencies of the fabric memory, at LW page `0x1_4000` |
+| `de25/de25_lp4b_pins.tcl` | the fabric memory's pins (bank 2A), listed by a project that builds it |
 | `tb/de25/ascal_ddr.sh` | the real `ascal` (GHDL's netlist) on `ddr_axi4`: throughput, latency, the picture against its truth |
 | `de25/tools/fetch-baseline.sh` | fetches Altera's baseline at the pinned commit, writes `de25/baseline_hps.tcl` |
 | `de25/tools/lint-a5.sh` | the Agilex 5 traps over the build's file list, and the bank check of the pins |
@@ -60,6 +66,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `tb/de25/run.sh` | `hps_lw_bridge_a5` and the shell under random AXI4 traffic (`lw_a5_tb.sv`, `axi4_m.sv`) |
 | `tb/de25/run_ddr.sh` | `ddr_axi4` alone (`ddr_axi4_tb.sv`), arms `A H1 H4 D1 ... T`, seeds `DDR_TB_SEEDS` |
 | `tb/de25/f2h_ocram.sh` | `sys/ocram_axi.sv` through `de25_f2h_ocram` onto an ACE5-Lite OCRAM model; `F` = mutants |
+| `tb/de25/lp4b.sh` | `de25_lp4b` on a stand-in EMIF with `de25_h2f_ram` and `de25_vbuf_route` (S), `de25_ddram_split` (D); `F` = mutants |
 | `tb/offstate.sh` | arm S of `tb/run.sh`: a build without `MISTER_LW` (and `MISTER_DE25`) reads upstream's text, sites J, K, L, N, O included |
 | `de25/tools/pixclk/{pll_cascade,pll_precision}.py` | the integer-N IOPLL precision study behind docs/DE25-PIXEL-CLOCK.md section 4 |
 | `de25/core_mhz` (a core's, optional) | the core's `pll` outputs as make-ip.sh's `CORE_MHZ` (`F` or `F@Pps` per outclk); build.sh passes it |
@@ -285,6 +292,18 @@ Template uses it only as its PLL's reference), and the key debouncer (a sample e
   the core passes such a PLL's outputs through a `de25_clkgate` whose enable is a register on `CLK_50M`, set on its
   second edge (the gate's negative latch takes the asynchronous enable, as `gate_ddr`'s does). A core PLL at one of
   the bottom-edge IO96B sites keeps the `CLK_50M` rule above.
+- **With the fabric-side LPDDR4 built, `pll_audio` is such a PLL.** The memory's controller takes `IOPLL_X63_Y0_N84`,
+  so the project's qsf has `pll_pix` at `IOPLL_X63_Y0_N0` and `pll_audio` at `IOPLL_X121_Y6_N846` (HVIO, bank 6F).
+  Under `DE25_LP4B_PINS` `sys_top_de25` gives it `clk_br`, and a reset of its own, `rst_pllaud`: `pll_rst` through a
+  `de25_rst_sync` on `clk_br`, so the PLL is held until the release and `clk_audio` starts with the rest of stage 2
+  (an IOPLL in reset is taken to drive no clock, as the rule for the PLLs on `CLK_50M` already assumes; not measured).
+  It has no clock gate: with a `gate_aud` after it, the fit of the PSX core found no site for that core's `gate_vid`
+  (175001; the IOPLLs at `IOPLL_X121_Y6_N846` and `IOPLL_X106_Y2_N346` reach one clock gate between them,
+  `CLKGATE_X121_Y51`). So two gated PLL outputs in bank 6F do not fit. The first builds with the memory left it on
+  `clk50`, and on the bench `rst_aud` never released (2026-12-06, every load): the scan-out block's STATUS bit 7 (the
+  ADV7513's set-up done) stayed 0 and `ddr_svc`'s port never opened, so no I2S either; lock itself is not reported.
+  The picture hid it: the frame count ran, and the transmitter keeps the set-up of the core loaded before.
+  `lint-a5.sh` (P) fails a fit with `pll_pix`, or `pll_audio` without the memory, at an HVIO IOPLL.
 - `HDMI_TX_CLK` is `pll_pix` outclk1, `make-ip.sh`'s `PIX_TX_PS` = 5008 ps after `clk_hdmi` (a time, the same for
   both references; at a 2970 MHz VCO the IP's step is 42.09 ps and 5008 is 119 steps, 267.75 degrees): 180 degrees
   (3367 ps) + 1641 ps. At 180 degrees compile 3 had the ADV7513's edge 1.78 ns before the middle of the pixel bus's
@@ -482,7 +501,8 @@ rest of the block.
 - P: `sys/ocram_axi.sv` `LW_OCRAM_AXI_HI` (`16'hFFFF` on the DE10, `16'h0000` here) and its AxPROT non-secure here;
   `sys/hps_ocram_master.sv` holds the RUN edge through the HPS reset; `sys/ocram_cfg.vh` `OCRAM_FIO_SELS` `0111` with
   `MISTER_OCRAM_UIO` (one osd). `tb/offstate.sh` checks the DE10 text of L, N, O (and J, K).
-- Q: `sys/emu_ports.vh` has ports more under `MISTER_DE25`: `PLL_REFCLK` and `PLL_REFRST` (Clocks and resets).
+- Q: `sys/emu_ports.vh` has ports more under `MISTER_DE25`: `PLL_REFCLK` and `PLL_REFRST` (Clocks and resets), and
+  the `DDRAM2_*` port under `MISTER_DE25_DDRAM2` (docs/DE25.md).
 - Not edited, listed: `rtl/lfsr.v` (the Template core's) is a free-running `lcell` ring oscillator: it runs
   from configuration, before the release, which the gates cannot stop; it is the core's text, not the shell's.
 

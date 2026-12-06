@@ -569,6 +569,15 @@ if os.path.exists(fit):
             else 'the HPS/EMIF IP\'s own (exempt)'))
         # the achieved output frequencies (148.5 MHz and 24.576 MHz are exact only if the fitter says so)
         print('      outputs %s' % (', '.join('%s at %s' % (f_, ph) for f_, ph in q.get('outs', [])) or '(not reported)'))
+        # an HVIO IOPLL locks only on a reference that runs from user mode (de25/CLAUDE.md, Clocks and resets)
+        if mine and q.get('type', '').startswith('HVIO'):
+            if re.search(r'(^|\|)pll_pix\|', q['name']) or (re.search(r'(^|\|)pll_audio\|', q['name'])
+                                                            and not DEFS & {'MISTER_DE25_DDRAM2',
+                    'MISTER_DE25_DDRAM2_CPU', 'MISTER_DE25_LP4B_PROBE'}):
+                err('(P) PLL %s fitted at %s, an HVIO IOPLL, and its reference is CLK_50M\'s (it starts at the release): '
+                    'such an IOPLL does not lock' % (q['name'], q.get('site', '?')))
+            elif re.search(r'(^|\|)emu\|', q['name']):
+                print('      an HVIO IOPLL: the core gives it PLL_REFCLK and PLL_REFRST, not CLK_50M, and gates its outputs')
         if mine and la and q.get('site') not in la:
             err('(P) PLL %s fitted at %s, not at its location assignment %s' % (q['name'], q.get('site', '?'), ' '.join(la)))
         if mine and re.search(r'(^|\|)de25_pll_pix\|', q['name']) and tx_ps is not None:

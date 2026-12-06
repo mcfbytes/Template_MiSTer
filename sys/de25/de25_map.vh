@@ -51,6 +51,15 @@
 `define DE25_DS_RERR            16
 `define DE25_DS_RAM1_OPEN       17
 `define DE25_DS_RAM2_OPEN       18
+// CRAM_STAT (with SHELL_CAPS bit CORE_RAM; else 0): the fabric-side memory, the core's DDRAM2. Bit 0 (with CAPS bit
+// CORE_RAM_CPU): an access through the HPS-to-FPGA bridge was answered without the memory (zeros read, a write
+// dropped) since the bit was last cleared; a store of 1 clears it, and a new event in the same cycle wins. Bit 1: a
+// bus error of the memory's master since configuration. Bit 2: the core's DDRAM2 port is open. 31:16:
+// configuration to "calibrated", in 2^16 bridge-clock cycles, saturating.
+`define DE25_SH_CRAM_STAT       12'h020
+`define DE25_CS_NOT_READY       0
+`define DE25_CS_RERR            1
+`define DE25_CS_CORE_OPEN       2
 // The pair page, LW 0x1_0100: F's words where F defines one. +0x0C and +0x10 read 0 and ignore stores.
 `define DE25_SH_GPO             12'h100
 `define DE25_SH_GPI             12'h104
@@ -63,16 +72,24 @@
 `define DE25_PAIR_MAGIC_HI      24'h5CA623
 
 // SHELL_CAPS bits. HDMI_CTL: the scan-out block's words 8 (HDMI_CTL) and 10 (HDMI_ST) are de25_hdmi_out's; a shell
-// without the bit reads 0 there and ignores stores.
+// without the bit reads 0 there and ignores stores. CORE_RAM: the shell has the fabric-side memory (SHELL_STAT's
+// CRAM bits and CRAM_STAT are its). CORE_RAM_CPU: the HPS-to-FPGA bridge window is that memory, byte for byte.
+// Neither moves the core's DDRAM, which is the HPS's memory in every shell.
 `define DE25_CAP_PAIR           0
 `define DE25_CAP_DDR            1
 `define DE25_CAP_HDMI           2
 `define DE25_CAP_AUDIO          3
 `define DE25_CAP_HDMI_CTL       4
+`define DE25_CAP_CORE_RAM       5
+`define DE25_CAP_CORE_RAM_CPU   6
 
-// SHELL_STAT bits: {29'd0, released, ddr_idle, 1'b0}; released is RELEASE as stage 2 sees it, never the gate enable.
+// SHELL_STAT bits: {27'd0, cram_fail, cram_ready, released, ddr_idle, 1'b0}; released is RELEASE as stage 2 sees
+// it, never the gate enable. CRAM_READY: the fabric-side memory serves (calibrated, the fabric released). CRAM_FAIL:
+// it will not, until the next configuration; one of the two is 1 within 2^29 bridge-clock cycles of user mode.
 `define DE25_ST_DDR_IDLE        1
 `define DE25_ST_RELEASED        2
+`define DE25_ST_CRAM_READY      3
+`define DE25_ST_CRAM_FAIL       4
 
 // FABRIC_CTRL bits: RELEASE, set by a store of 1, sticky until the shell's reset (reconfiguration or h2f_reset;
 // a store of 0 and lw_hrst alone leave it).  TICKS counts bridge-clock cycles, 0 again at every shell reset.
@@ -96,6 +113,8 @@
 // the scan-out block's page, LW 0x1_2000 (DESIGN.md 2.6; sys/de25/de25_fb_regs.sv), decoded by sys_top_de25
 `define DE25_FB_BASE            21'h01_2000
 `define DE25_FB_PAGE            9'h012
+// bench (MISTER_DE25_LP4B_PROBE): de25_lp4b_probe's page
+`define DE25_LP4B_PAGE          9'h014
 
 // The scan-out block's two ADV7513 words (with SHELL_CAPS bit DE25_CAP_HDMI_CTL; byte offsets in its page).
 // HDMI_CTL, R/W, reset 0x00000060: 7:0 the value written to the ADV7513's register 0xBA (input clock delay) by every

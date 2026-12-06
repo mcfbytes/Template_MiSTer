@@ -71,6 +71,24 @@
 `endif
 `endif
 
+// The fabric-side LPDDR4 (bank B). MISTER_DE25_DDRAM2: the core's DDRAM2 port is on it (and the core is held in
+// reset until it serves). MISTER_DE25_DDRAM2_CPU: the HPS-to-FPGA bridge window is it. Either one builds it.
+// MISTER_DE25_DDRAM2_FB (with DDRAM2): the core's FB_BASE is a DDRAM2 address. The bench probe brings its own.
+`ifdef MISTER_DE25_DDRAM2
+`define DE25_LP4B
+`endif
+`ifdef MISTER_DE25_DDRAM2_CPU
+`define DE25_LP4B
+`define DE25_LP4B_H2F
+`endif
+`ifdef DE25_LP4B
+`define DE25_LP4B_PINS
+`endif
+`ifdef MISTER_DE25_LP4B_PROBE
+`define DE25_LP4B_PINS
+`define DE25_LP4B_H2F
+`endif
+
 module de25_top
 #(
 	parameter [20:0] INIT_HOLD = 21'd1999999   // sys_top_de25's: clk_br cycles of core reset after the release
@@ -167,6 +185,22 @@ module de25_top
 	input  wire         hps_usb0_NXT,
 	output wire         hps_usb0_STP,
 	input  wire         hps_osc_clk
+`ifdef DE25_LP4B_PINS
+	// the fabric-side LPDDR4 (bank B, I/O bank 2A): de25_lp4b's, or the bench's de25_lp4b_probe's
+	,
+	input  wire         LPDDR4B_REFCLK_p,
+	output wire         LPDDR4B_CS_n,
+	output wire   [5:0] LPDDR4B_CA,
+	output wire         LPDDR4B_CK,
+	output wire         LPDDR4B_CK_n,
+	output wire         LPDDR4B_CKE,
+	inout  wire   [3:0] LPDDR4B_DM,
+	inout  wire  [31:0] LPDDR4B_DQ,
+	inout  wire   [3:0] LPDDR4B_DQS,
+	inout  wire   [3:0] LPDDR4B_DQS_n,
+	output wire         LPDDR4B_RESET_n,
+	input  wire         LPDDR4B_RZQ
+`endif
 );
 
 /////////////////////////  Declarations  ////////////////////////////////
@@ -686,6 +720,33 @@ hps_subsys hps
 );
 
 // The HPS-to-FPGA bridge: every access answered (reads 0xDEADBEEF, stores dropped).
+`ifdef DE25_LP4B_H2F
+// The bridge as a master of the fabric-side LPDDR4 (de25_lp4b's ddr_axi4): it answers all itself while h2f_ram_en is 0.
+wire        h2f_ram_en, h2f_ram_nr_ev;
+wire [26:0] h2f_ram_address;
+wire  [7:0] h2f_ram_burstcount;
+wire        h2f_ram_waitrequest, h2f_ram_readdatavalid, h2f_ram_read, h2f_ram_write;
+wire [63:0] h2f_ram_readdata, h2f_ram_writedata;
+wire  [7:0] h2f_ram_byteenable;
+de25_h2f_ram #(.AW(38), .IW(4)) h2f_ram
+(
+	.clk(clk_br),
+	.rst(rst_br),
+	.en(h2f_ram_en),
+	.nr_ev(h2f_ram_nr_ev),
+	.dead(),
+	.awid(h2f_awid), .awaddr(h2f_awaddr), .awlen(h2f_awlen), .awsize(h2f_awsize), .awburst(h2f_awburst),
+	.awvalid(h2f_awvalid), .awready(h2f_awready),
+	.wdata(h2f_wdata), .wstrb(h2f_wstrb), .wlast(h2f_wlast), .wvalid(h2f_wvalid), .wready(h2f_wready),
+	.bid(h2f_bid), .bresp(h2f_bresp), .bvalid(h2f_bvalid), .bready(h2f_bready),
+	.arid(h2f_arid), .araddr(h2f_araddr), .arlen(h2f_arlen), .arsize(h2f_arsize), .arburst(h2f_arburst),
+	.arvalid(h2f_arvalid), .arready(h2f_arready),
+	.rid(h2f_rid), .rdata(h2f_rdata), .rresp(h2f_rresp), .rlast(h2f_rlast), .rvalid(h2f_rvalid), .rready(h2f_rready),
+	.ram_address(h2f_ram_address), .ram_burstcount(h2f_ram_burstcount), .ram_waitrequest(h2f_ram_waitrequest),
+	.ram_readdata(h2f_ram_readdata), .ram_readdatavalid(h2f_ram_readdatavalid), .ram_read(h2f_ram_read),
+	.ram_writedata(h2f_ram_writedata), .ram_byteenable(h2f_ram_byteenable), .ram_write(h2f_ram_write)
+);
+`else
 axi4_answer_all #(.DW(128), .AW(38), .IW(4)) h2f_answer
 (
 	.clk(clk_br),
@@ -729,6 +790,7 @@ axi4_answer_all #(.DW(128), .AW(38), .IW(4)) h2f_answer
 	.rvalid(h2f_rvalid),
 	.rready(h2f_rready)
 );
+`endif
 
 `ifdef MISTER_OCRAM
 // The fpga2hps port's master: sys_top_de25's OCRAM mailbox bus, widened (sys/de25/de25_f2h_ocram.sv).
@@ -947,8 +1009,49 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.HDMI_SCLK(HDMI_SCLK),
 	.HDMI_LRCLK(HDMI_LRCLK),
 	.HDMI_I2S(HDMI_I2S)
+`ifdef MISTER_DE25_DDRAM2_CPU
+	,
+	.h2f_ram_nr_ev(h2f_ram_nr_ev)
+`endif
+`ifdef DE25_LP4B_PINS
+	,
+	.LPDDR4B_REFCLK_p(LPDDR4B_REFCLK_p),
+	.LPDDR4B_CS_n(LPDDR4B_CS_n),
+	.LPDDR4B_CA(LPDDR4B_CA),
+	.LPDDR4B_CK(LPDDR4B_CK),
+	.LPDDR4B_CK_n(LPDDR4B_CK_n),
+	.LPDDR4B_CKE(LPDDR4B_CKE),
+	.LPDDR4B_DM(LPDDR4B_DM),
+	.LPDDR4B_DQ(LPDDR4B_DQ),
+	.LPDDR4B_DQS(LPDDR4B_DQS),
+	.LPDDR4B_DQS_n(LPDDR4B_DQS_n),
+	.LPDDR4B_RESET_n(LPDDR4B_RESET_n),
+	.LPDDR4B_RZQ(LPDDR4B_RZQ)
+`endif
+`ifdef DE25_LP4B_H2F
+	,
+	.h2f_ram_en(h2f_ram_en),
+	.h2f_ram_address(h2f_ram_address),
+	.h2f_ram_burstcount(h2f_ram_burstcount),
+	.h2f_ram_waitrequest(h2f_ram_waitrequest),
+	.h2f_ram_readdata(h2f_ram_readdata),
+	.h2f_ram_readdatavalid(h2f_ram_readdatavalid),
+	.h2f_ram_read(h2f_ram_read),
+	.h2f_ram_writedata(h2f_ram_writedata),
+	.h2f_ram_byteenable(h2f_ram_byteenable),
+	.h2f_ram_write(h2f_ram_write)
+`endif
 );
 
 endmodule
+`ifdef DE25_LP4B
+`undef DE25_LP4B
+`endif
+`ifdef DE25_LP4B_PINS
+`undef DE25_LP4B_PINS
+`endif
+`ifdef DE25_LP4B_H2F
+`undef DE25_LP4B_H2F
+`endif
 
 `default_nettype wire

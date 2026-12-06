@@ -43,51 +43,55 @@ if {[get_collection_size [get_registers -nowarn {*sys_top|hdmi_out|*}]] > 0} {
 # no end, or with one end only, is listed in one warning: there is no crossing to bound. What sweeping cannot explain
 # is a critical warning: a Gray register or first stage under ddr_axi4 that no pattern here covers (a renamed cell,
 # or a bus this file does not know), or no bus bound at all although ddr_axi4's first stages are built.
-set de25_ddr_s0 [get_keepers -nowarn {*sys_top|ddr_axi4|*|lws0_*}]
-if {[get_collection_size $de25_ddr_s0] > 0} {
-	set de25_bound {}
-	set de25_unbound {}
-	set de25_nsrc 0
-	set de25_ndst 0
-	foreach p {p_ram1 p_ram2} {
-		set de25_x {}
-		foreach f {f_cmd f_wr f_rd} {
-			foreach d {w r} {
-				lappend de25_x "${f} ${d}" "${f}|g_x.ddrf_${d}_lwgray*" "${f}|g_x.${d}_sync|lws0_q*"
+# Each ddr_axi4 by itself (a skew group never spans two instances): the HPS one, and the bench probe's on the
+# fabric-side LPDDR4 (de25_lp4b_probe).
+foreach {de25_n de25_i} {ddr_axi4 *sys_top|ddr_axi4 lp4b|b_axi *sys_top|lp4b|b_axi} {
+	set de25_ddr_s0 [get_keepers -nowarn "${de25_i}|*|lws0_*"]
+	if {[get_collection_size $de25_ddr_s0] > 0} {
+		set de25_bound {}
+		set de25_unbound {}
+		set de25_nsrc 0
+		set de25_ndst 0
+		foreach p {p_ram1 p_ram2} {
+			set de25_x {}
+			foreach f {f_cmd f_wr f_rd} {
+				foreach d {w r} {
+					lappend de25_x "${f} ${d}" "${f}|g_x.ddrf_${d}_lwgray*" "${f}|g_x.${d}_sync|lws0_q*"
+				}
+			}
+			lappend de25_x "g_hs c" "g_hs.ddrh_c_lwx*" "g_hs.c2k|lws0_q*" "g_hs k" "g_hs.ddrh_k_lwx*" "g_hs.k2c|lws0_q*"
+			foreach {what s d} $de25_x {
+				set src [get_registers -nowarn "${de25_i}|${p}|${s}"]
+				set dst [get_keepers -nowarn "${de25_i}|${p}|${d}"]
+				set ns [get_collection_size $src]
+				set nd [get_collection_size $dst]
+				incr de25_nsrc $ns
+				incr de25_ndst $nd
+				if {$ns > 0 && $nd > 0} {
+					if {[string match {g_hs *} $what]} { continue }
+					set_max_skew -from $src -to $dst 5.0
+					lappend de25_bound "${p}|${what}"
+				} elseif {$ns > 0} {
+					lappend de25_unbound "${p}|${what} (source only)"
+				} elseif {$nd > 0} {
+					lappend de25_unbound "${p}|${what} (first stage only)"
+				} else {
+					lappend de25_unbound "${p}|${what} (swept)"
+				}
 			}
 		}
-		lappend de25_x "g_hs c" "g_hs.ddrh_c_lwx*" "g_hs.c2k|lws0_q*" "g_hs k" "g_hs.ddrh_k_lwx*" "g_hs.k2c|lws0_q*"
-		foreach {what s d} $de25_x {
-			set src [get_registers -nowarn "*sys_top|ddr_axi4|${p}|${s}"]
-			set dst [get_keepers -nowarn "*sys_top|ddr_axi4|${p}|${d}"]
-			set ns [get_collection_size $src]
-			set nd [get_collection_size $dst]
-			incr de25_nsrc $ns
-			incr de25_ndst $nd
-			if {$ns > 0 && $nd > 0} {
-				if {[string match {g_hs *} $what]} { continue }
-				set_max_skew -from $src -to $dst 5.0
-				lappend de25_bound "${p}|${what}"
-			} elseif {$ns > 0} {
-				lappend de25_unbound "${p}|${what} (source only)"
-			} elseif {$nd > 0} {
-				lappend de25_unbound "${p}|${what} (first stage only)"
-			} else {
-				lappend de25_unbound "${p}|${what} (swept)"
-			}
+		set de25_asrc [get_collection_size [get_registers -nowarn "${de25_i}|*_lwgray* ${de25_i}|*_lwx*"]]
+		set de25_adst [get_collection_size $de25_ddr_s0]
+		if {$de25_asrc != $de25_nsrc || $de25_adst != $de25_ndst} {
+			post_message -type critical_warning "de25_lw.sdc: $de25_n holds $de25_asrc Gray/handshake sources and $de25_adst first stages, the bus patterns cover $de25_nsrc and $de25_ndst (a renamed cell, or a crossing this file does not know)"
 		}
-	}
-	set de25_asrc [get_collection_size [get_registers -nowarn {*sys_top|ddr_axi4|*_lwgray* *sys_top|ddr_axi4|*_lwx*}]]
-	set de25_adst [get_collection_size $de25_ddr_s0]
-	if {$de25_asrc != $de25_nsrc || $de25_adst != $de25_ndst} {
-		post_message -type critical_warning "de25_lw.sdc: ddr_axi4 holds $de25_asrc Gray/handshake sources and $de25_adst first stages, the bus patterns cover $de25_nsrc and $de25_ndst (a renamed cell, or a crossing this file does not know)"
-	}
-	if {[llength $de25_bound] == 0} {
-		post_message -type critical_warning "de25_lw.sdc: no ddr_axi4 Gray bus bound although its first stages are built"
-	}
-	post_message -type info "de25_lw.sdc: ddr_axi4 Gray buses bound (5 ns skew): [expr {[llength $de25_bound] ? [join $de25_bound {, }] : {none}}]"
-	if {[llength $de25_unbound] > 0} {
-		post_message -type warning "de25_lw.sdc: ddr_axi4 crossings not in this build's netlist, nothing to bound: [join $de25_unbound {, }]"
+		if {[llength $de25_bound] == 0} {
+			post_message -type critical_warning "de25_lw.sdc: no $de25_n Gray bus bound although its first stages are built"
+		}
+		post_message -type info "de25_lw.sdc: $de25_n Gray buses bound (5 ns skew): [expr {[llength $de25_bound] ? [join $de25_bound {, }] : {none}}]"
+		if {[llength $de25_unbound] > 0} {
+			post_message -type warning "de25_lw.sdc: $de25_n crossings not in this build's netlist, nothing to bound: [join $de25_unbound {, }]"
+		}
 	}
 }
 
@@ -126,7 +130,8 @@ if {[get_collection_size $de25_osdv] > 0} {
 #  - the clocks derived inside emu (a core's PLL outputs, matched by wildcard), when there are any;
 #  - the HPS internal oscillator (created by the HPS IP's own constraints), as the baseline separates it;
 #  - with the video macro, each PLL of ours: clk_ddr, clk_hdmi (with its outclk1, HDMI_TX_CLK's, and the forwarded
-#    hdmi_tx_clk), clk_audio (created by the IOPLL IP's own constraints, matched by instance name).
+#    hdmi_tx_clk), clk_audio (created by the IOPLL IP's own constraints, matched by instance name);
+#  - bench (de25_lp4b_probe): the fabric EMIF's own clocks; its AXI4 side is on clk_ddr, its AXI4-Lite side on V16.
 set de25_pad {}
 foreach_in_collection de25_c [get_clocks -nowarn] {
 	if {![is_clock_defined $de25_c]} { continue }
@@ -140,7 +145,7 @@ if {[llength $de25_pad] > 0} {
 } else {
 	post_message -type critical_warning "de25_lw.sdc: no clock on CLOCK1_50 (de25.sdc's clk_v16); V16's domains are in no clock group"
 }
-foreach de25_pats [list {*emu|*} {*pll_ddr*} {*pll_pix* hdmi_tx_clk} {*pll_audio*}] {
+foreach de25_pats [list {*emu|*} {*pll_ddr*} {*pll_pix* hdmi_tx_clk} {*pll_audio*} {*lp4b|emif_b*}] {
 	set de25_names {}
 	foreach_in_collection de25_c [get_clocks -nowarn $de25_pats] {
 		set de25_n [get_clock_info -name $de25_c]

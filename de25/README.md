@@ -49,6 +49,8 @@ that, and its UNMEASURED marks have not all been revisited. Claims about behavio
   settings byte for byte, so every DE25 core keeps the same **HPS IO hash** as the board's boot image.
 - With `MISTER_DE25_VIDEO` (the Template sets it) the core gets the DE10's HDMI picture through `ascal`, HDMI audio
   and its `DDRAM_*` memory; without it, no picture and no DDR. The board's own 128 MB SDRAM is the core's `SDRAM_*`.
+- A core can also have the board's second LPDDR4 to itself, as a second DDR port (`DDRAM2_*`, off in the Template):
+  [docs/DE25.md](../docs/DE25.md), "A second DDR port".
 - The fabric starts in **two stages**: a small "shell" runs as soon as the FPGA is configured; the core and
   everything else get no clock until Main stores a "release" bit. A warm reboot of the ARM holds the core in reset.
 - `de25/tools/lint-a5.sh` catches the Agilex 5 traps (initial values inside `always` blocks, Cyclone V primitives,
@@ -271,7 +273,8 @@ registers starting unknown (X) and with their initial values, with and without t
 and with fault injection (`tb/de25/top.sh F`). The video arms need GHDL 4 or later on the host. Smaller benches:
 `hdmi.sh` (the ADV7513 set-up), `same16754.sh` (`osd.v` and `audio_out.sv` behave the same with and without the DE25
 edits), `run.sh` (the LW firewall), `run_ddr.sh` (`ddr_axi4`), `ascal_ddr.sh` (the real `ascal` on `ddr_axi4`),
-`f2h_ocram.sh`, `manifest.sh` and `powerup.sh`.
+`f2h_ocram.sh`, `lp4b.sh` (the fabric-side LPDDR4's shell path and the `DDRAM`/`DDRAM2` splitter), `manifest.sh` and
+`powerup.sh`.
 
 ### 6.4 Build
 

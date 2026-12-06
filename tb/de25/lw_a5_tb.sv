@@ -568,6 +568,13 @@ function [31:0] d_expect(input [28:0] a);
 	d_expect = (a >= 29'h20_0000 || !released) ? 32'hDEADBEEF : `A5_MODEL(a[20:0]);
 endfunction
 
+// the fabric-side memory's words (SHELL_STAT 4:3, CRAM_STAT), as the top presents them: 0 but in C0's check
+reg   [1:0] cram_tb = 2'b00;
+reg  [31:0] cstat_tb = 32'd0;
+wire        cram_clr;
+integer     n_cclr = 0;
+always @(posedge clk) if (cram_clr) n_cclr = n_cclr + 1;
+
 lw_gp #(.CAPS(32'hF), .DEPTH(DEPTH), .MIN_HOLD(MIN_HOLD)) gp
 (
 	.clk(clk), .rst(rst), .lw_hrst(lw_hrst),
@@ -575,7 +582,8 @@ lw_gp #(.CAPS(32'hF), .DEPTH(DEPTH), .MIN_HOLD(MIN_HOLD)) gp
 	.lw_write(lw_write), .lw_wburst(lw_wburst), .lw_wdata(lw_wdata), .lw_be(lw_be), .win_write(win_write),
 	.win_wburst(win_wburst), .released(released), .fabric_release(fabric_release),
 	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(rst_sys), .gp_out_sys(gp_out_sys), .gp_in(gp_in),
-	.gp_in_lw(gp_in_lw), .core_magic(MAGIC), .ddr_run(ddr_run), .ddr_idle(1'b1), .ddr_stat(DSTAT)
+	.gp_in_lw(gp_in_lw), .core_magic(MAGIC), .ddr_run(ddr_run), .ddr_idle(1'b1), .ddr_stat(DSTAT),
+	.cram(cram_tb), .cram_stat(cstat_tb), .cram_clr(cram_clr)
 );
 
 function [15:0] f_up(input [15:0] w);  f_up = {w[7:0], w[15:8]} ^ 16'h5A3C; endfunction
@@ -843,6 +851,21 @@ initial begin : main
 	check(r == DSTAT, "stores aliased to DDR_STAT above 2 MiB and in another page are dropped");
 	rd(SH + 8, r);      check(r == 32'h0000000F, "SHELL_CAPS");
 	rd(A_STAT, r);      check(r == 32'h00000006, "SHELL_STAT");
+	// the fabric-side memory's words: SHELL_STAT 4:3, CRAM_STAT read-only but for bit 0's clear strobe
+	rd(SH + 29'h020, r); check(r == 0, "CRAM_STAT reads 0 without the memory");
+	cram_tb = 2'b01; cstat_tb = 32'h0388_0004; cycles(2);
+	rd(A_STAT, r);      check(r == 32'h0000000E, "SHELL_STAT: CRAM_READY");
+	rd(SH + 29'h020, r); check(r == 32'h0388_0004, "CRAM_STAT reads cram_stat");
+	w = n_cclr; wr(SH + 29'h020, 32'hFFFF_FFFE); cycles(4);
+	check(n_cclr == w, "a store of 0 to CRAM_STAT bit 0 raised the clear strobe");
+	wr(SH + 29'h020, 32'h0000_0001); cycles(4);
+	check(n_cclr == w + 1, "a store of 1 to CRAM_STAT bit 0: one clear strobe");
+	wr(29'h0011_0020, 32'h0000_0001); cycles(4);
+	check(n_cclr == w + 1, "a store aliased to CRAM_STAT in another page raised the clear strobe");
+	rd(SH + 29'h020, r); check(r == 32'h0388_0004, "a store to CRAM_STAT changed its word");
+	cram_tb = 2'b10; cycles(2);
+	rd(A_STAT, r);      check(r == 32'h00000016, "SHELL_STAT: CRAM_FAIL");
+	cram_tb = 2'b00; cstat_tb = 32'd0; cycles(2);
 	rd(A_DDR, r);       check(r == 0 && !ddr_run, "DDR_CTRL starts 0");
 	wr(A_DDR, 1);       rd(A_DDR, r); check(r == 1 && ddr_run, "DDR_CTRL.RUN set");
 	wrp(A_DDR, 0, 4'h3); rd(A_DDR, r); check(r == 1, "a partial store to DDR_CTRL is dropped");
@@ -1130,7 +1153,8 @@ lw_gp gp
 	.lw_wburst(lw_wburst), .lw_wdata(lw_wdata), .lw_be(lw_be), .win_write(win_write), .win_wburst(win_wburst),
 	.released(1'b0), .fabric_release(fabric_release),
 	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(1'b0), .gp_out_sys(gp_out_sys), .gp_in(gp_in),
-	.gp_in_lw(32'd0), .core_magic(32'h5CA6_2301), .ddr_run(ddr_run), .ddr_idle(1'b1), .ddr_stat(32'd0)
+	.gp_in_lw(32'd0), .core_magic(32'h5CA6_2301), .ddr_run(ddr_run), .ddr_idle(1'b1), .ddr_stat(32'd0),
+	.cram(2'b00), .cram_stat(32'd0), .cram_clr()
 );
 
 // every output port of the shell but lw_hrst (and the W payload passed through)
@@ -1288,7 +1312,8 @@ lw_gp #(.CAPS(32'h1), .DEPTH(DEPTH), .MIN_HOLD(2)) gp
 	.lw_waddr(lw_waddr), .lw_write(lw_write), .lw_wburst(lw_wburst), .lw_wdata(lw_wdata), .lw_be(lw_be),
 	.win_write(win_write), .win_wburst(win_wburst), .released(released), .fabric_release(fabric_release),
 	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(1'b0), .gp_out_sys(gp_out_sys), .gp_in(32'h0123_4567),
-	.gp_in_lw(32'd0), .core_magic(32'h5CA6_23A4), .ddr_run(ddr_run), .ddr_idle(1'b1), .ddr_stat(32'h0005_A5C3)
+	.gp_in_lw(32'd0), .core_magic(32'h5CA6_23A4), .ddr_run(ddr_run), .ddr_idle(1'b1), .ddr_stat(32'h0005_A5C3),
+	.cram(2'b00), .cram_stat(32'd0), .cram_clr()
 );
 
 // the model, on clk: compared first (the DUT's state after the last edge), then stepped from this cycle's inputs
