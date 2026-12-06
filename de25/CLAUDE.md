@@ -70,6 +70,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `tb/offstate.sh` | arm S of `tb/run.sh`: a build without `MISTER_LW` (and `MISTER_DE25`) reads upstream's text, sites J, K, L, N, O included |
 | `de25/tools/pixclk/{pll_cascade,pll_precision}.py` | the integer-N IOPLL precision study behind docs/DE25-PIXEL-CLOCK.md section 4 |
 | `de25/core_mhz` (a core's, optional) | the core's `pll` outputs as make-ip.sh's `CORE_MHZ` (`F` or `F@Pps` per outclk); build.sh passes it |
+| `de25/core_casc` (a core's, optional, in place of `core_mhz`) | the core's `pll` from a third output of `pll_pix` (`D M N C0 C1 ...`; macro `MISTER_DE25_CASC`, emu's `PLL_CASCCLK` and `PLL_CASCLOCKED`); make-ip.sh reads it; README "A closer core clock" |
 
 Nothing of Altera's is committed: `de25/baseline/` and `de25/baseline_hps.tcl` are fetched and generated.
 

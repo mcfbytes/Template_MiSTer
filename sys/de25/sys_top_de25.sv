@@ -2121,8 +2121,16 @@ end
 // text clk_ddr with no edge before the release, as gate_fab does for the rest of stage 2.
 de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr), .outclk_0(clk_ddr_f), .locked(ddr_locked));
 de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
+`ifdef MISTER_DE25_CASC
+// A third output (de25/core_casc: VCO / D) is the reference of the core's pll: core clock network cascading, pll_pix
+// the upstream. The core gives pix_locked to its IOPLL's permit_cal, which orders the two calibrations.
+wire clk_casc;
+de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
+                         .outclk_2(clk_casc), .locked(pix_locked));
+`else
 de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
                          .locked(pix_locked));
+`endif
 `ifdef DE25_LP4B_PINS
 // The memory's controller takes pll_pix's IOPLL, pll_pix takes pll_audio's, and pll_audio goes to an HVIO IOPLL. An
 // IOPLL there locks only on a reference that runs from user mode (de25/CLAUDE.md, Clocks and resets): clk_br. Its
@@ -2973,6 +2981,10 @@ emu emu
 	.CLK_50M(clk50),
 	.PLL_REFCLK(clk_br),
 	.PLL_REFRST(rst_pllddr),
+`ifdef MISTER_DE25_CASC
+	.PLL_CASCCLK(clk_casc),
+	.PLL_CASCLOCKED(pix_locked),
+`endif
 	.RESET(reset),
 	// HPS_BUS[383:46]: the LW window's clk_sys lines (lw_sys_window's hps_lw; bit map: docs/LW_BRIDGE.md)
 	.HPS_BUS({lw_bus, f1, hdmi_tx_vs,

@@ -26,6 +26,17 @@
 #   de25_pll_vid    de25/vid_mhz a core's second PLL, only when that file exists (the core's own module wraps it)
 #   de25_pll_vid_alt  de25/vid_alt_mhz  a second fixed rate for that clock, only when that file exists (below)
 #
+# de25/core_casc (a core's, optional, in place of de25/core_mhz): the core's `pll` takes its reference from a third
+# output of de25_pll_pix, not from V16, for a frequency one Integer-N PLL cannot reach from 50 MHz (the PSX core's
+# 33.8688 MHz: -432 ppm from 50 MHz, -11.2 ppm this way). One line, `D M N C0 C1 ...`, whole numbers, a counter
+# optionally `C@Pps`: pll_pix's VCO (2970 MHz) / D is the reference, the core IOPLL's VCO is that * M / N, and each
+# outclk is the VCO / C. The PSX core's: `57 39 1 60 30 20 20@4921ps`. Quartus calls this core clock network
+# cascading: de25_pll_pix is generated as the upstream (gui_enable_upstream_out_clk) and de25_pll_core with a
+# permit_cal input (gui_enable_permit_cal), which the core ties to emu's PLL_CASCLOCKED; the project sets the macro
+# MISTER_DE25_CASC. Both PLLs need an IO96 site: no HVIO IOPLL can be either end (fitter error 175005). pll_pix's
+# first two outputs are made with the same counters as without the file (M 297, N 5, C 20; lint-a5.sh (T) reads the
+# fit), so only a 50 MHz REF_MHZ is taken.
+#
 # de25_clkgate: one clock input through an Agilex 5 clock-control block with a clock enable (intelclkctrl,
 # "Clock Control Altera IP"): ports inclk, ena (active high), outclk. de25_top puts each fabric clock pin that feeds
 # the shell or a shared sys/ module through one, enabled once the reset-release IP reports the whole fabric in
@@ -105,9 +116,49 @@ mkpll() {
 	echo "$prog: de25/ip/$name.ip written ($freqs MHz from $REF_MHZ MHz)"
 }
 freqs=100;       mkpll de25_pll_ddr
+# mkpll_adv NAME REF M N "C0[@Pps] C1 ..." [ip-deploy arguments]: an IOPLL as mkpll's, with its counters given
+mkpll_adv() {
+	name=$1; ref=$2; m=$3; nn=$4; cs=$5; shift 5; n=0
+	for c in $cs; do
+		case $c in
+			*@*ps) ph=${c#*@}; ph=${ph%ps}; c=${c%@*}
+				case $ph in ''|*[!0-9]*) echo "$prog: $name: phase '$ph' is not whole ps" >&2; exit 1;; esac
+				set -- "$@" --component-parameter=gui_ps_units$n=ps --component-parameter=gui_phase_shift$n="$ph.0";;
+		esac
+		case $c$m$nn in ''|*[!0-9]*) echo "$prog: $name: '$c', M '$m' or N '$nn' is not a whole number" >&2; exit 1;; esac
+		set -- "$@" --component-parameter=gui_divide_factor_c$n="$c"
+		n=$((n + 1))
+	done
+	ip-deploy --component-name=altera_iopll --output-name="$name" --output-directory=de25/ip \
+		--family="Agilex 5" --part=A5EB013BB23BE4SCS \
+		--component-parameter=gui_pll_mode="Integer-N PLL" \
+		--component-parameter=gui_operation_mode=direct \
+		--component-parameter=gui_location_type="I/O Bank" \
+		--component-parameter=gui_reference_clock_frequency="$ref" \
+		--component-parameter=gui_use_locked=true \
+		--component-parameter=gui_en_reconf=false \
+		--component-parameter=gui_en_adv_params=true \
+		--component-parameter=gui_multiply_factor="$m" \
+		--component-parameter=gui_divide_factor_n="$nn" \
+		--component-parameter=gui_number_of_clocks=$n "$@"
+	[ -f "de25/ip/$name.ip" ] || { echo "$prog: ip-deploy wrote no de25/ip/$name.ip" >&2; exit 1; }
+	echo "$prog: de25/ip/$name.ip written (reference $ref MHz, M $m, N $nn, C $cs)"
+}
+if [ -s de25/core_casc ]; then
+	[ ! -e de25/core_mhz ] || { echo "$prog: de25/core_casc and de25/core_mhz both exist: the core's pll has one of them" >&2; exit 1; }
+	[ "$REF_MHZ" = 50 ] || { echo "$prog: de25/core_casc needs a 50 MHz reference (pll_pix's VCO at 2970 MHz)" >&2; exit 1; }
+	read -r casc_d casc_m casc_n casc_cs < de25/core_casc
+	case $casc_d in ''|*[!0-9]*) echo "$prog: de25/core_casc is not 'D M N C0[@Pps] C1 ...'" >&2; exit 1;; esac
+	[ -n "$casc_cs" ] || { echo "$prog: de25/core_casc names no output counter" >&2; exit 1; }
+	casc_ref=$(awk -v d="$casc_d" 'BEGIN { printf "%.6f", 2970 / d }')
+	mkpll_adv de25_pll_pix 50 297 5 "20 20@${PIX_TX_PS}ps $casc_d" --component-parameter=gui_enable_upstream_out_clk=true
+	freqs=24.576;    mkpll de25_pll_audio
+	mkpll_adv de25_pll_core "$casc_ref" "$casc_m" "$casc_n" "$casc_cs" --component-parameter=gui_enable_permit_cal=true
+else
 freqs="148.5 148.5@${PIX_TX_PS}ps"; mkpll de25_pll_pix
 freqs=24.576;    mkpll de25_pll_audio
 freqs=$CORE_MHZ; mkpll de25_pll_core
+fi
 # a core's second PLL, when it has a clock no output of de25_pll_core can make (one VCO): de25/vid_mhz, a list as
 # CORE_MHZ, read here (build.sh passes only CORE_MHZ). At an HVIO site it takes emu's PLL_REFCLK and PLL_REFRST
 # (sys/emu_ports.vh), and the core gates its outputs until CLK_50M runs (the PSX core's de25/rtl/pll2.sv).

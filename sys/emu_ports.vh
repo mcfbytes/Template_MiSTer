@@ -18,6 +18,12 @@ input         CLK_50M,
 // An IOPLL at an HVIO site takes this pair, its outputs gated until CLK_50M runs (de25/CLAUDE.md).
 input         PLL_REFCLK,
 input         PLL_REFRST,
+`ifdef MISTER_DE25_CASC
+// A core whose pll takes its reference from pll_pix (de25/core_casc): that clock, and pll_pix's locked for the
+// core IOPLL's permit_cal. The core's PLL sits at an IO96 site (de25/README.md, "A closer core clock").
+input         PLL_CASCCLK,
+input         PLL_CASCLOCKED,
+`endif
 `endif
 
 //Async reset from top-level module.

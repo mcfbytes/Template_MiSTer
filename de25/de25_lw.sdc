@@ -162,3 +162,8 @@ if {[get_collection_size $de25_osc] > 0} {
 if {[llength $de25_groups] > 2} {
 	set_clock_groups -asynchronous {*}$de25_groups
 }
+
+# An upstream IOPLL's locked to the downstream's permit_cal (a core with de25/core_casc) only orders their
+# calibrations: a level. The analyser would time it between the two PLLs' clocks, 0.2 ns apart (the PSX core).
+set de25_pc [get_pins -nowarn -compatibility_mode {*|tennm_ph2_iopll|permit_cal}]
+if {[get_collection_size $de25_pc] > 0} { set_false_path -through $de25_pc }

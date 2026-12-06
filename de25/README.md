@@ -376,6 +376,24 @@ module puts the selector after the two PLLs, in place of the clock gate (its `en
 PLL a site in the qsf: left to itself the fitter took one in bank 3A, which changes the HPS IO hash (COMPILE, the PSX
 core, 2026-12-06; both free bank-6 sites fit). BOARD: not yet run.
 
+**A closer core clock.** One Integer-N IOPLL from 50 MHz cannot reach every frequency: the PSX core's 33.8688 MHz
+comes out 432 ppm slow. A core can take its `pll`'s reference from a third output of `pll_pix` instead (Quartus's
+core clock network cascading). It writes `de25/core_casc` in place of `de25/core_mhz`, one line `D M N C0 C1 ...`:
+`pll_pix`'s VCO (2970 MHz) / `D` is the reference, times `M` / `N` is the core PLL's VCO, and each output is that
+/ `C` (`C@Pps` for a phase). The PSX core's `57 39 1 60 30 20 20@4921ps` gives 33.868421 MHz, 11.2 ppm slow. The
+project sets the macro `MISTER_DE25_CASC`; the core's `pll` module takes `PLL_CASCCLK` as its reference and gives
+`PLL_CASCLOCKED` to the IOPLL's `permit_cal`. What to know:
+
+- Both PLLs need an IO96 site. No HVIO IOPLL can be either end (fitter error 175005, COMPILE), so in a project with
+  the fabric memory the two sites are `pll_pix`'s and the core's, and there is room for one cascade.
+- `pll_pix`'s lock to `permit_cal` is not timed (`de25_lw.sdc`): the analyser relates the two clocks 0.2 ns apart.
+- The core's clock now follows `pll_pix`: it starts when `pll_pix` has locked, and it is right only while the pixel
+  clock is 148.5 MHz.
+- A project without the file and the macro gets the same IP, ports and `HDMI_TX_CLK` phase as before.
+
+COMPILE: the PSX core and MemTest fit and meet timing with it, the HPS IO hash unchanged (2026-12-06). BOARD: not
+yet run.
+
 What still runs at V16's own rate: the shell, the LW window, the core's `CLK_50M` (a core that clocks logic from it
 directly sees 100 MHz in a 100 MHz image), and the key debouncer.
 
