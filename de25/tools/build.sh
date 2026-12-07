@@ -20,6 +20,8 @@
 #   DE25_REFCLK_MHZ  the frequency of V16 the PLLs are generated for, make-ip.sh's one parameter (default 50);
 #                    recorded as the manifest's refclk_hz (the host measures V16 with TICKS and refuses a mismatch)
 #   DE25_IN_CONTAINER=1      run the Quartus commands directly (set by the detached form, inside the image)
+#   DE25_BUILD_SLOTS how many builds may run at once on this machine (default 2, 0 = no limit); a build waits for
+#                    a free slot, an flock on a file in DE25_BUILD_SLOT_DIR (default $XDG_RUNTIME_DIR/de25-build-slots)
 #
 # Steps. check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
 # build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ, then quartus_ipgenerate. compile: quartus_sh
@@ -39,7 +41,7 @@
 # at the parsed offset is a failure; the offset is shown against generation 1's 0x6A374. manifest: <image name less
 # .rbf>.json beside the image (DESIGN.md 2.9), with the parsed hash and offset. Timing is reported after compile
 # and, if any requirement is not met, the script carries on and exits 3 at the end. One build at a time: about 10
-# minutes and 7 GB.
+# minutes and 7 GB; past DE25_BUILD_SLOTS builds at once (default 2), a build waits for a slot.
 set -eu
 
 prog=${0##*/}
@@ -131,6 +133,37 @@ if want reports || want hash || want manifest; then
 	command -v python3 >/dev/null || die "no python3: the reports, hash and manifest steps need it (run them on the host: --from reports)"
 fi
 timing_failed=0
+
+# a build holds one slot's flock (fd 9) until it exits; with every slot held it waits and names the holders
+slot_wait() {
+	n=${DE25_BUILD_SLOTS:-2}
+	[ "$n" -gt 0 ] 2>/dev/null || return 0
+	command -v flock >/dev/null || { say "note: no flock, so builds are not limited to $n at once"; return 0; }
+	dir=${DE25_BUILD_SLOT_DIR:-${XDG_RUNTIME_DIR:-/tmp}/de25-build-slots}
+	mkdir -p "$dir" || die "cannot create $dir"
+	told=0
+	while :; do
+		i=1
+		while [ "$i" -le "$n" ]; do
+			exec 9>>"$dir/slot$i"
+			if flock -n 9; then
+				printf '%s %s %s\n' "$$" "$root" "$rev" > "$dir/slot$i.who"
+				say "build slot $i of $n"
+				return 0
+			fi
+			exec 9>&-
+			i=$((i + 1))
+		done
+		if [ "$told" = 0 ]; then
+			say "waiting for a build slot; all $n are held (pid, tree, revision):"
+			cat "$dir"/slot*.who 2>/dev/null | sed "s|^|$prog:   |"
+			told=1
+		fi
+		sleep 15
+	done
+}
+# the slot covers the container steps (check..info); the host-only steps after them need none
+if [ "${DE25_IN_CONTAINER:-0}" != 1 ] && [ "$nf" -le "$(idx info)" ]; then slot_wait; fi
 
 if want check; then
 	step check "the image's Quartus build"
