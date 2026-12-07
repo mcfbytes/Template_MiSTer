@@ -374,7 +374,8 @@ PLL never locked (the PSX core's video clock ran free near 20 MHz); on `PLL_REFC
 `de25_pll_vid_alt` and `de25_clkmux`, the clock-control block with two inputs and a glitch-free select. The core's
 module puts the selector after the two PLLs, in place of the clock gate (its `ena` is the gate's). Give the second
 PLL a site in the qsf: left to itself the fitter took one in bank 3A, which changes the HPS IO hash (COMPILE, the PSX
-core, 2026-12-06; both free bank-6 sites fit). BOARD: not yet run.
+core, 2026-12-06; both free bank-6 sites fit). BOARD (the PSX core, one board, 2026-12-06): a PAL disc moves the
+clock to 53.205 MHz while the core runs and an NTSC disc moves it back to 53.693 MHz, with no loss of lock counted.
 
 **A closer core clock.** One Integer-N IOPLL from 50 MHz cannot reach every frequency: the PSX core's 33.8688 MHz
 comes out 432 ppm slow. A core can take its `pll`'s reference from a third output of `pll_pix` instead (Quartus's
@@ -391,8 +392,9 @@ project sets the macro `MISTER_DE25_CASC`; the core's `pll` module takes `PLL_CA
   clock is 148.5 MHz.
 - A project without the file and the macro gets the same IP, ports and `HDMI_TX_CLK` phase as before.
 
-COMPILE: the PSX core and MemTest fit and meet timing with it, the HPS IO hash unchanged (2026-12-06). BOARD: not
-yet run.
+COMPILE: the PSX core and MemTest fit and meet timing with it, the HPS IO hash unchanged (2026-12-06). BOARD (one
+board, 2026-12-06): MemTest ran two minutes without an error on the cascaded 101.605 MHz clock, and the PSX core
+boots a game with picture and sound and takes a savestate. The lock words were not read on that build.
 
 What still runs at V16's own rate: the shell, the LW window, the core's `CLK_50M` (a core that clocks logic from it
 directly sees 100 MHz in a 100 MHz image), and the key debouncer.
