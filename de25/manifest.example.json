@@ -1,0 +1,29 @@
+{
+  "manifest": 1,
+  "core": "baseline_a55",
+  "rbf": "baseline_a55.core.rbf",
+  "rbf_sha256": "0cb0ae984726a6bc292d887e0965cdf3e12b5385cfbc44ceeaaf0714f19b3073",
+  "base_generation": {
+    "quartus_build": "Quartus Pro 26.3.0 Build 114",
+    "baseline_commit": "8d88fc5aaa426942f63684d2a7cbc8acab82bb73",
+    "hps_io_hash": "DF9589F2122209AF6D453BEE8BA0DD18F3192FA556B0B6E245CD3CB1A8FE4B1F",
+    "hps_io_hash_offset": 435060,
+    "hps_io_hash_count": 1,
+    "hps_io_hash_source": [
+      "asm",
+      "pfg",
+      "info"
+    ]
+  },
+  "refclk_hz": 50000000,
+  "lw_map_generation": 1,
+  "shell_version": 2,
+  "lw_map": {
+    "shell": 65536,
+    "pair": 65792,
+    "window": {
+      "base": 262144,
+      "size": 524288
+    }
+  }
+}

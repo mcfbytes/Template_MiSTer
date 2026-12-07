@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//============================================================================
+//  lp4b_tb.sv -- part of the DE25-Nano framework's benches (tb/de25)
+//
+//  This program is free software; you can redistribute it and/or modify it
+//  under the terms of the GNU General Public License as published by the Free
+//  Software Foundation; either version 3 of the License, or (at your option)
+//  any later version.
+//
+//  This program is distributed in the hope that it will be useful, but WITHOUT
+//  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+//  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+//  more details.
+//
+//  You should have received a copy of the GNU General Public License along
+//  with this program.  If not, see <https://www.gnu.org/licenses/>.
+//============================================================================
+
+// The shell's fabric-memory path (tb/de25/lp4b.sh): de25_lp4b on a stand-in for its EMIF (lp4b_emif_stub.sv), with
+// de25_h2f_ram on its bridge port and de25_vbuf_route in front of its scaler port, wired as sys_top_de25 wires them
+// with MISTER_DE25_DDRAM2, _CPU and _FB. Three masters share the memory and one model: an AXI4 master at the bridge
+// (every size, bursts to 8 beats), the core's DDRAM2 port (bursts of 8-byte words) and the scaler (16-word reads).
+//   1  before "calibrated": the bridge answers by itself (zeros, the write dropped, one event each); the scaler is
+//      served by memory A whatever core_fb says
+//   2  ready follows the calibration            3  each path alone, then each reads what another wrote
+//   4  all three together, every word checked
+//   5  a warm reboot in the middle of traffic (the shell's resets rise together, the EMIF keeps running): the master
+//      drains before its reset, the stub sees no protocol violation; forty more at random instants; then checked
+//      traffic again. 5b: the memory port stops answering and the bridge's watchdog answers in its place
+//   6  the EMIF reports a failure: fail, not ready, nothing hangs
+//   F  (TMO below 20: the calibration never comes) fail rises at the timeout and every master is still answered
+// +var=N moves the seeds and the first reboot's instant. The verdict is the last line: PASS or FAIL.
+`timescale 1ns/1ps
+module lp4b_tb;
+parameter TMO = 28;
+parameter CAL = 3000;
+reg clk_br = 0, clk_axi = 0, clk_c = 0, ninit_done = 1, locked = 0, rst_br = 1, rst_ddr = 1, rst_c = 1;
+always #10 clk_br = ~clk_br;
+always #5 clk_axi = ~clk_axi;
+always #7.385 clk_c = ~clk_c;
+wire [3:0] dm, dqs, dqsn; wire [31:0] dq;
+integer errors = 0;
+
+// ---- the bridge
+wire en, nr_ev, dead; wire [26:0] m_a; wire [7:0] m_bc, m_be; wire m_wait, m_rdv, m_rd, m_wr; wire [63:0] m_rdata, m_wdata;
+reg [3:0] awid = 0, arid = 0; reg [37:0] awaddr = 0, araddr = 0; reg [7:0] awlen = 0, arlen = 0; reg [2:0] awsize = 4, arsize = 4;
+reg [1:0] awburst = 1, arburst = 1; reg awvalid = 0, wvalid = 0, wlast = 0, bready = 0, arvalid = 0, rready = 0;
+reg [127:0] wd = 0; reg [15:0] ws = 0;
+wire awready, wready, bvalid, arready, rvalid, rlast; wire [127:0] rd; wire [3:0] bid, rid; wire [1:0] bresp, rresp;
+de25_h2f_ram #(.WD(10)) bridge
+(
+	.clk(clk_br), .rst(rst_br), .en(en), .nr_ev(nr_ev), .dead(dead),
+	.awid(awid), .awaddr(awaddr), .awlen(awlen), .awsize(awsize), .awburst(awburst), .awvalid(awvalid), .awready(awready),
+	.wdata(wd), .wstrb(ws), .wlast(wlast), .wvalid(wvalid), .wready(wready),
+	.bid(bid), .bresp(bresp), .bvalid(bvalid), .bready(bready),
+	.arid(arid), .araddr(araddr), .arlen(arlen), .arsize(arsize), .arburst(arburst), .arvalid(arvalid), .arready(arready),
+	.rid(rid), .rdata(rd), .rresp(rresp), .rlast(rlast), .rvalid(rvalid), .rready(rready),
+	.ram_address(m_a), .ram_burstcount(m_bc), .ram_waitrequest(m_wait), .ram_readdata(m_rdata),
+	.ram_readdatavalid(m_rdv), .ram_read(m_rd), .ram_writedata(m_wdata), .ram_byteenable(m_be), .ram_write(m_wr)
+);
+integer nr_n = 0; always @(posedge clk_br) if (nr_ev) nr_n = nr_n + 1;
+
+// ---- the core's DDRAM port
+reg [28:0] c_a = 0; reg [7:0] c_bc = 1, c_be = 8'hFF; reg c_rd = 0, c_wr = 0; reg [63:0] c_wd = 0;
+wire c_wait, c_rdv; wire [63:0] c_rdata;
+
+// ---- the scaler and memory A
+reg [27:0] s_a = 0; reg [7:0] s_bc = 16; reg s_rd = 0, s_wr = 0; reg core_fb = 0;
+wire s_wait, s_rdv; wire [127:0] s_rdata;
+wire a_rd, a_wr, b_rd, b_ok, b_wait, b_rdv; wire [127:0] b_rdata;
+reg a_rnd = 0; always @(posedge clk_axi) a_rnd <= ($random & 3) == 0;
+reg [27:0] a_addr = 0; integer a_left = 0, a_delay = 0, a_writes = 0;
+wire a_wait = a_rnd | (a_left != 0);
+reg a_rdv = 0; reg [127:0] a_rdata = 0;
+function [127:0] apat(input [27:0] a); apat = {4{4'hA, a}}; endfunction
+always @(posedge clk_axi) begin
+	a_rdv <= 0;
+	if (a_rd && !a_wait) begin a_addr <= s_a; a_left <= s_bc; a_delay <= 6; end
+	else if (a_left != 0) begin
+		if (a_delay != 0) a_delay <= a_delay - 1;
+		else begin a_rdv <= 1; a_rdata <= apat(a_addr); a_addr <= a_addr + 1; a_left <= a_left - 1; end
+	end
+	if (a_wr && !a_wait) a_writes <= a_writes + 1;
+end
+reg rr_v = 0;
+de25_vbuf_route route
+(
+	.clk(clk_axi), .rst(rst_ddr), .core_fb(core_fb),
+	.s_address(s_a), .s_burstcount(s_bc), .s_waitrequest(s_wait), .s_readdata(s_rdata), .s_readdatavalid(s_rdv),
+	.s_read(s_rd), .s_write(s_wr),
+	.a_waitrequest(a_wait), .a_readdata(a_rdata), .a_readdatavalid(a_rdv), .a_read(a_rd), .a_write(a_wr),
+	.b_ok(b_ok), .b_waitrequest(b_wait), .b_readdata(b_rdata), .b_readdatavalid(b_rdv), .b_read(b_rd)
+);
+
+wire ready, fail, rerr, core_open; wire [15:0] t_cal;
+de25_lp4b #(.TMO(TMO), .DRN(12)) dut
+(
+	.clk_br(clk_br), .ninit_done(ninit_done), .rst_br(rst_br), .clk_axi(clk_axi), .axi_locked(locked), .rst_ddr(rst_ddr),
+	.ready(ready), .fail(fail), .rerr(rerr), .t_cal(t_cal),
+	.ram1_clk(clk_c), .rst_ram1(rst_c), .ram1_reset_req(1'b0), .ram1_address(c_a), .ram1_burstcount(c_bc),
+	.ram1_waitrequest(c_wait), .ram1_readdata(c_rdata), .ram1_readdatavalid(c_rdv), .ram1_read(c_rd),
+	.ram1_writedata(c_wd), .ram1_byteenable(c_be), .ram1_write(c_wr), .core_open(core_open),
+	.h2f_address(m_a), .h2f_burstcount(m_bc), .h2f_waitrequest(m_wait), .h2f_readdata(m_rdata),
+	.h2f_readdatavalid(m_rdv), .h2f_read(m_rd), .h2f_writedata(m_wdata), .h2f_byteenable(m_be), .h2f_write(m_wr),
+	.vbuf_reset_req(rr_v), .vbuf_address(s_a), .vbuf_burstcount(s_bc), .vbuf_waitrequest(b_wait),
+	.vbuf_readdata(b_rdata), .vbuf_readdatavalid(b_rdv), .vbuf_read(b_rd), .vbuf_ok(b_ok),
+	.LPDDR4B_REFCLK_p(1'b0), .LPDDR4B_CS_n(), .LPDDR4B_CA(), .LPDDR4B_CK(), .LPDDR4B_CK_n(), .LPDDR4B_CKE(),
+	.LPDDR4B_DM(dm), .LPDDR4B_DQ(dq), .LPDDR4B_DQS(dqs), .LPDDR4B_DQS_n(dqsn), .LPDDR4B_RESET_n(), .LPDDR4B_RZQ(1'b0)
+);
+defparam dut.emif_b.MB = 12;
+defparam dut.emif_b.CAL_CYCLES = CAL;
+assign en = ready;
+
+// the memory as each master believes it: 128 KiB. The bridge owns [0, 32 KiB), the core [32 KiB, 96 KiB).
+reg [7:0] model [0:131071];
+reg chk_on = 1; reg stop = 0;             // a reset is under way: the masters let go
+integer i, k, n, t0, var_ns = 0, sd = 1;
+
+task axi_wr(input [29:0] a, input [7:0] len, input [2:0] size, input integer seed, input upd);
+	reg [29:0] ba; integer b, j, lane;
+	begin
+		@(posedge clk_br); #1 awaddr = {8'h01, a}; awlen = len; awsize = size; awid = seed; awvalid = 1;
+		@(posedge clk_br); while (!awready && !stop) @(posedge clk_br);
+		#1 awvalid = 0;
+		ba = a;
+		for (b = 0; b <= len && !stop; b = b + 1) begin
+			wd = {$random, $random, $random, $random}; ws = 0;
+			for (j = 0; j < (1 << size) - (ba & ((1 << size) - 1)); j = j + 1) begin
+				lane = (ba + j) & 15; ws[lane] = 1;
+				if (upd) model[(ba + j) & 131071] = wd[lane*8 +: 8];
+			end
+			wlast = (b == len); wvalid = 1;
+			@(posedge clk_br); while (!wready && !stop) @(posedge clk_br);
+			#1 wvalid = 0;
+			ba = ((ba >> size) << size) + (1 << size);
+		end
+		bready = 1; @(posedge clk_br); while (!bvalid && !stop) @(posedge clk_br);
+		if (!stop && (bresp != 0 || bid != (seed & 15))) begin errors = errors + 1; $display("BAD B"); end
+		#1 bready = 0; wvalid = 0;
+	end
+endtask
+task axi_rd(input [29:0] a, input [7:0] len, input [2:0] size, input integer seed, input zeros);
+	reg [29:0] ba; integer b, j, lane; reg [7:0] exp;
+	begin
+		@(posedge clk_br); #1 araddr = {8'h01, a}; arlen = len; arsize = size; arid = seed; arvalid = 1;
+		@(posedge clk_br); while (!arready && !stop) @(posedge clk_br);
+		#1 arvalid = 0; rready = 1;
+		ba = a;
+		for (b = 0; b <= len && !stop; b = b + 1) begin
+			@(posedge clk_br); while (!rvalid && !stop) @(posedge clk_br);
+			if (!stop) begin
+				for (j = 0; j < (1 << size) - (ba & ((1 << size) - 1)); j = j + 1) begin
+					lane = (ba + j) & 15; exp = zeros ? 8'd0 : model[(ba + j) & 131071];
+					if (chk_on && rd[lane*8 +: 8] !== exp) begin
+						errors = errors + 1;
+						if (errors < 12) $display("H2F MISMATCH at %h: %h, expected %h (%0t)", ba + j, rd[lane*8 +: 8], exp, $time);
+					end
+				end
+				if (rlast !== (b == len) || rid != (seed & 15) || rresp != 0) begin errors = errors + 1; $display("BAD R"); end
+			end
+			ba = ((ba >> size) << size) + (1 << size);
+		end
+		#1 rready = 0;
+	end
+endtask
+// the core: bursts of n 8-byte words
+task core_wr(input [28:0] wa, input integer cnt);
+	integer b, j;
+	begin
+		for (b = 0; b < cnt && !stop; b = b + 1) begin
+			@(posedge clk_c); #1 c_a = wa; c_bc = cnt; c_wd = {$random, $random}; c_be = 8'hFF; c_wr = 1;
+			for (j = 0; j < 8; j = j + 1) model[((wa + b) * 8 + j) & 131071] = c_wd[j*8 +: 8];
+			@(posedge clk_c); while (c_wait && !stop) @(posedge clk_c);
+			#1 c_wr = 0;
+		end
+	end
+endtask
+task core_rd(input [28:0] wa, input integer cnt);
+	integer b, j;
+	begin
+		@(posedge clk_c); #1 c_a = wa; c_bc = cnt; c_rd = 1;
+		@(posedge clk_c); while (c_wait && !stop) @(posedge clk_c);
+		#1 c_rd = 0;
+		for (b = 0; b < cnt && !stop; b = b + 1) begin
+			@(posedge clk_c); while (!c_rdv && !stop) @(posedge clk_c);
+			if (!stop && chk_on) for (j = 0; j < 8; j = j + 1) if (c_rdata[j*8 +: 8] !== model[((wa + b) * 8 + j) & 131071]) begin
+				errors = errors + 1;
+				if (errors < 12) $display("CORE MISMATCH at word %h byte %0d: %h (%0t)", wa + b, j, c_rdata[j*8 +: 8], $time);
+			end
+		end
+	end
+endtask
+// the scaler: a read of cnt 16-byte words; from_b says where the words must come from
+task scal_rd(input [27:0] wa, input integer cnt, input from_b, input chk);
+	integer b, j; reg [127:0] e;
+	begin
+		@(posedge clk_axi); #1 s_a = wa; s_bc = cnt; s_rd = 1;
+		@(posedge clk_axi); while (s_wait && !stop) @(posedge clk_axi);
+		#1 s_rd = 0;
+		for (b = 0; b < cnt && !stop; b = b + 1) begin
+			@(posedge clk_axi); while (!s_rdv && !stop) @(posedge clk_axi);
+			if (chk && chk_on && !stop) begin
+				if (from_b) for (j = 0; j < 16; j = j + 1) e[j*8 +: 8] = model[((wa + b) * 16 + j) & 131071];
+				else e = apat(wa + b);
+				if (s_rdata !== e) begin
+					errors = errors + 1;
+					if (errors < 12) $display("SCALER MISMATCH at word %h (%s): %h, expected %h (%0t)", wa + b, from_b ? "B" : "A", s_rdata, e, $time);
+				end
+			end
+		end
+	end
+endtask
+task scal_wr(input [27:0] wa, input integer cnt);
+	integer b;
+	begin
+		for (b = 0; b < cnt && !stop; b = b + 1) begin
+			@(posedge clk_axi); #1 s_a = wa; s_bc = cnt; s_wr = 1;
+			@(posedge clk_axi); while (s_wait && !stop) @(posedge clk_axi);
+			#1 s_wr = 0;
+		end
+	end
+endtask
+
+task traffic(input integer rounds);
+	begin
+		fork
+			begin : t_h2f
+				integer q, sz, ad;
+				for (q = 0; q < rounds && !stop; q = q + 1) begin
+					sz = $urandom % 5; ad = $urandom % (32768 - 16 * 16);
+					if ($urandom & 1) axi_wr(ad, $urandom % 8, sz, q, 1); else axi_rd(ad, $urandom % 8, sz, q, 0);
+				end
+			end
+			begin : t_core
+				integer q, ad, cn;
+				for (q = 0; q < rounds && !stop; q = q + 1) begin
+					cn = 1 + $urandom % 8; ad = 4096 + $urandom % (8192 - 8);
+					if ($urandom & 1) core_wr(ad, cn); else core_rd(ad, cn);
+				end
+			end
+			begin : t_scal
+				integer q;
+				for (q = 0; q < rounds / 2 && !stop; q = q + 1) begin
+					// the core's framebuffer is the core's region, read as 16-byte words; the scratch is A's
+					if ($urandom & 1) scal_rd(28'h1E0_0000 + ($urandom % 1024), 16, 0, 1);
+					else begin scal_rd(2048 + ($urandom % (4096 - 16)), 16, core_fb & b_ok, 0); end
+					if ($urandom & 1) scal_wr(28'h1E0_0000 + ($urandom % 1024), 4);
+				end
+			end
+		join
+	end
+endtask
+
+initial begin
+	if ($value$plusargs("var=%d", var_ns)) $display("variant %0d", var_ns);
+	sd = var_ns + 1; i = $urandom(sd); i = $random(sd);
+	for (i = 0; i < 131072; i = i + 1) model[i] = 0;
+	for (i = 0; i < 4096; i = i + 1) dut.emif_b.mem[i] = 256'd0;
+	#95 ninit_done = 0; #200 locked = 1; #100 rst_br = 0;
+	// 1: not calibrated: the bridge answers by itself, before the release and after it; then the scaler is
+	// served by A whatever core_fb says
+	axi_wr(30'h100, 0, 4, 1, 0);
+	@(posedge clk_axi); #1 rst_ddr = 0; @(posedge clk_c); #1 rst_c = 0;
+	axi_rd(30'h100, 0, 4, 2, 1);
+	core_fb = 1; scal_rd(28'h300_0000, 16, 0, 1); scal_rd(28'h1E0_0010, 16, 0, 1);
+	$display("1 not ready: errors %0d, nr events %0d, ready %b fail %b", errors, nr_n, ready, fail);
+	if (nr_n != 2 || ready) begin errors = errors + 1; $display("  expected 2 events and ready 0"); end
+	if (TMO < 20) begin
+		// calibration never comes in this run: fail must rise, and nothing may hang
+		while (!fail) @(posedge clk_br);
+		repeat (200) @(posedge clk_br);
+		axi_rd(30'h100, 0, 4, 2, 1); scal_rd(28'h300_0000, 16, 0, 1);
+		$display("F never calibrated: fail %b ready %b t_cal %h, errors %0d", fail, ready, t_cal, errors);
+		if (ready) errors = errors + 1;
+		if (errors == 0) $display("PASS"); else $display("FAIL");
+		$finish;
+	end
+	// 2: ready follows the calibration
+	while (!ready) @(posedge clk_br);
+	$display("2 ready at %0t, t_cal %0d, core port open %b", $time, t_cal, core_open);
+	// 3: each master alone, then each reads what another wrote
+	core_wr(4096, 8); core_rd(4096, 8);
+	axi_wr(30'h200, 3, 4, 3, 1); axi_rd(30'h200, 3, 4, 4, 0);
+	axi_rd(30'd32768, 3, 4, 5, 0);                      // the core's words through the bridge
+	scal_rd(2048, 4, 1, 1);                             // and through the scaler (core_fb 1)
+	core_fb = 0; repeat (8) @(posedge clk_axi); scal_rd(2048, 4, 0, 1);    // Main's surface: A
+	core_fb = 1; repeat (8) @(posedge clk_axi);
+	scal_rd(28'h1E0_0000, 16, 0, 1);                    // the scratch stays on A
+	$display("3 single paths: errors %0d, nr events %0d", errors, nr_n);
+	// 4: all together
+	t0 = $time; traffic(1500);
+	$display("4 mixed traffic: errors %0d, viol %0d, rerr %b, a_writes %0d", errors, dut.emif_b.viol, rerr, a_writes);
+	// 5: a warm reboot in the middle of traffic: the shell's resets rise together, the EMIF keeps running
+	fork
+		traffic(100000);
+		begin
+			#(300000 + var_ns * 7919 + ($urandom % 5000));
+			stop = 1; rst_br = 1; rst_ddr = 1; rst_c = 1;
+		end
+	join
+	$display("5 reset at %0t: bs %0d", $time, dut.bs);
+	#20000;
+	if (dut.rst_b !== 1'b1) begin errors = errors + 1; $display("  the master is not in reset after the drain (bs %0d)", dut.bs); end
+	#1 awvalid = 0; wvalid = 0; arvalid = 0; rready = 0; bready = 0; c_rd = 0; c_wr = 0; s_rd = 0; s_wr = 0;
+	stop = 0; rst_br = 0;
+	// released later: until then the bridge answers by itself
+	n = nr_n; axi_rd(30'h200, 0, 4, 6, 1);
+	if (nr_n != n + 1) begin errors = errors + 1; $display("  no event for the access before the release"); end
+	@(posedge clk_axi); #1 rst_ddr = 0; @(posedge clk_c); #1 rst_c = 0;
+	while (!ready) @(posedge clk_br);
+	// forty more reboots at short random distances, the content unchecked (a reset cuts writes the model has)
+	chk_on = 0;
+	for (k = 0; k < 40; k = k + 1) begin
+		fork
+			traffic(100000);
+			begin #(20000 + ($urandom % 60000)); stop = 1; rst_br = 1; rst_ddr = 1; rst_c = 1; end
+		join
+		#(3000 + ($urandom % 20000));
+		#1 awvalid = 0; wvalid = 0; arvalid = 0; rready = 0; bready = 0; c_rd = 0; c_wr = 0; s_rd = 0; s_wr = 0;
+		stop = 0; rst_br = 0;
+		@(posedge clk_axi); #1 rst_ddr = 0; @(posedge clk_c); #1 rst_c = 0;
+		while (!ready) @(posedge clk_br);
+	end
+	chk_on = 1;
+	$display("5 forty reboots: viol %0d, rerr %b, fail %b, w_open %b", dut.emif_b.viol, rerr, fail, dut.emif_b.w_open);
+	// fresh writes over both regions, then the full traffic again, checked
+	for (i = 0; i < 32768 / 256; i = i + 1) axi_wr(i * 256, 15, 4, i, 1);
+	for (i = 0; i < 8192 / 8; i = i + 1) core_wr(4096 + i * 8, 8);
+	traffic(800);
+	$display("5 after the reboot: errors %0d, viol %0d, rerr %b, fail %b", errors, dut.emif_b.viol, rerr, fail);
+	// 5b: the memory port stops answering: the watchdog answers in its place, once, and then at once
+	force bridge.ram_waitrequest = 1'b1;
+	n = nr_n; t0 = $time; axi_rd(30'h300, 1, 4, 8, 1); k = $time - t0; t0 = $time; axi_wr(30'h300, 0, 4, 9, 0); axi_rd(30'h300, 0, 4, 10, 1);
+	$display("5b watchdog: dead %b, events +%0d, first %0d ns, then %0d ns, errors %0d", dead, nr_n - n, k, $time - t0, errors);
+	if (!dead || nr_n != n + 3) errors = errors + 1;
+	release bridge.ram_waitrequest;
+	// a second warm reboot, from idle this time, clears it
+	stop = 1; rst_br = 1; rst_ddr = 1; rst_c = 1; #5000; stop = 0; rst_br = 0;
+	@(posedge clk_axi); #1 rst_ddr = 0; @(posedge clk_c); #1 rst_c = 0;
+	while (!ready) @(posedge clk_br);
+	if (dead) errors = errors + 1;
+	traffic(300);
+	$display("5c after the second reboot: errors %0d, viol %0d, rerr %b", errors, dut.emif_b.viol, rerr);
+	// 6: the EMIF reports a failure: fail, and nothing hangs
+	dut.emif_b.fail_inject = 1;
+	while (!fail) @(posedge clk_br);
+	repeat (5000) @(posedge clk_br);
+	n = nr_n; axi_rd(30'h200, 0, 4, 7, 1);
+	scal_rd(2048, 4, 0, 1); scal_rd(28'h1E0_0000, 16, 0, 1);
+	$display("6 failure: fail %b ready %b, nr events +%0d, bs %0d, dead %b, errors %0d", fail, ready, nr_n - n, dut.bs, dead, errors);
+	if (ready || nr_n != n + 1) errors = errors + 1;
+	if (dut.emif_b.viol != 0 || rerr) errors = errors + 1;
+	if (errors == 0) $display("PASS"); else $display("FAIL");
+	$finish;
+end
+always #2000000 $fflush;
+initial begin #400000000 $display("TIMEOUT st %0d bs %0d", bridge.st, dut.bs); $finish; end
+endmodule

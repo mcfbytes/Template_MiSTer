@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The DE25-Nano framework's files (Quartus Prime Pro). Not the Cyclone V ones: no sysmem.sv, hps_lw_bridge.sv,
+# pll_*, vga_out, yc_out, ltc2308 or sd_card. Only files this build reads are listed: Quartus Prime Pro analyses
+# every listed file, used or not.
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) de25_top.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/sys_top_de25.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/hps_lw_bridge_a5.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/axi4_answer_all.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/lw_gp.sv ]
+# the SDRAM_CLK forwarder: instantiated by a core that has an SDRAM controller
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_sdram_clk.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_rst_sync.sv ]
+# the video, audio and DDR path: instantiated only under MISTER_DE25_VIDEO (Template_DE25.qsf sets it)
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_fb_regs.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_lp4b_probe.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_h2f_ram.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_lp4b.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_vbuf_route.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_ddram_split.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_fb_scan.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_hdmi_out.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/ddr_axi4.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_f2h_ocram.sv ]
+set_global_assignment -name SOURCE_FILE        [file join $::quartus(qip_path) ../sys/de25/de25_map.vh ]
+# sys/de25's files include "de25_map.vh" by its bare name
+set_global_assignment -name SEARCH_PATH        [file join $::quartus(qip_path) ../sys/de25 ]
+# the shell's clock gate is listed in Template_DE25.qsf: Quartus Pro refuses IP_FILE inside a qip (125091),
+# and that Tcl error drops every line after it
+# the shared sys/ files, unchanged
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/hps_io.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_cdc.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_sys_window.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_pad.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_sector.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_evt.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_lane.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_osd.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_blk_mux.sv ]
+# the OCRAM mailbox's shared files (MISTER_OCRAM; each is empty without it). Its adapter, sys/de25/de25_f2h_ocram.sv
+# above, is always read and instantiated by de25_top only with the macro.
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/hps_ocram_master.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ocram_axi.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ocram_arb.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ocram_evt_wr.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/hps_ocram_rx.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ocram_xing.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ocram_ring_rd.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ocram_bind.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ocram_mnt_wr.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ocram_osd_wr.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ocram_blk_req.sv ]
+set_global_assignment -name SOURCE_FILE        [file join $::quartus(qip_path) ../sys/ocram_cfg.vh ]
+set_global_assignment -name SOURCE_FILE        [file join $::quartus(qip_path) ../sys/emu_ports.vh ]
+set_global_assignment -name VHDL_FILE          [file join $::quartus(qip_path) ../sys/ascal.vhd ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/scanlines.v ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/shadowmask.sv ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/osd.v ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/math.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ddr_svc.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/audio_out.sv ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/i2s.v ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/spdif.v ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/sigma_delta_dac.v ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../sys/iir_filter.v ]
+# Timing: the LW crossings (hierarchy-free patterns, read unchanged), then the DE25 crossings and the asynchronous
+# clock groups, LAST. de25.sdc (the clocks) is not here: Template_DE25.qsf lists it before its IP_FILE lines.
+set_global_assignment -name SDC_FILE           [file join $::quartus(qip_path) ../sys/lw_bridge.sdc ]
+set_global_assignment -name SDC_FILE           [file join $::quartus(qip_path) de25_lw.sdc ]

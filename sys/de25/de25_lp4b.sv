@@ -1,0 +1,357 @@
+// de25_lp4b.sv -- part of the DE25 framework. SPDX-License-Identifier: GPL-3.0-or-later
+// The fabric-side LPDDR4 (the board's bank B device, 1 GiB), a memory the core has to itself: its EMIF
+// (de25_emif_b, de25/ip/make-ip.sh) and a ddr_axi4 on the EMIF's AXI4 port, window bytes [0, 1 GiB), no offset.
+//  - ram1 is the core's DDRAM2 port. ram2 is the HPS-to-FPGA bridge's memory port (de25_h2f_ram, clk_br), with
+//    CPU = 1. vbuf is the scaler's reads of a framebuffer the core draws there (de25_vbuf_route). ddr_axi4's
+//    contract holds for each; a port that is not used has its inputs tied low (ram1: its clock too) and is swept.
+//  - The device calibrates after every configuration and its content is then undefined. `ready` (clk_br) is 1
+//    while the memory serves: the EMIF's port is usable, its status word (AXI4-Lite 0x05000400, polled) says
+//    calibrated, the fabric is released, the master runs and (CPU = 1) the bridge's port is open. Until then every
+//    port holds waitrequest.
+//  - `fail` (clk_br) is sticky to the next configuration: a status word says failed, the EMIF's port is not
+//    usable and calibrated 2^TMO clk_br cycles after user mode, the port stops being usable later, or the EMIF
+//    keeps a burst (below). ready is 0 while fail is 1.
+//  - The EMIF outlives a reset of the shell (a warm reboot), so its port is never left mid-burst: when rst_ddr
+//    rises the master is stopped (run 0), drained to idle, and only then reset, to start again after rst_ddr.
+//    A drain that has not ended after 2^DRN clk_axi cycles sets fail.
+//  - t_cal: user mode to the first "calibrated" status word, in 2^16 clk_br cycles, saturating.
+
+`default_nettype none
+
+module de25_lp4b
+#(
+	parameter TMO = 29,            // fail when not calibrated 2^TMO clk_br cycles after user mode (16..29)
+	parameter DRN = 20,            // and when a drain has not ended after 2^DRN clk_axi cycles
+	parameter CPU = 1              // 1: ram2 is the bridge's port; 0: no such port (its inputs tied low)
+)
+(
+	input  wire        clk_br,       // V16, running from user mode: the status side and the EMIF's AXI4-Lite port
+	input  wire        ninit_done,   // high until user mode
+	input  wire        rst_br,       // clk_br: the shell's reset, a register (the bridge port's side of ddr_axi4)
+	input  wire        clk_axi,      // the EMIF's user clock (clk_ddr_f), running from user mode
+	input  wire        axi_locked,   // its PLL's lock
+	input  wire        rst_ddr,      // clk_axi: the shell's DDR reset (high until the fabric is released)
+
+	output wire        ready,        // clk_br
+	output reg         fail = 1'b0,  // clk_br
+	output wire        rerr,         // clk_br: a bus error of the master since user mode (sticky)
+	output wire [15:0] t_cal,        // clk_br
+	output wire        core_open,    // clk_br: ram1's port is open
+
+	// ram1: the core's DDRAM2 port
+	input  wire        ram1_clk,
+	input  wire        rst_ram1,
+	input  wire        ram1_reset_req,
+	input  wire [28:0] ram1_address,
+	input  wire  [7:0] ram1_burstcount,
+	output wire        ram1_waitrequest,
+	output wire [63:0] ram1_readdata,
+	output wire        ram1_readdatavalid,
+	input  wire        ram1_read,
+	input  wire [63:0] ram1_writedata,
+	input  wire  [7:0] ram1_byteenable,
+	input  wire        ram1_write,
+
+	// ram2: the bridge's memory port (de25_h2f_ram), on clk_br
+	input  wire [26:0] h2f_address,
+	input  wire  [7:0] h2f_burstcount,
+	output wire        h2f_waitrequest,
+	output wire [63:0] h2f_readdata,
+	output wire        h2f_readdatavalid,
+	input  wire        h2f_read,
+	input  wire [63:0] h2f_writedata,
+	input  wire  [7:0] h2f_byteenable,
+	input  wire        h2f_write,
+
+	// vbuf: the scaler's reads, on clk_axi
+	input  wire        vbuf_reset_req,
+	input  wire [27:0] vbuf_address,
+	input  wire  [7:0] vbuf_burstcount,
+	output wire        vbuf_waitrequest,
+	output wire [127:0] vbuf_readdata,
+	output wire        vbuf_readdatavalid,
+	input  wire        vbuf_read,
+	output wire        vbuf_ok,      // clk_axi: the master is out of reset (de25_vbuf_route's b_ok)
+
+	input  wire        LPDDR4B_REFCLK_p,
+	output wire        LPDDR4B_CS_n,
+	output wire  [5:0] LPDDR4B_CA,
+	output wire        LPDDR4B_CK,
+	output wire        LPDDR4B_CK_n,
+	output wire        LPDDR4B_CKE,
+	inout  wire  [3:0] LPDDR4B_DM,
+	inout  wire [31:0] LPDDR4B_DQ,
+	inout  wire  [3:0] LPDDR4B_DQS,
+	inout  wire  [3:0] LPDDR4B_DQS_n,
+	output wire        LPDDR4B_RESET_n,
+	input  wire        LPDDR4B_RZQ
+);
+
+/////////////////////////  The EMIF  /////////////////////////////////////////
+
+wire        rst_tm;        // clk_br, from ninit_done
+wire        rst_emif;      // clk_axi, from ninit_done | ~axi_locked
+de25_rst_sync tm_rst  (.clk(clk_br),  .src(ninit_done),               .q(rst_tm));
+de25_rst_sync emif_rst(.clk(clk_axi), .src(ninit_done | ~axi_locked), .q(rst_emif));
+
+wire        ctrl_ready;    // the EMIF's s0_axi4_reset_n: high once the AXI4 port may be used
+wire [39:0] b_awaddr, b_araddr;
+wire  [7:0] b_awlen, b_arlen;
+wire        b_awvalid, b_awready, b_wvalid, b_wready, b_wlast, b_bvalid, b_bready;
+wire        b_arvalid, b_arready, b_rvalid, b_rready, b_rlast;
+wire [255:0] b_wdata, b_rdata;
+wire [31:0] b_wstrb;
+wire  [1:0] b_bresp, b_rresp;
+wire  [6:0] b_bid, b_rid;
+
+wire        lt_arvalid, lt_arready, lt_rvalid, lt_rready;
+wire [31:0] lt_rdata;
+
+/* verilator lint_off PINCONNECTEMPTY */
+de25_emif_b emif_b
+(
+	.s0_axi4_clock_in(clk_axi),
+	.core_init_n(~rst_emif),
+	.s0_axi4_reset_n(ctrl_ready),
+	.s0_axi4_awaddr(b_awaddr[29:0]),
+	.s0_axi4_awburst(2'b01),
+	.s0_axi4_awid(7'd0),
+	.s0_axi4_awlen(b_awlen),
+	.s0_axi4_awlock(1'b0),
+	.s0_axi4_awqos(4'd0),
+	.s0_axi4_awsize(3'd5),
+	.s0_axi4_awvalid(b_awvalid),
+	.s0_axi4_awuser(14'd0),
+	.s0_axi4_awprot(3'd0),
+	.s0_axi4_awready(b_awready),
+	.s0_axi4_araddr(b_araddr[29:0]),
+	.s0_axi4_arburst(2'b01),
+	.s0_axi4_arid(7'd0),
+	.s0_axi4_arlen(b_arlen),
+	.s0_axi4_arlock(1'b0),
+	.s0_axi4_arqos(4'd0),
+	.s0_axi4_arsize(3'd5),
+	.s0_axi4_arvalid(b_arvalid),
+	.s0_axi4_aruser(14'd0),
+	.s0_axi4_arprot(3'd0),
+	.s0_axi4_arready(b_arready),
+	.s0_axi4_wdata(b_wdata),
+	.s0_axi4_wstrb(b_wstrb),
+	.s0_axi4_wlast(b_wlast),
+	.s0_axi4_wvalid(b_wvalid),
+	.s0_axi4_wready(b_wready),
+	.s0_axi4_bready(b_bready),
+	.s0_axi4_bid(b_bid),
+	.s0_axi4_bresp(b_bresp),
+	.s0_axi4_bvalid(b_bvalid),
+	.s0_axi4_rready(b_rready),
+	.s0_axi4_rdata(b_rdata),
+	.s0_axi4_rid(b_rid),
+	.s0_axi4_rlast(b_rlast),
+	.s0_axi4_rresp(b_rresp),
+	.s0_axi4_rvalid(b_rvalid),
+	.s0_axi4lite_clock(clk_br),
+	.s0_axi4lite_reset_n(~rst_tm),
+	.s0_axi4lite_awaddr(27'd0),
+	.s0_axi4lite_awprot(3'd0),
+	.s0_axi4lite_awvalid(1'b0),
+	.s0_axi4lite_awready(),
+	.s0_axi4lite_araddr(27'h5000400),
+	.s0_axi4lite_arprot(3'd0),
+	.s0_axi4lite_arvalid(lt_arvalid),
+	.s0_axi4lite_arready(lt_arready),
+	.s0_axi4lite_wdata(32'd0),
+	.s0_axi4lite_wstrb(4'd0),
+	.s0_axi4lite_wvalid(1'b0),
+	.s0_axi4lite_wready(),
+	.s0_axi4lite_bready(1'b0),
+	.s0_axi4lite_bresp(),
+	.s0_axi4lite_bvalid(),
+	.s0_axi4lite_rready(lt_rready),
+	.s0_axi4lite_rdata(lt_rdata),
+	.s0_axi4lite_rresp(),
+	.s0_axi4lite_rvalid(lt_rvalid),
+	.mem_0_cs(LPDDR4B_CS_n),
+	.mem_0_ca(LPDDR4B_CA),
+	.mem_0_cke(LPDDR4B_CKE),
+	.mem_0_dq(LPDDR4B_DQ),
+	.mem_0_dqs_t(LPDDR4B_DQS),
+	.mem_0_dqs_c(LPDDR4B_DQS_n),
+	.mem_0_dmi(LPDDR4B_DM),
+	.mem_0_ck_t(LPDDR4B_CK),
+	.mem_0_ck_c(LPDDR4B_CK_n),
+	.mem_0_reset_n(LPDDR4B_RESET_n),
+	.oct_rzqin_0(LPDDR4B_RZQ),
+	.ref_clk(LPDDR4B_REFCLK_p)
+);
+/* verilator lint_on PINCONNECTEMPTY */
+
+/////////////////////////  Status (clk_br)  //////////////////////////////////
+
+reg         ready_lwx = 1'b0;      // clk_axi: ctrl_ready, registered for its crossing
+always @(posedge clk_axi) ready_lwx <= ctrl_ready & ~rst_emif;
+wire        port_s;                // clk_br: the EMIF's port is usable
+lw_sync #(.W(1)) port_sync(.clk(clk_br), .d(ready_lwx), .q(port_s));
+
+reg         stuck_lwx = 1'b0;      // clk_axi: a drain did not end
+wire        stuck_s;
+lw_sync #(.W(1)) stuck_sync(.clk(clk_br), .d(stuck_lwx), .q(stuck_s));
+
+reg [TMO:0] tm = {(TMO+1){1'b0}};  // clk_br cycles since user mode, stopping at 2^TMO
+reg  [15:0] tcal_q = 16'd0;
+reg         cal_lwx = 1'b0;        // a status word said "calibrated" (sticky)
+reg         was_ok = 1'b0;         // the port was usable and calibrated at some time
+reg         fail_lwx = 1'b0;       // fail, registered for its crossing
+reg   [1:0] ls = 2'd0;             // the status poll: 0 wait, 1 address, 2 data
+reg   [4:0] lwait = 5'd0;
+
+assign lt_arvalid = (ls == 2'd1);
+assign lt_rready  = (ls == 2'd2);
+assign t_cal      = tcal_q;
+wire [31:0] tcal_w = {{(31-TMO){1'b0}}, tm} >> 16;
+
+always @(posedge clk_br) begin
+	if (rst_tm) begin
+		tm <= {(TMO+1){1'b0}}; tcal_q <= 16'd0; cal_lwx <= 1'b0; was_ok <= 1'b0; ls <= 2'd0; lwait <= 5'd0; fail <= 1'b0;
+		fail_lwx <= 1'b0;
+	end
+	else begin
+		if (~tm[TMO]) tm <= tm + 1'd1;
+		case (ls)
+			2'd0: begin lwait <= lwait + 1'd1; if (&lwait) ls <= 2'd1; end
+			2'd1: if (lt_arready) ls <= 2'd2;
+			default: if (lt_rvalid) begin
+				ls <= 2'd0;
+				if (lt_rdata[0] & ~cal_lwx) begin cal_lwx <= 1'b1; tcal_q <= tm[TMO] ? 16'hFFFF : tcal_w[15:0]; end
+				if (lt_rdata[1]) fail <= 1'b1;
+			end
+		endcase
+		if (port_s & cal_lwx) was_ok <= 1'b1;
+		if (was_ok & ~port_s) fail <= 1'b1;
+		if (tm[TMO] & ~was_ok) fail <= 1'b1;
+		if (stuck_s) fail <= 1'b1;
+		fail_lwx <= fail;
+	end
+end
+
+/////////////////////////  The master's run and reset (clk_axi)  /////////////
+
+wire        cal_a, fail_a;
+lw_sync #(.W(2)) ok_sync(.clk(clk_axi), .d({cal_lwx, fail_lwx}), .q({cal_a, fail_a}));
+wire        ok_a = ready_lwx & cal_a & ~fail_a;
+
+localparam [1:0] B_HOLD = 2'd0, B_RUN = 2'd1, B_DRAIN = 2'd2;
+reg   [1:0] bs = B_HOLD;
+reg         rst_b = 1'b1;          // ddr_axi4's reset: a register, as its contract asks
+reg         run_b = 1'b0;
+reg [DRN:0] bn = {(DRN+1){1'b0}};
+wire        b_idle, b_rerr;
+wire  [1:0] b_open;
+
+always @(posedge clk_axi) begin
+	if (rst_emif) begin
+		bs <= B_HOLD; rst_b <= 1'b1; run_b <= 1'b0; bn <= {(DRN+1){1'b0}}; stuck_lwx <= 1'b0;
+	end
+	else case (bs)
+		// in reset at least 16 cycles, then until the memory serves and the fabric is released
+		B_HOLD: begin
+			rst_b <= 1'b1; run_b <= 1'b0;
+			if (~bn[4]) bn <= bn + 1'd1;
+			else if (ok_a & ~rst_ddr) begin bs <= B_RUN; rst_b <= 1'b0; bn <= {(DRN+1){1'b0}}; end
+		end
+		B_RUN: begin
+			run_b <= 1'b1;
+			if (rst_ddr | ~ok_a) begin bs <= B_DRAIN; run_b <= 1'b0; bn <= {(DRN+1){1'b0}}; end
+		end
+		// stopped: every burst the EMIF holds ends, then the reset
+		default: begin
+			run_b <= 1'b0;
+			bn <= bn + 1'd1;
+			if (bn[DRN]) stuck_lwx <= 1'b1;
+			if ((b_idle & bn[4]) | bn[DRN]) begin bs <= B_HOLD; rst_b <= 1'b1; bn <= {(DRN+1){1'b0}}; end
+		end
+	endcase
+end
+
+assign vbuf_ok = ~rst_b;
+
+reg         serve_lwx = 1'b0;      // clk_axi: running, and the bridge's port (if there is one) open
+reg         rerr_lwx = 1'b0;       // clk_axi: sticky
+reg         copen_lwx = 1'b0;      // clk_axi: ram1's port open
+always @(posedge clk_axi) begin
+	serve_lwx <= (bs == B_RUN) & run_b & (b_open[1] | (CPU == 0)) & ~rst_emif;
+	rerr_lwx  <= ~rst_emif & (rerr_lwx | (b_rerr & ~rst_b));
+	copen_lwx <= b_open[0] & ~rst_b;
+end
+wire        serve_s;
+lw_sync #(.W(3)) serve_sync(.clk(clk_br), .d({copen_lwx, serve_lwx, rerr_lwx}), .q({core_open, serve_s, rerr}));
+assign ready = serve_s & ~fail;
+
+/* verilator lint_off PINCONNECTEMPTY */
+ddr_axi4 #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_0000), .RD_OUT(4), .WR_OUT(4),
+           .MAXB(16)) b_axi
+(
+	.clk(clk_axi),
+	.rst(rst_b),
+	.run(run_b),
+	.idle(b_idle),
+	.oob(),
+	.rerr(b_rerr),
+	.port_open(b_open),
+
+	.ram1_clk(ram1_clk),
+	.rst_ram1(rst_ram1),
+	.ram1_reset_req(ram1_reset_req),
+	.ram1_address(ram1_address),
+	.ram1_burstcount(ram1_burstcount),
+	.ram1_waitrequest(ram1_waitrequest),
+	.ram1_readdata(ram1_readdata),
+	.ram1_readdatavalid(ram1_readdatavalid),
+	.ram1_read(ram1_read),
+	.ram1_writedata(ram1_writedata),
+	.ram1_byteenable(ram1_byteenable),
+	.ram1_write(ram1_write),
+
+	.ram2_clk(CPU != 0 ? clk_br : 1'b0),
+	.rst_ram2(CPU != 0 ? rst_br : 1'b1),
+	.ram2_reset_req(1'b0),
+	.ram2_address({2'd0, h2f_address}),
+	.ram2_burstcount(h2f_burstcount),
+	.ram2_waitrequest(h2f_waitrequest),
+	.ram2_readdata(h2f_readdata),
+	.ram2_readdatavalid(h2f_readdatavalid),
+	.ram2_read(h2f_read),
+	.ram2_writedata(h2f_writedata),
+	.ram2_byteenable(h2f_byteenable),
+	.ram2_write(h2f_write),
+
+	.vbuf_reset_req(vbuf_reset_req),
+	.vbuf_address(vbuf_address),
+	.vbuf_burstcount(vbuf_burstcount),
+	.vbuf_waitrequest(vbuf_waitrequest),
+	.vbuf_readdata(vbuf_readdata),
+	.vbuf_readdatavalid(vbuf_readdatavalid),
+	.vbuf_read(vbuf_read),
+	.vbuf_writedata(128'd0),
+	.vbuf_byteenable(16'd0),
+	.vbuf_write(1'b0),
+
+	.m_awid(), .m_awaddr(b_awaddr), .m_awlen(b_awlen), .m_awsize(), .m_awburst(), .m_awlock(), .m_awcache(),
+	.m_awprot(), .m_awqos(), .m_awuser(), .m_awregion(), .m_awvalid(b_awvalid), .m_awready(b_awready),
+	.m_wdata(b_wdata), .m_wstrb(b_wstrb), .m_wlast(b_wlast), .m_wuser(), .m_wvalid(b_wvalid),
+	.m_wready(b_wready),
+	.m_bid(b_bid[4:0]), .m_bresp(b_bresp), .m_bvalid(b_bvalid), .m_bready(b_bready),
+	.m_arid(), .m_araddr(b_araddr), .m_arlen(b_arlen), .m_arsize(), .m_arburst(), .m_arlock(), .m_arcache(),
+	.m_arprot(), .m_arqos(), .m_aruser(), .m_arregion(), .m_arvalid(b_arvalid), .m_arready(b_arready),
+	.m_rid(b_rid[4:0]), .m_rdata(b_rdata), .m_rresp(b_rresp), .m_rlast(b_rlast), .m_rvalid(b_rvalid),
+	.m_rready(b_rready)
+);
+/* verilator lint_on PINCONNECTEMPTY */
+
+/* verilator lint_off UNUSEDSIGNAL */
+wire unused_ok = &{1'b0, b_awaddr[39:30], b_araddr[39:30], b_bid[6:5], b_rid[6:5]};
+/* verilator lint_on UNUSEDSIGNAL */
+
+endmodule
+
+`default_nettype wire

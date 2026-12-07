@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The I/O bank of each fabric pin the DE25 shell assigns (de25/de25_pins.tcl), the signal Altera's baseline gives the
+# same pin, and the banks the HPS I/O and the EMIF occupy: facts from the pin report of the baseline compiled with
+# Quartus Prime Pro 26.3.0 b114 (baseline_a55.pin, baseline 8d88fc5). de25/tools/lint-a5.sh reads a pin report when
+# one is given and this table otherwise. Format: PIN BANK VCCIO BASELINE_SIGNAL ('-' = unused by the baseline) OUR_PORT, the port
+# taking over the baseline's signal for the same function; or 'hps-emif-banks' and the banks no shell pin may use.
+# This is a TRANSCRIPTION (the fetched baseline tree has no .pin): lint-a5.sh calls its check a proof only when it
+# reads a .pin itself (--baseline-pin, --pin-report), and refuses a --baseline-pin whose SHA-256 is not this one.
+baseline-pin-sha256 1ab5a201b17810a8f80c15359e7622c6d8f48d894948d14e43c812e5e9f60e16
+V16 6C 3.3V pll_refclk_100 CLOCK1_50
+C8 6D 3.3V fpga_user_push_buttons[0] KEY[0]
+C11 6D 3.3V fpga_user_push_buttons[1] KEY[1]
+DK24 2A_T 1.1V fpga_user_switches[0] SW[0]
+DD24 2A_T 1.1V fpga_user_switches[1] SW[1]
+DD27 2A_T 1.1V fpga_user_switches[2] SW[2]
+DF27 2A_T 1.1V fpga_user_switches[3] SW[3]
+DF35 2A_T 1.1V fpga_user_leds[0] LED[0]
+DJ32 2A_T 1.1V fpga_user_leds[1] LED[1]
+DN22 2A_T 1.1V fpga_user_leds[2] LED[2]
+DP23 2A_T 1.1V fpga_user_leds[3] LED[3]
+DN25 2A_T 1.1V fpga_user_leds[4] LED[4]
+DP25 2A_T 1.1V fpga_user_leds[5] LED[5]
+DJ27 2A_T 1.1V fpga_user_leds[6] LED[6]
+DP30 2A_T 1.1V fpga_user_leds[7] LED[7]
+# the ADV7513's pins (manual tables 3-7, 3-13): bank and VCCIO from OUR compile 1 pin report (output_files/
+# Template_DE25.pin, where each is unused); '-': the baseline's tree assigns none of them
+AV19 6E 3.3V - HDMI_TX_D[0]
+AT11 6E 3.3V - HDMI_TX_D[1]
+BE11 6E 3.3V - HDMI_TX_D[2]
+AV14 6E 3.3V - HDMI_TX_D[3]
+AT19 6E 3.3V - HDMI_TX_D[4]
+AT14 6E 3.3V - HDMI_TX_D[5]
+AV16 6E 3.3V - HDMI_TX_D[6]
+AV11 6E 3.3V - HDMI_TX_D[7]
+BH11 6E 3.3V - HDMI_TX_D[8]
+BE14 6E 3.3V - HDMI_TX_D[9]
+BE19 6E 3.3V - HDMI_TX_D[10]
+BH14 6E 3.3V - HDMI_TX_D[11]
+BV6 6F 3.3V - HDMI_TX_D[12]
+BJ23 6E 3.3V - HDMI_TX_D[13]
+BV4 6F 3.3V - HDMI_TX_D[14]
+BU23 6E 3.3V - HDMI_TX_D[15]
+BH16 6E 3.3V - HDMI_TX_D[16]
+DA1 6F 3.3V - HDMI_TX_D[17]
+BH19 6E 3.3V - HDMI_TX_D[18]
+CP2 6F 3.3V - HDMI_TX_D[19]
+CM1 6F 3.3V - HDMI_TX_D[20]
+DA2 6F 3.3V - HDMI_TX_D[21]
+CP1 6F 3.3V - HDMI_TX_D[22]
+CU2 6F 3.3V - HDMI_TX_D[23]
+CJ2 6F 3.3V - HDMI_TX_DE
+BR11 6E 3.3V - HDMI_TX_HS
+BR14 6E 3.3V - HDMI_TX_VS
+CF2 6F 3.3V - HDMI_TX_INT
+CB2 6F 3.3V - HDMI_I2S
+CF1 6F 3.3V - HDMI_MCLK
+BR6 6F 3.3V - HDMI_LRCLK
+BW1 6F 3.3V - HDMI_SCLK
+BT1 6F 3.3V - HDMI_I2C_SCL
+BW2 6F 3.3V - HDMI_I2C_SDA
+DJ24 2A_T 1.1V - HDMI_TX_CLK
+# the on-board SDRAM: banks from our compile 4 .pin (same device and package; the pins were unused there, so it reads
+# 3.3V, the default of an empty bank); 1.8V is the chips' (IS42VM16320G) and the I/O standard de25_pins.tcl sets
+AC1 6H 1.8V - SDRAM_A[0]
+BE8 6H 1.8V - SDRAM_A[10]
+R6 6G 1.8V - SDRAM_A[11]
+AH11 6G 1.8V - SDRAM_A[12]
+AH6 6G 1.8V - SDRAM_A[1]
+AC2 6H 1.8V - SDRAM_A[2]
+R8 6G 1.8V - SDRAM_A[3]
+AE11 6G 1.8V - SDRAM_A[4]
+AH14 6G 1.8V - SDRAM_A[5]
+V4 6G 1.8V - SDRAM_A[6]
+AG26 6G 1.8V - SDRAM_A[7]
+AG23 6G 1.8V - SDRAM_A[8]
+V11 6G 1.8V - SDRAM_A[9]
+AT6 6G 1.8V - SDRAM_BA[0]
+AV4 6G 1.8V - SDRAM_BA[1]
+AE8 6G 1.8V - SDRAM_CKE
+R11 6G 1.8V - SDRAM_CLK
+AT8 6G 1.8V - SDRAM_DQMH
+BD1 6H 1.8V - SDRAM_DQML
+AU1 6H 1.8V - SDRAM_DQ[0]
+BH6 6H 1.8V - SDRAM_DQ[10]
+AU2 6H 1.8V - SDRAM_DQ[11]
+BE6 6H 1.8V - SDRAM_DQ[12]
+BD2 6H 1.8V - SDRAM_DQ[13]
+BG2 6H 1.8V - SDRAM_DQ[14]
+BL2 6H 1.8V - SDRAM_DQ[15]
+AJ1 6H 1.8V - SDRAM_DQ[1]
+BA1 6H 1.8V - SDRAM_DQ[2]
+AP1 6H 1.8V - SDRAM_DQ[3]
+AM2 6H 1.8V - SDRAM_DQ[4]
+BL1 6H 1.8V - SDRAM_DQ[5]
+AJ2 6H 1.8V - SDRAM_DQ[6]
+AP2 6H 1.8V - SDRAM_DQ[7]
+BH4 6H 1.8V - SDRAM_DQ[8]
+AH4 6G 1.8V - SDRAM_DQ[9]
+AE6 6G 1.8V - SDRAM_nCAS
+AF1 6H 1.8V - SDRAM_nCS
+AE14 6G 1.8V - SDRAM_nCS2
+V6 6G 1.8V - SDRAM_nRAS
+AV6 6G 1.8V - SDRAM_nWE
+hps-emif-banks 3A_B 3A_T HPS

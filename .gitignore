@@ -38,3 +38,9 @@ c5_pin_model_dump.txt
 *_netlist
 *.cdf
 **/.DS_Store
+# Quartus Prime Pro (the DE25 build, de25/README.md)
+/gen/
+/dni/
+/qdb/
+/tmp-clearbox/
+/.quartus-run/

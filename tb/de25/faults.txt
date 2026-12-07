@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# tb/de25/run.sh arm F: name|arm|file under sys/|sed script.  Each mutant is built into a scratch copy of sys/
+# and its arm must FAIL; a mutation that does not change its file fails arm F too.
+fw_orphan_kept|A100|de25/hps_lw_bridge_a5.sv|s@^wire w_free = hrst_fall & wmark & ~w_hs;@wire w_free = 1'b0;@
+fw_bid_zero|A100|de25/hps_lw_bridge_a5.sv|s@^assign bid       = bid_q;@assign bid       = {IW{1'b0}};@
+fw_rlast_early|D100|de25/hps_lw_bridge_a5.sv|s@^assign rlast    = (rbeat == rlen_q);@assign rlast    = (rbeat + 8'd1 == rlen_q);@
+fw_w_before_aw|A100|de25/hps_lw_bridge_a5.sv|s@^assign wready    = !rst && (wstate == W_DATA);@assign wready    = !rst \&\& (wstate != W_RESP);@
+fw_ready_in_rst|A100|de25/hps_lw_bridge_a5.sv|s@^assign arready  = !rst && (rstate == R_IDLE);@assign arready  = (rstate == R_IDLE);@
+fw_high_aliases|A100|de25/hps_lw_bridge_a5.sv|s@^assign lw_write  = w_beat &  wsingle_q & ~whigh_q;@assign lw_write  = w_beat \&  wsingle_q;@
+fw_reg_not_reset|A100|de25/hps_lw_bridge_a5.sv|/^\t\trlen_q   <= 8'd0;$/d
+fw_wrap_as_incr|A100|de25/hps_lw_bridge_a5.sv|s@^\t\t\t2'b10:   step_addr = (a & ~mask) | ((a + inc) & mask);@\t\t\t2'b10:   step_addr = a + inc;@
+cdc_one_stage|C220_100|lw_cdc.sv|s@^assign q = lws1_q;@assign q = lws0_q;@
+gp_gpi_per_bit|C33_100|de25/lw_gp.sv|s@^wire \[31:0\] gpi_x;@wire [31:0] gpi_x, gpi_p;\nlw_sync #(.W(32)) gpi_ps(.clk(clk), .d(gp_in), .q(gpi_p));@;s@{1'b0, gpi_x\[30:0\] | gp_in_lw@{1'b0, gpi_p[30:0] | gp_in_lw@
+gp_never_full|C33_100|de25/lw_gp.sv|s@^wire         full  = level >= DEPTH_L;@wire         full  = 1'b0;@
+gp_partial_taken|C33_100|de25/lw_gp.sv|s@ && (lw_be == 4'hF);@;@
+fp_rel_init|P50|de25/lw_gp.sv|s@^reg         rel_q  = 1'b0;@reg         rel_q  = 1'b1;@
+fp_idle_init|P100|de25/hps_lw_bridge_a5.sv|s@^reg idle_q  = 1'b1;@reg idle_q  = 1'b0;@
+gp_ticks_by_two|C33_100|de25/lw_gp.sv|s@^\t\tticks <= ticks + 32'd1;@\t\tticks <= ticks + 32'd2;@
+gp_release_not_sticky|C33_100|de25/lw_gp.sv|s@if (st_fab && lw_wdata\[`DE25_FC_RELEASE\]) rel_q <= 1'b1;@if (st_fab) rel_q <= lw_wdata[0];@
+gp_window_store_unmasked|C33_100|de25/lw_gp.sv|s@^assign win_write  = lw_write && !wsel && released;@assign win_write  = lw_write \&\& !wsel;@
+gp_window_read_unmasked|C33_100|de25/lw_gp.sv|s@released ? win_rdata : `DE25_LW_DEFAULT;@win_rdata;@
+gp_stat_released_0|C33_100|de25/lw_gp.sv|s@word = {29'd0, released, ddr_idle, 1'b0};@word = {29'd0, 1'b0, ddr_idle, 1'b0};@
+fp_idle_not_fixed|P50|de25/hps_lw_bridge_a5.sv|s@^\tidlew_q <= rst || !(w_hold && !w_free);@\tidlew_q <= rst || !idlew_q;@
+q_drop_still_writes|C33_100|de25/lw_gp.sv|s@^\t\t\t\tovf_q <= 1'b1;$@\t\t\t\tovf_q <= 1'b1; gpo_q <= lw_wdata; mem[wp[PW-1:0]] <= lw_wdata;@
+q_drop_still_writes_q|Q33_100|de25/lw_gp.sv|s@^\t\t\t\tovf_q <= 1'b1;$@\t\t\t\tovf_q <= 1'b1; gpo_q <= lw_wdata; mem[wp[PW-1:0]] <= lw_wdata;@
+sh_store_page_alias|C33_100|de25/lw_gp.sv|s@^wire        wfull    = lw_write && (lw_waddr\[20:12\] == `DE25_SHELL_PAGE) && @wire        wfull    = lw_write \&\& @
+sh_store_page_alias_q|Q33_100|de25/lw_gp.sv|s@^wire        wfull    = lw_write && (lw_waddr\[20:12\] == `DE25_SHELL_PAGE) && @wire        wfull    = lw_write \&\& @
+sh_release_by_partial|C33_100|de25/lw_gp.sv|s@if (st_fab && lw_wdata\[`DE25_FC_RELEASE\]) rel_q <= 1'b1;@if (lw_write \&\& wo == `DE25_SH_FABRIC_CTRL \&\& lw_wdata[`DE25_FC_RELEASE]) rel_q <= 1'b1;@
+fw_rdefault_sticky|A100|de25/hps_lw_bridge_a5.sv|s@^\tdefault: rstate <= R_IDLE;@\tdefault: rstate <= rstate;@
+fw_wdefault_sticky|D100|de25/hps_lw_bridge_a5.sv|s@^\tdefault: wstate <= W_IDLE;@\tdefault: wstate <= wstate;@
+gp_go_in_rst|Q33_100|de25/lw_gp.sv|s@^wire         go    = (cnt != 0) && !busy && !rst;@wire         go    = (cnt != 0) \&\& !busy;@
+gp_w1c_lost_at_hrst|Q33_100|de25/lw_gp.sv|s@^\t\tif (st_pstat && lw_wdata@\t\telse if (st_pstat \&\& lw_wdata@
+fw_b_late|A100|de25/hps_lw_bridge_a5.sv|s@W_DATA: if (wvalid && wlast) wstate <= W_RESP;@W_DATA: if (wvalid \&\& wlast) wstate <= 2'd3;@
+fw_r_high_slow|D100|de25/hps_lw_bridge_a5.sv|s@^\t\trstate  <= R_DATA;$@\t\trstate  <= rhigh_q ? 2'd3 : R_DATA;@
+q_full_offby1|Q33_100|de25/lw_gp.sv|s@^wire         full  = level >= DEPTH_L;@wire         full  = level > DEPTH_L;@
+q_count_once|Q33_100|de25/lw_gp.sv|s@if (ovf_n != 16'hFFFF) ovf_n@if (!ovf_q \&\& ovf_n != 16'hFFFF) ovf_n@
+q_skip|Q2_100|de25/lw_gp.sv|s@\.s_d(mem\[rp\[PW-1:0\]\])@.s_d(mem[rp_n[PW-1:0]])@
+q_hrst_keeps_queue|Q33_100|de25/lw_gp.sv|/^\t\t\twp                 <= rp_n + 1'd1;$/d
+q_level_field|Q33_100|de25/lw_gp.sv|s@^wire  \[4:0\] level5 = lvl8\[4:0\];@wire  [4:0] level5 = lvl8[5:1];@
+q_w1c_ignored|Q33_100|de25/lw_gp.sv|s@lw_wdata\[`DE25_PS_OVF\]) ovf_q <= 1'b0;@lw_wdata[`DE25_PS_OVF]) ovf_q <= ovf_q;@
+sh_ovfn_no_reset|C33_100|de25/lw_gp.sv|/^\t\tovf_n  <= 16'd0;$/d
+sh_wp_init|P50|de25/lw_gp.sv|s@^reg  \[PW:0\] wp     = TWO;@reg  [PW:0] wp     = {(PW+1){1'b0}};@
+sh_window_store_early|Q33_100|de25/lw_gp.sv|s@^assign win_write  = lw_write && !wsel && released;@assign win_write  = lw_write \&\& !wsel \&\& (released || fabric_release);@
+gp_ddr_stat_stuck|C33_100|de25/lw_gp.sv|s@word = ddr_stat;@word = 32'd0;@

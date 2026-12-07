@@ -1,0 +1,55 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The ADV7513 arm: tb/de25/hdmi_tb.sv (sys/de25/de25_hdmi_out.sv with de25_fb_regs and tb/de25/adv7513_model.sv).
+# The first walk must be the revision before the ADV7513 words, byte for byte (tb/de25/golden/adv7513_walk.txt) and
+# edge for edge (adv7513_walk_edges.txt: each SCL/SDA change in ps from the first, to the walk's last STOP); then the
+# bench's rows (HDMI_ST, sweeps, requests during a walk, re-plug, INT glitch and stuck, periodic readback, NACK).
+# usage: tb/de25/hdmi.sh [ROOT]        the arm on ROOT (default this tree; logs in ROOT/$DE25_TB_OUT/hdmi)
+#        tb/de25/hdmi.sh --golden REV  rewrite the two golden files from REV's de25_hdmi_out.sv (git; HDMI_BASE)
+# env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog
+set -eu
+cd "$(dirname "$0")/../.."
+O=${DE25_TB_OUT:-tb/out/de25}
+if [ "${1:-}" = --golden ]; then
+	REV=${2:?tb/de25/hdmi.sh --golden REV}
+	if [ -z "${DE25_TB_INNER:-}" ]; then
+		mkdir -p "$O/hdmi-golden"
+		git show "$REV:sys/de25/de25_hdmi_out.sv" > "$O/hdmi-golden/de25_hdmi_out.sv"
+	fi
+fi
+if [ -z "${DE25_TB_INNER:-}" ] && ! command -v iverilog >/dev/null; then
+	[ -n "${DE25_TB_IMAGE:-}" ] || { echo "tb/de25/hdmi.sh: needs iverilog, or DE25_TB_IMAGE" >&2; exit 2; }
+	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -v "$PWD:/w" -w /w \
+		"$DE25_TB_IMAGE" sh tb/de25/hdmi.sh "$@"
+fi
+D="-DMISTER_LW=1 -DMISTER_DE25=1"
+if [ "${1:-}" = --golden ]; then
+	g=$O/hdmi-golden
+	iverilog -g2012 -Wimplicit $D -DHDMI_BASE -o "$g/base.vvp" -s hdmi_tb tb/de25/hdmi_tb.sv tb/de25/adv7513_model.sv \
+		"$g/de25_hdmi_out.sv" sys/lw_cdc.sv > "$g/base.err" 2>&1 || { cat "$g/base.err"; exit 1; }
+	vvp -n "$g/base.vvp" +wlog=tb/de25/golden/adv7513_walk.txt +edges=tb/de25/golden/adv7513_walk_edges.txt | tee "$g/base.log"
+	grep -q '^FAIL' "$g/base.log" && exit 1
+	echo "tb/de25/hdmi.sh: golden files written from $2: $(wc -l < tb/de25/golden/adv7513_walk.txt) writes, $(wc -l < tb/de25/golden/adv7513_walk_edges.txt) edges"
+	exit 0
+fi
+R=${1:-.}
+o=$R/$O/hdmi
+mkdir -p "$o"
+if ! (cd "$R" && iverilog -g2012 -Wimplicit $D -I sys/de25 -o "$O/hdmi/hdmi.vvp" -s hdmi_tb tb/de25/hdmi_tb.sv tb/de25/adv7513_model.sv \
+		sys/de25/de25_hdmi_out.sv sys/de25/de25_fb_regs.sv sys/lw_cdc.sv) > "$o/hdmi.err" 2>&1; then
+	echo "FAIL hdmi: compile ($o/hdmi.err)"; tail -10 "$o/hdmi.err"; exit 1
+fi
+if grep -q 'implicit definition' "$o/hdmi.err"; then echo "FAIL hdmi: an implicit net"; grep 'implicit definition' "$o/hdmi.err"; exit 1; fi
+(cd "$R" && vvp -n "$O/hdmi/hdmi.vvp" +edges="$O/hdmi/edges.txt") > "$o/hdmi.log" 2>&1 || true
+fail=0
+grep -q '^PASS hdmi_tb' "$o/hdmi.log" && ! grep -q '^FAIL' "$o/hdmi.log" || fail=1
+# the first walk's edges: the golden file is a prefix of this run's (the readback follows it)
+ng=$(wc -l < "$R/tb/de25/golden/adv7513_walk_edges.txt")
+if head -n "$ng" "$o/edges.txt" | cmp -s - "$R/tb/de25/golden/adv7513_walk_edges.txt"; then
+	echo "  ok the first walk's $ng SCL/SDA edges are the golden walk's, to the picosecond" >> "$o/hdmi.log"
+else
+	echo "FAIL the first walk's bus edges differ from the golden walk's: $(head -n "$ng" "$o/edges.txt" | cmp - "$R/tb/de25/golden/adv7513_walk_edges.txt" | head -1)" >> "$o/hdmi.log"
+	fail=1
+fi
+if [ $fail -eq 0 ]; then echo "PASS hdmi: $(grep '^PASS hdmi_tb' "$o/hdmi.log")"; exit 0; fi
+grep '^FAIL' "$o/hdmi.log" | grep -v '^FAIL hdmi_tb: [0-9]' | head -20; echo "FAIL hdmi ($o/hdmi.log)"; exit 1

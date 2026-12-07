@@ -88,6 +88,13 @@ always @(posedge CLK_VIDEO) begin
 	frz  <= frz1;
 end
 
+`ifdef MISTER_DE25
+// Quartus Prime Pro scopes a net declared inside a generate block to the block: R_in, G_in and B_in are module nets
+localparam INW = (GAMMA && HALF_DEPTH) ? 7 : DWIDTH;
+wire [INW:0] R_in = frz ? 1'd0 : ((GAMMA && HALF_DEPTH) ? {R,R} : R);
+wire [INW:0] G_in = frz ? 1'd0 : ((GAMMA && HALF_DEPTH) ? {G,G} : G);
+wire [INW:0] B_in = frz ? 1'd0 : ((GAMMA && HALF_DEPTH) ? {B,B} : B);
+`else
 generate
 	if(GAMMA && HALF_DEPTH) begin
 		wire [7:0] R_in  = frz ? 8'd0 : {R,R};
@@ -99,6 +106,7 @@ generate
 		wire [DWIDTH:0] B_in = frz ? 1'd0 : B;
 	end
 endgenerate
+`endif
 
 wire hs_g, vs_g;
 wire hb_g, vb_g;
