@@ -1,0 +1,413 @@
+# PLLs on the DE25-Nano: what differs from the DE10-Nano, and what it changes
+
+For a core porter, and for anyone asking why a DE25 core's clock, picture or sound is not quite the DE10's. It
+covers the hardware difference, what the framework offers in place of the DE10's PLL features, the caveats, and the
+effect on cores, HDMI, audio and the SDRAM clock. The HDMI pixel clock has its own document,
+[DE25-PIXEL-CLOCK.md](DE25-PIXEL-CLOCK.md); this one states its consequences and does not repeat it. The clocks and
+resets themselves are in [de25/README.md](../de25/README.md), section 7, and [de25/CLAUDE.md](../de25/CLAUDE.md).
+
+**Where things stand** (2026-12-08). Three cores have been built and run on one DE25-Nano with what is described
+here: NES, PSX and MemTest. Claims are marked as in de25/README.md:
+
+- **COMPUTED**: arithmetic from the counters. `de25/tools/pll-search.py` reproduces the counter sets and their ppm.
+- **COMPILE**: a Quartus Prime Pro 26.3 compile reported it. The core and the date are named.
+- **BOARD**: seen on a DE25-Nano on the bench. One board, room temperature, the date named.
+- **UNMEASURED**: nobody has checked it here.
+
+A fact read in the code names its file. Nothing marked COMPUTED or COMPILE has been tested unless it also says BOARD.
+
+## In short
+
+- The DE10's Cyclone V PLLs take a fractional multiplier and can be rewritten while they run. MiSTer uses both: Main
+  retunes the HDMI PLL for every video mode and for `vsync_adjust`, and cores retune their own PLLs through
+  `sys/pll_cfg` (PSX for PAL and fast-forward, NES for PAL, MemTest for its frequency steps).
+- The DE25's Agilex 5 IOPLLs are Integer-N, and this framework generates them without a reconfiguration port. An
+  output is 50 MHz × M ÷ (N × C), whole numbers, fixed at compile time.
+- The framework offers four things in their place: a core PLL from the board clock (`de25/core_mhz`), a second PLL
+  (`de25/vid_mhz`), a second fixed rate behind a glitch-free selector (`de25/vid_alt_mhz`), and a core PLL fed from
+  `pll_pix` for a closer frequency (`de25/core_casc`).
+- What that gave: NES's clock exact; the PSX core's 432 ppm slow from one PLL and 11.2 ppm slow from the cascade;
+  its NTSC video clock +0.13 ppm, its PAL video clock +32 ppm; audio +11 ppm (COMPUTED). All three cores run (BOARD).
+- What is lost: every run-time retune. PSX fast-forward, NES's PAL clock and MemTest's frequency steps are not
+  built. The HDMI pixel clock stays 148.5 MHz, so `vsync_adjust` 1 and 2 do nothing and the scaler always buffers
+  whole frames.
+- The SDRAM clock's phase is a PLL output in picoseconds, chosen per core by a board sweep, one build per phase.
+
+## 1. The hardware difference
+
+| | DE10-Nano (Cyclone V) | DE25-Nano (Agilex 5), this framework |
+|---|---|---|
+| PLL | `altera_pll`; fractional when generated so: M + K, K up to 32 bits | IOPLL, Integer-N only: no K |
+| reachable frequencies | any, to under 0.01 ppm (COMPUTED: one step of a 24-bit K is 3 Hz of a 400 MHz VCO) | only 50 MHz × M ÷ (N × C) |
+| change while running | `sys/pll_cfg` rewrites M, C and K; a small K step keeps lock | none: every IOPLL is generated with `gui_en_reconf=false` (`de25/ip/make-ip.sh`) |
+| who retunes | Main (`pll_hdmi`), `pll_hdmi_adj` (every 4th frame), cores | nobody |
+| reference | a 50 MHz pin, running from power-on | V16 through a clock gate: `CLK_50M` has no edge until the release |
+| placement | the fitter's | 11 IOPLLs of two kinds; each of ours has a location assignment in the qsf |
+| SDRAM clock | the controller's clock inverted in a DDR output cell (`altddio_out`): 180 degrees by construction | one more PLL output, its phase given in ps |
+
+The chip can reconfigure an IOPLL, but not as the DE10 does: new counters take effect only after a PLL reset and a
+recalibration, so the clock stops, and there is still no K (DE25-PIXEL-CLOCK.md 3.1, 3.2). That document plans it
+for `pll_pix` alone. Nothing here uses it.
+
+**The limits** (DE25-PIXEL-CLOCK.md 6.1): M 4 to 320; N 1 to 110 with the divided reference at 10 MHz or more, so 1
+to 5 from 50 MHz; C 1 to 510; VCO 600 to 3200 MHz. A phase moves in steps of one eighth of a VCO period. All outputs
+of one PLL divide one VCO, so two unrelated frequencies need two PLLs.
+
+**Four outputs reach the fabric from the core's site.** A seven-output core PLL at `IOPLL_X63_Y0_N91` failed the fit
+on outputs 4 to 6 (Error 175006; COMPILE, branch `de25-probes`, 2026-12-03). This branch's `make-ip.sh` does not
+check the count. The PSX core uses all four (1x, 2x, 3x, SDRAM), so its video clock is a second PLL whatever its
+frequency.
+
+### 1.1 The sites
+
+The device has 11 IOPLLs (COMPILE: "Total PLLs 8 / 11", the PSX core). The site decides the kind, and the kind
+decides what the PLL can do. From the fit reports of the Template-layout NES build and the PSX build:
+
+| site | kind, bank | Template layout | with the fabric-side LPDDR4 (PSX) |
+|---|---|---|---|
+| `IOPLL_X106_Y53_N346` | HVIO fabric-feeding, 6D | `pll_ddr` | `pll_ddr` |
+| `IOPLL_X63_Y0_N84` | IO96B I/O bank, 2A | `pll_pix` | the memory's controller (it fits nowhere else) |
+| `IOPLL_X63_Y0_N0` | IO96B fabric-feeding, 2A | `pll_audio` | `pll_pix` |
+| `IOPLL_X63_Y0_N91` | IO96B I/O bank, 2A | the core's `pll` | the core's `pll` |
+| `IOPLL_X121_Y6_N846` | HVIO fabric-feeding, 6F | free | `pll_audio` |
+| `IOPLL_X106_Y2_N346` | HVIO fabric-feeding, 6F | a core's second PLL (MemTest's) | PSX `pll_vid` |
+| `IOPLL_X121_Y31_N846` | HVIO fabric-feeding, 6H | free | PSX `pll_vid_alt` |
+| `IOPLL_X1_Y3_N346` | HVIO fabric-feeding | free | free; a PSX trial fit passed there, never run on a board |
+| `IOPLL_X63_Y53_N84` | IO96B I/O bank, 3A | the HPS memory's controller | the same |
+| `IOPLL_X63_Y53_N0` | IO96B fabric-feeding, 3A | never ours | never ours |
+
+The eleventh has not appeared in a fit here.
+
+- **Bank 3A is the HPS's.** A PLL of ours there changes the HPS IO hash, and the image no longer pairs with the
+  boot image. COMPILE (PSX, 2026-12-06): the PAL PLL, left unassigned, was placed at `IOPLL_X63_Y53_N0`; the hash
+  came out `BDC9C0E4…` in place of `DF9589F2…` and `lint-a5.sh` failed the build.
+- **IO96B sites can cascade; HVIO sites cannot** (section 2.4).
+- **An HVIO IOPLL locks only on a reference that runs from user mode** (section 2.2).
+- **Clock gates are a resource too.** The IOPLLs at `IOPLL_X121_Y6_N846` and `IOPLL_X106_Y2_N346` reach one clock
+  gate between them: with a gate after `pll_audio` there, the PSX core's video-clock gate had no site (Error
+  175001; COMPILE). So the shell's `pll_audio` has no gate in that layout (de25/CLAUDE.md).
+
+## 2. What the framework offers
+
+`de25/ip/make-ip.sh` writes every IOPLL from a few files in the core's `de25/` directory. The core wraps each in a
+module of its own with the DE10 module's name (`pll`, `pll2`), so `emu` builds unchanged.
+
+| the core writes | `make-ip.sh` generates | use |
+|---|---|---|
+| `de25/core_mhz`: `F0 F1 ...` in MHz, `F@Pps` for a phase | `de25_pll_core` on `CLK_50M`; the IP picks the counters | the core's `pll`: up to four outputs of one VCO |
+| `de25/vid_mhz`: the same form | `de25_pll_vid` | a second PLL: another VCO, or a fifth clock |
+| `de25/vid_alt_mhz`: the same form | `de25_pll_vid_alt` and `de25_clkmux` | a second fixed rate for that clock |
+| `de25/core_casc`: `D M N C0 C1 ...`, `C@Pps` for a phase, in place of `core_mhz` | `de25_pll_pix` with a third output, `de25_pll_core` with those counters and a `permit_cal` input | a core clock closer than 50 MHz allows |
+
+`emu` has four ports for them under `MISTER_DE25` (`sys/emu_ports.vh`): `PLL_REFCLK` and `PLL_REFRST`, and under
+`MISTER_DE25_CASC` `PLL_CASCCLK` and `PLL_CASCLOCKED`.
+
+### 2.1 The core's PLL from the board clock: `de25/core_mhz`
+
+The usual case. The IP is asked for each frequency and finds counters; if no counter set makes one exactly, it
+builds another and says so ("Actual outclk frequency N differs from requested setting"; for `pll_audio`'s 24.576
+it built the nearest). So write frequencies the search says exist, to six decimals, and the log reads "Able to
+implement PLL with user settings".
+
+The reference is `CLK_50M`, which starts at the release. The core's wrapper holds the IOPLL in reset until 15
+reference cycles later with a counter of its own, `por` (`de25/rtl/pll.sv`). BOARD: the core PLLs of NES, PSX and
+MemTest at `IOPLL_X63_Y0_N91` lock this way (but see caveat 7).
+
+### 2.2 A second PLL: `de25/vid_mhz`, on `PLL_REFCLK`
+
+For a clock the core PLL's VCO cannot make, or a fifth clock. The free sites for it are HVIO sites, and there the
+rule changes:
+
+- **On `CLK_50M` it never locked.** BOARD (PSX, 2026-12-05): the video PLL at `IOPLL_X106_Y2_N346` ran free near
+  20 MHz in place of 53.7 MHz, moving 0.16% between 100 ms windows, on every load, with two different counter
+  sets, while the three PLLs at IO96B sites locked. The core ran at 37% speed. MemTest's 27 MHz video PLL at the
+  same site failed the same way.
+- **On `PLL_REFCLK` and `PLL_REFRST` it locks.** These are the pair `pll_ddr` runs on: V16 through the gate that
+  opens at user mode, and its reset. BOARD (2026-12-05): locked on every load, and again after a reset pulse.
+- Altera's rule is that an IOPLL's reference is stable and free-running when configuration starts, because the PLL
+  is calibrated then. `PLL_REFCLK` starts at user mode, which the board shows is soon enough.
+- Such a PLL runs before the release. The core must gate its outputs until `CLK_50M` runs, so stage 2 still has no
+  edge before the release: a `de25_clkgate` whose enable is a register on `CLK_50M` (the PSX core's
+  `de25/rtl/pll2.sv`).
+- `lint-a5.sh` (P) prints the rule beside every PLL of ours it finds at an HVIO site, and fails a fit with
+  `pll_pix`, or `pll_audio` without the fabric memory, at one.
+
+### 2.3 A second rate: `de25/vid_alt_mhz` and `de25_clkmux`
+
+For a core that switches a clock between two rates. Each rate is a PLL of its own, both running all the time, and
+`de25_clkmux` selects one: Altera's clock-control block with two inputs and glitch-free switchover. The select may
+come from any clock domain; the output stops low between the two rates, so no runt pulse reaches the core. The
+selector takes the place of that clock's gate (its `ena` is the gate's).
+
+- BOARD (PSX, 2026-12-06): a PAL disc moved the video clock to 53.205 MHz while the core ran, and an NTSC disc
+  moved it back to 53.693 MHz; 49.9 and 59.6 fields a second; no loss of lock counted on any PLL.
+- The second PLL needs a site in the qsf (section 1.1). `IOPLL_X121_Y31_N846` and `IOPLL_X1_Y3_N346` both fit with
+  the hash unchanged (COMPILE); the first is the one run on the board.
+- Both clocks pass through a few logic cells ahead of the clock network. COMPILE (PSX `r4`): timing met; the
+  NTSC clock's worst setup slack is +8.36 ns.
+- Two rates only. A third needs a third PLL and a selector the framework does not generate.
+
+### 2.4 A closer core clock: `de25/core_casc`
+
+One Integer-N IOPLL from 50 MHz cannot reach every frequency. With a second stage it gets much closer: the core's
+`pll` takes its reference from a third output of `pll_pix`, not from V16 (Quartus's "core clock network cascading").
+
+The file is one line, `D M N C0 C1 ...`: `pll_pix`'s VCO (2970 MHz) ÷ `D` is the reference, × `M` ÷ `N` is the core
+IOPLL's VCO, and each output is that ÷ `C`. The project sets the macro `MISTER_DE25_CASC`. The core's `pll` takes
+`PLL_CASCCLK` as its reference and gives `PLL_CASCLOCKED` (`pll_pix`'s `locked`) to its IOPLL's `permit_cal`.
+
+The PSX core's `57 39 1 60 30 20 20@4921ps` (COMPUTED): 2970 ÷ 57 = 52.105263 MHz; × 39 = 2032.105 MHz; ÷ 60, 30
+and 20 = 33.868421, 67.736842 and 101.605263 MHz. The 1:2:3 ratios are exact and the clocks are 11.2 ppm below the
+DE10's.
+
+What the tool requires, each found by a failed compile (PSX, 2026-12-06):
+
+| trial | stops at | the tool's rule |
+|---|---|---|
+| the core PLL's reference wired to another PLL's output | synthesis, Error 20181 | the downstream IOPLL needs `permit_cal`, tied to the upstream's `locked` |
+| the same with `permit_cal` | Error 22851 | the upstream must be generated as an upstream (`gui_enable_upstream_out_clk`) |
+| upstream at the HVIO site `IOPLL_X106_Y2_N346` | fitter, Error 175005 | that site has no `CAN_CASCADE` |
+| the two PLLs' sites exchanged | fitter, Error 175005 | the same, for the downstream |
+
+So both ends need an IO96B site, and bank 2A has three. With the fabric-side LPDDR4 the memory's controller holds
+one, and the other two are `pll_pix` and the core's `pll`: **one cascade per project**, and `pll_pix` is the only
+upstream there is. Without the memory `pll_audio` sits at an IO96B site too; nobody has tried it as an upstream.
+
+COMPILE (PSX `r4`, MemTest `r2`, 2026-12-06): fit, timing met, HPS IO hash unchanged, all PLL sites as before.
+BOARD (2026-12-06 and 12-07): MemTest ran on the cascaded 101.605 MHz clock without an error (2 minutes; 40 passes
+in 3 minutes the next day); the PSX core boots a game with picture and sound and takes a savestate. A project
+without the file and the macro gets the same IP, ports and `HDMI_TX_CLK` phase as before.
+
+### 2.5 What is not offered
+
+No fractional PLL, no run-time retune of any PLL, no dynamic phase shift, no third rate, no second cascade. A
+reconfigurable `pll_pix` is planned (DE25-PIXEL-CLOCK.md 5); it and `core_casc` do not combine as designed today
+(caveat 2).
+
+## 3. How close the clocks get
+
+Errors are against the DE10's nominal frequency, with V16 taken as exactly 50 MHz. All COMPUTED; the PSX, NES and
+MemTest fit reports give the same frequencies, cut to the hertz (COMPILE). The counters shown are one set that
+makes the frequency; from `core_mhz` the IP may pick an equal one (the PAL PLL is generated as 166 / 3 / 52).
+
+| clock | wanted (MHz) | DE25 (MHz) | M / N / C, reference | error |
+|---|---|---|---|---|
+| `pll_ddr` | 100 | 100 | 64 / 1 / 32 | 0 |
+| `pll_pix` | 148.5 | 148.5 | 297 / 5 / 20 | 0 |
+| `pll_audio` | 24.576 | 24.576271 | 58 / 1 / 118 | +11.0 ppm; the next best is −62 ppm |
+| Template core | 20 | 20 | 64 / 1 / 160 | 0 |
+| NES `clk85` | 85.909088 (the DE10 IP's figure for 945 ÷ 11) | 85.909091 | 189 / 5 / 22 | 0 against 945 ÷ 11 |
+| MemTest video | 27 | 27 | 297 / 5 / 110 | 0 |
+| PSX `clk_1x`, one PLL | 33.8688 | 33.854167 | 195 / 4 / 72 | −432 ppm; the next best is +593 ppm |
+| PSX `clk_1x`, cascaded | 33.8688 | 33.868421 | 39 / 1 / 60 on 2970 ÷ 57 | −11.2 ppm; the next best is +13.5 ppm |
+| PSX `clk_vid`, NTSC | 53.693175 | 53.693182 | 189 / 4 / 44 | +0.13 ppm |
+| PSX `clk_vid`, PAL | 53.203425 | 53.205128 | 83 / 2 / 39 | +32.0 ppm; the next best is −64 ppm |
+| PSX and MemTest SDRAM clock | 101.6064 | 101.605263 | the cascade's ÷ 20 | −11.2 ppm |
+
+The PSX rows keep the 1:2:3 ratios exact, which the core needs: it passes signals between those clocks at their
+coincident edges. One PLL making the PSX core's four clocks and its video clock together would be 1765 and 1498 ppm
+off at best (COMPUTED); that and the four-output limit are why the video clock is a second PLL.
+
+**In context.** These are errors on top of V16's own, which is common to every clock here and has not been
+measured (UNMEASURED). Oscillators of this class, the DE10's included, are usually specified to tens of ppm
+(neither board's part was looked up for this document). A real
+PlayStation's crystal is thought to differ by 50 to 100 ppm from unit to unit (an engineering estimate, not a
+measurement and not a datasheet figure). So −11 and +32 ppm are inside what real hardware already spreads over;
+−432 ppm is outside it. In time: 432 ppm is 1.6 s an hour, 32 ppm 0.12 s, 11.2 ppm 0.04 s.
+
+The clocks keep their own errors against each other. The PSX core's video clock comes from V16 and its core clocks
+from the cascade, so the ratio `clk_vid` : `clk_1x` is 11.3 ppm above the DE10's with an NTSC disc and 43 ppm above
+with a PAL one (COMPUTED). The core's field rate follows `clk_vid` (`gpu_videoout_async.vhd` counts it); its CPU
+and its 44.1 kHz sound follow `clk_1x` (44,099.5 Hz, COMPUTED).
+
+## 4. Caveats
+
+1. **One cascade, and only from `pll_pix`** (section 2.4). A core with two clocks that both miss from 50 MHz gets
+   one of them closer.
+2. **A cascaded core clock follows the pixel clock.** It starts when `pll_pix` has locked, and it is right only
+   while `pll_pix` makes 148.5 MHz. The plan for run-time pixel-clock changes moves `pll_pix` to an HVIO site and
+   retunes it (DE25-PIXEL-CLOCK.md 5.2). An HVIO site cannot be an upstream, and a retuned upstream would move the
+   core clock. One of the two has to change before both can exist.
+3. **One path of the cascade is cut from timing.** `pll_pix`'s `locked` to the core IOPLL's `permit_cal` is a level
+   that orders two calibrations; the analyser would time it between two clocks 0.2 ns apart. `de25_lw.sdc` sets it
+   false. That is a judgement; no vendor note was found.
+4. **The cascade's lock history is unread.** The lock words were not read on the cascaded builds (the probe variant
+   missed `HDMI_TX_CLK` setup by about 0.1 ns and did not run). UNMEASURED: lock after a cold power-on, and over a
+   long session.
+5. **A cascade passes the upstream's jitter on** to the core clocks and the SDRAM clock: expected of two PLLs in
+   series, UNMEASURED here. COMPILE (PSX, one PLL against the cascade): the 3x clock's worst setup slack went from
+   +2.843 to +2.767 ns, `SDRAM_CLK`'s delay from the PLL to the pin from 6.776 to 6.820 ns, `HDMI_TX_CLK` setup
+   from +0.130 to +0.137 ns. The MemTest runs of section 2.4 are the evidence that the SDRAM margin survived.
+6. **An unlocked IOPLL still makes a clock.** It runs free with its VCO near 1.1 GHz (BOARD, section 2.2), so the
+   core runs, slowly, and nothing reports it: the shell has no lock status word. Connect every `locked` to
+   something a host or an LED can read, and measure a clock before believing a symptom.
+7. **`CLK_50M` is outside Altera's reference rule too.** The IO96B PLLs lock on it, with one recorded exception:
+   BOARD (2026-12-05) one load of a test build showed `pll_pix`, `pll_audio` and the core `pll` all unlocked with
+   `pll_ddr` locked. Twelve loads after a power cycle were locked; it was not reproduced and is not explained.
+8. **An unassigned PLL can cost the pairing** (section 1.1). Give every PLL a site; read the hash after every fit.
+9. **Only the compiled setting is timed**, and an image is built for one V16 frequency. `de25/core_casc` is refused
+   for a 100 MHz image (`make-ip.sh`): `pll_pix`'s counters are written for 50 MHz.
+10. **A phase is a time.** `@Pps` does not follow the frequency. The PSX core's 180 degrees was 4923 ps at
+    101.5625 MHz and is 4921 ps at 101.605263 MHz.
+11. **The selector stops the clock** for a moment at a switch. A core must tolerate its second clock pausing, as
+    it tolerated the DE10's PLL losing lock at a retune. UNMEASURED: a region change in the middle of a game (the
+    board check changed discs).
+
+## 5. The effect
+
+### 5.1 Cores that retune their PLL
+
+Each DE10 retune below is read from the core's `pll_cfg` writes: frequency = 50 MHz × (M + K ÷ 2^32) ÷ C
+(COMPUTED).
+
+| core | DE10 setting | DE10 clock | on the DE25 |
+|---|---|---|---|
+| PSX `clk_vid` | NTSC | 53.693175 MHz | `de25_pll_vid`, 53.693182 MHz |
+| | PAL (`isPal`) | 53.203425 MHz | `de25_pll_vid_alt` through `de25_clkmux`, 53.205128 MHz |
+| | fast-forward | 85.000000 MHz | not built: fast-forward does not speed the video clock |
+| | `syncVideoClock` (debug) | 67.7376 MHz | not built; `PSX.sv` ties it to 0 on the DE10 as well |
+| NES `clk85` | NTSC | 85.909088 MHz | 85.909091 MHz |
+| | PAL | 85.125480 MHz | not built: PAL runs on the NTSC clock, 0.92% fast (UNMEASURED on a board) |
+| MemTest `clk_ram` | a table of frequency steps, Up/Down and auto mode | many | one clock per build; Up/Down do nothing; the frequency shown is measured against `CLK_50M` |
+
+BOARD: PSX NTSC and PAL (section 2.3); NES NTSC playable; MemTest at 85.909 and 101.6 MHz builds.
+
+### 5.2 HDMI and the scaler
+
+`pll_pix` is a fixed 148.5 MHz. What `sys_top_de25.sv` does with the video command `0x20` (read in the file):
+
+- Words 0 to 7, the timing (widths, porches, syncs, the VRR bit), are taken as on the DE10.
+- Words 8 and up, the PLL words, are accepted and ignored. The low-latency flag rides in one of them, so it is
+  ignored too: `lowlat` is tied to 0, the scaler's `mode` bit selects three buffers, `FB_LL` to the core is 0, and
+  `o_lltune` is unconnected. There is no `pll_hdmi_adj`. `direct_video` is 0.
+
+So, with Main's behaviour as `video.cpp` has it on the DE10 (DE25-PIXEL-CLOCK.md cites the lines):
+
+| setting | DE10 | DE25 with this framework |
+|---|---|---|
+| `video_mode` | the mode's own pixel clock | the mode's timing at 148.5 MHz. Right for timings made for 148.5 MHz: 1080p60 and 1080p50 in Main's table. Any other runs at 148.5 ÷ its own clock times its rate: 720p60 timing gives 120 Hz (COMPUTED) |
+| `vsync_adjust=0` | the mode's rate; a frame repeated or skipped now and then | the same |
+| `vsync_adjust=1` | the pixel clock retuned to the core's frame time; slips hours apart | the retune is ignored: as 0 |
+| `vsync_adjust=2` | 1, plus a continuous trim and one buffer: a few lines of lag | as 0: three buffers, one to two frames of lag |
+| VRR bit | the scaler ends each frame when the core does | the same in the fabric, up to 60.16 Hz; no VRR packet is sent to the screen (DE25-PIXEL-CLOCK.md 5.8) |
+| direct video | the core's own clock and timing on HDMI | none |
+
+- BOARD (2026-12-04): a 1080p60 picture; the ADV7513 reports video mode 16 and PLL lock. Every other row is
+  UNMEASURED on a board.
+- The output is exactly 60 Hz against V16. A core at another rate slips: a 59.82 Hz core repeats a frame every
+  5.6 s, an NES at 60.0988 Hz skips one every 10 s (COMPUTED, DE25-PIXEL-CLOCK.md 1.4). BOARD: the PSX core gave
+  59.6 fields a second NTSC and 49.9 PAL into the 60 Hz output.
+- A 50 Hz core in a 60 Hz output shows every fifth frame twice. With 1080p50 timing the output would be exactly
+  50 Hz from the same 148.5 MHz (COMPUTED); whether a host sends it is the host's choice. UNMEASURED.
+- A host on this board should send only 148.5 MHz timings, treat `vsync_adjust` as 0, and say so rather than
+  degrade silently (DE25-PIXEL-CLOCK.md 5.8 proposes this).
+- The frame-time counts the host reads are in cycles of `pll_ddr`'s 100 MHz, exact from V16, so the host's
+  arithmetic is the DE10's.
+- The cascade's third output leaves `pll_pix`'s first two as they were (M 297, N 5, C 20, `HDMI_TX_CLK` 5008 ps
+  later; `lint-a5.sh` (T) reads the fit). COMPILE: `HDMI_TX_CLK` setup +0.130 ns without it, +0.137 ns with it.
+
+### 5.3 Audio
+
+- `pll_audio` makes 24.576271 MHz for a wanted 24.576: +11.0 ppm. `sys/audio_out.sv` divides it as if it were
+  24,576,000 Hz, so the HDMI sample rate is 48,000.53 Hz (COMPUTED). Small beside an oscillator's own tolerance.
+- 48 kHz only: the ADV7513 table is fixed in the fabric (de25/README.md, section 10). That is not a PLL limit.
+- With the fabric-side LPDDR4, `pll_audio` moves to an HVIO site and takes `pll_ddr`'s reference. BOARD
+  (2026-12-06): on `CLK_50M` there, its domain never left reset: no ADV7513 set-up and no I2S, behind a picture
+  that looked right (docs/DE25.md, "A second DDR port").
+- A core's own sound follows the core's clock, not `pll_audio`: PSX 11.2 ppm low with the cascade, 432 ppm low
+  without (COMPUTED). Neither is audible as pitch.
+
+### 5.4 The SDRAM clock's phase
+
+- **The form.** The DE10's controllers invert their clock in an `altddio_out`. Here `SDRAM_CLK` is a PLL output
+  (`sys/de25/de25_sdram_clk.sv` is a wire to the pin), and its phase is `F@Pps` in `core_mhz` or `C@Pps` in
+  `core_casc`. The IP takes the nearest eighth of a VCO period: NES asks 6747 ps and the fit reports 6746 ps (VCO
+  1890 MHz, 66 ps steps; COMPILE).
+- **The values.** NES 6747 ps, 208 degrees of 85.909 MHz. PSX and MemTest 4921 ps, 180 degrees of 101.605 MHz.
+- **It is a board measurement.** The SDRAM pins are I/O-cell registers with no constraint in the SDC, so no compile
+  chooses the phase. There is no run-time phase shift either, so a sweep is one build per phase.
+- **What the sweep showed.** BOARD (2026-12-07, MemTest's controller, CL2, 3 minutes each):
+
+  | clock | 90° | 135° | 180° | 208° | 225° |
+  |---|---|---|---|---|---|
+  | 85.909 MHz | fails at once | clean | clean | clean | clean |
+  | 101.605 MHz (cascaded) | | | clean | | |
+
+  The edges beyond 135 and 225 degrees were not searched. 90 degrees, which another project reports working,
+  failed here with both controllers tried.
+- **Check the command timing before the phase.** With NES's own controller, READ one clock after ACTIVE corrupted
+  memory at every phase from 90 to 225 degrees; with two clocks, 180 to 225 degrees were clean. No phase cures a
+  short ACTIVE-to-READ gap. docs/DE25.md, the SDRAM paragraph, has the story and the checks.
+- **A phase does not carry over** from one core or controller to another, nor from the DE10. NES ended at 208
+  degrees and PSX at 180; each was found on the board.
+- **The frequency is not free either.** The PSX core's SDRAM clock is 3 × its core clock: 9.84 ns, shorter
+  than the parts' 10 ns minimum cycle at CL2. BOARD: CL2 runs clean at that clock on this board, outside the
+  datasheet.
+
+## 6. For a porter
+
+1. **List what the DE10 core asks of its PLLs.** The outputs and phases are in `rtl/pll/pll_0002.v`
+   (`output_clock_frequencyN`, `phase_shiftN`). Then find every `pll_cfg` write in the core: address 4 is M, 5 is C,
+   7 is K, and each distinct setting is a rate the core runs at (section 5.1's formula).
+2. **Count clocks and VCOs.** Up to four outputs that divide one VCO are `de25/core_mhz`. A fifth output, or a
+   frequency unrelated to the others, is `de25/vid_mhz`.
+3. **Search the counters.** The script prints the nearest sets, each output's error and the line to write:
+
+   ```sh
+   python3 de25/tools/pll-search.py 33.8688 67.7376 101.6064 101.6064@4923ps   # one PLL from 50 MHz: -432 ppm
+   python3 de25/tools/pll-search.py --casc 33.8688 67.7376 101.6064 101.6064@4921ps   # from pll_pix: -11.2 ppm
+   python3 de25/tools/pll-search.py 53.203425                                 # one output: +32 ppm
+   ```
+
+   Outputs keep the targets' ratios exactly unless `--free` is given. Keep them exact when the core passes signals
+   between the clocks without a synchroniser.
+4. **Choose `core_mhz` or `core_casc`.** Stay with `core_mhz` when the error is within tens of ppm, the class of
+   the oscillator itself, or when nothing outside the core can tell (a clock that only paces logic). Take
+   `core_casc` when the error is hundreds of ppm on a clock that sets a frame rate, a sound pitch or a serial rate
+   against the outside, and the core has no other use for the one cascade. Its costs are caveats 1 to 5.
+5. **Handle each run-time retune.** A second rate the machine needs to run correctly (PAL) is `de25/vid_alt_mhz`
+   and `de25_clkmux`, with the DE10's select signal on `clkselect`. A rate that is a convenience (fast-forward, a
+   frequency sweep) is dropped, and the core's notes say so. Keep the DE10's `pll_cfg` block under
+   `` `ifndef MISTER_DE25 ``.
+6. **Write the wrappers.** `pll` around `de25_pll_core` with the `por` counter (`de25/rtl/pll.sv`); for a cascade
+   add `permit_cal` and count `por` on `CLK_50M`; a second PLL on `PLL_REFCLK` and `PLL_REFRST` with its outputs
+   gated (the PSX core's `de25/rtl/pll.sv` and `pll2.sv`). Bring every `locked` somewhere readable.
+7. **Pin every site in the qsf** (section 1.1): the core `pll` at `IOPLL_X63_Y0_N91`; a second PLL at
+   `IOPLL_X106_Y2_N346`; its alternate at `IOPLL_X121_Y31_N846`. Never bank 3A, never unassigned.
+8. **Give the SDRAM clock a phase** as `@Pps`, after counting the controller's ACTIVE-to-READ clocks. Start near
+   180 degrees and sweep on the board (section 5.4).
+9. **Read what was built.** After `de25/tools/build.sh --ipgen-only`, each PLL's line should read "Able to
+   implement PLL with user settings"; a phase warning is the eighth-of-VCO rounding. After the fit,
+   `<rev>.lint.txt` (P) lists every PLL's site, kind, reference and outputs in hertz, and the build prints the HPS
+   IO hash.
+10. **Report the error.** State each clock as wanted, made and ppm in the commit or the core's notes, as section
+    3's table does, and which DE10 rates are not built.
+11. **On the board,** read `locked`, and count each clock against `CLK_50M` before trusting anything else.
+
+## 7. Not yet measured
+
+- **V16's real frequency in ppm.** Every clock here inherits it, and every frequency read on the bench so far is a
+  count against V16 itself, so none shows it. A way to measure it: the shell's `TICKS` counts V16 cycles; read it
+  against the HPS's clock while that is disciplined by network time, over an hour or more. `TICKS` wraps every
+  85.9 s at 50 MHz, so sample more often than that and count the wraps. A 1 ms error over an hour is 0.3 ppm.
+- That the pixel clock, the core clocks and the frame counter share one oscillator on the board
+  (DE25-PIXEL-CLOCK.md 4.5).
+- Jitter of any clock, the cascaded ones above all.
+- Lock after a cold power-on, and the cascade's lock over a long session (caveats 4 and 7).
+- The SDRAM phase window's edges, other boards, other temperatures.
+- Everything in section 5.2 but the 1080p60 picture.
+- NES PAL on the NTSC clock; a 100 MHz V16 image with any core PLL.
+
+## Sources
+
+- This repository: `de25/ip/make-ip.sh` (the IP parameters), `de25/rtl/pll.sv`, `sys/de25/sys_top_de25.sv` (the
+  shell's PLLs, the `0x20` decode, `lowlat`, the scaler's `mode`), `sys/emu_ports.vh`, `de25/de25_lw.sdc` (the
+  `permit_cal` cut), `sys/de25/de25_sdram_clk.sv`, `de25/tools/lint-a5.sh` (T), (P), `sys/pll_cfg`,
+  `sys/pll_hdmi/pll_hdmi_0002.v`, `sys/audio_out.sv`.
+- The cores, each on the framework of this branch: PSX_MiSTer `de25-psx-r4-casc` (`PSX.sv`, `de25/core_casc`,
+  `de25/vid_mhz`, `de25/vid_alt_mhz`, `de25/rtl/pll.sv`, `pll2.sv`; the DE10's `rtl/pll`, `rtl/pll2` and
+  `cfg_block`), NES_MiSTer `de25-nes-r20260823` (`NES.sv`, `de25/core_mhz`, `rtl/sdram.sv`), MemTest_MiSTer
+  `de25-memtest` and `de25-memtest-r2-casc`.
+- Bench notes and build logs of 2026-12-04 to 12-07, kept outside this repository; Buildroot_MiSTer's
+  `docs/de25-core-clocks.md` and `docs/de25-memory-interfaces.md` are their written-up form.
+- Main_MiSTer `video.cpp`, as cited line by line in DE25-PIXEL-CLOCK.md.

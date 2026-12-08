@@ -69,6 +69,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `tb/de25/lp4b.sh` | `de25_lp4b` on a stand-in EMIF with `de25_h2f_ram` and `de25_vbuf_route` (S), `de25_ddram_split` (D); `F` = mutants |
 | `tb/offstate.sh` | arm S of `tb/run.sh`: a build without `MISTER_LW` (and `MISTER_DE25`) reads upstream's text, sites J, K, L, N, O included |
 | `de25/tools/pixclk/{pll_cascade,pll_precision}.py` | the integer-N IOPLL precision study behind docs/DE25-PIXEL-CLOCK.md section 4 |
+| `de25/tools/pll-search.py` | the Integer-N counters nearest a core's clocks, their ppm, and the `core_mhz` or `core_casc` line (`--casc`); docs/DE25_PLL.md, "For a porter" |
 | `de25/core_mhz` (a core's, optional) | the core's `pll` outputs as make-ip.sh's `CORE_MHZ` (`F` or `F@Pps` per outclk); build.sh passes it |
 | `de25/core_casc` (a core's, optional, in place of `core_mhz`) | the core's `pll` from a third output of `pll_pix` (`D M N C0 C1 ...`; macro `MISTER_DE25_CASC`, emu's `PLL_CASCCLK` and `PLL_CASCLOCKED`); make-ip.sh reads it; README "A closer core clock" |
 

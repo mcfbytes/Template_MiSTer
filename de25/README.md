@@ -78,7 +78,7 @@ Each term is also explained where it is first used.
 | **IP, ipgen** | Vendor-generated blocks (PLLs, a clock gate). `de25/ip/make-ip.sh` writes their settings; the `ipgen` build step generates them. |
 | **clock** | A signal that ticks at a steady rate; every register changes on a tick. MHz = millions of ticks per second; ns = 10⁻⁹ s, ps = 10⁻¹² s. |
 | **PLL, IOPLL** | A circuit that makes a new clock from a reference clock by multiplying and dividing. IOPLL is the Agilex 5's PLL. |
-| **Integer-N** | A PLL whose multiplier is a whole number. The DE25's are Integer-N, so some frequencies are only approximate. docs/DE25-PIXEL-CLOCK.md explains. |
+| **Integer-N** | A PLL whose multiplier is a whole number. The DE25's are Integer-N, so some frequencies are only approximate. docs/DE25_PLL.md explains. |
 | **V16, `CLOCK1_50`** | The board's one fabric clock pin (pin V16) and its signal name. The manual says 50 MHz, Altera's baseline 100 MHz (UNMEASURED). |
 | **clock gate** | A switch on a clock network: closed, the logic behind it sees no tick at all. |
 | **user mode, `ninit_done`** | The FPGA is configured and running ("user mode") when `ninit_done` falls. |
@@ -180,6 +180,7 @@ at offset `0x6A374` (COMPILE: compile 3 and the baseline's own reports; `de25/ma
 | `de25/tools/clock-ip.py` | Lists the PLLs and clock IP the design adds (each could change the HPS IO hash). |
 | `de25/tools/stage1.py` | Says whether the shell would still meet timing on a 100 MHz board (section 7). |
 | `de25/tools/pixclk/` | The study scripts behind docs/DE25-PIXEL-CLOCK.md section 4. |
+| `de25/tools/pll-search.py` | Finds the Integer-N counters nearest a core's clocks, with the error in ppm and the `core_mhz` or `core_casc` line to write (docs/DE25_PLL.md, "For a porter"). python3 only. |
 | `tb/de25/*.sh` | The benches (section 6.3). |
 
 ## 4. Porting a core
@@ -198,7 +199,8 @@ adds:
    the Template's (one 20 MHz output). Put the core's frequencies in a file `de25/core_mhz`, one per output; an output
    that needs a phase is written `F@Pps`. Its reference is `CLK_50M`, which has no tick until the release. Change the
    qsf's location assignment for the core `pll` to the core's instance path; every further PLL of the core needs an
-   assignment too, outside bank 3A.
+   assignment too, outside bank 3A. Choosing the frequencies, and what to do with a PLL the DE10 core retunes while
+   it runs: [docs/DE25_PLL.md](../docs/DE25_PLL.md), "For a porter".
 4. **Its RAM.** Agilex 5 has no M10K, and Quartus Prime Pro **rejects** `(* ramstyle = "M10K" *)` (error 272006).
    Use `"M20K"` under `` `ifdef MISTER_DE25 ``. For MiSTer's `rtl/dpram.vhd` wrappers (`spram`, `spram_sz`, `dpram`,
    `dpram_dif`, `dpram_difclk`) list `de25/rtl/ram_a5.vhd` and `ram_a5.sv` instead: same names and ports, M20K.
@@ -363,38 +365,18 @@ generated for it, the SDC constrains V16 at it, and the manifest records it. Bef
 Every PLL takes a gated copy of V16, never the pin: the V16 pad can drive only two clock loads (COMPILE: compile 3's
 first try failed, Error 24419, when it drove three). Each PLL has a fixed site in the qsf.
 
-**A core's extra PLL.** A core whose clocks one PLL cannot make lists a second one in `de25/vid_mhz`. If the fitter
-puts it at an HVIO site (bank 6, where `pll_ddr` is), give it emu's `PLL_REFCLK` and `PLL_REFRST` instead of
-`CLK_50M`, and gate its outputs until `CLK_50M` runs. BOARD: on `CLK_50M`, which starts only at the release, such a
-PLL never locked (the PSX core's video clock ran free near 20 MHz); on `PLL_REFCLK` it locked on every load.
-[CLAUDE.md](CLAUDE.md), "Clocks and resets", has the detail.
+**When one fixed PLL is not enough.** No IOPLL here is fractional and none can be retuned, so a core whose DE10 PLL
+relied on either gets one of three things, each a file in its `de25/` directory.
+[docs/DE25_PLL.md](../docs/DE25_PLL.md) has the rules, the caveats, what was measured and a how-to.
 
-**A second rate for that clock.** No IOPLL here can be retuned, so a core that switches a clock between two rates
-(the PSX core's NTSC and PAL video clocks) lists the second rate in `de25/vid_alt_mhz`. `make-ip.sh` then also makes
-`de25_pll_vid_alt` and `de25_clkmux`, the clock-control block with two inputs and a glitch-free select. The core's
-module puts the selector after the two PLLs, in place of the clock gate (its `ena` is the gate's). Give the second
-PLL a site in the qsf: left to itself the fitter took one in bank 3A, which changes the HPS IO hash (COMPILE, the PSX
-core, 2026-12-06; both free bank-6 sites fit). BOARD (the PSX core, one board, 2026-12-06): a PAL disc moves the
-clock to 53.205 MHz while the core runs and an NTSC disc moves it back to 53.693 MHz, with no loss of lock counted.
-
-**A closer core clock.** One Integer-N IOPLL from 50 MHz cannot reach every frequency: the PSX core's 33.8688 MHz
-comes out 432 ppm slow. A core can take its `pll`'s reference from a third output of `pll_pix` instead (Quartus's
-core clock network cascading). It writes `de25/core_casc` in place of `de25/core_mhz`, one line `D M N C0 C1 ...`:
-`pll_pix`'s VCO (2970 MHz) / `D` is the reference, times `M` / `N` is the core PLL's VCO, and each output is that
-/ `C` (`C@Pps` for a phase). The PSX core's `57 39 1 60 30 20 20@4921ps` gives 33.868421 MHz, 11.2 ppm slow. The
-project sets the macro `MISTER_DE25_CASC`; the core's `pll` module takes `PLL_CASCCLK` as its reference and gives
-`PLL_CASCLOCKED` to the IOPLL's `permit_cal`. What to know:
-
-- Both PLLs need an IO96 site. No HVIO IOPLL can be either end (fitter error 175005, COMPILE), so in a project with
-  the fabric memory the two sites are `pll_pix`'s and the core's, and there is room for one cascade.
-- `pll_pix`'s lock to `permit_cal` is not timed (`de25_lw.sdc`): the analyser relates the two clocks 0.2 ns apart.
-- The core's clock now follows `pll_pix`: it starts when `pll_pix` has locked, and it is right only while the pixel
-  clock is 148.5 MHz.
-- A project without the file and the macro gets the same IP, ports and `HDMI_TX_CLK` phase as before.
-
-COMPILE: the PSX core and MemTest fit and meet timing with it, the HPS IO hash unchanged (2026-12-06). BOARD (one
-board, 2026-12-06): MemTest ran two minutes without an error on the cascaded 101.605 MHz clock, and the PSX core
-boots a game with picture and sound and takes a savestate. The lock words were not read on that build.
+- **A core's extra PLL** (`de25/vid_mhz`): a second IOPLL for a clock the first cannot make. At an HVIO site it
+  takes emu's `PLL_REFCLK` and `PLL_REFRST`, not `CLK_50M`, and gates its outputs. BOARD: on `CLK_50M` such a PLL
+  never locked.
+- **A second rate for that clock** (`de25/vid_alt_mhz`): a second fixed PLL and `de25_clkmux`, a glitch-free
+  selector, as the PSX core's NTSC and PAL video clocks. The second PLL needs a site in the qsf.
+- **A closer core clock** (`de25/core_casc`, macro `MISTER_DE25_CASC`): the core's `pll` takes its reference from a
+  third output of `pll_pix`. The PSX core's 33.8688 MHz is 432 ppm slow from 50 MHz and 11.2 ppm slow this way
+  (COMPUTED). One cascade per project, and the core clock then follows the pixel clock.
 
 What still runs at V16's own rate: the shell, the LW window, the core's `CLK_50M` (a core that clocks logic from it
 directly sees 100 MHz in a 100 MHz image), and the key debouncer.
@@ -491,6 +473,8 @@ each one and the order to test them on the first board. Two items specific to th
 
 - [docs/DE25.md](../docs/DE25.md): porting a core in full, and writing HPS-side software (the shell page, the release
   sequence, DDR and the framebuffer, the guarded shared-file sites, what is unmeasured).
+- [docs/DE25_PLL.md](../docs/DE25_PLL.md): the PLLs against the DE10's, what the framework offers in their place,
+  the caveats, and the effect on cores, HDMI, audio and the SDRAM clock.
 - [docs/DE25-PIXEL-CLOCK.md](../docs/DE25-PIXEL-CLOCK.md): the HDMI pixel clock, why it is fixed today, and the plan.
 - [docs/LW_BRIDGE.md](../docs/LW_BRIDGE.md): the LW bridge framework, its tiers and the PAD block.
 - [docs/OCRAM_MAILBOX.md](../docs/OCRAM_MAILBOX.md): the proposed OCRAM mailbox (`MISTER_OCRAM`).
