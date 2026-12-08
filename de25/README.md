@@ -79,7 +79,7 @@ Each term is also explained where it is first used.
 | **clock** | A signal that ticks at a steady rate; every register changes on a tick. MHz = millions of ticks per second; ns = 10⁻⁹ s, ps = 10⁻¹² s. |
 | **PLL, IOPLL** | A circuit that makes a new clock from a reference clock by multiplying and dividing. IOPLL is the Agilex 5's PLL. |
 | **Integer-N** | A PLL whose multiplier is a whole number. The DE25's are Integer-N, so some frequencies are only approximate. docs/DE25_PLL.md explains. |
-| **V16, `CLOCK1_50`** | The board's one fabric clock pin (pin V16) and its signal name. The manual says 50 MHz, Altera's baseline 100 MHz (UNMEASURED). |
+| **V16, `CLOCK1_50`** | The board's one fabric clock pin (pin V16) and its signal name. The manual says 50 MHz, Altera's baseline 100 MHz; BOARD: 50 MHz to within 2 % (2026-12-04). |
 | **clock gate** | A switch on a clock network: closed, the logic behind it sees no tick at all. |
 | **user mode, `ninit_done`** | The FPGA is configured and running ("user mode") when `ninit_done` falls. |
 | **LW bridge** | The HPS's lightweight bus into the fabric. Main reads and writes fabric registers through it. |
@@ -327,9 +327,10 @@ the gitignored `.quartus-run/` on first use; without that stub the licence manag
 ## 7. Clocks and resets
 
 **One clock pin.** The fabric has one clock input, `CLOCK1_50` on pin V16. The board manual says 50 MHz; Altera's
-baseline says 100 MHz (UNMEASURED). An image is built for one of them, `DE25_REFCLK_MHZ` (default 50): every PLL is
-generated for it, the SDC constrains V16 at it, and the manifest records it. Before releasing the core, Main counts
-`TICKS` over a known time and refuses an image built for the wrong frequency.
+baseline says 100 MHz (BOARD, 2026-12-04: 50 MHz to within 2 %, by U-Boot's `TICKS` check). An image is built for one of
+them, `DE25_REFCLK_MHZ` (default 50): every PLL is generated for it, the SDC constrains V16 at it, and the manifest
+records it. Before releasing the core, Main counts `TICKS` over a known time and refuses an image built for the wrong
+frequency.
 
 **Two stages.** Think of the fabric as a small porch and a house behind a locked door:
 
@@ -443,9 +444,10 @@ How it behaves:
    bit 5 monitor sense. `WALK_NACK` or `READ_NACK` means no chip answered and nothing changed;
 5. look at a fine test pattern and record whether it is clean.
 
-Keep `0x60` unless it sits at an edge of the clean span. The bit meanings are the ADV7513 programming guide's, not
-yet seen on a board (UNMEASURED). [CLAUDE.md](CLAUDE.md), "The ADV7513 words", has the exact rules (merging requests,
-the switches, re-plug timing, the crossings).
+Keep `0x60` unless it sits at an edge of the clean span. The bit meanings are the ADV7513 programming guide's.
+BOARD (2026-12-04): monitor sense, mode 16 and PLL lock read as described, and lock and mode stayed clear while no
+pixel clock ran; the clean span was not recorded. [CLAUDE.md](CLAUDE.md), "The ADV7513 words", has the exact rules
+(merging requests, the switches, re-plug timing, the crossings).
 
 ## 10. How this build differs from the DE10
 
@@ -459,10 +461,15 @@ the switches, re-plug timing, the crossings).
 
 ## 11. What is not yet shown
 
-Nothing here has run on a board. The main unknowns: whether Agilex 5 honours non-zero initial values at all, the real
-frequency of V16, whether the bridges and the DDR port come up as the boot firmware is read to need, the HDMI clock
-phase and the ADV7513's answers on real hardware, and PLL lock times. docs/DE25.md, "Not yet shown on a board", lists
-each one and the order to test them on the first board. Two items specific to this build:
+BOARD (one board, 2026-12-04 to 2026-12-08): the HPS-first boot with the Menu core's picture from U-Boot, HDMI
+1080p60 with sound, loads from Linux, the fan's auto mode, V16 at 50 MHz to within 2 %, the bridges and the DDR port
+after a load, the ADV7513's answers, and the NES, PSX and MemTest ports with `de25/vid_mhz`, `de25/vid_alt_mhz`,
+`de25/core_casc` and `DDRAM2`. docs/DE25.md, "Shown on one board", lists them with dates and the known faults: PSX's
+"DDR3 Framebuffer" option garbles the picture, and only the 1080p60 family is right.
+
+The main unknowns left: whether Agilex 5 honours non-zero initial values at all (the cores ran, but nothing singles
+this out), V16 in ppm, the HDMI clock phase's margins, and PLL lock times after a cold power-on. docs/DE25.md, "Not
+yet shown on a board", lists each one. Two items specific to this build:
 
 - `ascal`'s writes stay inside its buffers by its own arithmetic (checked by the benches), not by a hardware fence;
   `ddr_axi4`'s window reaches only memory reserved from Linux.

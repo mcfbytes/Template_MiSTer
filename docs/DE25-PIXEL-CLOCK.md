@@ -777,9 +777,10 @@ that the clock edge lands near the middle of the data's steady window at the pin
 
 The PLL makes the delay in steps of one eighth of a VCO period: 42.09 ps at 2970 MHz.
 
-- At the current IO96B site, `PIX_TX_PS = 4840` ps: half a period (3367 ps) + 1473 ps, 258.75° (`de25/ip/make-ip.sh`,
-  header comment). The plain inverted clock (180°) was 0.53 ns short on setup in the worst corner of an earlier
-  compile (same comment).
+- At the current IO96B sites (`IOPLL_X63_Y0_N84`, and `N0` in a project with `DDRAM2`), `PIX_TX_PS = 5008` ps: half
+  a period (3367 ps) + 1641 ps, 119 steps, 267.75° (`de25/ip/make-ip.sh`, header comment). The plain inverted clock
+  (180°) was 0.53 ns short on setup in the worst corner of an earlier compile, and 4840 ps, the figure until
+  2026-12-06, missed setup by 0.018 ns at `N0` (same comment).
 - At the HVIO site, the first E1 compile **failed setup on `hdmi_tx_clk` by 0.200 ns** at 4840 ps, with 0.992 ns of
   hold slack (MEASURED: `de25-big-cores/compile/build-Template_DE25_E1.log:2162-2181`). From that site the data
   registers' clock arrives later relative to the forwarded clock, so the edge needed to move later.
@@ -997,7 +998,8 @@ setting for reconfiguration". The port is `core_avl_clk`, `core_avl_address[8:0]
 - **Other HVIO sites.** The free HVIO fabric-feeding sites are known only by inference (about five on the device);
   the E1 Fitter chose `IOPLL_X106_Y2_N346`, which at least one large core's own video PLL also uses. The final site
   must leave cores room, and each candidate's reach into the fabric must be checked (the core PLL's IO96B site reaches
-  the fabric with only 4 of 7 outputs, [DE25.md](DE25.md), "At most four clocks").
+  the fabric with only 4 of 7 outputs, [DE25_PLL.md](DE25_PLL.md), section 1, "Four outputs reach the fabric from
+  the core's site").
 - **Sinks and odd totals.** Some screens may refuse the slightly unusual Htotal/Vtotal that the joint search
   produces; Retro25 reports one monitor that would not accept a C64 PAL rate of 50.12 Hz (`README.md:499`).
 - **Charge-pump table** transcribed from a preliminary UG section.
