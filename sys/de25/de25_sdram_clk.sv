@@ -21,9 +21,8 @@
 // CONTRACT. Replaces the Cyclone V `altddio_out` a MiSTer SDRAM controller drives SDRAM_CLK with (no Agilex 5 model).
 // `clk` is a PLL output that is already the SDRAM clock, phase included: the core's `pll` makes it as one more
 // outclk of de25_pll_core at the core's own phase, CORE_MHZ's `F@Pps` (de25/ip/make-ip.sh). The phase is the core's
-// to set and is not here: 180 degrees (MiSTer's inverted clock) fails on the 1.8 V parts, and the phase that works
-// is a board measurement (Retro25, GPL-3.0, cores/nes/README.md: +90 degrees of an 85.9 MHz clock). This is a wire to
-// the pin, the way HDMI_TX_CLK is one, so the clock reaches the pad from the PLL and not through a LUT.
+// to set and is not here: it is a board measurement, and so is the controller's ACTIVE-to-READ gap (docs/DE25.md,
+// "SDRAM"). This is a wire to the pin, the way HDMI_TX_CLK is one, so the pad gets the clock straight from the PLL.
 // The controller's own clock (clk85 in NES) is another outclk of the same PLL at phase 0, so the two share the VCO.
 
 module de25_sdram_clk

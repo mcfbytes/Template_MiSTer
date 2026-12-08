@@ -213,8 +213,8 @@ adds:
 **Worked example: a core with an SDRAM controller.** Say the core runs its logic at 85.909091 MHz and needs the SDRAM
 clock 2909 ps later. Its `de25/core_mhz` reads `85.909091 85.909091@2909ps`: `make-ip.sh` makes two outputs, the
 second shifted by the nearest step its PLL can make to 2909 ps. The core drives the SDRAM clock pin through
-`sys/de25/de25_sdram_clk.sv` instead of `altddio_out`. The right phase on this board's 1.8 V SDRAM is the core's own to
-find (UNMEASURED; docs/DE25.md's SDRAM paragraph reports what another project measured).
+`sys/de25/de25_sdram_clk.sv` instead of `altddio_out`. On this board's 1.8 V SDRAM, check the controller's
+ACTIVE-to-READ gap first, then sweep the phase (docs/DE25.md, the SDRAM paragraph: NES needed 2 clocks, at 208 degrees).
 
 docs/DE25.md, "What a core must do", is the full porting guide; section 5 below explains why each rule exists.
 
