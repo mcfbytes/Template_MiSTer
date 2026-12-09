@@ -17,6 +17,11 @@ This fork's `master` is upstream's Template. The work of the fork is on the bran
 - Read: [docs/DE25.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-framework/docs/DE25.md) (porting a core), [de25/README.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-framework/de25/README.md) (building), [docs/DE25_PLL.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-framework/docs/DE25_PLL.md) (the PLLs against the DE10's), [docs/DE25-PIXEL-CLOCK.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-framework/docs/DE25-PIXEL-CLOCK.md) (the HDMI pixel clock).
 - Main limits: HDMI output is the 1080p60 timing family only (the pixel clock is fixed at 148.5 MHz), and no PLL is retuned at run time, so a core's PAL, fast-forward or frequency-step retunes need a fixed PLL per rate or are not built. A run-time pixel-clock retune is planned (DE25-PIXEL-CLOCK.md), not built.
 
+Probe branches for the DE25-Nano (test cores and their board results; no pull request):
+
+- **[`de25-i2c-probe`](https://github.com/mcfbytes/Template_MiSTer/tree/de25-i2c-probe)**: the Si5332 probe. The board's clock chip answers on the FPGA's `CAM_I2C` pins at `0x6A`, its register plan is decoded, and the 50 MHz clock on V16 was trimmed live by up to ±1000 ppm, counted against the board's fixed 50 MHz pin to 0.06 ppm (one board, 2026-12-09). That gives `vsync_adjust=2` a route on the DE25; the framework change that uses it compiles and has not run on a board. Read [docs/DE25-SI5332-OVERVIEW.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332-OVERVIEW.md) (plain words), then [docs/DE25-SI5332.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332.md) and [docs/DE25-CLOCKS-INVENTORY.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-CLOCKS-INVENTORY.md).
+- **[`de25-pin-scan`](https://github.com/mcfbytes/Template_MiSTer/tree/de25-pin-scan)**: a 98-pin input-only frequency scan for the Si5332's two undocumented outputs; neither reaches any of the 96 idle FPGA pins scanned (one board, 2026-12-09). Read [probe/pinscan/README.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-pin-scan/probe/pinscan/README.md).
+
 ## Source structure
 
 ### Legend:
