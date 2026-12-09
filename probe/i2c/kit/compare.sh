@@ -31,11 +31,11 @@ BEGIN {
 	nr = load(REF, R); nm = load(MINE, M)
 	if (nm == 0) { print "compare.sh: no register rows (\"00: ..\") in " MINE; exit 2 }
 	if (nm < nr) printf "note: your dump has %d registers, the reference %d; only common ones are compared\n", nm, nr
-	idbad = 0; plan = 0; other = 0; na = 0
+	idbad = 0; idna = 0; plan = 0; other = 0; na = 0
 	for (i = 1; i <= 16; i++) for (j = 1; j <= 16; j++) {
 		r = substr(H, i, 1) substr(H, j, 1)
 		if (!(r in R) || !(r in M)) continue
-		if (M[r] == "NA") { na++; printf "  0x%s  read failed (NA)\n", r; continue }
+		if (M[r] == "NA") { na++; if (cls(r) == "identity") idna++; printf "  0x%s  read failed (NA)\n", r; continue }
 		if (M[r] == R[r]) continue
 		c = cls(r); printf "  0x%s  yours %s  reference %s  (%s)\n", r, M[r], R[r], c
 		if (c == "identity") idbad++
@@ -44,6 +44,7 @@ BEGIN {
 	}
 	print ""
 	if (na > 0) printf "READ FAILURES: %d registers did not read; the bus or the chip did not answer them\n", na
+	if (idna > 0) { print "IDENTITY NOT READ: no Si5332 answered at 0x6A on CAM_I2C on this board (see si5332-status.txt)"; print "RESULT: NOT FOUND (useful: please post all files)"; exit 1 }
 	if (idbad > 0) { print "IDENTITY DIFFERS: this is not the same Si5332 part/revision at 0x6A as the reference board"; exit 1 }
 	print "identity: SAME (a Si5332B at 0x6A on CAM_I2C, same part and revision as the reference board)"
 	if (plan == 0 && other == 0 && na == 0) { print "clock plan: SAME, byte for byte (scratch registers ignored)"; print "RESULT: PASS"; exit 0 }
