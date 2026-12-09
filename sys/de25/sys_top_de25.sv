@@ -1275,6 +1275,27 @@ wire [31:0] fbr_rdata_fb, i2cp_rdata;
 wire  [1:0] i2cp_scl_oe, i2cp_sda_oe;
 wire        i2cp_req, i2cp_gnt;
 assign fbr_rdata = (lw_raddr[11:8] == 4'h1) ? i2cp_rdata : fbr_rdata_fb;
+`ifdef MISTER_DE25_I2C_HOST
+// v2: the host-driven CAM_I2C master with the write whitelist in its place; HDMI_I2C stays the walker's alone
+assign i2cp_scl_oe[1] = 1'b0;
+assign i2cp_sda_oe[1] = 1'b0;
+assign i2cp_req       = 1'b0;
+de25_i2c_host i2c_host
+(
+	.clk(clk_lw),
+	.rst(rst_lw),
+	.scl_pin(CAM_I2C_SCL),
+	.sda_pin(CAM_I2C_SDA),
+	.scl_oe(i2cp_scl_oe[0]),
+	.sda_oe(i2cp_sda_oe[0]),
+	.rword(lw_raddr[7:2]),
+	.rdata(i2cp_rdata),
+	.wr(win_write & fbr_wsel & (lw_waddr[11:8] == 4'h1)),
+	.wword(lw_waddr[7:2]),
+	.wdata(lw_wdata),
+	.be(lw_be)
+);
+`else
 de25_i2c_probe i2c_probe
 (
 	.clk(clk_lw),
@@ -1292,6 +1313,7 @@ de25_i2c_probe i2c_probe
 	.wdata(lw_wdata),
 	.be(lw_be)
 );
+`endif
 assign CAM_I2C_SCL = i2cp_scl_oe[0] ? 1'b0 : 1'bz;
 assign CAM_I2C_SDA = i2cp_sda_oe[0] ? 1'b0 : 1'bz;
 `define DE25_FBR_RDATA fbr_rdata_fb
