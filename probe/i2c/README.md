@@ -1,28 +1,84 @@
-# The DE25-Nano I2C probe
+# The DE25-Nano I2C probes
 
-A framework core that scans the two FPGA-side I2C buses read-only. It looks for a path to the board's Si5332B clock
-generator (U24) that the documentation does not show. The Si5332B's I2C is believed to reach only test pads. The HPS
-side was scanned separately: only i2c1 is pinned out, and its only device is the LIS2DW12 at `0x19`.
+Three test cores, each a step further than the last, that found the board's Si5332B clock generator (U24) on the
+FPGA's `CAM_I2C` pins, read it, and then trimmed one of its outputs while the board ran. The board manual shows no
+such path, and the chip was believed to be reachable only through three test pads.
+
+- **New here?** [docs/DE25-SI5332-OVERVIEW.md](../../docs/DE25-SI5332-OVERVIEW.md) tells the story in plain words.
+- **The detail:** [docs/DE25-SI5332.md](../../docs/DE25-SI5332.md) (the chip, its registers, the method, the
+  results) and [docs/DE25-CLOCKS-INVENTORY.md](../../docs/DE25-CLOCKS-INVENTORY.md) (every clock and every option).
+- **This file:** how each probe works, how to build and run it, its benches and its build.
+
+| probe | what it does | what it can write to the chip | on the board |
+|---|---|---|---|
+| **v1**: the scan | scans `CAM_I2C` and `HDMI_I2C` for any device and reads 16 identity registers of an unknown one | nothing: register pointers only, no data byte | 2026-12-08: the Si5332 answers at `0x6A` on `CAM_I2C` (`board-run-20261208.txt`) |
+| **v2**: the host-driven master | lets Linux read any register, one transaction at a time | the four scratch registers `0x09`-`0x0C`, which drive nothing; refused in RTL otherwise | 2026-12-08: the full dump, the scratch test and the guard test (`board-v2-20261208/`) |
+| **v3**: the trim | runs the route A trim of V16 in RTL and counts V16 against BF23 | as v2, plus ID1's inactive bank and the bank-select bit, inside ±2000 ppm, one small step at a time | 2026-12-09: V16 to ±10, ±100, ±1000 ppm and back, 31 flips, every PLL locked (`board-v3-20261209/`) |
+
+Names: **V16** is the FPGA pin of `CLOCK1_50`, the framework's clock and the one the Si5332 can trim. **BF23** is
+the pin of `CLOCK2_50`, a fixed 50 MHz from the same chip. **Route A** is the trim of V16 through the Si5332's
+MultiSynth ID1 (`docs/DE25-SI5332.md` 13.5). **The host Main** is the MiSTer control program on the HPS.
 
 This branch (`de25-i2c-probe`) is the Template core with the macro `MISTER_DE25_I2C_PROBE` set in
 `Template_DE25.qsf`. Everything else is the framework, so the shell, the scan-out block and HDMI work as in any core.
 Without the macro, the RTL preprocesses to `de25-framework`'s (the pin script then names two ports that do not exist).
 
-**v1 ran on the board on 2026-12-08** (`board-run-20261208.txt`): the Si5332 answers at `0x6A` on CAM_I2C. **v2**,
-below the v1 sections ("v2: a host-driven master on CAM_I2C"), replaces the scan with a master that Linux drives
-register by register, with a write guard in RTL; it ran on the board on 2026-12-08 (`board-v2-20261208/`). **v3**
-("v3: the first live trim of V16") adds the route A trim of V16 and a counter against BF23. The branch's
-`Template_DE25.qsf` now builds v3.
+| macros set in `Template_DE25.qsf` | builds |
+|---|---|
+| `MISTER_DE25_I2C_PROBE` | v1 |
+| `MISTER_DE25_I2C_PROBE`, `MISTER_DE25_I2C_HOST` | v2 |
+| `MISTER_DE25_I2C_PROBE`, `MISTER_DE25_I2C_HOST`, `MISTER_DE25_I2C_TRIM` | v3 (the branch as it stands) |
 
-## What it does
+## Check your own board (v2, read-only)
+
+Another DE25-Nano owner can confirm the finding without changing anything on the chip. v2's RTL can write only the
+scratch registers, and `dump` does not write those. You need a board that already loads this framework's cores.
+
+1. Comment out the `MISTER_DE25_I2C_TRIM` line in `Template_DE25.qsf`, so the branch builds v2, and build:
+
+   ```sh
+   de25/tools/build.sh Template_DE25
+   ```
+
+2. Copy the core and `probe/i2c/si5332.sh` to the card, and load the core as any other.
+3. On the board, as root:
+
+   ```sh
+   sh si5332.sh status        # the identity latch must read OK
+   sh si5332.sh dump          # 0x00-0xC1, twice, to /media/fat/i2cprobe/si5332-dump-<date>-<time>.txt
+   ```
+
+4. Compare with our board's dump, leaving out the comment lines:
+
+   ```sh
+   grep -v '^#' si5332-dump-<date>-<time>.txt > mine
+   grep -v '^#' probe/i2c/board-v2-20261208/dump-100k.txt > theirs
+   diff mine theirs && echo same
+   ```
+
+- **The same:** the same part with the same factory plan. A second board is worth reporting.
+- **The identity latch fails, or the dump differs:** another chip revision or another plan. Report it, and do not
+  load v3: its plan latch would refuse to write anyway.
+- **After a v3 session**, until the board is powered down, `0x35`, `0x4E`-`0x53` and `0x5A`-`0x5F` differ from the
+  factory dump while V16 is still exactly 50 MHz (`docs/DE25-SI5332.md` 9.2).
+- The file's last line counts the data bytes put on the bus during the dump. It must be 0.
+
+## v1: the scan
+
+v1 looked for a path to the Si5332B that the documentation does not show. The HPS side had been scanned
+separately: only i2c1 is pinned out, and its only device is the LIS2DW12 at `0x19`. **v1 ran on the board on
+2026-12-08** (`board-run-20261208.txt`): the Si5332 answers at `0x6A` on CAM_I2C, in its ACTIVE state, and HDMI_I2C
+has the ADV7513's maps, the fan controller and an unexplained responder at `0x3E` (`docs/DE25-SI5332.md` 1, 11).
+
+### What it does
 
 `sys/de25/de25_i2c_probe.sv` is an I2C master on `clk_lw` (V16, 50 MHz). It drives both lines open-drain only (a
 pull to 0 or released, never a driven 1), at 50 kHz (100 kHz if V16 were 100 MHz). It scans two buses, one after the
 other, 100 ms after the fabric's release, and again on request:
 
-| bus | pins (manual table 3-7) | expected |
+| bus | pins (manual table 3-7) | devices |
 |---|---|---|
-| 0 CAM_I2C | SCL `BP2`, SDA `BP1`, 3.3 V | nothing without a MIPI module; perhaps no pull-ups at all |
+| 0 CAM_I2C | SCL `BP2`, SDA `BP1`, 3.3 V | expected before the run: nothing without a MIPI module, perhaps no pull-ups at all. Found: the Si5332 at `0x6A` |
 | 1 HDMI_I2C | SCL `BT1`, SDA `BW2`, 3.3 V | the ADV7513 (`0x39`, and its maps `0x38`, `0x3C`, `0x3F`), the AMC6821 fan controller (`0x2E`) |
 
 For each bus:
@@ -58,7 +114,7 @@ For each bus:
    (a released `1` reads `0`), the bus is abandoned (status bit 6). After an abandoned bus, if a slave still holds
    SDA, the probe tries one nine-clock recovery. The lines are released and the HDMI bus handed back in every case.
 
-## Reading the results
+### Reading the results
 
 The results are 64 words in the scan-out page, bytes `0x100`-`0x1FF`, at LW `0x1_2100` (CPU `0x2001_2100`). The
 framework's scan-out registers (`0x1_2000`-`0x1_203F`) are unchanged. On the board, as root, with the probe core
@@ -96,9 +152,10 @@ The block for each bus, as word offsets from its first word:
 
 **Reading the result:** an ACK at `0x6A` or `0x6B` (or at an unexplained address whose `0x21` reads its own
 address) on either bus is the finding. Only the known devices on HDMI_I2C, and nothing or aborted-at-idle on
-CAM_I2C, means the Si5332B is not on these buses either.
+CAM_I2C, would have meant the Si5332B is not on these buses either. The board gave the first: one responder on
+CAM_I2C, at `0x6A`, whose `0x21` reads `0x6A`.
 
-## Files
+### Files
 
 - `sys/de25/de25_i2c_probe.sv`: the master, the scan and the result words.
 - `sys/de25/de25_hdmi_out.sv`, `sys/de25/sys_top_de25.sv`, `de25/de25_top.sv`: under the macro, the walker's grant,
@@ -108,7 +165,7 @@ CAM_I2C, means the Si5332B is not on these buses either.
 - `probe/i2c/i2cprobe-read.sh`: the readout.
 - `tb/i2cprobe/`: the bench.
 
-## The bench
+### The bench
 
 `tb/i2cprobe/run.sh` runs four scenarios under Icarus 12 (in `de25-tb-iv:local` when the host has none). Each one
 runs the probe beside the real `de25_hdmi_out`, on bench slaves that count every write:
@@ -131,8 +188,21 @@ runs the probe beside the real `de25_hdmi_out`, on bench slaves that count every
 ## v2: a host-driven master on CAM_I2C
 
 v1 proved the Si5332 is on CAM_I2C. v2 lets Linux read any register, and write the four scratch registers, with no
-rebuild per experiment. Its build sets `MISTER_DE25_I2C_HOST` beside `MISTER_DE25_I2C_PROBE`. The PROBE macro still
-gives the CAM_I2C ports, pins and false paths. HOST swaps v1's scan for `sys/de25/de25_i2c_host.sv` in the same LW
+rebuild per experiment. **It ran on the board on 2026-12-08** (`board-v2-20261208/`):
+
+| file | what | result |
+|---|---|---|
+| `dump-100k.txt` | registers `0x00`-`0xC1`, one per transaction, two passes, 100 kHz | passes identical; 0 data bytes written |
+| `dump-50k.txt`, `dump-multi.txt` | the same at 50 kHz, and with 16-byte reads | byte for byte the same, so reads auto-increment |
+| `scratch.txt` | three patterns to `0x09`-`0x0C`, read back, the last one the restore | PASS, 12 data bytes |
+| `dump-after.txt` | the dump again after the scratch test | unchanged |
+| `guard.txt` | an unkeyed scratch write, a keyed write to `0x08`, a keyed scratch write after them | all three refused, 0 data bytes on the bus |
+| `status-end.txt` | the counters at the end | 821 host transactions, 3 refused, 12 data bytes in all |
+
+The dump is decoded in `docs/DE25-SI5332.md` 13.
+
+v2's build sets `MISTER_DE25_I2C_HOST` beside `MISTER_DE25_I2C_PROBE`. The PROBE macro still gives the CAM_I2C
+ports, pins and false paths. HOST swaps v1's scan for `sys/de25/de25_i2c_host.sv` in the same LW
 words. HDMI_I2C drops out: the walker's request input is tied low, so it is the walker's alone, as in the framework.
 Without HOST the branch builds v1. Without either macro the RTL is the framework's.
 
@@ -217,7 +287,7 @@ One read by hand: `devmem 0x20012108 32 0x00000D6A` (register `0x0D`, 1 byte), `
   (pointer write, repeated START, one byte). The range is read twice, and any byte that differs between the passes
   is flagged `*` and listed. NACKed or failed reads show `NA`, with their STATUS. The file ends with the count of
   data bytes put on the bus during the dump, which must be 0. `--multi` uses 16-byte reads. Default file:
-  `/root/si5332-dump-<date>.txt`.
+  `si5332-dump-<date>-<time>.txt` in `/media/fat/i2cprobe/` (`SI_DIR`).
 - `scratch-test`: reads `0x09`-`0x0C`, then writes `A5 5A C3 3C`, then the complement of the values found, then
   the values found (the restore). Each byte is a keyed one-byte write, read back after each pattern. It expects
   exactly 12 data bytes on the bus.
@@ -300,9 +370,41 @@ V16 and nothing else on the chip. BF23 (CLOCK2_50) comes from HSDIV1 ÷10 ÷5 of
 it is the reference: the crystal's own error cancels. Without TRIM the branch builds v2, unchanged.
 
 **V16 is the shell's clock.** The bridges, the LW window, the I2C master itself and every PLL of ours (`pll_ddr`,
-`pll_pix`, `pll_audio`) run from it, so a trim moves them all. `pll_pix` makes 148.5 MHz from V16 only as M 297 /
-N 5, which puts its phase detector at exactly its 10 MHz minimum: any trim below 50 MHz puts it out of spec
-(`docs/DE25-CLOCKS-INVENTORY.md`). The tool warns on a downward trim, and the lock bits below record what happens.
+`pll_pix`, `pll_audio`, the core `pll`) run from it, so a trim moves them all. That makes v3 a test of the chip and
+of how PLLs follow it. It is not the arrangement a core would use: route A puts only `pll_pix` on V16.
+
+**A trim takes some of those PLLs outside their limits, in both directions** (COMPUTED from the fit's counters;
+`docs/DE25-SI5332.md` 5.4):
+
+| direction | PLL | why |
+|---|---|---|
+| below 50 MHz | `pll_pix` (M 297, N 5) | its phase detector is at exactly its 10 MHz minimum at 50 MHz. The tool warns on a downward trim |
+| above 50 MHz | `pll_ddr` and the Template's core `pll` (M 64, N 1) | their VCO is at exactly its 3200 MHz maximum at 50 MHz. The tool does not warn |
+
+So keep v3's trims short and small. The lock bits below record what happens.
+
+### The v3 board run, 2026-12-09
+
+`board-v3-20261209/`, files `v3-01` to `v3-29`. The upward trims came first (`v3-01` to `v3-11`), then the downward
+ones (`v3-21` to `v3-29`). Each trim was followed by `measure` at the default gate (2^24 BF23 cycles, 0.06 ppm a
+count):
+
+| asked (ppm) | flips | counted (ppm) | predicted from the registers (ppm) | pix, audio, ddr locked / lost |
+|---|---|---|---|---|
+| +10 | 1 | +9.953 | +9.9997 | yes / none |
+| +100 | 1 | +100.016 | +100.0010 | yes / none |
+| +1000 | 6 | +1000.046 | +999.9986 | yes / none |
+| 0 | 7 | 0.000 | 0.0000 | yes / none |
+| −10 | 1 | −10.014 | −9.9995 | yes / none |
+| −100 | 1 | −99.957 | −100.0001 | yes / none |
+| −1000 | 7 | −999.988 | −1000.0013 | yes / none |
+| 0 | 7 | 0.000 | 0.0000 | yes / none |
+
+31 flips and 217 data bytes in all (7 a trim), 12 transactions a trim, no refusal, no fault, the identity and plan
+latches OK, the restore at load 0 steps. Every count is within one count of the prediction. `pll_pix` held lock at
+−1000 ppm with its phase detector at 9.990 MHz, and `pll_ddr` at +1000 ppm with its VCO at 3203.2 MHz: both outside
+the data sheet, so neither is a recommendation. What the run shows and does not show is in `docs/DE25-SI5332.md`
+9.2.
 
 ### The guard, widened to route A only
 
@@ -328,10 +430,11 @@ N 5, which puts its phase detector at exactly its 10 MHz minimum: any trim below
   the inactive bank's DEN, RES, INTG; reads the six back (any mismatch: stop, no flip); waits out the 1 ms; writes
   `0x35`; reads `0x35` back; reads `0x07` = `0x02`. 7 data bytes. A target equal to the live value writes nothing.
   Any stop latches a fault (TSTAT bit 10) that refuses further trims until reload.
-- **Restore at every load.** The registers survive a core reload (only a power-down clears them), so after the plan
-  latch the RTL reads the live bank and, unless it is D = 50 exactly (INTG 6400, RES 0), trims back to it in steps of
-  at most one INTG count, each a full sequence as above. Host GO and GO_TRIM wait until this is done (TSTAT bit 3),
-  and the result is TSTAT bits 4-5 and the step count.
+- **Restore at every load.** The registers survive a core reload (only a power-down clears them: the data sheet's
+  statement, not yet checked on the board), so after the plan latch the RTL reads the live bank and, unless it is
+  D = 50 exactly (INTG 6400, RES 0), trims back to it in steps of at most one INTG count, each a full sequence as above. Host GO and GO_TRIM wait until this is done (TSTAT bit 3),
+  and the result is TSTAT bits 4-5 and the step count. On the board every load found D = 50 already (0 steps); the
+  stepped restore is bench-tested only (SC_RESTORE, SC_RESTORE_A).
 
 ### The counter and the lock bits
 
@@ -370,8 +473,8 @@ LOCK, each with a sticky "lost" bit (low after it was seen high) cleared by TGO 
 `probe/i2c/si5332.sh` takes v2 or v3 and waits for TSTAT bit 3 on v3. Outputs default to `/media/fat/i2cprobe/`
 (`SI_DIR`), since `/root` is read-only on the card.
 
-- `trim <ppm>`: V16 = 50 MHz × (1 + ppm/10^6), −2000..2000, decimals allowed. The target is X = 6400/(1 + ppm/10^6),
-  INTG = floor(X), RES = round(frac × 32767). It walks from the live value in GO_TRIMs of at most 31456/32767 of a
+- `trim <ppm>`: V16 = 50 MHz × (1 + ppm/10^6), −2000..2000, decimals allowed. On the board ±1000 has been run.
+  The target is X = 6400/(1 + ppm/10^6), INTG = floor(X), RES = round(frac × 32767). It walks from the live value in GO_TRIMs of at most 31456/32767 of a
   count (150 ppm), prints each with its data bytes and the lock bits, and checks LIVE after each. Below 50 MHz it
   prints the `pll_pix` PFD note. `nominal` = `trim 0`.
 - `measure [lg]`: sets lg if given, waits for three more gates with the last valid, and prints the counts, the ppm
