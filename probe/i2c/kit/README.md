@@ -66,8 +66,9 @@ reboot
 
 ## Please post on #318
 
-`si5332-status.txt`, `si5332-dump.txt` and `compare.txt` from the results folder, plus the U24 marking and the board
-revision if you can read them.
+`si5332-status.txt`, `si5332-dump.txt` and `compare.txt` from the results folder, plus the U24 marking and the model line
+from your box label (for example "DE25-Nano (0C)" or "DE25-Nano (EN30A)"), if you can read them. Do not post
+serial or lot numbers.
 
 ## Build the core yourself
 
