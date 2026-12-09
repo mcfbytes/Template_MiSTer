@@ -1,0 +1,7 @@
+USER_SCRATCH0-3 (0x09-0x0C) before: 00 00 00 00
+wrote A5 5A C3 3C, read back A5 5A C3 3C
+wrote FF FF FF FF, read back FF FF FF FF
+wrote 00 00 00 00, read back 00 00 00 00
+(the last pattern is the restore of the values found)
+data bytes put on the bus: 12 (expected 12: three patterns of four one-byte writes)
+scratch-test: PASS

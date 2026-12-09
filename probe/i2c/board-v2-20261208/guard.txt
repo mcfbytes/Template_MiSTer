@@ -1,0 +1,6 @@
+guard-test: after this, every write is refused until the core is reloaded
+unkeyed scratch write: refused (no key)
+keyed write to 0x08 (UDRV_OE_ENA): refused (not whitelisted, violation latched)
+keyed scratch write afterwards: refused (violation latched)
+data bytes put on the bus: 0 (must be 0)
+guard-test: PASS

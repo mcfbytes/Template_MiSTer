@@ -1,0 +1,8 @@
+I2C probe v2 at 0x20012100: INFO 0x02010000, rates 100000 / 50000 Hz
+whitelist range 0: slave 0x6A, registers 0x09-0x0C, one data byte per write
+identity latch: OK (0x0E 0x0F 0x10 0x11 0x12 0x21 0x07 read 21 01 38 66 01 6A 02)
+VIOLATION latched: a write was refused since the load; writes stay off until the core is reloaded
+armed 0; host transactions 821, refused 3
+bus writes since load: data bytes 12, pointer bytes 825 (the identity latch's 7 included)
+lines: SCL 1 SDA 1, pulls SCL 0 SDA 0
+last transaction: STATUS 0x09E00002: done REFUSED-violation-latched identity-done identity-ok VIOLATION(writes-off), bytes 0, op 1
