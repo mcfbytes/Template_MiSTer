@@ -1,0 +1,2 @@
+pin scan v1: 98 pins + V16, gate 2^24 cycles of channel 0 (BF23), timeout 2^26 V16 cycles
+gates completed: 3; last gate timed out: 0; a gate has timed out: 0
