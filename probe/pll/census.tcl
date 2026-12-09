@@ -1,15 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# probe/pll: every IOPLL location of the device and its properties, from a fitted revision's snapshot (Interface
-# Planner). quartus_fit -t probe/pll/census.tcl REVISION
+# probe/pll: every IOPLL location of the device, from the Interface Planner on a synthesized probe revision.
+# quartus_fit -t probe/pll/census.tcl REVISION
 set rev [lindex $quartus(args) 0]
 project_open Template_DE25 -revision $rev
 load_package periph
-blueprint::initialize -load_compiler_snapshot
-puts "== location types"
-catch {periph::report_location_types} r; puts $r
-foreach t {IOPLL iopll PLL} {
-	if {[catch {periph::report_locations $t} r]} { puts "report_locations $t: $r"; continue }
-	puts "== report_locations $t"; puts $r
+if {[catch {blueprint::initialize} r]} { puts "initialize: $r"; catch {blueprint::initialize -read_settings_files on} r; puts "retry: $r" }
+if {[catch {periph::update_plan} r]} { puts "update_plan: $r" }
+# each IOPLL location: its name, type, placed cells and properties (CAN_CASCADE among them, if listed)
+if {[catch {periph::get_locations -type IOPLL} ids] && [catch {periph::get_placements} ids]} { puts "no ids: $ids"; set ids {} }
+puts "ids: $ids"
+foreach id $ids {
+	set n [periph::get_location_info -name $id]; set t [periph::get_location_info -type $id]
+	catch {periph::get_location_info -placed_cells $id} pc
+	puts "== $id $n type=$t placed=$pc"
+	if {![catch {periph::get_location_info -properties $id} pr]} { puts $pr }
 }
-blueprint::shutdown
+catch {blueprint::shutdown}
 project_close

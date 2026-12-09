@@ -1,11 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# probe/pll (docs/DE25-PLL-PROBES.md): the PLL IP of a Probe_PLL_* revision, written after de25/ip/make-ip.sh in the
-# ipgen step (de25/tools/build.sh), inside the Quartus container:  sh probe/pll/make-ip.sh REVISION [REF_MHZ]
-# Every revision: the PSX core's clock set (de25_pll_core cascaded, de25_pll_vid, de25_pll_vid_alt, de25_clkmux) and
-# the reconfigurable HVIO pixel PLL de25_pll_hdmi (E1's parameters, gui_en_hvio_reconf). Then per arrangement:
-#   C  de25_pll_casc: pll_pix's own counters (M 297, N 5, C 20 20 57) as the fixed upstream; core 2970/57 x 39
-#   B  de25_pll_up:   a free upstream, 50 x 237 / 4 = 2962.5 MHz / 110; core x 83 / 66 33 22 (+0.049 ppm)
+# probe/pll (docs/DE25-PLL-PROBES.md): a Probe_PLL_* revision's PLL IP, after de25/ip/make-ip.sh (build.sh ipgen).
+# usage, in the container: sh probe/pll/make-ip.sh REVISION [REF_MHZ]; arrangement C or B from the revision's name
 set -eu
 mkdir -p output_files
 prog=${0##*/}
@@ -13,7 +9,7 @@ REV=${1:?"usage: $prog REVISION [REF_MHZ]"}
 REF=${2:-50}
 [ "$REF" = 50 ] || { echo "$prog: the probes are written for a 50 MHz V16" >&2; exit 1; }
 command -v ip-deploy >/dev/null || PATH=/opt/altera/qsys/bin:$PATH
-# HDMI_TX_CLK's phase at the HVIO site (E1: 5260 ps at IOPLL_X106_Y2_N346); a revision may carry its own
+# HDMI_TX_CLK's phase at the HVIO site (E1's 5260 ps); a revision named ..._TX<ps> carries its own
 TX_PS=5260
 case $REV in *_TX[0-9]*) TX_PS=${REV##*_TX}; TX_PS=${TX_PS%%_*};; esac
 iopll() {   # iopll NAME [ip-deploy arguments]: an Integer-N IOPLL as make-ip.sh's

@@ -1,8 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Writes the Probe_PLL_* revisions (docs/DE25-PLL-PROBES.md) from Template_DE25.qsf: the Template's lines, its core qip
-# replaced by probe/pll/probe_pll.qip, its PLL sites by the revision's, plus the fabric LPDDR4 and the probe's macros.
-# Run after any change to Template_DE25.qsf or the table below; it rewrites Template_DE25.qpf's revision list.
+# Writes the Probe_PLL_* revisions (docs/DE25-PLL-PROBES.md) from Template_DE25.qsf and lists them in the qpf.
+# Rerun after any change to Template_DE25.qsf or to the table below.
 set -eu
 cd "$(dirname "$0")/../.."
 exec python3 -I - <<'PYEOF'
