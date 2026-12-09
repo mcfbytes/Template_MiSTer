@@ -112,6 +112,9 @@ if {[get_collection_size $de25_txclk] > 0 && [get_collection_size [get_ports -no
 }
 set_false_path -to   [get_ports -nowarn {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_MCLK HDMI_SCLK HDMI_LRCLK HDMI_I2S}]
 set_false_path -from [get_ports -nowarn {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_TX_INT}]
+# the probe's CAM_I2C (MISTER_DE25_I2C_PROBE): open-drain pulls and synchronised samples
+set_false_path -to   [get_ports -nowarn {CAM_I2C_SCL CAM_I2C_SDA}]
+set_false_path -from [get_ports -nowarn {CAM_I2C_SCL CAM_I2C_SDA}]
 
 # sys_top.sdc's same-clock rules for the shared video blocks (the cross-clock reads they also list are cut by the
 # groups below)

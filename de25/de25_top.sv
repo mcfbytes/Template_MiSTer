@@ -128,6 +128,11 @@ module de25_top
 	output wire         HDMI_SCLK,
 	output wire         HDMI_LRCLK,
 	output wire         HDMI_I2S,
+`ifdef MISTER_DE25_I2C_PROBE
+	// the MIPI connector's I2C (manual table 3-7), 3.3 V: the probe's bus 0
+	inout  wire         CAM_I2C_SCL,
+	inout  wire         CAM_I2C_SDA,
+`endif
 
 	// the HPS EMIF, under the baseline's names
 	input  wire         emif_hps_emif_ref_clk_0_clk,
@@ -1009,6 +1014,11 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.HDMI_SCLK(HDMI_SCLK),
 	.HDMI_LRCLK(HDMI_LRCLK),
 	.HDMI_I2S(HDMI_I2S)
+`ifdef MISTER_DE25_I2C_PROBE
+	,
+	.CAM_I2C_SCL(CAM_I2C_SCL),
+	.CAM_I2C_SDA(CAM_I2C_SDA)
+`endif
 `ifdef MISTER_DE25_DDRAM2_CPU
 	,
 	.h2f_ram_nr_ev(h2f_ram_nr_ev)

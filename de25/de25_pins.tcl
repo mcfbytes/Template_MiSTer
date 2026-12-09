@@ -107,6 +107,11 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to HDMI_LRCLK
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to HDMI_SCLK
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to HDMI_I2C_SCL
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to HDMI_I2C_SDA
+# the MIPI connector's I2C (manual table 3-7, bank 6F): ports only with MISTER_DE25_I2C_PROBE
+set_location_assignment PIN_BP2 -to CAM_I2C_SCL
+set_location_assignment PIN_BP1 -to CAM_I2C_SDA
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CAM_I2C_SCL
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CAM_I2C_SDA
 set_instance_assignment -name IO_STANDARD "1.1-V" -to HDMI_TX_CLK
 set_instance_assignment -name INPUT_TERMINATION OFF -to HDMI_TX_INT
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to HDMI_TX_D[*]

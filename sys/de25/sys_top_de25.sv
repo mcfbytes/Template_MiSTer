@@ -251,6 +251,12 @@ module sys_top_de25
 	output wire         HDMI_SCLK,
 	output wire         HDMI_LRCLK,
 	output wire         HDMI_I2S
+`ifdef MISTER_DE25_I2C_PROBE
+	// the MIPI connector's I2C (manual table 3-7; 3.3 V): de25_i2c_probe's bus 0
+	,
+	inout  wire         CAM_I2C_SCL,
+	inout  wire         CAM_I2C_SDA
+`endif
 `ifdef DE25_LP4B_PINS
 	// the fabric-side LPDDR4 (bank B, I/O bank 2A): de25_lp4b's, or the bench's de25_lp4b_probe's
 	,
@@ -1263,12 +1269,41 @@ de25_fb_scan #(.SCR_LO(ASCAL_RAMBASE), .SCR_HI(ASCAL_RAMBASE + 3 * ASCAL_RAMSIZE
 	.oob(ddr_oob)
 );
 
+`ifdef MISTER_DE25_I2C_PROBE
+// Probe: the read-only I2C scan answers bytes 0x100-0x1FF of the scan-out page (probe/i2c/README.md)
+wire [31:0] fbr_rdata_fb, i2cp_rdata;
+wire  [1:0] i2cp_scl_oe, i2cp_sda_oe;
+wire        i2cp_req, i2cp_gnt;
+assign fbr_rdata = (lw_raddr[11:8] == 4'h1) ? i2cp_rdata : fbr_rdata_fb;
+de25_i2c_probe i2c_probe
+(
+	.clk(clk_lw),
+	.rst(rst_lw),
+	.scl_pin({HDMI_I2C_SCL, CAM_I2C_SCL}),
+	.sda_pin({HDMI_I2C_SDA, CAM_I2C_SDA}),
+	.scl_oe(i2cp_scl_oe),
+	.sda_oe(i2cp_sda_oe),
+	.hdmi_req(i2cp_req),
+	.hdmi_gnt(i2cp_gnt),
+	.rword(lw_raddr[7:2]),
+	.rdata(i2cp_rdata),
+	.wr(win_write & fbr_wsel & (lw_waddr[11:8] == 4'h1)),
+	.wword(lw_waddr[7:2]),
+	.wdata(lw_wdata),
+	.be(lw_be)
+);
+assign CAM_I2C_SCL = i2cp_scl_oe[0] ? 1'b0 : 1'bz;
+assign CAM_I2C_SDA = i2cp_sda_oe[0] ? 1'b0 : 1'bz;
+`define DE25_FBR_RDATA fbr_rdata_fb
+`else
+`define DE25_FBR_RDATA fbr_rdata
+`endif
 de25_fb_regs fb_regs
 (
 	.clk(clk_lw),
 	.rst(rst_lw),
 	.raddr(lw_raddr),
-	.rdata(fbr_rdata),
+	.rdata(`DE25_FBR_RDATA),
 	.waddr(lw_waddr),
 	.write(win_write & fbr_wsel),
 	.wdata(lw_wdata),
@@ -1293,6 +1328,7 @@ de25_fb_regs fb_regs
 	.hdmi_no_poll(hdmi_no_poll),
 	.st_hdmi(hdmi_st)
 );
+`undef DE25_FBR_RDATA
 `ifdef MISTER_DE25_LP4B_PROBE
 // Bench: the fabric-side LPDDR4 behind its own EMIF, its calibration timer and a memory test (clk_ddr_f, clk_br).
 de25_lp4b_probe lp4b
@@ -2589,6 +2625,13 @@ de25_hdmi_out #(.CLK_HZ(24_576_000)) hdmi_out
 	.lw_no_int(hdmi_no_int),
 	.lw_no_poll(hdmi_no_poll),
 	.lw_stat(hdmi_st)
+`ifdef MISTER_DE25_I2C_PROBE
+	,
+	.ext_req(i2cp_req),
+	.ext_gnt(i2cp_gnt),
+	.ext_scl_oe(i2cp_scl_oe[1]),
+	.ext_sda_oe(i2cp_sda_oe[1])
+`endif
 );
 assign hdmi_tx_vs = HDMI_TX_VS;
 
@@ -2886,6 +2929,10 @@ assign HDMI_TX_HS   = 1'b0;
 assign HDMI_TX_VS   = 1'b0;
 assign HDMI_I2C_SCL = 1'bz;
 assign HDMI_I2C_SDA = 1'bz;
+`ifdef MISTER_DE25_I2C_PROBE
+assign CAM_I2C_SCL  = 1'bz;
+assign CAM_I2C_SDA  = 1'bz;
+`endif
 assign HDMI_MCLK    = 1'b0;
 assign HDMI_SCLK    = 1'b0;
 assign HDMI_LRCLK   = 1'b0;

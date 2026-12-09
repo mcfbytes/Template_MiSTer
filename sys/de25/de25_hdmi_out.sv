@@ -105,6 +105,14 @@ module de25_hdmi_out #(
 	input  wire        lw_no_int,    // scan-out word 8 bit 17: HDMI_TX_INT starts no walk
 	input  wire        lw_no_poll,   // scan-out word 8 bit 18: a readback only after a walk
 	output wire [31:0] lw_stat       // scan-out word 10 (lw_clk)
+`ifdef MISTER_DE25_I2C_PROBE
+	// de25_i2c_probe's turn on the bus: granted only idle with nothing due; its pulls count only while granted
+	,
+	input  wire        ext_req,      // asynchronous
+	output wire        ext_gnt,
+	input  wire        ext_scl_oe,
+	input  wire        ext_sda_oe
+`endif
 );
 
 /////////////////////////////// the pixel output ///////////////////////////////
@@ -218,6 +226,12 @@ wire  [7:0] rrg = (rd_i == 2'd0) ? 8'h42 : (rd_i == 2'd1) ? 8'h3E : 8'h9E;
 wire        rdb = job_rd && byte_n == 2'd3;   // the byte the chip sends
 wire  [7:0] cur = byte_n == 2'd0 ? (fan ? 8'h5C : 8'h72) : byte_n == 2'd1 ? (job_rd ? rrg : e[15:8]) :
                   byte_n == 2'd2 ? (job_rd ? 8'h73 : e[7:0]) : 8'hFF;
+`ifdef MISTER_DE25_I2C_PROBE
+wire        ext_req_s;
+lw_sync #(.W(1)) ext_sync(.clk(clk), .d(ext_req), .q(ext_req_s));
+(* preserve *) reg gnt_lwx = 1'b0;
+assign ext_gnt = gnt_lwx;
+`endif
 wire        int_lo = int_cnt == DEB_CY;
 wire        int_go = int_lo && hold_cnt == 0 && !no_int;   // an INT walk is due
 
@@ -229,6 +243,9 @@ always @(posedge clk) begin
 		rd_valid <= 0; rd_nack <= 0; walk_nack <= 0; rd_due <= 0; walks <= 0;
 		ba_nx <= 8'h60; ba_w <= 8'h60; rq_done <= 0; rw_pend <= 0; int_cnt <= 0; hold_cnt <= 0; rd_tmr <= 0;
 		no_int <= 0; no_poll <= 0;
+`ifdef MISTER_DE25_I2C_PROBE
+		gnt_lwx <= 0;
+`endif
 	end
 	else begin
 		if (hold_cnt != 0) hold_cnt <= hold_cnt - 1'd1;
@@ -246,6 +263,10 @@ always @(posedge clk) begin
 		end
 		else if (st == S_IDLE) begin
 			cnt <= 0; q <= 0;
+`ifdef MISTER_DE25_I2C_PROBE
+			if (gnt_lwx || (ext_req_s && !rd_due && !rw_pend && !int_go)) gnt_lwx <= ext_req_s;   // start nothing
+			else
+`endif
 			if (rd_due || (!rw_pend && !int_go && rd_tmr == 0 && !no_poll)) begin   // a readback
 				st <= S_START; job_rd <= 1; rd_i <= 0; rd_nk <= 0; rd_due <= 0;
 			end
@@ -341,8 +362,13 @@ end
 wire lw_busy = !st_ok || st_q[27] || st_q[35:32] != rq_n || lw_rewalk;
 assign lw_stat = st_ok ? {st_q[31:28], lw_busy, st_q[26:0]} : {4'd0, 1'b1, 27'd0};
 
+`ifdef MISTER_DE25_I2C_PROBE
+assign HDMI_I2C_SCL = (scl_oe | (ext_scl_oe & gnt_lwx)) ? 1'b0 : 1'bz;
+assign HDMI_I2C_SDA = (sda_oe | (ext_sda_oe & gnt_lwx)) ? 1'b0 : 1'bz;
+`else
 assign HDMI_I2C_SCL = scl_oe ? 1'b0 : 1'bz;
 assign HDMI_I2C_SDA = sda_oe ? 1'b0 : 1'bz;
+`endif
 
 endmodule
 
