@@ -7,6 +7,7 @@
 #   C  de25_pll_casc: pll_pix's own counters (M 297, N 5, C 20 20 57) as the fixed upstream; core 2970/57 x 39
 #   B  de25_pll_up:   a free upstream, 50 x 237 / 4 = 2962.5 MHz / 110; core x 83 / 66 33 22 (+0.049 ppm)
 set -eu
+mkdir -p output_files
 prog=${0##*/}
 REV=${1:?"usage: $prog REVISION [REF_MHZ]"}
 REF=${2:-50}
@@ -21,9 +22,9 @@ iopll() {   # iopll NAME [ip-deploy arguments]: an Integer-N IOPLL as make-ip.sh
 		--family="Agilex 5" --part=A5EB013BB23BE4SCS \
 		--component-parameter=gui_pll_mode="Integer-N PLL" --component-parameter=gui_operation_mode=direct \
 		--component-parameter=gui_location_type="I/O Bank" --component-parameter=gui_use_locked=true \
-		--component-parameter=gui_en_reconf=false "$@" > "de25/ip/$name.log" 2>&1 ||
-		{ cat "de25/ip/$name.log" >&2; echo "$prog: ip-deploy failed on $name" >&2; exit 1; }
-	grep -h 'Able to implement\|differs\|Warning' "de25/ip/$name.log" | sed "s|^|$prog: $name: |" | head -5 || true
+		--component-parameter=gui_en_reconf=false "$@" > "output_files/ip-$name.log" 2>&1 ||
+		{ cat "output_files/ip-$name.log" >&2; echo "$prog: ip-deploy failed on $name" >&2; exit 1; }
+	grep -h 'Able to implement\|differs\|Warning' "output_files/ip-$name.log" | sed "s|^|$prog: $name: |" | head -5 || true
 	[ -f "de25/ip/$name.ip" ] || { echo "$prog: ip-deploy wrote no de25/ip/$name.ip" >&2; exit 1; }
 }
 adv() {     # adv NAME REF M N C0 C1 ... [-- ip-deploy arguments]: counters given; C@Pps sets a phase
@@ -53,7 +54,7 @@ iopll de25_pll_vid_alt --component-parameter=gui_reference_clock_frequency=50 --
 ip-deploy --component-name=intelclkctrl --output-name=de25_clkmux --output-directory=de25/ip \
 	--family="Agilex 5" --part=A5EB013BB23BE4SCS --component-parameter=NUM_CLOCKS=2 \
 	--component-parameter=GLITCH_FREE_SWITCHOVER=true --component-parameter=ENABLE=true \
-	--component-parameter=ENABLE_TYPE=1 --component-parameter=ENABLE_REGISTER_TYPE=1 > de25/ip/de25_clkmux.log 2>&1
+	--component-parameter=ENABLE_TYPE=1 --component-parameter=ENABLE_REGISTER_TYPE=1 > output_files/ip-de25_clkmux.log 2>&1
 [ -f de25/ip/de25_clkmux.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/de25_clkmux.ip" >&2; exit 1; }
 iopll de25_pll_hdmi --component-parameter=gui_reference_clock_frequency=50 --component-parameter=gui_en_hvio_reconf=true \
 	--component-parameter=gui_number_of_clocks=2 --component-parameter=gui_output_clock_frequency0=148.5 \
