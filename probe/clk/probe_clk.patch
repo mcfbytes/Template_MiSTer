@@ -1,0 +1,115 @@
+diff --git a/Template_DE25.qpf b/Template_DE25.qpf
+index 4a1583e..0457ac1 100644
+--- a/Template_DE25.qpf
++++ b/Template_DE25.qpf
+@@ -2,4 +2,5 @@
+ # The DE25-Nano (Agilex 5) revision of the Template, for Quartus Prime Pro 26.3 (de25/README.md).
+ # The DE10-Nano revision is Template.qpf; the two never share a build directory's output.
+ QUARTUS_VERSION = "26.3"
++PROJECT_REVISION = "Probe_CLK_A_DE25"
+ PROJECT_REVISION = "Template_DE25"
+diff --git a/de25/de25_top.sv b/de25/de25_top.sv
+index ca3b440..be9ef0e 100644
+--- a/de25/de25_top.sv
++++ b/de25/de25_top.sv
+@@ -96,6 +96,10 @@ module de25_top
+ (
+ 	// the board's 50 MHz clock input V16 (manual table 3-6); CLOCK0_50 (DJ35) and CLOCK2_50 (BF23) are not used
+ 	input  wire         CLOCK1_50,
++`ifdef PROBE_CLK_SWAP
++	input  wire         CLOCK_PIX,    // probe/clk: V16 (CLOCK1_50 is BF23 in this revision)
++	input  wire         CLOCK0_50,    // probe/clk: DJ35
++`endif
+ 
+ 	input  wire   [1:0] KEY,
+ 	input  wire   [3:0] SW,
+@@ -418,6 +422,17 @@ de25_clkgate gate_fab
+ 	.outclk(clk_fab)
+ );
+ 
++`ifdef PROBE_CLK_SWAP
++// probe/clk (docs/DE25-CLOCKS-INVENTORY.md): V16 feeds only the pixel PLL, through a gate open from user mode;
++// DJ35 feeds a spare PLL at an HVIO site through a gate (ungated, the Fitter wants an IO96B site: Error 175005),
++// and its divided output toggles LED[7].
++wire clk_pix, clk_djg, clk_dj, dj_locked;
++de25_clkgate gate_pix(.inclk(CLOCK_PIX), .ena(~ninit_done), .outclk(clk_pix));
++de25_clkgate gate_dj(.inclk(CLOCK0_50), .ena(~ninit_done), .outclk(clk_djg));
++de25_pll_ddr pll_dj(.refclk(clk_djg), .rst(ninit_done), .outclk_0(clk_dj), .locked(dj_locked));
++reg [26:0] dj_cnt = 0;
++always @(posedge clk_dj) dj_cnt <= dj_cnt + 1'd1;
++`endif
+ // rst_shell: the shell restarts with a warm reboot of the HPS, RELEASE with it.
+ de25_rst_sync br_rst(.clk(clk_br), .src(ninit_done | h2f_reset), .q(rst_br));
+ 
+@@ -851,6 +866,10 @@ always @(posedge clk_f2s) begin
+ end
+ 
+ /////////////////////////  The framework and the core  ////////////////////////////////
++`ifdef PROBE_CLK_SWAP
++wire [7:0] led_sys;
++assign LED = led_sys ^ {dj_cnt[26] & dj_locked, 7'd0};
++`endif
+ 
+ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
+ (
+@@ -860,6 +879,9 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
+ 	.ninit_done(ninit_done),
+ 	.clk_lw(clk_lw),
+ 	.clk50(clk50),
++`ifdef PROBE_CLK_SWAP
++	.clkpix(clk_pix),
++`endif
+ 	.hps_rst_n(~h2f_reset),
+ 	.pll_rst(~fab_clk_en | ninit_done),
+ 	.clk_f2s(clk_f2s),
+@@ -987,7 +1009,11 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
+ 
+ 	.KEY(KEY),
+ 	.SW(SW),
++`ifdef PROBE_CLK_SWAP
++	.LED(led_sys),
++`else
+ 	.LED(LED),
++`endif
+ 
+ 	.SDRAM_A(SDRAM_A),
+ 	.SDRAM_DQ(SDRAM_DQ),
+diff --git a/sys/de25/sys_top_de25.sv b/sys/de25/sys_top_de25.sv
+index 816829a..b3ae197 100644
+--- a/sys/de25/sys_top_de25.sv
++++ b/sys/de25/sys_top_de25.sv
+@@ -91,6 +91,9 @@ module sys_top_de25
+ 	output wire         fabric_release, // lw_gp's FABRIC_CTRL.RELEASE (clk_br): de25_top opens stage 2's gate on it
+ 	input  wire         clk_lw,       // stage 2: the LW window's bridge side, V16 through de25_top's second gate
+ 	input  wire         clk50,        // stage 2: CLK_50M, the key debouncer, pll_pix's and pll_audio's reference
++`ifdef PROBE_CLK_SWAP
++	input  wire         clkpix,       // probe/clk: V16 through gate_pix, pll_pix's reference (route A)
++`endif
+ 	input  wire         hps_rst_n,    // the HPS's fabric reset (hps_subsys h2f_reset, inverted), asynchronous
+ 	input  wire         pll_rst,      // ~fab_clk_en | ninit_done: pll_pix's, pll_audio's reset source; gate_ddr's ~enable
+ 	output wire         clk_f2s,      // the F2SDRAM port's clock: clk_ddr_f with the video macro, else clk_br
+@@ -2171,6 +2174,11 @@ end
+ 	assign fb_stride = 0;
+ `endif
+ 
++`ifdef PROBE_CLK_SWAP
++wire pix_ref = clkpix;   // probe/clk: the pixel PLL on its own pin
++`else
++wire pix_ref = clk50;
++`endif
+ // pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh), each on a gated global of V16. The V16 pad routes
+ // to two clock loads, gate_br and gate_fab, not a third: pll_ddr (at V16's own IOPLL) takes clk_br, open from user
+ // mode, so it runs before the release and through a warm reboot. pll_pix and pll_audio take clk50 (gate_fab): their
+@@ -2183,10 +2191,10 @@ de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
+ // A third output (de25/core_casc: VCO / D) is the reference of the core's pll: core clock network cascading, pll_pix
+ // the upstream. The core gives pix_locked to its IOPLL's permit_cal, which orders the two calibrations.
+ wire clk_casc;
+-de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
++de25_pll_pix   pll_pix  (.refclk(pix_ref), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
+                          .outclk_2(clk_casc), .locked(pix_locked));
+ `else
+-de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
++de25_pll_pix   pll_pix  (.refclk(pix_ref), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
+                          .locked(pix_locked));
+ `endif
+ `ifdef DE25_LP4B_PINS
