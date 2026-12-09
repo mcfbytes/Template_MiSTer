@@ -543,6 +543,13 @@ Lining the claim up against the sources:
   project has built a small bridge board that wires those pads to a GPIO header. Evidence: DE25-Nano User Manual
   rev B, fig. 3-13 and table 3-7; ahmadexp `mister-de25/SI5332B.md` (lines 20-30).
 
+**Correction (2026-12-08): the last bullet is wrong.** A read-only probe found the Si5332 on the FPGA's `CAM_I2C`
+bus (pins BP2/BP1) at `0x6A`, ACTIVE, on a stock board (BOARD); the earlier belief came from scanning only the HPS
+bus. Its MultiSynth dividers have two register banks with a glitch-free switch, so the output feeding `CLOCK2_50`
+(and `CLOCK0_50`, the same driver) can in principle be trimmed in 0.005 ppm steps while the board runs, if a
+MultiSynth is free for it. Nothing has been written to the chip yet. [DE25-SI5332.md](DE25-SI5332.md) has the part,
+the register map, the safety rules, the test plan, and what it changes for 5.8 route 2 and 6.6 question 4.
+
 Put simply: the chip's PLLs are integer-only and need a reset to retune (a chip property), and the one clock source
 that *could* be trimmed finely is not wired to anything that could program it (a board property). Neither stops a
 custom `video_mode` or `vsync_adjust=1`. What does not carry over is the DE10's particular way of doing
