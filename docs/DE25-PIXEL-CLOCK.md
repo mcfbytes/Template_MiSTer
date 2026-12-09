@@ -5,10 +5,13 @@ the two boards cannot do it the same way, and how the DE25 framework plans to ch
 The first three sections assume no knowledge of FPGAs. Later sections go deeper; readers who know the fabric can
 skip to [section 5](#5-the-plan-for-the-de25) or [section 6](#6-for-experts).
 
-**Where things stand.** Nothing in this document has run on a DE25-Nano board. Each claim is marked as one of:
+**Where things stand** (updated 2026-12-09). Nothing in the plan of section 5 has run on a DE25-Nano board. One
+thing has: the board's clock chip, the Si5332, turned out to be reachable from the FPGA, and one of its 50 MHz
+outputs was trimmed live on the owner's board (3.4, 5.12). Each claim is marked as one of:
 
 - **MEASURED**: a tool or a board gave this result. Here that means a Quartus compile, a Quartus IP-generator run,
-  or a measurement someone else made on their own board (the source is named).
+  a measurement someone else made on their own board (the source is named), or, where it says **on one board**, a
+  run on the owner's DE25-Nano rev B at room temperature (the date is named).
 - **COMPUTED**: arithmetic, mostly from the scripts named in [Sources](#sources). Anyone can re-run them.
 - **PLANNED**: designed but not yet built or tested.
 - **VERIFIED in source**: read in the code at the cited file:line (this repository's `sys/`, or Main). It says what
@@ -52,11 +55,16 @@ skip to [section 5](#5-the-plan-for-the-de25) or [section 6](#6-for-experts).
   of the core's frames by stretching the blank lines at the bottom of the frame, so the pixel clock does not have to
   move. In MiSTer it removes repeated frames and gives a steady lag of about one frame. It is **not** the low lag of
   `vsync_adjust=2`: the scaler still shows only complete frames.
-- `vsync_adjust=2`'s smooth, continuous trim cannot be copied on the DE25. VRR replaces its smoothness on screens that
-  support VRR; its very low lag has no replacement yet ([5.8](#58-what-vsync_adjust2-and-vrr-become-on-the-de25)).
-  The DE25 cannot yet tell a screen to switch VRR on (no VRR packet is sent). Once it can, VRR with
+- The DE10's way of doing `vsync_adjust=2`, nudging the FPGA's own PLL, cannot be copied inside the DE25's FPGA.
+  **It has a route outside it** (updated 2026-12-09, [5.12](#512-route-a-trim-the-boards-clock-chip)): the board's
+  clock chip, the Si5332, answers on FPGA pins, and the 50 MHz input on pin V16 was trimmed by up to ±1000 ppm while
+  the board ran (MEASURED on one board). With only the pixel PLL on V16, a loop like the DE10's could trim the pixel
+  clock every frame. That arrangement compiles (MEASURED, compile only); the loop is not built, and nothing of it has
+  run with a picture. Until it exists, VRR replaces `vsync_adjust=2`'s smoothness on screens that support VRR, and
+  its very low lag has no replacement ([5.8](#58-what-vsync_adjust2-and-vrr-become-on-the-de25)).
+- The DE25 cannot yet tell a screen to switch VRR on (no VRR packet is sent). Once it can, VRR with
   `vsync_adjust=0` is the DE25's best setting on a VRR screen; on other screens, `vsync_adjust=1` with the planned
-  reconfigurable PLL.
+  reconfigurable PLL, or with the Si5332 trim once it is built.
 - A compile has shown that the reprogrammable clock generator fits, connects and meets timing (MEASURED, compile only).
   The reprogramming block, Main's part and every board test are still to do.
 
@@ -117,7 +125,8 @@ Each term is also explained where it is first used.
 | **STA** | Static timing analysis: the compiler's check that every signal arrives in time for the clock tick that reads it. |
 | **slack** | STA's margin. Positive: in time, with this much to spare. Negative: late by this much. |
 | **sdc** | The constraint files that tell STA what the clocks are and what the outside chips need. |
-| **Si5332** | The programmable clock chip on the DE25-Nano board (U24) that makes the FPGA's 50 MHz reference clocks. |
+| **Si5332** | The programmable clock chip on the DE25-Nano board (U24) that makes the FPGA's 50 MHz reference clocks, and every other clock on the board. The FPGA reaches it over I2C; one output, V16, can be trimmed live (3.4, 5.12). |
+| **V16, BF23, DJ35** | The FPGA pins of the board's three 50 MHz inputs (`CLOCK1_50`, `CLOCK2_50`, `CLOCK0_50`). The shell runs from V16 today. V16 is the one the Si5332 can trim live; BF23 and DJ35 are two pins of one fixed output. |
 
 ## 1. What a pixel clock is, and why MiSTer changes it
 
@@ -502,7 +511,8 @@ re-sync.
 
 That is fine when the mode changes: the DE10 also disturbs the HDMI link then, and screens expect it. It rules out the
 DE10's `vsync_adjust=2` method, which changes the PLL every frame and relies on the PLL *not* losing lock. Even if a
-fine enough step existed, each step would blank the screen.
+fine enough step existed, each step would blank the screen. Moving the PLL's *reference* instead needs no new
+counters and no reset: the PLL follows. That is what the Si5332 trim does (5.12).
 
 ### 3.3 What the DE25 framework does today
 
@@ -536,17 +546,28 @@ Lining the claim up against the sources:
   `video_mode` changes and `vsync_adjust=1` working (MEASURED, theirs). Evidence: UG 813671 ch. 6; Retro25
   `README.md:54`, `docs/roadmap.md:169-173`.
 - **"`vsync_adjust=2` is not possible."** *True of the DE10's method,* because of 3.1 and 3.2: a property of the
-  Agilex 5 chip, not of the board. Other methods exist (5.8).
-- **"The board's programmable clock chip cannot be controlled."** *True, and the one real wiring fact.* The Si5332B
-  (U24) makes the three 50 MHz reference clocks. It is the only fractional clock source on the board, and its I2C
-  control bus goes only to three test pads (`GND`, `SDA`, `SCL`) beside the chip, not to the FPGA or the HPS. One
-  project has built a small bridge board that wires those pads to a GPIO header. Evidence: DE25-Nano User Manual
-  rev B, fig. 3-13 and table 3-7; ahmadexp `mister-de25/SI5332B.md` (lines 20-30).
+  Agilex 5 chip, not of the board. Other methods exist (5.8), and the Si5332 trim below is the closest to the DE10's
+  (5.12).
+- **"The board's programmable clock chip cannot be controlled."** *Not true* (corrected 2026-12-09; this document
+  said "true" until then). The Si5332B (U24) makes the three 50 MHz reference clocks and every other clock on the
+  board, and it is the only fractional clock source on it. The manual draws its I2C bus going only to three test
+  pads beside the chip, and one project has built a small bridge board that wires those pads to a GPIO header
+  (DE25-Nano User Manual rev B, fig. 3-13 and table 3-7; ahmadexp `mister-de25/SI5332B.md`, lines 20-30). But the
+  chip also answers on the FPGA's own `CAM_I2C` pins (SCL `BP2`, SDA `BP1`), at address `0x6A`, on a stock board
+  with no camera fitted (MEASURED on one board, 2026-12-08). The earlier belief came from scanning only the HPS's
+  I2C bus. Its fractional divider MultiSynth ID1 drives one output only, OUT0, which is `CLOCK1_50` on **V16**, the
+  pin the shell runs from. A probe core trimmed V16 live through ID1's spare register bank by ±10, ±100 and
+  ±1000 ppm and back to exactly 0, and counted it against `CLOCK2_50` (BF23) to within 0.06 ppm of the value the
+  registers predict, with every PLL watched still locked (MEASURED on one board, 2026-12-09). `CLOCK2_50` and
+  `CLOCK0_50` are *not* trimmable live: they come from an integer divider. Detail:
+  [DE25-SI5332.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332.md) on branch
+  `de25-i2c-probe`, and section 5.12 here.
 
-Put simply: the chip's PLLs are integer-only and need a reset to retune (a chip property), and the one clock source
-that *could* be trimmed finely is not wired to anything that could program it (a board property). Neither stops a
-custom `video_mode` or `vsync_adjust=1`. What does not carry over is the DE10's particular way of doing
-`vsync_adjust=2`.
+Put simply: the chip's PLLs are integer-only and need a reset to retune (a chip property). The board's own clock
+chip is fractional and *can* be reached and trimmed from the FPGA (a board property, found 2026-12-08). Neither stops
+a custom `video_mode` or `vsync_adjust=1`. What does not carry over is the DE10's particular way of doing
+`vsync_adjust=2` inside the FPGA; the Si5332 trim does the same job from outside it, once the framework is
+rearranged and the loop is built (5.12).
 
 One wiring detail is still unknown: `HDMI_TX_CLK` leaves the FPGA from a 1.1 V bank while the pixel data leaves from
 3.3 V banks (`de25/de25_pins.tcl:59-63`; the board manual's table says 3.3 V for the clock, the pin report and
@@ -665,9 +686,16 @@ but if every clock is derived from it, they are all off by the same fraction and
 
 On the DE25 the shell takes `pll_pix`'s reference, the core PLL's reference and the counter's PLL reference all from
 pin V16 (`sys/de25/sys_top_de25.sv:1954-1963`; `de25/de25_top.sv:178`), and the board manual draws all three 50 MHz
-inputs from one clock chip (DE25-Nano User Manual rev B, fig. 3-12). So they should track each other. **This is not
-yet checked on a board.** A core that takes its clock from another pin (`CLOCK0_50` or `CLOCK2_50`) still shares the
-Si5332 but not the same output; that too should be checked.
+inputs from one clock chip (DE25-Nano User Manual rev B, fig. 3-12). So they should track each other.
+
+**Answered (2026-12-09): they share one oscillator.** The Si5332's register plan, read and decoded from the board,
+derives every output from one 25 MHz crystal through one 2500 MHz VCO: all three 50 MHz pins, the HPS reference and
+the LPDDR4 references (MEASURED on one board, 2026-12-08). V16 counted against BF23 gave exactly 16,777,216 cycles
+to 16,777,216 at nominal, three times (MEASURED on one board, 2026-12-09). So a core on `CLOCK0_50` or `CLOCK2_50`
+tracks V16 too. Their common error is the crystal's, still unmeasured, and it does not affect the match. Under route A
+(5.12) this changes on purpose: the pixel clock moves against BF23 by exactly the trim, which is the point.
+Sources: [DE25-SI5332.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332.md)
+§13.3 and §9.2.
 
 ## 5. The plan for the DE25
 
@@ -800,9 +828,10 @@ already be set from the host as a trim (`docs/DE25.md`, "Video and audio in this
 
 ### 5.8 What `vsync_adjust=2` and VRR become on the DE25
 
-The DE10 method (continuous K trim) has no equivalent (3.1, 3.2), and the shell ties the low-latency flag to 0, so
-on the DE25 the scaler always uses three buffers (3.3). Below: what VRR gives on this board, the other routes to the
-low-lag goal, and a proposal for what Main should do with each setting.
+The DE10 method (continuous K trim) has no equivalent inside the FPGA (3.1, 3.2), and the shell ties the low-latency
+flag to 0, so on the DE25 the scaler always uses three buffers (3.3). Outside the FPGA, the Si5332 trim is its
+counterpart (route 2 below, 5.12): shown on the chip, not built into the framework. Below: what VRR gives on this
+board, the other routes to the low-lag goal, and a proposal for what Main should do with each setting.
 
 **VRR on the DE25 today.** The fabric side is present: the shell decodes the VRR bit of command `0x20`
 (`sys/de25/sys_top_de25.sv:888`), passes it and the same `vrrmax` to the scaler (`:2256-2257`), and replies to Main
@@ -857,9 +886,13 @@ at 1080p: 16.0 ms against 14.3 ms) a read that starts behind the write stays beh
    lines behind (COMPUTED). Steps of whole lines are simpler (the porch is already variable in the scaler); steps of
    pixels need a per-frame Htotal but are 2200 times smaller. Which screens and capture devices accept either is not
    known; strict ones may lose sync for a moment. **Status: PLANNED, an idea only; no screen tested.**
-2. **Steer the board's clock chip.** Wire the Si5332's `SDA`/`SCL` test pads to a GPIO pin (the bridge board of 3.4)
-   and trim one of its outputs. That is a board modification, and whether the Si5332 can trim an output without a
-   glitch has not been checked.
+2. **Steer the board's clock chip** (updated 2026-12-09). No board modification is needed: the FPGA reaches the
+   Si5332 on `CAM_I2C` (3.4). Its MultiSynth bank switch, which the manual calls glitchless, trimmed V16 live in
+   0.0048 ppm steps (COMPUTED) to ±1000 ppm, and the PLLs on V16 followed steps of up to 150 ppm without losing lock
+   (MEASURED on one board, 2026-12-09; no scope has looked at the switch). With `pll_pix` alone on V16 (route A,
+   5.12), a loop like `pll_hdmi_adj` writes a trim each frame instead of K, and the scaler can use one buffer as on
+   the DE10. One trim takes about 11 ms on a 50 kHz bus. **Status: feasible in principle; the loop, the shell's
+   one-buffer mode and Main's part are not built.**
 
 **Proposal: what Main on the DE25 does with each setting (PLANNED).** The DE10 column is VERIFIED against
 `video.cpp:2194, 2224-2285`. The rows describe the ini settings; a "VRR on" row means `vrr_mode` 1–4.
@@ -869,11 +902,11 @@ at 1080p: 16.0 ms against 14.3 ms) a read that starts behind the write stays beh
 | VRR on, `vsync_adjust=0` | Fixed-rate clock (Fpix for the range's top), porch stretched, packet sent; the scaler starts each output frame when the core finishes one; three buffers, ~1 frame of lag | The same at 148.5 MHz, once the packet window exists; Main computes the stretch from 148.5 MHz. **The best DE25 setup today**: no slips, ~1 frame of lag, no PLL change |
 | VRR on, `vsync_adjust=2` | **Not VRR in the scaler.** Main sends the packet but drops the scaler's VRR bit (`:2194`): it is plain `vsync_adjust=2` (PLL loop, one buffer) to a screen told to expect VRR | Treat as VRR on with `vsync_adjust=0` until the low-lag VRR idea above exists; then this pairing would select it |
 | VRR off, `vsync_adjust=1` | Retuned fractional PLL; three buffers; 1–2 frames of lag, fixed by chance | The same through the reconfigurable integer PLL and the Htotal/Vtotal trim, ≤ about 2 ppm (one slip in 2.3 h at worst) |
-| VRR off, `vsync_adjust=2` | Retuned PLL plus the continuous K trim; one buffer; a few lines to ~2 ms of lag | Cannot be done the DE10 way. (1) Behave as `vsync_adjust=1` (1–2 frames of lag) and **say so** (in the OSD's video info, for example) rather than degrade silently. (2) The frame-length servo above |
+| VRR off, `vsync_adjust=2` | Retuned PLL plus the continuous K trim; one buffer; a few lines to ~2 ms of lag | Cannot be done the DE10 way inside the FPGA. (1) Behave as `vsync_adjust=1` (1–2 frames of lag) and **say so** (in the OSD's video info, for example) rather than degrade silently. (2) The frame-length servo above. (3) With route A (5.12), the DE10's loop with a Si5332 trim in place of K: the DE10's behaviour, once built |
 
 **Recommendation:** ship (1) first; offer the servo as an experiment under its own value (for example
-`vsync_adjust=3`), so no screen breaks by default. On a VRR screen, VRR with `vsync_adjust=0` is the setting to
-recommend.
+`vsync_adjust=3`), so no screen breaks by default. Once route A has run on a board with a picture, (3) is the
+candidate to replace (1). On a VRR screen, VRR with `vsync_adjust=0` is the setting to recommend.
 
 ### 5.9 Direct video
 
@@ -892,8 +925,11 @@ with two HVIO PLLs reprogrammed together, writes were lost and the HDMI picture 
 COMPILE (2026-12-08): a reconfigurable `pll_pix` at `IOPLL_X1_Y3_N346` fits beside PSX's cascaded core clock if the
 cascade takes its own fixed upstream at `IOPLL_X63_Y0_N0` (arrangement B; `HDMI_TX_CLK` at 5261 ps, +0.130 ns
 setup), or if the fixed `pll_pix` stays as upstream and a second HVIO PLL drives HDMI (C). Census, matrix and costs:
-branch `de25-pll-probes`, docs/DE25-PLL-PROBES.md. Separately, BOARD (2026-12-08): the board's Si5332B clock
-generator answers on `CAM_I2C` (branch `de25-i2c-probe`), which may give a trimmable reference instead (3.4).
+branch `de25-pll-probes`, docs/DE25-PLL-PROBES.md. Separately, the board's Si5332B clock generator answers on
+`CAM_I2C` and trims V16 live (MEASURED on one board, 2026-12-08 and 12-09; 3.4). Route A (5.12) builds on that and
+places `pll_pix` ungated at V16's own HVIO site `IOPLL_X106_Y53_N346` instead of `IOPLL_X1_Y3_N346`; it also fits
+beside PSX and LPDDR4B, at 9 of the 11 PLLs (MEASURED, compile only). How many PLLs it still has to reconfigure
+depends on the owner's choice of mode plan (5.12).
 
 ### 5.11 Status: what is shown and what is still to do
 
@@ -920,9 +956,17 @@ reconfiguration port on this package, and used the calibration IP instead (ahmad
 from a survey of that repository, not re-checked here). With the reference taken from the fabric's clock network, as
 this shell does, the port connects.
 
+**Shown for route A (5.12), added 2026-12-09:**
+
+- MEASURED on one board: the Si5332 reached on `CAM_I2C`, its register plan decoded, and V16 trimmed live to
+  ±1000 ppm and back, counted against BF23 to 0.06 ppm.
+- MEASURED, compile only: the pin swap, with `pll_pix` alone on ungated V16 and everything else on BF23, fits and
+  meets timing; with PSX and LPDDR4B it fits at 9 of 11 PLLs.
+
 **Still to build:** the sequencer (5.3), the `0x20` re-decode and reset handling (5.4), Main's integer solver (5.5),
 the per-frequency phase rule (5.7), the STA and lint changes (5.6, 6.3), a fixed location for the PLL, and the VRR
-packet window (5.8).
+packet window (5.8). For route A: the pin swap in the framework itself, the chosen `pll_pix` counters, the trim loop,
+and the host Main's restore of V16 (5.12).
 
 **Still to test on a board, in this order:**
 
@@ -931,9 +975,81 @@ packet window (5.8).
 3. A sweep of `video_mode` values.
 4. `vsync_adjust=1`: count slips against the core's own vertical sync over a long run.
 5. A core with its own HVIO PLL running while `pll_pix` retunes.
-6. The shared-oscillator assumption (4.5) and the clock phase at the HDMI chip across frequencies (5.7).
+6. The clock phase at the HDMI chip across frequencies (5.7). (The shared-oscillator assumption of 4.5 is answered:
+   one crystal, one VCO.)
 7. VRR, possible before any PLL work: `vrr_mode=4` (no packet) with a 50 Hz and a 59.82 Hz core on a VRR screen that
    shows its live refresh; then `vrr_mode` 2 and 3 once the packet window exists (5.8).
+8. Route A (5.12): `pll_pix` locking from the ungated V16 pad, a picture, then the trims with only `pll_pix`
+   following.
+
+### 5.12 Route A: trim the board's clock chip
+
+Added 2026-12-09. The detail lives on branch `de25-i2c-probe` and is not repeated here:
+[DE25-SI5332-OVERVIEW.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332-OVERVIEW.md)
+(plain words),
+[DE25-SI5332.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332.md) (the chip,
+the trim, the write guard, the results) and
+[DE25-CLOCKS-INVENTORY.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-CLOCKS-INVENTORY.md)
+(every clock, the compiled pin swap, the options, the risks). This section says what it changes for the plan above.
+
+**What the board showed** (MEASURED on one board, the owner's DE25-Nano rev B):
+
+- The Si5332B answers at I2C `0x6A` on the FPGA's `CAM_I2C` pins (SCL `BP2`, SDA `BP1`), 2026-12-08.
+- Its fractional divider MultiSynth ID1 drives only OUT0, which is `CLOCK1_50` on V16. Writing ID1's inactive
+  register bank and flipping one bank-select bit moves V16 in steps of 0.0048 ppm (COMPUTED).
+- Probe v3, 2026-12-09: V16 trimmed to +10, +100, +1000, −10, −100 and −1000 ppm and back to exactly 0, in 31 bank
+  switches of at most 150 ppm each. Counted against BF23, every result was within 0.06 ppm (one count) of what the
+  registers predict. `pll_pix`, `pll_audio` and `pll_ddr` held lock throughout, and the shell and the LW bridge,
+  both on V16, never faltered.
+- Not trimmable live: BF23 (`CLOCK2_50`) and DJ35 (`CLOCK0_50`), which come from the integer divider HSDIV1, and
+  with them the HPS, Ethernet and 125 MHz references. The trim moves V16 alone.
+- Not shown: the switch on a scope (glitch-freedom is the manual's word, and the board gave no reason to doubt it),
+  the HDMI picture during the run, steps over 150 ppm, trims beyond ±1000 ppm, other boards, and that a power cycle
+  clears a trim (the data sheet says so).
+
+**Out of spec during v3, shown only as margin on one board.** In the probe the whole framework still ran from V16, so
+every PLL followed the trim. At +1000 ppm `pll_ddr`'s VCO (exactly 3200 MHz at M 64) went to 3203.2 MHz, over its
+3200 MHz limit; at −1000 ppm `pll_pix`'s phase detector (exactly 10 MHz at N 5) went to 9.990 MHz, under its 10 MHz
+minimum (6.1). Both kept lock. That is not a recommendation: route A takes `pll_ddr` off V16, and new `pll_pix`
+counters (below) take its phase detector off the floor.
+
+**The plan** (MEASURED, compile only, 2026-12-09):
+
+- `pll_pix` alone on V16, ungated, at V16's own HVIO IOPLL **`IOPLL_X106_Y53_N346`**. The shell, the core PLL,
+  `pll_ddr` and `pll_audio` move to BF23. Then the core's frame time and the 100 MHz frame counter are fixed, and
+  the pixel clock moves against them by exactly the trim.
+- It fits and meets timing (`HDMI_TX_CLK` setup +0.115 ns with A1's counters below). With PSX's clock set and
+  LPDDR4B it fits too, at 9 of the 11 IOPLLs, every clock but `HDMI_TX_CLK` met. That fit used the other site's
+  `HDMI_TX_CLK` phase; the site's own (5513 ps) closed it in the smaller fit, and is expected to here (not yet
+  compiled). A gated V16 does not fit beside PSX: its gate is the one
+  PSX's clock selector needs.
+- This replaces 5.2's `IOPLL_X106_Y2_N346` as the candidate site when route A is used. 5.2-5.5 stay the fallback
+  that needs no chip writes, and they combine with the trim (below).
+
+**The pixel clock per video mode: two plans, the owner has not chosen.**
+
+- **A1**: `pll_pix` fixed at M 60, N 1, C 20, with V16 resting at 49.5 MHz; the counters compile. The video mode is
+  then chosen by moving V16 itself by tens of percent (12.6 to 52.3 MHz). Unproven: the board has shown ±0.1 %, the
+  write guard holds V16 inside ±2000 ppm, and a core loaded after an un-restored move would run up to 75 % off.
+- **Per-mode `pll_pix` counters plus small trims**: `pll_pix` reconfigured at each mode change as in 5.2-5.5, the
+  trim doing the rest. V16 stays within 637 ppm of 50 MHz for every standard mode up to 165 MHz (COMPUTED). Counter
+  sets with N ≤ 4 keep the phase detector off its floor near 50 MHz (for example M 98, N 3, C 11 at +102 ppm;
+  COMPUTED, not compiled).
+
+The inventory's §4.4 compares them, with a third (a fixed two-output `pll_pix`, 1080p and 720p only).
+
+**What it gives `vsync_adjust`** (COMPUTED unless marked):
+
+- `=1`: the rate matched to the 0.6 ppm frame-counter floor (4.4) with standard timings, no odd Htotal/Vtotal.
+- `=2`: a continuous phase hold by trim, as the DE10 does with K: feasible in principle, not implemented.
+- A mode change still resets `pll_pix`; the trim does not remove that.
+
+**Still owed:** the owner's choice of plan and counters, and a compile of them; the pin swap in this framework; on a
+board, `pll_pix` locking from the ungated pad, a picture, and the trims with only `pll_pix` following; the trim loop;
+the host Main restoring V16 to 50.000 MHz before every core load and at shutdown, since a trim stays in the chip
+until power-off and the host's `TICKS` check cannot see ppm; a power-cycle check; more boards. Every chip write goes
+through a guard in the FPGA that allows only ID1's spare bank, the bank-select bit and four scratch registers
+([DE25-SI5332.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332.md) §7).
 
 ## 6. For experts
 
@@ -1042,10 +1158,12 @@ All in `sys/ascal.vhd`, unchanged between the two shells; the shells differ only
 
 1. Does a write of only C1's preset fields shift the phase without a PLL reset? (UG says dynamic phase shift exists
    only through reconfiguration; unverified.)
-2. Do the pixel clock, the core clock and the frame counter really share one oscillator on the board (4.5)?
+2. ~~Do the pixel clock, the core clock and the frame counter really share one oscillator on the board (4.5)?~~
+   Answered 2026-12-09: yes, one crystal and one VCO in the Si5332 (4.5).
 3. Is there a level shifter on `HDMI_TX_CLK`, and what is its delay?
-4. Can the Si5332 change an output frequency without a glitch? (Its data sheet is in Terasic's resource package; not
-   read for this document.)
+4. ~~Can the Si5332 change an output frequency without a glitch?~~ Answered 2026-12-09 for V16: yes by its manual,
+   through the MultiSynth bank switch, and consistent with the board (trims to ±1000 ppm, every PLL locked); no
+   scope has looked at the switch (5.12).
 5. Which screens accept a frame-length servo (5.8), or an untold changing front porch (`vrr_mode=4`), and which accept
    VRR packets from the ADV7513 on this board?
 6. Should the generated (timed) frequency be 148.5 or 165 MHz?
@@ -1106,6 +1224,14 @@ finer, neither worth it against the Htotal/Vtotal method) are short and self-con
   `sys/de25/README.md`, `README.md`, `docs/roadmap.md`).
 - ahmadexp/MiSTer-DE25-Nano, GPL-3.0, [github.com/ahmadexp/MiSTer-DE25-Nano](https://github.com/ahmadexp/MiSTer-DE25-Nano):
   `mister-de25/SI5332B.md` (Si5332B outputs, the I2C test pads, the bridge board).
+
+**The Si5332 work** (this fork, branch `de25-i2c-probe`; probe cores, raw board output and the compiled pin swap):
+[DE25-SI5332-OVERVIEW.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332-OVERVIEW.md),
+[DE25-SI5332.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332.md) (status
+table, §9.2 the v3 run, §10 what it gives, §13 the decoded register plan),
+[DE25-CLOCKS-INVENTORY.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-CLOCKS-INVENTORY.md)
+(§2.3 the pin-swap fits, §4.4 the mode plans, §5 the recommendation matrix, §6 the risks). Skyworks *Si5332
+Reference Manual* rev 0.6 §7.5 (the bank switch) and *Si5332 Data Sheet* 206453A §3.10 (NVM at power-up).
 - spersvold/de25_nano, Apache-2.0, [github.com/spersvold/de25_nano](https://github.com/spersvold/de25_nano): runtime
   HVIO IOPLL reconfiguration outside MiSTer (surveyed, not read in detail).
 - ai.dionysus `de25-fpga-framework` (no licence; cited only): a DE25 framework with a fixed 148.5 MHz pixel clock.

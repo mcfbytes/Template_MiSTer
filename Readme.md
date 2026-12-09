@@ -15,6 +15,7 @@ porting a core and for writing HPS-side software against it; [de25/README.md](de
 (files, benches, clocks, video path, build). It has run on one DE25-Nano since 2026-12-04: the Menu core's picture
 from U-Boot, HDMI 1080p60 with sound, and ports of NES, PSX and MemTest; docs/DE25.md, "Shown on one board", has the
 list and "Not yet shown on a board" what is still unmeasured.
+The board's Si5332 clock chip turned out to be reachable from the FPGA (`CAM_I2C`), and the 50 MHz clock on V16 was trimmed live by up to ±1000 ppm on that board (2026-12-09). That gives `vsync_adjust=2` a route on the DE25; this framework does not use it yet. See [docs/DE25-PIXEL-CLOCK.md](docs/DE25-PIXEL-CLOCK.md) 5.12 and the [plain-words overview](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332-OVERVIEW.md) on branch `de25-i2c-probe`.
 On the DE25-Nano `ascal` is built with `OHRES` 2048 (the output is 1920 wide, 4 M10K saved); `MISTER_DE25_FULL_HRES` keeps upstream's 2304.
 
 ## Source structure
