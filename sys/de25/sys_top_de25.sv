@@ -697,7 +697,19 @@ always @(posedge clk_sys) begin
 end
 `endif
 
+`ifdef PROBE_PLL_HV
+// probe/pll: an idle master for the HVIO pixel PLL's core_avl_* port (GPO 21..23 in, GPI 26..27 out)
+wire [8:0] pv_avl_address;
+wire       pv_avl_read, pv_avl_write, pv_rd_xor, pv_rd_all;
+wire [7:0] pv_avl_writedata, pv_avl_readdata;
+probe_avl_stub pv_stub(.clk(clk50), .rst(rst_50), .sdat(gp_out[21]), .sclk(gp_out[22]), .go(gp_out[23]),
+                       .avl_address(pv_avl_address), .avl_read(pv_avl_read), .avl_write(pv_avl_write),
+                       .avl_writedata(pv_avl_writedata), .avl_readdata(pv_avl_readdata), .rd_xor(pv_rd_xor),
+                       .rd_all(pv_rd_all));
+assign gp_in    = {1'b0, btn_user | btn[1], btn_osd | btn[0], io_dig, pv_rd_all, pv_rd_xor, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, ~hdmi_tx_int_n, io_ver, io_ack, io_wide, io_dout | io_dout_sys};
+`else
 assign gp_in    = {1'b0, btn_user | btn[1], btn_osd | btn[0], io_dig, 2'b00, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, ~hdmi_tx_int_n, io_ver, io_ack, io_wide, io_dout | io_dout_sys};
+`endif
 `ifdef MISTER_OCRAM
 assign gp_in_lw = {5'd0, ocram_present, lw_present, lw_idle_w, 1'b0, lw_held, 22'd0};
 `else
@@ -2121,7 +2133,22 @@ end
 // text clk_ddr with no edge before the release, as gate_fab does for the rest of stage 2.
 de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr), .outclk_0(clk_ddr_f), .locked(ddr_locked));
 de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
-`ifdef MISTER_DE25_CASC
+`ifdef PROBE_PLL_HV
+// probe/pll (docs/DE25-PLL-PROBES.md): the HDMI clock from a reconfigurable HVIO IOPLL on clk_br (named pll_pix
+// for the SDC), the cascade from a fixed IO96B upstream pll_up: pll_pix's own counters (C) or a free VCO (B).
+wire clk_casc, casc_locked, rst_pllpix;
+`ifdef PROBE_PLL_B
+de25_pll_up    pll_up   (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_casc), .locked(casc_locked));
+`else
+de25_pll_casc  pll_up   (.refclk(clk50), .rst(rst_pllref), .outclk_0(), .outclk_1(), .outclk_2(clk_casc),
+                         .locked(casc_locked));
+`endif
+de25_rst_sync rstpllpix_sync(.clk(clk_br), .src(pll_rst), .q(rst_pllpix));
+de25_pll_hdmi  pll_pix  (.refclk(clk_br), .rst(rst_pllpix), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
+                         .locked(pix_locked), .core_avl_clk(clk50), .core_avl_address(pv_avl_address),
+                         .core_avl_read(pv_avl_read), .core_avl_write(pv_avl_write),
+                         .core_avl_writedata(pv_avl_writedata), .core_avl_readdata(pv_avl_readdata));
+`elsif MISTER_DE25_CASC
 // A third output (de25/core_casc: VCO / D) is the reference of the core's pll: core clock network cascading, pll_pix
 // the upstream. The core gives pix_locked to its IOPLL's permit_cal, which orders the two calibrations.
 wire clk_casc;
@@ -2983,7 +3010,11 @@ emu emu
 	.PLL_REFRST(rst_pllddr),
 `ifdef MISTER_DE25_CASC
 	.PLL_CASCCLK(clk_casc),
+`ifdef PROBE_PLL_HV
+	.PLL_CASCLOCKED(casc_locked),
+`else
 	.PLL_CASCLOCKED(pix_locked),
+`endif
 `endif
 	.RESET(reset),
 	// HPS_BUS[383:46]: the LW window's clk_sys lines (lw_sys_window's hps_lw; bit map: docs/LW_BRIDGE.md)

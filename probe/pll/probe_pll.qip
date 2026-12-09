@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# probe/pll (docs/DE25-PLL-PROBES.md): the Template core with the PSX core's clock set, in place of de25/files_de25.qip.
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../../Template.sv ]
+set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../../rtl/lfsr.v ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../../rtl/cos.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../../rtl/mycore.v ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) pll.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) pll2.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) avl_stub.sv ]
+set_global_assignment -name SDC_FILE [file join $::quartus(qip_path) probe_pll.sdc ]

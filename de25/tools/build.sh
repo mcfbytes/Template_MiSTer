@@ -186,6 +186,8 @@ fi
 if want ipgen; then
 	step ipgen "the shell's IP variants, then quartus_ipgenerate"
 	q sh de25/ip/make-ip.sh "$DE25_REFCLK_MHZ" ${core_mhz:+"$core_mhz"}
+	# probe/pll's revisions (docs/DE25-PLL-PROBES.md): their own PLL IP, after the shell's
+	case $rev in Probe_PLL_*) q sh probe/pll/make-ip.sh "$rev" "$DE25_REFCLK_MHZ";; esac
 	q quartus_ipgenerate "$proj" -c "$rev" --synthesis=verilog --clear_ip_generation_dirs
 fi
 

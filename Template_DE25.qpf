@@ -2,4 +2,6 @@
 # The DE25-Nano (Agilex 5) revision of the Template, for Quartus Prime Pro 26.3 (de25/README.md).
 # The DE10-Nano revision is Template.qpf; the two never share a build directory's output.
 QUARTUS_VERSION = "26.3"
+PROJECT_REVISION = "Probe_PLL_C_DE25"
+PROJECT_REVISION = "Probe_PLL_B_DE25"
 PROJECT_REVISION = "Template_DE25"

@@ -27,7 +27,11 @@ assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
 assign {UART_RTS, UART_TXD, UART_DTR} = 0;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
+`ifdef PROBE_PLL
+assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
+`else
 assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
+`endif
 assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE, DDRAM_RD, DDRAM_WE} = '0;  
 
 assign VGA_SL = 0;
@@ -184,12 +188,29 @@ hps_io #(.CONF_STR(CONF_STR)
 `ifndef MISTER_DE25
 wire clk_sys;
 `endif
+`ifdef PROBE_PLL
+// probe/pll (docs/DE25-PLL-PROBES.md): the PSX core's clock set, cascaded 1x/2x/3x/SDRAM and two video PLLs.
+// The Template runs on the video clock; the core clocks only drive toggles and SDRAM_CLK.
+wire clk_1x, clk_2x, clk_3x, clk_sd, clk_vid, core_locked, vid_locked;
+pll pll(.refclk(PLL_CASCCLK), .rst(1'b0), .clk_fab(CLK_50M), .permit_cal(PLL_CASCLOCKED), .outclk_0(clk_1x),
+	.outclk_1(clk_2x), .outclk_2(clk_3x), .outclk_3(clk_sd), .locked(core_locked));
+pll2 pll2(.refclk(PLL_REFCLK), .rst(PLL_REFRST), .clk_fab(CLK_50M), .pal(status[2]), .outclk_0(clk_vid),
+	.locked(vid_locked));
+assign clk_sys = clk_vid;
+de25_sdram_clk sdram_clk(.clk(clk_sd), .SDRAM_CLK(SDRAM_CLK));
+reg [7:0] probe_t1, probe_t2, probe_t3;
+always @(posedge clk_1x) probe_t1 <= probe_t1 + 1'd1;
+always @(posedge clk_2x) probe_t2 <= probe_t2 + 1'd1;
+always @(posedge clk_3x) probe_t3 <= probe_t3 + 1'd1;
+wire probe_x = probe_t1[7] ^ probe_t2[7] ^ probe_t3[7] ^ core_locked ^ vid_locked;
+`else
 pll pll
 (
 	.refclk(CLK_50M),
 	.rst(0),
 	.outclk_0(clk_sys)
 );
+`endif
 
 wire reset = RESET | status[0] | buttons[1];
 
@@ -242,7 +263,11 @@ assign VGA_B  = (!col || col == 3) ? video : 8'd0;
 
 reg  [26:0] act_cnt;
 always @(posedge clk_sys) act_cnt <= act_cnt + 1'd1; 
+`ifdef PROBE_PLL
+assign LED_USER    = probe_x ^ (act_cnt[26]  ? act_cnt[25:18]  > act_cnt[7:0]  : act_cnt[25:18]  <= act_cnt[7:0]);
+`else
 assign LED_USER    = act_cnt[26]  ? act_cnt[25:18]  > act_cnt[7:0]  : act_cnt[25:18]  <= act_cnt[7:0];
+`endif
 
 
 `ifdef MISTER_LW
