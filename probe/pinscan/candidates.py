@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Derives the pin-scan candidates (probe/pinscan/README.md): every user I/O of the package, minus the exclusions.
-# Usage: candidates.py [PIN_REPORT ...]; default: Terasic's HDMI_TX golden_top.pin from the rev B resource package.
+# The pin-scan candidates (probe/pinscan/README.md). candidates.py [PIN_REPORT ...]: the strict list; --scan: the
+# relaxed scan list, written to pinscan_pins.tcl and pinscan_names.txt beside this script.
 import collections, os, re, sys
 
 RP = os.path.expanduser('~/de25-resource-packages/DE25-Nano_revB_v.1.0.0_ResourcePackage/Demonstration')
@@ -65,7 +65,83 @@ def classify(pinfile):
     return pins, golden, gstd, cls, out
 
 
+SKIP_GOLDEN = {'CAM_CLK_p': 'D-PHY receiver pin', 'CAM_CLK_n': 'D-PHY receiver pin', 'CAM_D_p': 'D-PHY receiver pin',
+               'CAM_D_n': 'D-PHY receiver pin', 'CAM_RZQ1': 'the D-PHY calibration resistor, not a signal'}
+CONTROLS = [('BF23', 'CLOCK2_50'), ('DJ35', 'CLOCK0_50')]
+
+
+def scan_list(pinfile):
+    pins, vccio = read_pins(pinfile)
+    golden, gstd = read_locs(GOLDEN)
+    fw = {}
+    for f in FRAMEWORK:
+        fw.update(read_locs(f)[0])
+    inv = {v: k for k, v in golden.items()}
+    rows, skipped = [], []
+    for p, s in CONTROLS:
+        assert golden.get(p) == s and p not in fw
+        rows.append((p, 'control', s, gstd[s]))
+    for p, d in sorted(pins.items(), key=lambda x: (x[1]['bank'], x[0])):
+        b = d['bank']
+        if b in ('2A_T', '2A_B') and p not in golden and p not in fw and not d['name'].startswith('VCCIO'):
+            if p == 'DJ39':
+                skipped.append((p, 'LPDDR4B_REFCLK_n, OUT7B'))
+                continue
+            assert vccio[b] == '1.1V'
+            rows.append((p, 'spare-2A', '-', '1.1-V'))
+    order = ['FAN_ALERT_n', 'CAM_GPIO', 'FPGA_UART_RX', 'FPGA_UART_TX', 'ADC_', 'GPIO0_D', 'GPIO1_D']
+    def key(s):
+        base = re.sub(r'\[.*', '', s)
+        rank = next((i for i, o in enumerate(order) if base.startswith(o)), len(order))
+        m = re.search(r'\[(\d+)\]', s)
+        return (rank, int(m.group(1)) if m else 0, s)
+    for p, s in sorted(golden.items(), key=lambda x: key(x[1])):
+        base = re.sub(r'\[.*', '', s)
+        b = pins[p]['bank']
+        if p in fw or b in DEDICATED_BANKS or s.startswith('LPDDR4') or (p, s) in CONTROLS:
+            continue
+        if base in SKIP_GOLDEN:
+            skipped.append((p, '%s: %s' % (s, SKIP_GOLDEN[base])))
+            continue
+        cls = 'gpio-header' if base.startswith('GPIO') else 'named-unused'
+        rows.append((p, cls, s, gstd[s]))
+    for p, cls, s, std in rows:
+        b = pins[p]['bank']
+        want = {'3.3V': '3.3-V LVCMOS', '1.1V': '1.1-V'}[vccio[b]]
+        assert std == want, (p, s, std, want)
+    return pins, vccio, rows, skipped
+
+
+def write_scan(pinfile):
+    pins, vccio, rows, skipped = scan_list(pinfile)
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, 'pinscan_names.txt'), 'w') as f:
+        f.write('# Written by candidates.py --scan: index pin bank VCCIO standard class signal\n')
+        for i, (p, cls, s, std) in enumerate(rows):
+            f.write('%d %s %s %s %s %s %s\n' % (i, p, pins[p]['bank'], vccio[pins[p]['bank']], std.replace(' ', '_'),
+                                                cls, s))
+        f.write('%d - - - - internal V16(CLOCK1_50,clk_lw)\n' % len(rows))
+    with open(os.path.join(here, 'pinscan_pins.tcl'), 'w') as f:
+        f.write('# Written by probe/pinscan/candidates.py --scan: do not edit. Input-only, no pull, no bus-hold,\n'
+                '# no termination; each pin clocks its own prescaler on local routing (GLOBAL_SIGNAL OFF).\n')
+        for i, (p, cls, s, std) in enumerate(rows):
+            port = 'PSCAN[%d]' % i
+            f.write('set_location_assignment PIN_%s -to %s\n' % (p, port))
+            f.write('set_instance_assignment -name IO_STANDARD "%s" -to %s\n' % (std, port))
+            for a in ('INPUT_TERMINATION OFF', 'WEAK_PULL_UP_RESISTOR OFF', 'ENABLE_BUS_HOLD_CIRCUITRY OFF',
+                      'GLOBAL_SIGNAL OFF'):
+                f.write('set_instance_assignment -name %s -to %s\n' % (a, port))
+    print('%d channels (+ V16 internal); skipped:' % len(rows))
+    for p, why in skipped:
+        print('   %s %s' % (p, why))
+    print(collections.Counter(r[1] for r in rows))
+
+
 def main():
+    if sys.argv[1:2] == ['--scan']:
+        os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+        write_scan(sys.argv[2] if len(sys.argv) > 2 else RP + '/FPGA/HDMI_TX/output_files/golden_top.pin')
+        return
     files = sys.argv[1:] or [RP + '/FPGA/HDMI_TX/output_files/golden_top.pin']
     os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
     for f in files:

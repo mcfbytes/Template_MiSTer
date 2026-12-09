@@ -75,6 +75,14 @@
 `define DE25_LP4B_H2F
 `endif
 
+// CAM_I2C's ports: the I2C probe's bus, or idle (released) in the pin scan, which leaves them as de25_pins.tcl names them
+`ifndef DE25_CAM_I2C_PORTS
+`ifdef MISTER_DE25_I2C_PROBE
+`define DE25_CAM_I2C_PORTS
+`elsif MISTER_DE25_PIN_SCAN
+`define DE25_CAM_I2C_PORTS
+`endif
+`endif
 module sys_top_de25
 #(
 	parameter [20:0] INIT_HOLD = 21'd1999999,  // clk_lw cycles of core reset after the release, less one
@@ -251,11 +259,16 @@ module sys_top_de25
 	output wire         HDMI_SCLK,
 	output wire         HDMI_LRCLK,
 	output wire         HDMI_I2S
-`ifdef MISTER_DE25_I2C_PROBE
+`ifdef DE25_CAM_I2C_PORTS
 	// the MIPI connector's I2C (manual table 3-7; 3.3 V): de25_i2c_probe's bus 0
 	,
 	inout  wire         CAM_I2C_SCL,
 	inout  wire         CAM_I2C_SDA
+`endif
+`ifdef MISTER_DE25_PIN_SCAN
+	// probe/pinscan: input-only pins, counted by de25_pin_scan
+	,
+	input  wire [`MISTER_DE25_PIN_SCAN-1:0] PSCAN
 `endif
 `ifdef DE25_LP4B_PINS
 	// the fabric-side LPDDR4 (bank B, I/O bank 2A): de25_lp4b's, or the bench's de25_lp4b_probe's
@@ -1316,6 +1329,25 @@ de25_i2c_probe i2c_probe
 `endif
 assign CAM_I2C_SCL = i2cp_scl_oe[0] ? 1'b0 : 1'bz;
 assign CAM_I2C_SDA = i2cp_sda_oe[0] ? 1'b0 : 1'bz;
+`define DE25_FBR_RDATA fbr_rdata_fb
+`elsif MISTER_DE25_PIN_SCAN
+// Probe: the pin scan answers bytes 0x100-0x1FF of the scan-out page (probe/pinscan/README.md)
+wire [31:0] fbr_rdata_fb, pscan_rdata;
+assign fbr_rdata = (lw_raddr[11:8] == 4'h1) ? pscan_rdata : fbr_rdata_fb;
+de25_pin_scan #(.N(`MISTER_DE25_PIN_SCAN)) pin_scan
+(
+	.clk(clk_lw),
+	.rst(rst_lw),
+	.pins(PSCAN),
+	.rword(lw_raddr[7:2]),
+	.rdata(pscan_rdata),
+	.wr(win_write & fbr_wsel & (lw_waddr[11:8] == 4'h1)),
+	.wword(lw_waddr[7:2]),
+	.wdata(lw_wdata),
+	.be(lw_be)
+);
+assign CAM_I2C_SCL = 1'bz;
+assign CAM_I2C_SDA = 1'bz;
 `define DE25_FBR_RDATA fbr_rdata_fb
 `else
 `define DE25_FBR_RDATA fbr_rdata
@@ -2951,7 +2983,7 @@ assign HDMI_TX_HS   = 1'b0;
 assign HDMI_TX_VS   = 1'b0;
 assign HDMI_I2C_SCL = 1'bz;
 assign HDMI_I2C_SDA = 1'bz;
-`ifdef MISTER_DE25_I2C_PROBE
+`ifdef DE25_CAM_I2C_PORTS
 assign CAM_I2C_SCL  = 1'bz;
 assign CAM_I2C_SDA  = 1'bz;
 `endif

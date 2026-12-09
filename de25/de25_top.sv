@@ -89,6 +89,14 @@
 `define DE25_LP4B_H2F
 `endif
 
+// CAM_I2C's ports: the I2C probe's bus, or idle (released) in the pin scan, which leaves them as de25_pins.tcl names them
+`ifndef DE25_CAM_I2C_PORTS
+`ifdef MISTER_DE25_I2C_PROBE
+`define DE25_CAM_I2C_PORTS
+`elsif MISTER_DE25_PIN_SCAN
+`define DE25_CAM_I2C_PORTS
+`endif
+`endif
 module de25_top
 #(
 	parameter [20:0] INIT_HOLD = 21'd1999999   // sys_top_de25's: clk_br cycles of core reset after the release
@@ -128,10 +136,14 @@ module de25_top
 	output wire         HDMI_SCLK,
 	output wire         HDMI_LRCLK,
 	output wire         HDMI_I2S,
-`ifdef MISTER_DE25_I2C_PROBE
+`ifdef DE25_CAM_I2C_PORTS
 	// the MIPI connector's I2C (manual table 3-7), 3.3 V: the probe's bus 0
 	inout  wire         CAM_I2C_SCL,
 	inout  wire         CAM_I2C_SDA,
+`endif
+`ifdef MISTER_DE25_PIN_SCAN
+	// probe/pinscan: input-only pins, each clocking its own prescaler (probe/pinscan/pinscan_pins.tcl)
+	input  wire [`MISTER_DE25_PIN_SCAN-1:0] PSCAN,
 `endif
 
 	// the HPS EMIF, under the baseline's names
@@ -1014,10 +1026,14 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.HDMI_SCLK(HDMI_SCLK),
 	.HDMI_LRCLK(HDMI_LRCLK),
 	.HDMI_I2S(HDMI_I2S)
-`ifdef MISTER_DE25_I2C_PROBE
+`ifdef DE25_CAM_I2C_PORTS
 	,
 	.CAM_I2C_SCL(CAM_I2C_SCL),
 	.CAM_I2C_SDA(CAM_I2C_SDA)
+`endif
+`ifdef MISTER_DE25_PIN_SCAN
+	,
+	.PSCAN(PSCAN)
 `endif
 `ifdef MISTER_DE25_DDRAM2_CPU
 	,

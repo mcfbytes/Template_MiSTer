@@ -41,9 +41,12 @@ set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
 # 1-4; without it the build is compile 1's shape (no picture, no DDR master).
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
 # branch de25-i2c-probe: the CAM_I2C ports and v1's read-only scan of CAM_I2C and HDMI_I2C (probe/i2c/README.md)
-set_global_assignment -name VERILOG_MACRO "MISTER_DE25_I2C_PROBE=1"
+#set_global_assignment -name VERILOG_MACRO "MISTER_DE25_I2C_PROBE=1"
 # v2: a host-driven CAM_I2C master replaces the scan (data writes only to the Si5332's scratch, after a key)
-set_global_assignment -name VERILOG_MACRO "MISTER_DE25_I2C_HOST=1"
+#set_global_assignment -name VERILOG_MACRO "MISTER_DE25_I2C_HOST=1"
+# branch de25-pin-scan: the I2C probe is off; 98 input-only pins counted at LW 0x1_2100 (probe/pinscan/README.md)
+set_global_assignment -name VERILOG_MACRO "MISTER_DE25_PIN_SCAN=98"
+set_global_assignment -name SOURCE_TCL_SCRIPT_FILE probe/pinscan/pinscan_pins.tcl
 # ascal builds with OHRES 2048 (the output is 1920 wide); uncomment for upstream's 2304 (a custom mode of 2049-2304 pixels without pr)
 #set_global_assignment -name VERILOG_MACRO "MISTER_DE25_FULL_HRES=1"
 # Not on this board: MISTER_DUAL_SDRAM. MISTER_OCRAM* (the OCRAM mailbox, docs/DE25.md) needs MISTER_DE25_VIDEO.
@@ -52,6 +55,7 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DE25_I2C_HOST=1"
 # The shell's clocks first, before any IP's SDC: each IOPLL's SDC derives its clocks from a clock already on V16's
 # pad, and creates one of its own there only if there is none (de25/de25.sdc). de25.qip lists the other two SDC files.
 set_global_assignment -name SDC_FILE de25/de25.sdc
+set_global_assignment -name SDC_FILE probe/pinscan/pinscan.sdc
 # the shell's clock gate (de25/ip/make-ip.sh writes the variant, quartus_ipgenerate its RTL); a qip may not list it
 set_global_assignment -name IP_FILE de25/ip/de25_clkgate.ip
 # the IOPLLs (de25/ip/make-ip.sh), each placed by hand outside bank 3A (DESIGN.md 2.2; no CLOCK_SPINE line):
