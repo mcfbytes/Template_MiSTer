@@ -1,5 +1,5 @@
 diff --git a/de25/de25_top.sv b/de25/de25_top.sv
-index ca3b440..8cc6a39 100644
+index 5f99386..a978a0b 100644
 --- a/de25/de25_top.sv
 +++ b/de25/de25_top.sv
 @@ -96,6 +96,12 @@ module de25_top
@@ -15,9 +15,34 @@ index ca3b440..8cc6a39 100644
  
  	input  wire   [1:0] KEY,
  	input  wire   [3:0] SW,
-@@ -418,6 +424,24 @@ de25_clkgate gate_fab
- 	.outclk(clk_fab)
+@@ -133,9 +139,11 @@ module de25_top
+ 	inout  wire         CAM_I2C_SCL,
+ 	inout  wire         CAM_I2C_SDA,
+ `ifdef MISTER_DE25_I2C_TRIM
++`ifndef PROBE_CLK_SWAP
+ 	// v3: CLOCK2_50 (BF23, manual table 3-6), HSDIV1's 50 MHz: the reference V16 is counted against
+ 	input  wire         CLOCK2_50,
+ `endif
++`endif
+ `endif
+ 
+ 	// the HPS EMIF, under the baseline's names
+@@ -423,6 +431,7 @@ de25_clkgate gate_fab
  );
+ 
+ `ifdef MISTER_DE25_I2C_TRIM
++`ifndef PROBE_CLK_SWAP
+ // v3: BF23 gated as V16 is at gate_br; only the probe's counter runs on it
+ wire clk_bf23;
+ de25_clkgate gate_bf
+@@ -431,8 +440,29 @@ de25_clkgate gate_bf
+ 	.ena(~ninit_done),
+ 	.outclk(clk_bf23)
+ );
++`else
++wire clk_bf23 = 1'b0;   // probe/clk: BF23 is CLOCK1_50 here; the counter's reference is clk_hdmi
++`endif
+ `endif
  
 +`ifdef PROBE_CLK_SWAP
 +// probe/clk (docs/DE25-CLOCKS-INVENTORY.md): V16 feeds only the pixel PLL, through a gate open from user mode,
@@ -40,7 +65,7 @@ index ca3b440..8cc6a39 100644
  // rst_shell: the shell restarts with a warm reboot of the HPS, RELEASE with it.
  de25_rst_sync br_rst(.clk(clk_br), .src(ninit_done | h2f_reset), .q(rst_br));
  
-@@ -851,6 +875,10 @@ always @(posedge clk_f2s) begin
+@@ -866,6 +896,10 @@ always @(posedge clk_f2s) begin
  end
  
  /////////////////////////  The framework and the core  ////////////////////////////////
@@ -51,7 +76,7 @@ index ca3b440..8cc6a39 100644
  
  sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
  (
-@@ -860,6 +888,9 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
+@@ -875,6 +909,9 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
  	.ninit_done(ninit_done),
  	.clk_lw(clk_lw),
  	.clk50(clk50),
@@ -61,7 +86,7 @@ index ca3b440..8cc6a39 100644
  	.hps_rst_n(~h2f_reset),
  	.pll_rst(~fab_clk_en | ninit_done),
  	.clk_f2s(clk_f2s),
-@@ -987,7 +1018,11 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
+@@ -1002,7 +1039,11 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
  
  	.KEY(KEY),
  	.SW(SW),
@@ -74,24 +99,25 @@ index ca3b440..8cc6a39 100644
  	.SDRAM_A(SDRAM_A),
  	.SDRAM_DQ(SDRAM_DQ),
 diff --git a/de25/ip/make-ip.sh b/de25/ip/make-ip.sh
-index fccfaec..42a65a5 100755
+index fccfaec..111d8cb 100755
 --- a/de25/ip/make-ip.sh
 +++ b/de25/ip/make-ip.sh
-@@ -154,6 +154,12 @@ if [ -s de25/core_casc ]; then
+@@ -154,6 +154,13 @@ if [ -s de25/core_casc ]; then
  	mkpll_adv de25_pll_pix 50 297 5 "20 20@${PIX_TX_PS}ps $casc_d" --component-parameter=gui_enable_upstream_out_clk=true
  	freqs=24.576;    mkpll de25_pll_audio
  	mkpll_adv de25_pll_core "$casc_ref" "$casc_m" "$casc_n" "$casc_cs" --component-parameter=gui_enable_permit_cal=true
 +elif [ -s probe/clk/pix_counters ]; then
 +	# probe/clk route A1: `REF M N C [TX_PS]`, pll_pix on its own V16 reference (DE25-CLOCKS-INVENTORY.md 4.2)
-+	read -r pix_ref pix_m pix_n pix_c pix_ps < probe/clk/pix_counters
-+	mkpll_adv de25_pll_pix "$pix_ref" "$pix_m" "$pix_n" "$pix_c $pix_c@${pix_ps:-$PIX_TX_PS}ps"
++	read -r pix_ref pix_m pix_n pix_c pix_ps pix_rc < probe/clk/pix_counters
++	mkpll_adv de25_pll_pix "$pix_ref" "$pix_m" "$pix_n" "$pix_c $pix_c@${pix_ps:-$PIX_TX_PS}ps" \
++		${pix_rc:+--component-parameter=gui_en_hvio_reconf=true}
 +	freqs=24.576;    mkpll de25_pll_audio
 +	freqs=$CORE_MHZ; mkpll de25_pll_core
  else
  freqs="148.5 148.5@${PIX_TX_PS}ps"; mkpll de25_pll_pix
  freqs=24.576;    mkpll de25_pll_audio
 diff --git a/de25/tools/build.sh b/de25/tools/build.sh
-index 3fde332..06c6bf5 100755
+index 3fde332..edf7df2 100755
 --- a/de25/tools/build.sh
 +++ b/de25/tools/build.sh
 @@ -121,6 +121,8 @@ step() { say "== $1: $2"; }
@@ -99,12 +125,12 @@ index 3fde332..06c6bf5 100755
  pix_ip_phase() {
  	want_ps=$(sed -n 's/^PIX_TX_PS=\([0-9][0-9]*\)$/\1/p' "$2")
 +	# probe/clk: a route-A1 pll_pix carries its own phase (probe/clk/pix_counters, field 5)
-+	[ -s probe/clk/pix_counters ] && read -r _ _ _ _ p5 < probe/clk/pix_counters && [ -n "$p5" ] && want_ps=$p5
++	[ -s probe/clk/pix_counters ] && read -r _ _ _ _ p5 _ < probe/clk/pix_counters && [ -n "$p5" ] && want_ps=$p5
  	[ "$(printf '%s\n' "$want_ps" | grep -c .)" = 1 ] || { echo "$2: PIX_TX_PS is not set once, to whole ps"; return 1; }
  	[ -f "$1" ] || { echo "no $1"; return 1; }
  	got=$(awk '/parameterId="gui_ps_units1"/ { p = "u" } /parameterId="gui_phase_shift1"/ { p = "s" }
 diff --git a/sys/de25/sys_top_de25.sv b/sys/de25/sys_top_de25.sv
-index 816829a..b3ae197 100644
+index 14fa51b..021e6c6 100644
 --- a/sys/de25/sys_top_de25.sv
 +++ b/sys/de25/sys_top_de25.sv
 @@ -91,6 +91,9 @@ module sys_top_de25
@@ -117,7 +143,65 @@ index 816829a..b3ae197 100644
  	input  wire         hps_rst_n,    // the HPS's fabric reset (hps_subsys h2f_reset, inverted), asynchronous
  	input  wire         pll_rst,      // ~fab_clk_en | ninit_done: pll_pix's, pll_audio's reset source; gate_ddr's ~enable
  	output wire         clk_f2s,      // the F2SDRAM port's clock: clk_ddr_f with the video macro, else clk_br
-@@ -2171,6 +2174,11 @@ end
+@@ -817,6 +820,11 @@ reg  [7:0] frame_cnt `DE25_I(8'd0);
+ reg  [7:0] cmd     `DE25_I(8'd0);
+ reg        has_cmd `DE25_I(1'b0);
+ reg  [7:0] cnt     `DE25_I(8'd0);
++`ifdef PROBE_CLK_RECONF
++reg  [5:0] pcfg_p1 `DE25_I(6'd0);
++reg [31:0] pcfg_p2 `DE25_I(32'd0);
++reg        pcfg_t  `DE25_I(1'b0), pcfg_go `DE25_I(1'b0);   // toggles: a word pair stored; the frame's last word
++`endif
+ reg        vs_d0   `DE25_I(1'b0);
+ reg        vs_d1   `DE25_I(1'b0);
+ reg        vs_d2   `DE25_I(1'b0);
+@@ -960,7 +968,20 @@ always@(posedge clk_sys) begin
+ 							7: VBP    <= io_din[11:0];
+ 						endcase
+ 					end
++`ifdef PROBE_CLK_RECONF
++					else begin   // probe/clk: the DE10's PLL words (sys_top.v), passed to pll_cfg_de25
++						if(cnt[1:0]==0) pcfg_p1 <= io_din[5:0];
++						if(cnt[1:0]==1) pcfg_p2[15:0] <= io_din;
++						if(cnt[1:0]==2) begin
++							pcfg_p2[31:16] <= io_din;
++							pcfg_t <= ~pcfg_t;
++							cnt[2:0] <= 3'b100;
++						end
++						if(cnt == 8) pcfg_go <= ~pcfg_go;
++					end
++`else
+ 					// words 8+ (the PLL words, lowlat, cfg_done) are accepted and ignored: pll_pix is fixed
++`endif
+ 				end
+ 				if(cmd == 'h2F) begin
+ 					case(cnt[3:0])
+@@ -1279,7 +1300,12 @@ de25_fb_scan #(.SCR_LO(ASCAL_RAMBASE), .SCR_HI(ASCAL_RAMBASE + 3 * ASCAL_RAMSIZE
+ wire [31:0] fbr_rdata_fb, i2cp_rdata;
+ wire  [1:0] i2cp_scl_oe, i2cp_sda_oe;
+ wire        i2cp_req, i2cp_gnt;
++`ifdef PROBE_CLK_RECONF
++wire [31:0] pcfg_rdata;
++assign fbr_rdata = (lw_raddr[11:8] == 4'h1) ? i2cp_rdata : (lw_raddr[11:8] == 4'h2) ? pcfg_rdata : fbr_rdata_fb;
++`else
+ assign fbr_rdata = (lw_raddr[11:8] == 4'h1) ? i2cp_rdata : fbr_rdata_fb;
++`endif
+ `ifdef MISTER_DE25_I2C_HOST
+ // v2: the host-driven CAM_I2C master with the write whitelist in its place; HDMI_I2C stays the walker's alone
+ assign i2cp_scl_oe[1] = 1'b0;
+@@ -1305,7 +1331,11 @@ de25_i2c_host i2c_host
+ 	.wdata(lw_wdata),
+ 	.be(lw_be),
+ `ifdef MISTER_DE25_I2C_TRIM
++`ifdef PROBE_CLK_SWAP
++	.ref_clk(clk_hdmi),   // probe/clk: BF23 (clk_lw) counted against pll_pix's output
++`else
+ 	.ref_clk(clk_bf23),
++`endif
+ `ifdef MISTER_DE25_VIDEO
+ 	.locks({ddr_locked, aud_locked, pix_locked})
+ `else
+@@ -2192,6 +2222,11 @@ end
  	assign fb_stride = 0;
  `endif
  
@@ -129,13 +213,53 @@ index 816829a..b3ae197 100644
  // pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh), each on a gated global of V16. The V16 pad routes
  // to two clock loads, gate_br and gate_fab, not a third: pll_ddr (at V16's own IOPLL) takes clk_br, open from user
  // mode, so it runs before the release and through a warm reboot. pll_pix and pll_audio take clk50 (gate_fab): their
-@@ -2183,10 +2191,10 @@ de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
+@@ -2204,10 +2239,50 @@ de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
  // A third output (de25/core_casc: VCO / D) is the reference of the core's pll: core clock network cascading, pll_pix
  // the upstream. The core gives pix_locked to its IOPLL's permit_cal, which orders the two calibrations.
  wire clk_casc;
 -de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
 +de25_pll_pix   pll_pix  (.refclk(pix_ref), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
                           .outclk_2(clk_casc), .locked(pix_locked));
++`elsif PROBE_CLK_RECONF
++// probe/clk: pll_pix reconfigured at run time (UG 813671 ch. 6) by Retro25's sequencer, fed the 0x20 PLL words
++wire [8:0] pcfg_avl_address;
++wire       pcfg_avl_read, pcfg_avl_write, pcfg_wait;
++wire [7:0] pcfg_avl_writedata, pcfg_avl_readdata;
++de25_pll_pix   pll_pix  (.refclk(pix_ref), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
++                         .locked(pix_locked), .core_avl_clk(clk50), .core_avl_address(pcfg_avl_address),
++                         .core_avl_read(pcfg_avl_read), .core_avl_write(pcfg_avl_write),
++                         .core_avl_writedata(pcfg_avl_writedata), .core_avl_readdata(pcfg_avl_readdata));
++reg  [2:0] pcfg_ts = 3'd0, pcfg_gs = 3'd0;
++reg        pcfg_wr = 1'b0;
++reg  [5:0] pcfg_a  = 6'd0;
++reg [31:0] pcfg_d  = 32'd0;
++always @(posedge clk50) begin   // the DE10's adj path without pll_hdmi_adj: pairs as they come, start at the end
++	pcfg_ts <= {pcfg_ts[1:0], pcfg_t};
++	pcfg_gs <= {pcfg_gs[1:0], pcfg_go};
++	pcfg_wr <= 1'b0;
++	if (pcfg_ts[2] != pcfg_ts[1]) begin pcfg_a <= pcfg_p1; pcfg_d <= pcfg_p2; pcfg_wr <= 1'b1; end
++	else if (pcfg_gs[2] != pcfg_gs[1]) begin pcfg_a <= 6'd2; pcfg_d <= 32'd0; pcfg_wr <= 1'b1; end
++end
++pll_cfg_de25 pll_cfg
++(
++	.clk(clk50),
++	.rst(rst_50),
++	.mgmt_write(pcfg_wr),
++	.mgmt_address(pcfg_a),
++	.mgmt_writedata(pcfg_d),
++	.mgmt_waitrequest(pcfg_wait),
++	.dbg_address(win_write ? lw_waddr[5:2] : lw_raddr[5:2]),
++	.dbg_write(win_write & fbr_wsel & (lw_waddr[11:8] == 4'h2)),
++	.dbg_writedata(lw_wdata),
++	.dbg_read(1'b1),
++	.dbg_readdata(pcfg_rdata),
++	.core_avl_address(pcfg_avl_address),
++	.core_avl_read(pcfg_avl_read),
++	.core_avl_write(pcfg_avl_write),
++	.core_avl_writedata(pcfg_avl_writedata),
++	.core_avl_readdata(pcfg_avl_readdata),
++	.pll_locked(pix_locked)
++);
  `else
 -de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
 +de25_pll_pix   pll_pix  (.refclk(pix_ref), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),

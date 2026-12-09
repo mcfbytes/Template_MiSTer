@@ -43,6 +43,7 @@ Sources, cited by these short names:
 - [In short](#in-short)
 - [1. The Si5332's outputs, one table](#1-the-si5332s-outputs-one-table)
 - [2. Every clock input to the FPGA and the HPS](#2-every-clock-input-to-the-fpga-and-the-hps)
+- [2.4 Route A with a reconfigurable `pll_pix`](#24-route-a-with-a-reconfigurable-pll_pix-fits-8-10-compile)
 - [3. Every I2C bus and device](#3-every-i2c-bus-and-device)
 - [3.4 Two FPGA paths to one chip: the bridge another port uses](#34-two-fpga-paths-to-one-chip-the-bridge-another-port-uses)
 - [4. Every option for each clock need](#4-every-option-for-each-clock-need)
@@ -328,6 +329,78 @@ and that file's phase to build.sh's stale-IP check. Then run `probe/clk/mkrev.sh
 `de25/tools/build.sh --to compile Probe_CLK_<V>_DE25`, one at a time per worktree. For fits 5 and 6: branch
 `de25-pll-probes` at `1d1677a`, `probe/clk/probe_clk_psx.patch`, `probe/clk/probe_clk.sdc`, then
 `probe/clk/mkrev_psx.sh [U]` and `build.sh --to compile Probe_PLL_BA[U]_DE25`.
+
+### 2.4 Route A with a reconfigurable `pll_pix` (fits 8-10, COMPILE)
+
+The owner's "generic" route A: `pll_pix` on the ungated V16 site, **counters reprogrammed per video mode** as the
+DE10 does `pll_hdmi` through `pll_cfg`, with small Si5332 trims on top (4.4). The same bitstream must work where the
+Si5332 does not answer (a Rev A board NACKs `0x6A`): V16 is then a plain 50 MHz and only the counters move.
+
+**What exists today, and what the reconfiguration needs (sources in brackets):**
+
+- The framework branch's `pll_pix` is **fixed**: no reconfiguration port; the `0x20` command's PLL words (8 on) are
+  accepted and ignored (PIX 5.3, "sequencer PLANNED"; `de25-framework` at `ce4e2f5`).
+- An Agilex 5 IOPLL is reconfigured one of two ways, by site (PIX 3.5, 6.2; Intel UG 813671 §6.2). An **IO96B**
+  IOPLL goes through the EMIF calibration IP over AXI4-Lite. An **HVIO fabric-feeding** IOPLL has its own byte-wide
+  `core_avl_*` port, switched on by `gui_en_hvio_reconf=true`. V16's site `X106_Y53_N346` is HVIO, so route A takes
+  the second path; such a site cannot cascade or switch its reference (PIX 3.5).
+- Only **one** HVIO IOPLL may be reconfigured at a time (UG 813671 §6.2.1; PIX 5.10). Route A has one.
+- The sequence (UG 813671 §6.2.2; PIX 6.2): enable the registers (`0x10`), clear calibration status (`0x58`), write
+  M/N (`0x40`), the charge pump (`0x44`, by M), C0 (`0x5C`) and C1 (`0x60`), pulse reset (`0x80`), permit and request
+  calibration (`0x48`, `0x88`), wait for lock. PIX 5.2 compiled such a `pll_pix` at `X106_Y2` (E1).
+- A board-proven sequencer exists: Retro25's `sys/de25/pll_cfg_de25.v` (`0d00108`, GPL-3.0-or-later). It takes the
+  DE10's `mgmt_*` writes (address 3 N, 4 M, 5 C, 2 start), writes from a shadow copy, reads back, retries, and has a
+  debug port. It writes C0 only; the copy in `probe/clk/retro25/` also writes C1 (`HDMI_TX_CLK`) with C0's counts,
+  keeping C1's compiled phase preset (UNTESTED on a board).
+- The reconfiguration interface's clock must run from user mode like any HVIO reference (de25/CLAUDE.md); the fits
+  clock it and the sequencer from `clk50`, which is not a PLL reference there.
+
+**The fits** (Template core, the swap of 2.3, `probe/clk/mkrev.sh RU`; PSX via `mkrev_psx.sh U 5513`):
+
+| fit | revision | what changed | result | worst setup / hold (ns) |
+|---|---|---|---|---|
+| 8 | `Probe_CLK_RU_DE25` | 7 + `gui_en_hvio_reconf`, the sequencer wired to the `0x20` frame; TX 5513 ps | fits; `pll_audio` at HVIO `X121_Y6_N846` on `clk50` (lint error, below) | **+0.009** (`hdmi_tx_clk`) / 0.000: met |
+| 9 | `Probe_PLL_BAU_TX5513_DE25` | fit 6 (PSX + LPDDR4B, reconfigurable HDMI PLL with an idle stub) at TX 5513 ps | fits, nine sites as fit 6 | **+0.133** / 0.000 (`hdmi_tx` hold +0.658): **met**, fit 6's −0.119 closed |
+| 10 | `Probe_CLK_RU_DE25` | 8 with `pll_audio` at IO96B `IOPLL_X63_Y0_N0`; TX 5555 ps; full build to an rbf | fits; five of 11 PLLs | **+0.295** (`hdmi_tx_clk`) / 0.000 (`clk_v16`): **met**; `hdmi_tx` hold +0.583 |
+
+Fit 10's sites: `pll_pix` `X106_Y53_N346` (HVIO, reconfigurable, 50 MHz × 297/5, C 20), `pll_ddr` `X121_Y31_N846`,
+`pll_audio` `X63_Y0_N0`, core `X63_Y0_N91`, HPS EMIF `X63_Y53_N84`; gates `CLKGATE_X121_Y51_N104`, `X121_Y4_N151`,
+`X60_Y51_N151`. Recovery +5.166, removal +0.248.
+
+**Cost.** Fit 10 uses 11,989 ALMs of 46,800 (26 %), fit 7 10,222; the difference is the v3 I2C host with its
+frequency counter (about 1,530 ALMs, added after fit 7) and the sequencer: **790 ALMs, 1,230 ALUTs, 808 registers**,
+no RAM, no DSP. The PLL count is fit 7's.
+
+**`pll_audio` in fits 3, 4, 7 and 8.** It sat at HVIO `X121_Y6_N846` on `clk50`, which starts at the release: on a
+board it would not lock (de25/CLAUDE.md: PSX's `pll_vid` at an HVIO site on `CLK_50M` never locked). Their timing
+stands; a board build must place it at IO96B (fit 10) or feed it `clk_br` (the PSX arrangement, fits 5, 6, 9).
+
+**Fit 10's lint** fails on four probe-only points: two location assignments it reads from the Template qsf, the
+name rule that flags `pll_pix` at HVIO "with CLK_50M's reference" (its reference is V16's ungated pad), and rule T
+(`HDMI_TX_CLK` at 5556 ps, outside 4167..5067). Rules P and T would need restating for route A. The rbf and its
+manifest were finished with `build.sh --from hash` (HPS IO hash as the Template's).
+
+**For a later board test (NOT run).** The rbf is kept with the bench notes (`clk-probe/ru-rbf-20261209/`, with its
+qsf, source diff and reports). The sequencer's debug port sits in LW page `0x1_2000` at bytes `0x200`-`0x2FF`: word
+0 status, 8 M, 9 N, 10 C (Cyclone counter format, as the DE10's `pll_cfg` takes them), 12 start. The `0x20` frame
+reaches it too. V16's pixel clock is measured against BF23 by the v3 counter at `0x1_2180`: in this build `MV16` is
+BF23 cycles per 2^lg `pll_pix` cycles, so f_pix = 50 MHz × 2^lg / `MV16`.
+
+**What blocks, or is still owed:**
+
+1. **C1's phase.** The presets are in VCO units, so `HDMI_TX_CLK`'s phase in ps moves with each mode's VCO, and this
+   site meets timing at 5513-5555 ps, outside rule T's window. A per-mode phase (or a phase write in the sequence)
+   is needed.
+2. **The host Main's words.** It sends the DE10's counters (VCO 400-1500 MHz); the DE25's VCO range differs (PIX
+   6.1). The core needs a DE25 table or a range check; Retro25's sequencer checks nothing.
+3. **N 5 at 50 MHz** puts the phase detector on its 10 MHz floor, so a trim downward leaves the range (4.2). The
+   owner's per-mode counters with N ≤ 4 (4.4) avoid it.
+4. The board: lock from the ungated pad, a picture, the sequencer's C1 write, the counters against BF23.
+5. Fit 9's HDMI PLL port was a stub: the PSX arrangement with the sequencer is INFERRED from fits 9 and 10.
+
+To rebuild fits 8 and 10: `probe/clk/probe_clk.patch` (now with `PROBE_CLK_RECONF`) on this branch at `d2f19b0`,
+then `probe/clk/mkrev.sh RU` and `de25/tools/build.sh Probe_CLK_RU_DE25`. Fit 9: `mkrev_psx.sh U 5513` on
+`de25-pll-probes` as for fit 6.
 
 ## 3. Every I2C bus and device
 
@@ -676,7 +749,7 @@ Every row says what is recommended, what is shown for it so far, and what is sti
 | need | recommended | shown so far | still owed | fallback |
 |---|---|---|---|---|
 | fine trim of the pixel clock (the basis of `vsync_adjust` 1 and 2) | **route A**: `pll_pix` alone on V16, **ungated at `X106_Y53_N346`** (V16's own HVIO IOPLL), with counters whose phase detector is off the floor (A1's M 60, N 1, C 20 at 49.5 MHz, or a set of 4.4 near 50 MHz) | the chip-side trim BOARD to ±1000 ppm, IOPLLs following steps to 150 ppm (V3); the pin swap and A1's counters COMPILE (fits 6, 7; TX phase 5513 ps there) | the owner's choice of counters (4.4); the swap on a board: lock from an ungated pad, a picture, the trim with only `pll_pix` following; the host Main restoring nominal (R3); a power-cycle-and-dump check (SI §12 item 12) | R + P (arrangement B, no chip writes) |
-| pixel clock per video mode | **the owner's decision between 4.4's three ways.** Before 4.4 this row read "A1": large moves of V16 with a ×1 (C 60) second output for the 10-30 MHz modes | L: counters COMPILE, moves not shown. S+R: trim BOARD, R COMPILE. S2: COMPUTED | for L: a wider guard, a board test of large steps and of an IOPLL far from its compiled reference, a fit at V16's range top (160 MHz), the owner's approval. For S+R: R's sequencer and Main's integer solver. For all: `HDMI_TX_CLK` phase across the pixel-clock range (PIX 5.7) | R (arrangement B) with Main's integer solver |
+| pixel clock per video mode | **the owner's decision between 4.4's three ways.** Before 4.4 this row read "A1": large moves of V16 with a ×1 (C 60) second output for the 10-30 MHz modes | L: counters COMPILE, moves not shown. S+R: trim BOARD, R COMPILE. S2: COMPUTED | for L: a wider guard, a board test of large steps and of an IOPLL far from its compiled reference, a fit at V16's range top (160 MHz), the owner's approval. For S+R: R's sequencer on a board (it COMPILES, 2.4) and Main's integer solver. For all: `HDMI_TX_CLK` phase across the pixel-clock range (PIX 5.7) | R (arrangement B) with Main's integer solver |
 | `vsync_adjust=1` | **route A's trim** | as the first row | as the first row; slips counted over hours (PIX 5.11 item 4) | R + P |
 | `vsync_adjust=2` | **route A's trim** with a `pll_hdmi_adj`-style loop | as the first row; one trim takes about 11 ms at 50 kHz (SI §5.3) | the loop; its stability with I2C latency; the single-buffer mode in the shell; the frame-counter floor 0.6 ppm | S as an experiment value; else behave as `=1` and say so (PIX 5.8) |
 | VRR | **V** (fabric) with the packet window; a trimmed or retuned pixel clock raises the ceiling | fabric present | `vrr_mode=4` on a screen; the packet window | V at 148.5 MHz |
@@ -734,6 +807,7 @@ Likelihoods are judgements. "Shown" in the last column means on the owner's boar
    `X106_Y53_N346`, PSX + LPDDR4B included (TX phase aside in fit 6). Still open: a fit with V16 constrained at
    53.333 MHz (160 MHz pixel paths), A1's counters in the PSX arrangement (INFERRED from fit 7), then on the board:
    lock from an ungated pad, picture, the 49.5 MHz reference, and large steps.
+   A reconfigurable `pll_pix` there fits and meets timing too (2.4, fits 8-10); its blockers are listed in 2.4.
 6. Outputs to the fabric from `pll_pix`'s site (A1's two-rate variant: ×3 and ×1, each with an `HDMI_TX_CLK`, so
    four outputs; ×4 for the two modes past 165 MHz would be a fifth). One fit with those outputs settles it.
 7. DK39 as a fabric PLL reference without LPDDR4B (option D).

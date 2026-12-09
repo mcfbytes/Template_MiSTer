@@ -1,13 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Writes Probe_PLL_BA[U]_DE25: arrangement B with route A's swap, on de25-pll-probes 1d1677a + probe_clk_psx.patch.
-# usage: probe/clk/mkrev_psx.sh [U]   (U: pll_pix on ungated V16 at X106_Y53_N346, pll_ddr at X1_Y3_N346)
+# usage: probe/clk/mkrev_psx.sh [U] [PS]  (U: pll_pix on ungated V16 at X106_Y53_N346, pll_ddr at X1_Y3_N346;
+#   PS: HDMI_TX_CLK's phase in ps, probe/pll/make-ip.sh's _TX<ps> revision suffix)
 set -eu
 cd "$(dirname "$0")/../.."
-exec python3 -I - "${1:-}" <<'PYEOF'
+exec python3 -I - "${1:-}" "${2:-}" <<'PYEOF'
 import sys
 u = sys.argv[1] == 'U'
-rev = 'Probe_PLL_BA%s_DE25' % ('U' if u else '')
+rev = 'Probe_PLL_BA%s%s_DE25' % ('U' if u else '', '_TX' + sys.argv[2] if sys.argv[2] else '')
 pins = open('de25/de25_pins.tcl').read()
 v16 = 'set_location_assignment PIN_V16 -to CLOCK1_50\n'
 assert pins.count(v16) == 1
