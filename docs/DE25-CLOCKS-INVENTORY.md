@@ -395,7 +395,7 @@ BF23 cycles per 2^lg `pll_pix` cycles, so f_pix = 50 MHz × 2^lg / `MV16`.
    6.1). The core needs a DE25 table or a range check; Retro25's sequencer checks nothing.
 3. **N 5 at 50 MHz** puts the phase detector on its 10 MHz floor, so a trim downward leaves the range (4.2). The
    owner's per-mode counters with N ≤ 4 (4.4) avoid it.
-4. The board: lock from the ungated pad, a picture, the sequencer's C1 write, the counters against BF23.
+4. The board: lock, relock, the C1 write and five counter sets ran on 2026-12-09, within 0.13 ppm (`probe/clk/board-ru-20261209/RESULT.md`). A picture is still owed.
 5. Fit 9's HDMI PLL port was a stub: the PSX arrangement with the sequencer is INFERRED from fits 9 and 10.
 
 To rebuild fits 8 and 10: `probe/clk/probe_clk.patch` (now with `PROBE_CLK_RECONF`) on this branch at `d2f19b0`,
