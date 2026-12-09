@@ -1,0 +1,49 @@
+## load
+operating
+0x41355348
+I2C probe v3 at 0x20012100: INFO 0x03010000, rates 100000 / 50000 Hz
+whitelist range 0: slave 0x6A, registers 0x09-0x0C, one data byte per write
+identity latch: OK (0x0E 0x0F 0x10 0x11 0x12 0x21 0x07 read 21 01 38 66 01 6A 02)
+armed 0; host transactions 0, refused 0
+bus writes since load: data bytes 0, pointer bytes 47 (the identity latch's 7 included)
+lines: SCL 1 SDA 1, pulls SCL 0 SDA 0
+last transaction: STATUS 0x00664006: done ok 50kHz identity-done identity-ok, bytes 6, op 0
+plan latch: OK (13.6's 38 registers read as the factory plan)
+last trim sequence: TSTAT 0x0000033E: done ok
+restore at load: OK, 0 steps (0 = the live bank was already 50.000000)
+live: ID1 bank B, INTG 6400 RES 0 DEN 32767 (0x7FFF), D = 50.000000000, V16 = 50.000000 MHz, +0.0000 ppm
+since the load: 0 bank flips, 0 trims done; our own transactions 40
+PLL locks (now / lost since the load or last clear): pix 1/0 audio 1/0 ddr 1/0 (LOCK 0x00000707)
+## initial (compiled 297/5/20 = 148.5)
+pll_cfg status 0x880A0005: busy 1 locked 0 timeout 1 verifyfail 0 state 0; counts 0x504C0002
+PLL locks (now / lost since the load or last clear): pix 1/0 audio 1/0 ddr 1/0 (LOCK 0x00000707)
+measure: V16 5648894 cycles in 2^24 = 16777216 BF23 cycles: diff -11128322, -663299.680 ppm (+-0.060 per count), pll_pix = 16.835016 MHz if BF23 is 50 MHz
+PLL locks (now / lost since the load or last clear): pix 1/0 audio 1/0 ddr 1/0 (LOCK 0x00000707)
+== M 297 N 5 C 40 (expect 74.25 MHz)
+pll_cfg status 0x504C0002: busy 0 locked 1 timeout 0 verifyfail 0 state 0; counts 0x504C0002
+measure: V16 11297788 cycles in 2^24 = 16777216 BF23 cycles: diff -5479428, -326599.360 ppm (+-0.060 per count), pll_pix = 33.670032 MHz if BF23 is 50 MHz
+PLL locks (now / lost since the load or last clear): pix 1/1 audio 1/0 ddr 1/0 (LOCK 0x00000717)
+== M 216 N 4 C 100 (expect 27 MHz)
+pll_cfg status 0x504C0002: busy 0 locked 1 timeout 0 verifyfail 0 state 0; counts 0x504C0002
+measure: V16 31068919 cycles in 2^24 = 16777216 BF23 cycles: diff +14291703, +851851.880 ppm (+-0.060 per count), pll_pix = 92.592594 MHz if BF23 is 50 MHz
+PLL locks (now / lost since the load or last clear): pix 1/1 audio 1/0 ddr 1/0 (LOCK 0x00000717)
+== M 208 N 4 C 40 (expect 65 MHz)
+pll_cfg status 0x504C0002: busy 0 locked 1 timeout 0 verifyfail 0 state 0; counts 0x504C0002
+measure: V16 12905551 cycles in 2^24 = 16777216 BF23 cycles: diff -3871665, -230769.218 ppm (+-0.060 per count), pll_pix = 38.461539 MHz if BF23 is 50 MHz
+PLL locks (now / lost since the load or last clear): pix 1/1 audio 1/0 ddr 1/0 (LOCK 0x00000717)
+== M 192 N 4 C 32 (expect 75 MHz)
+pll_cfg status 0x504C0002: busy 0 locked 1 timeout 0 verifyfail 0 state 0; counts 0x504C0002
+measure: V16 11184811 cycles in 2^24 = 16777216 BF23 cycles: diff -5592405, -333333.314 ppm (+-0.060 per count), pll_pix = 33.333334 MHz if BF23 is 50 MHz
+PLL locks (now / lost since the load or last clear): pix 1/1 audio 1/0 ddr 1/0 (LOCK 0x00000717)
+== M 297 N 5 C 20 (expect 148.5 MHz)
+pll_cfg status 0x504C0002: busy 0 locked 1 timeout 0 verifyfail 0 state 0; counts 0x504C0002
+measure: V16 5648895 cycles in 2^24 = 16777216 BF23 cycles: diff -11128321, -663299.621 ppm (+-0.060 per count), pll_pix = 16.835019 MHz if BF23 is 50 MHz
+PLL locks (now / lost since the load or last clear): pix 1/1 audio 1/0 ddr 1/0 (LOCK 0x00000717)
+## end
+PLL locks (now / lost since the load or last clear): pix 1/1 audio 1/0 ddr 1/0 (LOCK 0x00000717)
+identity latch: OK (0x0E 0x0F 0x10 0x11 0x12 0x21 0x07 read 21 01 38 66 01 6A 02)
+bus writes since load: data bytes 0, pointer bytes 47 (the identity latch's 7 included)
+last transaction: STATUS 0x00664006: done ok 50kHz identity-done identity-ok, bytes 6, op 0
+plan latch: OK (13.6's 38 registers read as the factory plan)
+last trim sequence: TSTAT 0x0000033E: done ok
+since the load: 0 bank flips, 0 trims done; our own transactions 40

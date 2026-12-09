@@ -1,0 +1,7 @@
+# after the run, last mode M 297 N 5 C 20; debug window reads lag one read, so each word read twice
+status 0x504C0002   (busy 0, locked 1, no timeout, no verify failure)
+counts 0x00000505   (starts 5, done 5, timeouts 0, retries 0)
+shadow M 0x00029594 (297) N 0x00020302 (5) C 0x00000A0A (20)
+IOPLL 0x40 = 0x12920403   M 297, N 5 (high 3, low 2, odd)
+IOPLL 0x5C = 0x0500080A   C0 20 (high 10, low 10)
+IOPLL 0x60 = 0x0520880A   C1 20 (high 10, low 10), phase bits as compiled
