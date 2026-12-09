@@ -1,6 +1,6 @@
 # DE25-Nano clocks: every source, every path, every option
 
-An inventory of every clock on the DE25-Nano rev B that matters to MiSTer, every connection that carries or controls
+An inventory of every clock on the DE25-Nano that matters to MiSTer, every connection that carries or controls
 one, and every way to meet MiSTer's clock needs, ranked. It is the companion of [DE25-SI5332.md](DE25-SI5332.md),
 which decodes the clock chip; that document's sections are cited as "SI §n".
 
@@ -14,7 +14,7 @@ ID1's banks and bank-select bit has been written to the chip.
 
 Claims are tagged as in SI:
 
-- **BOARD**: seen on the owner's DE25-Nano rev B (the date named), or on another project's board where marked
+- **BOARD**: seen on the owner's DE25-Nano (box label "DE25-Nano (0C)", believed revision C; the date named), or on another project's board where marked
   "theirs".
 - **COMPILE**: a Quartus Prime Pro compile reported it (the build named).
 - **COMPUTED**: arithmetic from the numbers cited.
@@ -334,7 +334,7 @@ and that file's phase to build.sh's stale-IP check. Then run `probe/clk/mkrev.sh
 
 The owner's "generic" route A: `pll_pix` on the ungated V16 site, **counters reprogrammed per video mode** as the
 DE10 does `pll_hdmi` through `pll_cfg`, with small Si5332 trims on top (4.4). The same bitstream must work where the
-Si5332 does not answer (a Rev A board NACKs `0x6A`): V16 is then a plain 50 MHz and only the counters move.
+Si5332 does not answer (one tester's Rev A board showed nothing at `0x6A`: all reads NACKed; unwired or another address, not yet known): V16 is then a plain 50 MHz and only the counters move.
 
 **What exists today, and what the reconfiguration needs (sources in brackets):**
 
@@ -483,7 +483,7 @@ BOARD theirs for the wiring, read from their notes and not checked by us):
 | **D** | DK39 as a second reference | 500/3 MHz from HSDIV0 into a bank-2A IO96B PLL, in a build without LPDDR4B | COMPUTED (below); reachability UNMEASURED |
 | **V** | VRR in the fabric | the scaler ends each output frame when the core does (PIX 5.8) | fabric present; no packet; UNMEASURED on a screen |
 | **S** | frame-length servo | `vsync_adjust=2` by stretching one frame now and then (PIX 5.8 route 1) | an idea |
-| **X** | external hardware | MiSTer-DE25-Nano's bridge (U24 pads to a header, 3.4), a USB-I2C adapter, a future board revision | the bridge BOARD theirs (identity reads); no Rev C is published (PIX 3.4: Terasic's revision document lists only a memory-speed change A→B) |
+| **X** | external hardware | MiSTer-DE25-Nano's bridge (U24 pads to a header, 3.4), a USB-I2C adapter, a future board revision | the bridge BOARD theirs (identity reads); Terasic's revision document lists only a memory-speed change A→B (PIX 3.4), yet the reference board's box label reads "(0C)", so a Rev C exists that the document does not cover (INFERRED) |
 
 ### 4.2 Route A's counter catch, and A1 (COMPUTED; A1's counters COMPILE)
 

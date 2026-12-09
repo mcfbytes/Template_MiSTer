@@ -57,6 +57,9 @@ scratch registers, and `dump` does not write those. You need a board that alread
    ```
 
 - **The same:** the same part with the same factory plan. A second board is worth reporting.
+- **Nothing answers at `0x6A`:** one tester's Rev A board did this (identity latch FAILED, every read NACKed on the
+  address byte, lines idle high, nothing written). Whether the chip is unwired there or at another address is not yet
+  known. Report it with the model line from your box label (the reference board's reads "DE25-Nano (0C)").
 - **The identity latch fails, or the dump differs:** another chip revision or another plan. Report it, and do not
   load v3: its plan latch would refuse to write anyway.
 - **After a v3 session**, until the board is powered down, `0x35`, `0x4E`-`0x53` and `0x5A`-`0x5F` differ from the
