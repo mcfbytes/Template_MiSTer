@@ -889,6 +889,12 @@ The UG allows only one HVIO IOPLL to be reprogrammed at a time (§6.2.1), and Re
 with two HVIO PLLs reprogrammed together, writes were lost and the HDMI picture stayed black (Retro25
 `sys/de25/README.md:116-120`). So the framework reserves run-time reconfiguration for `pll_pix`; cores keep fixed PLLs.
 
+COMPILE (2026-12-08): a reconfigurable `pll_pix` at `IOPLL_X1_Y3_N346` fits beside PSX's cascaded core clock if the
+cascade takes its own fixed upstream at `IOPLL_X63_Y0_N0` (arrangement B; `HDMI_TX_CLK` at 5261 ps, +0.130 ns
+setup), or if the fixed `pll_pix` stays as upstream and a second HVIO PLL drives HDMI (C). Census, matrix and costs:
+branch `de25-pll-probes`, docs/DE25-PLL-PROBES.md. Separately, BOARD (2026-12-08): the board's Si5332B clock
+generator answers on `CAM_I2C` (branch `de25-i2c-probe`), which may give a trimmable reference instead (3.4).
+
 ### 5.11 Status: what is shown and what is still to do
 
 **Shown (MEASURED, compile only):**

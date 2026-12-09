@@ -228,6 +228,12 @@ and its 44.1 kHz sound follow `clk_1x` (44,099.5 Hz, COMPUTED).
    while `pll_pix` makes 148.5 MHz. The plan for run-time pixel-clock changes moves `pll_pix` to an HVIO site and
    retunes it (DE25-PIXEL-CLOCK.md 5.2). An HVIO site cannot be an upstream, and a retuned upstream would move the
    core clock. One of the two has to change before both can exist.
+   COMPILE (2026-12-08, branch `de25-pll-probes`, [DE25-PLL-PROBES.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-pll-probes/docs/DE25-PLL-PROBES.md)): both ways out fit with PSX's
+   full clock set and the fabric LPDDR4, and meet timing. C keeps `pll_pix` fixed as the upstream and adds a
+   reconfigurable HVIO PLL for HDMI; B (recommended) moves `pll_pix` to HVIO `IOPLL_X1_Y3_N346`, reconfigurable,
+   and feeds the cascade from a separate fixed upstream at `IOPLL_X63_Y0_N0` with a free VCO: PSX's core clock then
+   reaches +0.049 ppm (237 / 4, ÷ 110, × 83, ÷ 66 33 22). Either uses 9 of 11 PLLs: every bank-2A IO96B and every
+   HVIO site, so no third HVIO PLL and no second cascade. Nothing of it has run on a board.
 3. **One path of the cascade is cut from timing.** `pll_pix`'s `locked` to the core IOPLL's `permit_cal` is a level
    that orders two calibrations; the analyser would time it between two clocks 0.2 ns apart. `de25_lw.sdc` sets it
    false. That is a judgement; no vendor note was found.
