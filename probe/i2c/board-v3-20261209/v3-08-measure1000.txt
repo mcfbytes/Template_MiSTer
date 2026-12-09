@@ -1,0 +1,2 @@
+measure: V16 16793994 cycles in 2^24 = 16777216 BF23 cycles: diff +16778, +1000.046 ppm (+-0.060 per count), V16 = 50.050002 MHz if BF23 is 50 MHz
+PLL locks (now / lost since the load or last clear): pix 1/0 audio 1/0 ddr 1/0 (LOCK 0x00000707)

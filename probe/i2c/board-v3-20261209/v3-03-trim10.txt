@@ -1,0 +1,4 @@
+trim to 10 ppm: target INTG 6399 RES 30670, from INTG 6400 RES 0
+  GO_TRIM INTG 6399 RES 30670: ok, 7 data bytes
+    pll_pix locked 1, lost since load/clear 0; audio 1/0; ddr 1/0
+live: ID1 bank B, INTG 6399 RES 30670 DEN 32767 (0x7FFF), D = 49.999500021, V16 = 50.000500 MHz, +9.9997 ppm

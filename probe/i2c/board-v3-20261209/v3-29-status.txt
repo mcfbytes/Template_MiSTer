@@ -1,0 +1,13 @@
+I2C probe v3 at 0x20012100: INFO 0x03010000, rates 100000 / 50000 Hz
+whitelist range 0: slave 0x6A, registers 0x09-0x0C, one data byte per write
+identity latch: OK (0x0E 0x0F 0x10 0x11 0x12 0x21 0x07 read 21 01 38 66 01 6A 02)
+armed 0; host transactions 0, refused 0
+bus writes since load: data bytes 217, pointer bytes 419 (the identity latch's 7 included)
+lines: SCL 1 SDA 1, pulls SCL 0 SDA 0
+last transaction: STATUS 0x00614006: done ok 50kHz identity-done identity-ok, bytes 1, op 0
+plan latch: OK (13.6's 38 registers read as the factory plan)
+last trim sequence: TSTAT 0x0000033E: done ok
+restore at load: OK, 0 steps (0 = the live bank was already 50.000000)
+live: ID1 bank B, INTG 6400 RES 0 DEN 32767 (0x7FFF), D = 50.000000000, V16 = 50.000000 MHz, +0.0000 ppm
+since the load: 31 bank flips, 31 trims done; our own transactions 412
+PLL locks (now / lost since the load or last clear): pix 1/0 audio 1/0 ddr 1/0 (LOCK 0x00000707)

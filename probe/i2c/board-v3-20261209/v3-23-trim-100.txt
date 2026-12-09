@@ -1,0 +1,6 @@
+trim to -100 ppm: target INTG 6400 RES 20973, from INTG 6400 RES 2097
+  note: V16 below 50 MHz. pll_pix (M 297 / N 5) then runs its PFD below its 10 MHz minimum while it is on V16
+  (docs/DE25-CLOCKS-INVENTORY.md); watch its lock bits
+  GO_TRIM INTG 6400 RES 20973: ok, 7 data bytes
+    pll_pix locked 1, lost since load/clear 0; audio 1/0; ddr 1/0
+live: ID1 bank B, INTG 6400 RES 20973 DEN 32767 (0x7FFF), D = 50.005000505, V16 = 49.995000 MHz, -100.0001 ppm

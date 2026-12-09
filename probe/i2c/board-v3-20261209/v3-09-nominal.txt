@@ -1,0 +1,16 @@
+trim to 0 ppm: target INTG 6400 RES 0, from INTG 6393 RES 19870
+  GO_TRIM INTG 6394 RES 18559: ok, 7 data bytes
+    pll_pix locked 1, lost since load/clear 0; audio 1/0; ddr 1/0
+  GO_TRIM INTG 6395 RES 17248: ok, 7 data bytes
+    pll_pix locked 1, lost since load/clear 0; audio 1/0; ddr 1/0
+  GO_TRIM INTG 6396 RES 15937: ok, 7 data bytes
+    pll_pix locked 1, lost since load/clear 0; audio 1/0; ddr 1/0
+  GO_TRIM INTG 6397 RES 14626: ok, 7 data bytes
+    pll_pix locked 1, lost since load/clear 0; audio 1/0; ddr 1/0
+  GO_TRIM INTG 6398 RES 13315: ok, 7 data bytes
+    pll_pix locked 1, lost since load/clear 0; audio 1/0; ddr 1/0
+  GO_TRIM INTG 6399 RES 12004: ok, 7 data bytes
+    pll_pix locked 1, lost since load/clear 0; audio 1/0; ddr 1/0
+  GO_TRIM INTG 6400 RES 0: ok, 7 data bytes
+    pll_pix locked 1, lost since load/clear 0; audio 1/0; ddr 1/0
+live: ID1 bank B, INTG 6400 RES 0 DEN 32767 (0x7FFF), D = 50.000000000, V16 = 50.000000 MHz, +0.0000 ppm
