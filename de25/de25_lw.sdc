@@ -115,6 +115,8 @@ set_false_path -from [get_ports -nowarn {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_TX_INT}]
 # the probe's CAM_I2C (MISTER_DE25_I2C_PROBE): open-drain pulls and synchronised samples
 set_false_path -to   [get_ports -nowarn {CAM_I2C_SCL CAM_I2C_SDA}]
 set_false_path -from [get_ports -nowarn {CAM_I2C_SCL CAM_I2C_SDA}]
+# v3: the PLLs' locked levels into the probe's lock bits (an lw_sync; the IOPLL's pin has no clock)
+set_false_path -to [get_keepers -nowarn {*i2c_host*lk_sync|lws0_q*}]
 
 # sys_top.sdc's same-clock rules for the shared video blocks (the cross-clock reads they also list are cut by the
 # groups below)
@@ -156,6 +158,8 @@ foreach de25_pats [list {*emu|*} {*pll_ddr*} {*pll_pix* hdmi_tx_clk} {*pll_audio
 	}
 	if {[llength $de25_names] > 0} { lappend de25_groups -group [get_clocks $de25_names] }
 }
+set de25_bf [get_clocks -nowarn {clk_bf23}]
+if {[get_collection_size $de25_bf] > 0} { lappend de25_groups -group $de25_bf }
 set de25_osc [get_clocks -nowarn {hps_internal_osc}]
 if {[get_collection_size $de25_osc] > 0} {
 	lappend de25_groups -group $de25_osc

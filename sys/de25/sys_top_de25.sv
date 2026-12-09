@@ -256,6 +256,11 @@ module sys_top_de25
 	,
 	inout  wire         CAM_I2C_SCL,
 	inout  wire         CAM_I2C_SDA
+`ifdef MISTER_DE25_I2C_TRIM
+	// v3: BF23 (CLOCK2_50) through de25_top's gate_bf, the reference of V16's counter
+	,
+	input  wire         clk_bf23
+`endif
 `endif
 `ifdef DE25_LP4B_PINS
 	// the fabric-side LPDDR4 (bank B, I/O bank 2A): de25_lp4b's, or the bench's de25_lp4b_probe's
@@ -1280,7 +1285,12 @@ assign fbr_rdata = (lw_raddr[11:8] == 4'h1) ? i2cp_rdata : fbr_rdata_fb;
 assign i2cp_scl_oe[1] = 1'b0;
 assign i2cp_sda_oe[1] = 1'b0;
 assign i2cp_req       = 1'b0;
+`ifdef MISTER_DE25_I2C_TRIM
+// v3: ID1's route A trim, the plan latch, the restore at load, V16 counted against BF23, the PLLs' lock bits
+de25_i2c_host #(.TRIM(1)) i2c_host
+`else
 de25_i2c_host i2c_host
+`endif
 (
 	.clk(clk_lw),
 	.rst(rst_lw),
@@ -1293,7 +1303,18 @@ de25_i2c_host i2c_host
 	.wr(win_write & fbr_wsel & (lw_waddr[11:8] == 4'h1)),
 	.wword(lw_waddr[7:2]),
 	.wdata(lw_wdata),
-	.be(lw_be)
+	.be(lw_be),
+`ifdef MISTER_DE25_I2C_TRIM
+	.ref_clk(clk_bf23),
+`ifdef MISTER_DE25_VIDEO
+	.locks({ddr_locked, aud_locked, pix_locked})
+`else
+	.locks(3'd0)
+`endif
+`else
+	.ref_clk(1'b0),
+	.locks(3'd0)
+`endif
 );
 `else
 de25_i2c_probe i2c_probe

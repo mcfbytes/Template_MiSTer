@@ -60,6 +60,7 @@ BT1 6F 3.3V - HDMI_I2C_SCL
 BW2 6F 3.3V - HDMI_I2C_SDA
 BP2 6F 3.3V - CAM_I2C_SCL
 BP1 6F 3.3V - CAM_I2C_SDA
+BF23 6E 3.3V - CLOCK2_50
 DJ24 2A_T 1.1V - HDMI_TX_CLK
 # the on-board SDRAM: banks from our compile 4 .pin (same device and package; the pins were unused there, so it reads
 # 3.3V, the default of an empty bank); 1.8V is the chips' (IS42VM16320G) and the I/O standard de25_pins.tcl sets

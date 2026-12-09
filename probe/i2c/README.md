@@ -10,8 +10,9 @@ Without the macro, the RTL preprocesses to `de25-framework`'s (the pin script th
 
 **v1 ran on the board on 2026-12-08** (`board-run-20261208.txt`): the Si5332 answers at `0x6A` on CAM_I2C. **v2**,
 below the v1 sections ("v2: a host-driven master on CAM_I2C"), replaces the scan with a master that Linux drives
-register by register, with a write guard in RTL. The branch's `Template_DE25.qsf` now builds v2. v2 has not yet run
-on a board.
+register by register, with a write guard in RTL; it ran on the board on 2026-12-08 (`board-v2-20261208/`). **v3**
+("v3: the first live trim of V16") adds the route A trim of V16 and a counter against BF23. The branch's
+`Template_DE25.qsf` now builds v3.
 
 ## What it does
 
@@ -290,3 +291,152 @@ slot 1 of 2, 2026-12-08. It exits 0 with no 332148. In the timing summary, the w
 uses 10,227 ALMs (22 %). CAM_I2C_SCL and CAM_I2C_SDA sit on `BP2` and `BP1` (bidir, 3.3-V LVCMOS, bank 6F).
 `de25_i2c_host` builds with `N` 1, `WL` `6A:09-0C`, `MAXN` 1. The image is 1,703,936 bytes, sha256
 `5df65f26…dc84b`, staged as `I2C_Probe2_20261208.rbf`.
+
+## v3: the first live trim of V16 (route A)
+
+v3 adds `MISTER_DE25_I2C_TRIM` beside PROBE and HOST: the route A trim of `docs/DE25-SI5332.md` 13.5, run by the RTL
+alone, and a counter of V16 against BF23. ID1 (a MultiSynth) drives only OUT0, CLOCK1_50 on V16, so a trim moves
+V16 and nothing else on the chip. BF23 (CLOCK2_50) comes from HSDIV1 ÷10 ÷5 off the same VCO, untouched by ID1, so
+it is the reference: the crystal's own error cancels. Without TRIM the branch builds v2, unchanged.
+
+**V16 is the shell's clock.** The bridges, the LW window, the I2C master itself and every PLL of ours (`pll_ddr`,
+`pll_pix`, `pll_audio`) run from it, so a trim moves them all. `pll_pix` makes 148.5 MHz from V16 only as M 297 /
+N 5, which puts its phase detector at exactly its 10 MHz minimum: any trim below 50 MHz puts it out of spec
+(`docs/DE25-CLOCKS-INVENTORY.md`). The tool warns on a downward trim, and the lock bits below record what happens.
+
+### The guard, widened to route A only
+
+- **The host's own writes stay v2's**: `0x6A:0x09`-`0x0C`, one byte, the `SCRW` key, the identity latch, no
+  violation, and now also the plan latch. A raw host write to ID1's banks or to `0x35` is refused (whitelist) and
+  latches the violation.
+- **ID1's banks and `0x35` are written only by the RTL's own sequence** (`sys/de25/de25_i2c_host.sv`, the
+  sequencer), and each of its data bytes passes `sys/de25/de25_i2c_tguard.sv` twice, as the command is taken and as
+  the byte goes out. That guard allows one data byte to `0x6A`, and only:
+  - a byte of the target into the **inactive** bank (`0x5A`-`0x5F` while the sequence last read `0x35`[7] = 0,
+    `0x4E`-`0x53` while it read 1), the byte equal to the target's (INTG high, INTG low, RES high, RES low,
+    `7F`, `FF`), with INTG 6387-6412, RES below DEN, DEN `7FFF`;
+  - `0x35` = `0x00` or `0x80`, the other bank, only after all six bytes were read back matching in this sequence,
+    no flip in the last 1 ms, and the target at most one INTG count (32767/32767, about 156 ppm) from the live bank.
+  Anything else is refused and latches the violation.
+- **The plan latch.** After the identity latch the RTL reads the 38 registers of 13.6 (`0x24`-`0x34`, `0x35` &
+  `0x7F`, `0x67`-`0x6C`, `0x75`, `0x7B`, ID1's spread-spectrum bytes `0x54`-`0x59` and `0x60`-`0x65`) at 50 kHz and
+  compares them with the board's factory values (v2's dump). Any mismatch or failed read turns every write off,
+  scratch included, until reload.
+- **One trim (GO_TRIM).** The host writes the target to TRIM, the `TRIM` key to UNLOCK, and 1 to TGO. The window is
+  checked at once. Then the RTL, at 50 kHz, one register per write: reads `0x35` (`0x00` or `0x80`, else stop);
+  reads the live bank (6 bytes; DEN 1 with RES 0, or DEN `7FFF` with RES below it, else stop); checks the step; writes
+  the inactive bank's DEN, RES, INTG; reads the six back (any mismatch: stop, no flip); waits out the 1 ms; writes
+  `0x35`; reads `0x35` back; reads `0x07` = `0x02`. 7 data bytes. A target equal to the live value writes nothing.
+  Any stop latches a fault (TSTAT bit 10) that refuses further trims until reload.
+- **Restore at every load.** The registers survive a core reload (only a power-down clears them), so after the plan
+  latch the RTL reads the live bank and, unless it is D = 50 exactly (INTG 6400, RES 0), trims back to it in steps of
+  at most one INTG count, each a full sequence as above. Host GO and GO_TRIM wait until this is done (TSTAT bit 3),
+  and the result is TSTAT bits 4-5 and the step count.
+
+### The counter and the lock bits
+
+`sys/de25/de25_fcount.sv`: BF23 enters at `PIN_BF23` (bank 6E, 3.3-V LVCMOS, `de25_pins.tcl`; port `CLOCK2_50`), is
+gated like V16 (`gate_bf`, open from user mode) and clocks a free counter that toggles a flag every 2^lg cycles. clk_lw
+(V16) counts its own cycles between the synchronised toggles: exact to ±1 V16 cycle per gate. lg is 10-28 (default
+24, 0.34 s, 0.06 ppm a count). The RTL reports the count, the difference from 2^lg and the difference in ppb
+(diff × 10^9 / 2^lg, floored). A gate after a change of lg, and the one before it, are marked invalid. `clk_bf23` is
+its own asynchronous clock group (`de25.sdc`, `de25_lw.sdc`). The three PLLs' `locked` levels are synchronised into
+LOCK, each with a sticky "lost" bit (low after it was seen high) cleared by TGO bit 8.
+
+### The LW words added (v2's words 0-23 unchanged; INFO reads version 3)
+
+| word | name | contents |
+|---|---|---|
+| 4 (`0x10`) | UNLOCK | as v2; `0x5452494D` ("TRIM") arms the next GO_TRIM. Reads bit 0 = SCRW armed, bit 1 = TRIM armed |
+| 5 (`0x14`) | STATUS | as v2, plus bit 28: refused, the plan latch failed |
+| 24 (`0x60`) | TRIM (rw) | 30:16 target INTG, 14:0 target RES (DEN is always `7FFF`) |
+| 25 (`0x64`) | TGO (w) | bit 0 GO_TRIM; bit 8 clears LOCK's lost bits |
+| 26 (`0x68`) | TSTAT | 0 busy, 1 done, 2 ok, 3 init done (identity, plan, restore), 4 restore done, 5 restore ok, 8 live bank (`0x35`[7] last read), 9 live bank read and valid, 10 fault latched (trims off), 11-14 refused: no key, window, step, state (identity/plan/violation/fault), 15 GO_TRIM ignored (busy), 16-21 stopped: `0x35` not 00/80, bus error, live bank invalid, read-back mismatch, `0x35` after the flip, `0x07` not 02; 31:24 restore steps |
+| 27 (`0x6C`) | PLAN | 31 done, 30 OK, 21:16 registers that differed, 15:8 the first one's value (FF: read failed), 7:0 its address |
+| 28 (`0x70`) | LIVE | 30:16 INTG, 15 DEN is 1, 14:0 RES of the live bank |
+| 29 (`0x74`) | TARGET | 30:16 INTG, 14:0 RES of the sequence's current target |
+| 30 (`0x78`) | FLIPS | 15:0 bank flips, 31:16 trims completed, since the load |
+| 31 (`0x7C`) | LIVEDEN | 14:0 the live bank's DEN; 31:16 the RTL's own transactions |
+| 32 (`0x80`) | MCTL (rw) | 4:0 lg, clamped to 10-28 (default 24) |
+| 33 (`0x84`) | MSTAT | 15:0 gates ended, 20:16 lg of the last gate, 21 BF23 alive, 22 last gate valid |
+| 34 (`0x88`) | MV16 | V16 cycles in the last gate |
+| 35 (`0x8C`) | MREF | BF23 cycles in it (2^lg) |
+| 36 (`0x90`) | MDIFF | MV16 − MREF, signed |
+| 37 (`0x94`) | MPPB | MDIFF × 10^9 / 2^lg, signed (ppm × 1000) |
+| 38 (`0x98`) | LOCK | 2:0 locked now (pix, audio, ddr), 6:4 lost since load or clear, 10:8 seen locked |
+
+### The host tool, v3
+
+`probe/i2c/si5332.sh` takes v2 or v3 and waits for TSTAT bit 3 on v3. Outputs default to `/media/fat/i2cprobe/`
+(`SI_DIR`), since `/root` is read-only on the card.
+
+- `trim <ppm>`: V16 = 50 MHz × (1 + ppm/10^6), −2000..2000, decimals allowed. The target is X = 6400/(1 + ppm/10^6),
+  INTG = floor(X), RES = round(frac × 32767). It walks from the live value in GO_TRIMs of at most 31456/32767 of a
+  count (150 ppm), prints each with its data bytes and the lock bits, and checks LIVE after each. Below 50 MHz it
+  prints the `pll_pix` PFD note. `nominal` = `trim 0`.
+- `measure [lg]`: sets lg if given, waits for three more gates with the last valid, and prints the counts, the ppm
+  and the lock bits.
+- `status`: v2's, plus the plan latch, TSTAT, the restore, the live bank with its D, V16 and ppm, the flips, and
+  the lock bits. `locks [--clear]`.
+- `dump`, `read`, `scratch-test`, `guard-test`, `recover` as v2. `guard-test` latches the violation, which on v3
+  also stops trims: run it last, if at all.
+
+### The v3 bench
+
+`tb/i2cprobe/run-trim.sh` (Icarus 12, in `de25-tb-iv:local` when the host has none) runs `i2c_trim_tb.sv`:
+`de25_i2c_host` with `TRIM = 1` against `si5332_model.sv` with `TRIM = 1`, loaded from v2's board dump
+(`board-v2-20261208/dump-100k.txt`, so the identity and plan latches see the real chip). The model takes writes to
+ID1's two banks and `0x35`; its OUT0 period, (INTG + RES/DEN)/128 / 2.5 ns from the live bank, **is the DUT's clock**,
+scheduled on absolute time so rounding does not accumulate, beside a fixed 50 MHz BF23. The model counts every route
+A rule a write breaks: a write to the live bank, `0x35` not 00/80, a flip to a bank not wholly rewritten since it
+went inactive, to DEN other than `7FFF` or INTG outside 6387-6412, a step over one INTG count, flips closer than the
+timer. A bus monitor flags any data byte outside scratch, the two banks and `0x35`. Eight scenarios, all PASS
+(2026-12-09):
+
+- **TRIM**, 79 checks:
+  - **The trim guard alone, exhaustively**: 256 registers × 256 data bytes × 64 contexts (8 targets: nominal, one
+    count, just over one count, above and below the window, both edges, RES = DEN; × live bank × read-back × timer),
+    plus the slave, count, `0x35`-read and live-valid inputs, against a reference written from 13.6: 0 mismatches
+    of 4,194,309.
+  - **The load**: PLAN `0xC0000000`, restore OK in 0 steps, LIVE bank A 6400/0/1, 47 pointers and no data byte.
+  - **The counter**: at nominal with lg 16 and 18, the arithmetic exact (MDIFF = MV16 − 2^lg, MPPB = MDIFF × 10^9 >>
+    lg), and MV16 within 2.5 counts of the model's period; lg clamps to 10-28.
+  - **The sequence of the board run**, 17 trims: +10, +100, −40, −100, then −250 to −1000 and back to 0 in 150 ppm
+    steps. Each: one flip, 7 data bytes, the live bank equal to the target, no rule broken. Measured at lg 18 (3.8 ppm
+    a count) against the model: 0, +7.6, +99.2, −99.2, −999.5, 0 ppm for 0, +10, +100, −100, −1000, 0.
+  - Exactly one INTG count passes; a target equal to the live value writes nothing; GO_TRIM and GO during a sequence
+    are ignored; a pll_audio drop sets its lost bit, and TGO bit 8 clears it.
+  - A keyed raw host write to `0x5A` or `0x35` is refused by the whitelist; after it, GO_TRIM is refused (state).
+- **SC_WIN**: INTG 6413 refused at GO_TRIM (window), no START, violation latched; the next one refused (state).
+- **SC_STEP**: +200 ppm in one step refused after the reads (step), no data byte.
+- **SC_KEY**: GO_TRIM without a key, and with the scratch key, refused; no data byte.
+- **SC_PLAN_BAD**: `0x25` reads route B's `0x20`: PLAN shows one mismatch at `0x25`, no restore, a keyed scratch write
+  refused (STATUS bit 28), GO_TRIM refused; no data byte.
+- **SC_RESTORE**: bank B live at 6412 + 12345/32767 (about −1930 ppm) with a 20 ms flip timer: 13 restore steps,
+  13 flips, 91 data bytes, bank A at 6400/0, no flip closer than 20 ms, then 0 ppm measured.
+- **SC_RESTORE_A**: bank A live at 6395/0/1 (DEN 1, +782 ppm): 5 steps up to 6400/0.
+- **SC_RB_BAD**: the model stores `0x5D` with bit 0 clear: the read-back differs, the sequence stops with 6 data bytes
+  and no write to `0x35`, the fault latches, and the next GO_TRIM is refused.
+
+**Mutation check** (`mut/run-mut.sh` in the staging directory): eight mutants, each killed by its scenario: no
+read-back term in the flip rule, no step term, no window term (all three by the exhaustive guard check), the
+sequencer flipping without its read-back (SC_RB_BAD), the plan latch ignored (SC_PLAN_BAD), no restore at load
+(SC_RESTORE_A), the ppb shift off by one (TRIM's measure), GO_TRIM without its key (SC_KEY).
+
+v2's bench (`run-host.sh`, five scenarios) and v1's (`run.sh`, four) still pass with the TRIM = 0 host.
+
+**Framework benches.** `tb/de25/top.sh`'s arms x50, x100, z50, i50, v50, v100, o50 and o100, plus `hdmi.sh` and
+`same16754.sh`, with the macros off, run from an uncommitted copy that relaxes only the pre-fault `ddr_svc` copy
+check (v2's note) and adds three arms with the video macro: i2c3 (PROBE, HOST, TRIM), i2c (v2) and i2c1 (v1).
+All eleven top arms, `hdmi` and `same16754` PASS (2026-12-09). No verilator on this host, so the lint arm did not run.
+
+### The v3 build
+
+`de25/tools/build.sh Template_DE25` with run-queue.sh's environment: Quartus Pro 26.3.0 Build 114, refclk 50 MHz,
+slot 1 of 2, 2026-12-09. It exits 0 with 0 errors. Timing is met: worst setup slack +0.306 ns (`hdmi_tx_clk`),
+worst hold 0.000 ns (`clk_v16` and `pll_ddr`, none failing; v2: +0.001), `clk_bf23` setup +18.109 ns and hold
++0.099 ns, `clk_v16` setup +11.511 ns; `clk_bf23` is cut from `clk_v16` both ways. Stage 1 passes at 10 ns (worst
+8.660 ns), the post-fit lint passes (lint-a5: PASS, 10 listed, the framework's usual), and no unconstrained path.
+The HPS IO hash is `DF9589F2…4B1F` at `0x6A374` (generation 1, as v1 and v2). `CLOCK2_50` sits on `BF23` (input,
+3.3-V LVCMOS, bank 6E) and `gate_bf` on `CLKGATE_X121_Y51_N104`. The fit uses 11,135 ALMs (24 %). The image is
+1,765,376 bytes, sha256 `6d4c893d…797e18`, staged as `I2C_Probe3_20261209.rbf`.

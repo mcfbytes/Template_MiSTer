@@ -22,7 +22,7 @@
 #                                                                                         copies; manual table UNCHECKED
 #
 # V16 is the only clock pin: the bridge clock, the core's CLK_50M and every PLL's reference. Not assigned in this
-# revision: CLOCK0_50 (DJ35), CLOCK2_50 (BF23), the GPIO headers, the fabric LPDDR4B.
+# revision: CLOCK0_50 (DJ35), CLOCK2_50 (BF23; only the probe's v3 takes it, below), the GPIO headers, the fabric LPDDR4B.
 
 # the clock (manual table 3-6)
 set_location_assignment PIN_V16 -to CLOCK1_50
@@ -112,6 +112,10 @@ set_location_assignment PIN_BP2 -to CAM_I2C_SCL
 set_location_assignment PIN_BP1 -to CAM_I2C_SDA
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CAM_I2C_SCL
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CAM_I2C_SDA
+# v3 of the probe (MISTER_DE25_I2C_TRIM): CLOCK2_50 (manual table 3-6), bank 6E, the counter's reference
+set_location_assignment PIN_BF23 -to CLOCK2_50
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK2_50
+set_instance_assignment -name INPUT_TERMINATION OFF -to CLOCK2_50
 set_instance_assignment -name IO_STANDARD "1.1-V" -to HDMI_TX_CLK
 set_instance_assignment -name INPUT_TERMINATION OFF -to HDMI_TX_INT
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to HDMI_TX_D[*]

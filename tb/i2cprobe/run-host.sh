@@ -14,7 +14,7 @@ fail=0
 for sc in HOST SC_LOCK SC_ID_BAD SC_SDA_STUCK SC_SCL_LOW; do
 	if ! iverilog -g2012 -Wimplicit -DMISTER_LW=1 -DMISTER_DE25=1 -DMISTER_DE25_I2C_HOST=1 -D"$sc"=1 -o "$O/$sc.vvp" -s i2c_host_tb \
 		tb/i2cprobe/i2c_host_tb.sv tb/i2cprobe/si5332_model.sv tb/i2cprobe/i2c_slave_model.sv \
-		sys/de25/de25_i2c_host.sv sys/de25/de25_i2c_guard.sv sys/lw_cdc.sv > "$O/$sc.err" 2>&1; then
+		sys/de25/de25_i2c_host.sv sys/de25/de25_i2c_guard.sv sys/de25/de25_i2c_tguard.sv sys/de25/de25_fcount.sv sys/lw_cdc.sv > "$O/$sc.err" 2>&1; then
 		echo "FAIL $sc: compile ($O/$sc.err)"; tail -10 "$O/$sc.err"; fail=1; continue
 	fi
 	if grep -q 'implicit definition' "$O/$sc.err"; then echo "FAIL $sc: an implicit net"; fail=1; continue; fi

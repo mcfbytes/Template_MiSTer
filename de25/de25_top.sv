@@ -132,6 +132,10 @@ module de25_top
 	// the MIPI connector's I2C (manual table 3-7), 3.3 V: the probe's bus 0
 	inout  wire         CAM_I2C_SCL,
 	inout  wire         CAM_I2C_SDA,
+`ifdef MISTER_DE25_I2C_TRIM
+	// v3: CLOCK2_50 (BF23, manual table 3-6), HSDIV1's 50 MHz: the reference V16 is counted against
+	input  wire         CLOCK2_50,
+`endif
 `endif
 
 	// the HPS EMIF, under the baseline's names
@@ -417,6 +421,17 @@ de25_clkgate gate_fab
 	.ena(fab_clk_en & ~ninit_done),
 	.outclk(clk_fab)
 );
+
+`ifdef MISTER_DE25_I2C_TRIM
+// v3: BF23 gated as V16 is at gate_br; only the probe's counter runs on it
+wire clk_bf23;
+de25_clkgate gate_bf
+(
+	.inclk(CLOCK2_50),
+	.ena(~ninit_done),
+	.outclk(clk_bf23)
+);
+`endif
 
 // rst_shell: the shell restarts with a warm reboot of the HPS, RELEASE with it.
 de25_rst_sync br_rst(.clk(clk_br), .src(ninit_done | h2f_reset), .q(rst_br));
@@ -1018,6 +1033,10 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	,
 	.CAM_I2C_SCL(CAM_I2C_SCL),
 	.CAM_I2C_SDA(CAM_I2C_SDA)
+`ifdef MISTER_DE25_I2C_TRIM
+	,
+	.clk_bf23(clk_bf23)
+`endif
 `endif
 `ifdef MISTER_DE25_DDRAM2_CPU
 	,

@@ -49,6 +49,11 @@ if {[llength $de25_pad_clocks] == 0} {
 	}
 }
 
+# The probe's v3 (MISTER_DE25_I2C_TRIM): BF23, CLOCK2_50, 50 MHz from the Si5332's HSDIV1 (docs/DE25-SI5332.md 13.3)
+if {[get_collection_size [get_ports -nowarn {CLOCK2_50}]] > 0} {
+	create_clock -name clk_bf23 -period 20.000 [get_ports {CLOCK2_50}]
+}
+
 derive_clock_uncertainty
 
 # The keys and switches are asynchronous inputs, debounced or sampled on their clock; the LEDs are static outputs.

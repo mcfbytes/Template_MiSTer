@@ -44,6 +44,8 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_I2C_PROBE=1"
 # v2: a host-driven CAM_I2C master replaces the scan (data writes only to the Si5332's scratch, after a key)
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_I2C_HOST=1"
+# v3: ID1's route A trim of V16, run by the RTL; the plan latch; V16 counted against BF23 (CLOCK2_50)
+set_global_assignment -name VERILOG_MACRO "MISTER_DE25_I2C_TRIM=1"
 # ascal builds with OHRES 2048 (the output is 1920 wide); uncomment for upstream's 2304 (a custom mode of 2049-2304 pixels without pr)
 #set_global_assignment -name VERILOG_MACRO "MISTER_DE25_FULL_HRES=1"
 # Not on this board: MISTER_DUAL_SDRAM. MISTER_OCRAM* (the OCRAM mailbox, docs/DE25.md) needs MISTER_DE25_VIDEO.
