@@ -1,0 +1,69 @@
+diff --git a/de25/de25_top.sv b/de25/de25_top.sv
+index 975b011..a6a4aa2 100644
+--- a/de25/de25_top.sv
++++ b/de25/de25_top.sv
+@@ -96,6 +96,9 @@ module de25_top
+ (
+ 	// the board's 50 MHz clock input V16 (manual table 3-6); CLOCK0_50 (DJ35) and CLOCK2_50 (BF23) are not used
+ 	input  wire         CLOCK1_50,
++`ifdef PROBE_CLK_SWAP
++	input  wire         CLOCK_PIX,    // probe/clk: V16 (CLOCK1_50 is BF23 in this revision)
++`endif
+ 
+ 	input  wire   [1:0] KEY,
+ 	input  wire   [3:0] SW,
+@@ -413,6 +416,16 @@ de25_clkgate gate_fab
+ 	.outclk(clk_fab)
+ );
+ 
++`ifdef PROBE_CLK_SWAP
++// probe/clk (docs/DE25-CLOCKS-INVENTORY.md): V16 feeds only the pixel PLL, gated from user mode or, with
++// PROBE_CLK_PIX_UNGATED, straight from the pad (pll_pix at V16's own IOPLL).
++wire clk_pix;
++`ifdef PROBE_CLK_PIX_UNGATED
++assign clk_pix = CLOCK_PIX;
++`else
++de25_clkgate gate_pix(.inclk(CLOCK_PIX), .ena(~ninit_done), .outclk(clk_pix));
++`endif
++`endif
+ // rst_shell: the shell restarts with a warm reboot of the HPS, RELEASE with it.
+ de25_rst_sync br_rst(.clk(clk_br), .src(ninit_done | h2f_reset), .q(rst_br));
+ 
+@@ -855,6 +868,9 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
+ 	.ninit_done(ninit_done),
+ 	.clk_lw(clk_lw),
+ 	.clk50(clk50),
++`ifdef PROBE_CLK_SWAP
++	.clkpix(clk_pix),
++`endif
+ 	.hps_rst_n(~h2f_reset),
+ 	.pll_rst(~fab_clk_en | ninit_done),
+ 	.clk_f2s(clk_f2s),
+diff --git a/sys/de25/sys_top_de25.sv b/sys/de25/sys_top_de25.sv
+index 4e0835b..5bd6ffd 100644
+--- a/sys/de25/sys_top_de25.sv
++++ b/sys/de25/sys_top_de25.sv
+@@ -91,6 +91,9 @@ module sys_top_de25
+ 	output wire         fabric_release, // lw_gp's FABRIC_CTRL.RELEASE (clk_br): de25_top opens stage 2's gate on it
+ 	input  wire         clk_lw,       // stage 2: the LW window's bridge side, V16 through de25_top's second gate
+ 	input  wire         clk50,        // stage 2: CLK_50M, the key debouncer, pll_pix's and pll_audio's reference
++`ifdef PROBE_CLK_SWAP
++	input  wire         clkpix,       // probe/clk: V16, pll_pix's reference (route A)
++`endif
+ 	input  wire         hps_rst_n,    // the HPS's fabric reset (hps_subsys h2f_reset, inverted), asynchronous
+ 	input  wire         pll_rst,      // ~fab_clk_en | ninit_done: pll_pix's, pll_audio's reset source; gate_ddr's ~enable
+ 	output wire         clk_f2s,      // the F2SDRAM port's clock: clk_ddr_f with the video macro, else clk_br
+@@ -2144,7 +2147,12 @@ de25_pll_casc  pll_up   (.refclk(clk50), .rst(rst_pllref), .outclk_0(), .outclk_
+                          .locked(casc_locked));
+ `endif
+ de25_rst_sync rstpllpix_sync(.clk(clk_br), .src(pll_rst), .q(rst_pllpix));
+-de25_pll_hdmi  pll_pix  (.refclk(clk_br), .rst(rst_pllpix), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
++`ifdef PROBE_CLK_SWAP
++wire pix_ref = clkpix;   // probe/clk: the pixel PLL on its own pin
++`else
++wire pix_ref = clk_br;
++`endif
++de25_pll_hdmi  pll_pix  (.refclk(pix_ref), .rst(rst_pllpix), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
+                          .locked(pix_locked), .core_avl_clk(clk50), .core_avl_address(pv_avl_address),
+                          .core_avl_read(pv_avl_read), .core_avl_write(pv_avl_write),
+                          .core_avl_writedata(pv_avl_writedata), .core_avl_readdata(pv_avl_readdata));

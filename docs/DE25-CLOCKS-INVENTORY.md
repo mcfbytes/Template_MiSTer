@@ -49,18 +49,20 @@ Sources, cited by these short names:
   V16's twin) and OUT3B (125 MHz)** drive their pins, and UM fig. 3-12 draws no net on either. A route-A trim moves
   OUT0B with V16. Nothing on the board is known to need a 50 MHz or 125 MHz clock that the figure leaves out
   (INFERRED); the load, if any, is UNMEASURED.
-- **Route A's pin swap: the PLL sites accept it; clock gates are the limit** (CLKPROBE, two fits, section 2.3).
-  With the shell, `pll_ddr`, `pll_audio` and the core PLL on gated BF23 and a spare PLL on gated DJ35, periphery
-  placement placed every PLL, but V16's own gate for `pll_pix` found no site: V16 reaches only right-edge clock
-  gates, and the test's DJ35 gate took the last one. An ungated pad (DJ35) can feed only its dedicated IO96B sites.
-  Without the test gate, or with `pll_pix` ungated on V16's own HVIO IOPLL (`IOPLL_X106_Y53_N346`), it should fit
-  (INFERRED; a one-fit check).
+- **Route A's pin swap fits and meets timing, and so does A1** (CLKPROBE, seven fits, section 2.3). The shell,
+  `pll_ddr`, `pll_audio` and the core PLL run on BF23; `pll_pix` runs alone on V16. Two arrangements close timing.
+  In the first, V16 goes through a gate to `pll_pix` at `IOPLL_X1_Y3_N346` (fit 4). In the second, V16 feeds
+  `pll_pix` at its own HVIO IOPLL `IOPLL_X106_Y53_N346` with no gate, and `pll_ddr` moves (fit 7). With PSX's clocks
+  and LPDDR4B, only the ungated one fits (fits 5 and 6): V16's gate takes `CLKGATE_X0_Y51_N104`, which PSX's
+  `de25_clkmux` needs. **Use the ungated form.** The one limit is clock gates a pad can reach, not PLL sites.
 - **Route A's nominal clashes with `pll_pix`'s counters.** 148.5 MHz from 50 MHz exists only as M 297 / N 5, which
   puts the phase detector at exactly its 10 MHz floor (COMPUTED, 4.1): any downward trim of V16 takes it out of
-  spec. The fix costs nothing: a `pll_pix` with N = 1 (for example M 60, N 1, C 20 from V16 = 49.5 MHz, which ID1
-  makes exactly as D = 5000/99). Then V16 may move far further than ±2000 ppm.
+  spec. The fix costs nothing: a `pll_pix` with N = 1 (M 60, N 1, C 20 from V16 = 49.5 MHz, which ID1 makes
+  exactly as D = 5000/99). Then V16 may move far further than ±2000 ppm. Quartus accepts those counters at both
+  sites (49.5 MHz reference, VCO 2970 MHz, phase detector 49.5 MHz; COMPILE, fits 4 and 7).
 - **With N = 1, route A alone covers every pixel clock from 30 to 160 MHz** with one fixed `pll_pix` (×3 of V16;
-  V16 10-53.3 MHz, the IOPLL's VCO limits), in 0.005 ppm steps, glitch-free at the chip (COMPUTED, 4.1). Mode
+  V16 10-53.3 MHz, the IOPLL's VCO limits), and 10-160 MHz with a second output at ×1 (4.2's mode table), in
+  0.005 ppm steps, glitch-free at the chip (COMPUTED, 4.1). Mode
   changes, `vsync_adjust=1` and `vsync_adjust=2` then need no IOPLL reconfiguration at all; and the one HVIO
   IOPLL that may be reconfigured at a time (PIX 5.10) is freed for a core (NES PAL, MemTest steps).
 - **The DE25 board does not lack a fine clock; it lacks a second free one.** ID1 is the only MultiSynth that can be
@@ -165,8 +167,8 @@ question is "does the gated global reach the site", and a pin's bank matters lit
 
 | pin | dedicated neighbour (INFERRED from coordinates and the shell's comment) | reaches through the clock network | evidence |
 |---|---|---|---|
-| V16 | `IOPLL_X106_Y53_N346` (HVIO, 6D): "V16's own IOPLL" (`sys_top_de25.sv`, above `pll_ddr`) | all 9 sites the framework has ever used: `X106_Y53_N346`, `X63_Y0_N0/N84/N91`, `X106_Y2_N346`, `X121_Y6_N846`, `X121_Y31_N846`, `X1_Y3_N346` | BOARD (PLL 1.1: NES, PSX, MemTest; every site but `X1_Y3`), COMPILE (`X1_Y3`: PROBES B and C, PLL 1.1 "a PSX trial fit passed there") |
-| BF23 | `IOPLL_X121_Y6_N846` (HVIO, 6F) | gated: `X106_Y53_N346`, `X121_Y6_N846`, `X63_Y0_N91` (periphery placement, CLKPROBE run 2) | Terasic GHRD clocks its system PLL from `CLOCK2_50` (`golden_top.v:194-205`; no fit report shipped); DEMO `MIPI_RTL` an IOPLL from it (`golden_top.v:277-283`); CLKPROBE (2.3) |
+| V16 | `IOPLL_X106_Y53_N346` (HVIO, 6D): "V16's own IOPLL" (`sys_top_de25.sv`, above `pll_ddr`); ungated, it feeds it (CLKPROBE fits 6, 7) | all 9 sites the framework has ever used: `X106_Y53_N346`, `X63_Y0_N0/N84/N91`, `X106_Y2_N346`, `X121_Y6_N846`, `X121_Y31_N846`, `X1_Y3_N346` | BOARD (PLL 1.1: NES, PSX, MemTest; every site but `X1_Y3`), COMPILE (`X1_Y3`: PROBES B and C, PLL 1.1 "a PSX trial fit passed there") |
+| BF23 | `IOPLL_X121_Y6_N846` (HVIO, 6F) | gated: `X106_Y53_N346`, `X121_Y31_N846`, `X1_Y3_N346`, `X121_Y6_N846`, `X106_Y2_N346`, `X63_Y0_N0` (cascade upstream), `X63_Y0_N91` (CLKPROBE fits 3-7, timing met) | Terasic GHRD clocks its system PLL from `CLOCK2_50` (`golden_top.v:194-205`; no fit report shipped); DEMO `MIPI_RTL` an IOPLL from it (`golden_top.v:277-283`); CLKPROBE (2.3) |
 | DJ35 | the bank-2A IO96B sites `IOPLL_X63_Y0_*` | ungated: IO96B sites only (CLKPROBE run 1, Error 175005); `IOPLL_X63_Y0_N0` (IO96B fabric-feeding), 148.5 MHz; gated: the HVIO `X106_Y2_N346` (CLKPROBE run 2, periphery placement) | COMPILE theirs: DEMO `HDMI_TX` fit report, "IOPLL Location IOPLL_X63_Y0_N0", "IOPLL Type IO96B Fabric-Feeding", reference 50.0 MHz from `CLOCK0_50`, VCO 2970 MHz, M 297 N 5, C 20 and 242; also the D-PHY reference in DEMO `MIPI_RTL:479` and `VVP_MIPI_CSI2_IMX519`; CLKPROBE (2.3) |
 | DK39 | the bank-2A IO96B sites; the LPDDR4B EMIF's own reference | not tried as a fabric PLL reference | COMPILE: the EMIF at `X63_Y0_N84` takes it (PROBES §1). Free only in a build without LPDDR4B (INFERRED) |
 | B55 | the bank-3A sites | HPS EMIF only | never ours: any PLL of ours in bank 3A changes the HPS IO hash (PLL 1.1) |
@@ -191,9 +193,9 @@ revision from `Template_DE25.qsf`):
 - **DJ35**, ungated, feeds a spare PLL (a second `de25_pll_ddr`, 100 MHz) at the HVIO site `IOPLL_X106_Y2_N346`;
   its divided output toggles `LED[7]` so it is kept.
 
-Two fits were run (Quartus Prime Pro 26.3.0 build 114, 2026-12-09, `de25/tools/build.sh --to compile`, the build
-slot lock held; logs and the second fit report kept with the bench notes, `clk-probe/`). **Neither completed; both
-stopped at periphery placement, and both failures are informative** (COMPILE):
+The first two fits were run (Quartus Prime Pro 26.3.0 build 114, 2026-12-09, `de25/tools/build.sh --to compile`,
+the build slot lock held; logs and the second fit report kept with the bench notes, `clk-probe/`). **Neither
+completed; both stopped at periphery placement, and both failures are informative** (COMPILE):
 
 | run | change | result |
 |---|---|---|
@@ -221,14 +223,72 @@ What that shows:
   V16 gate at all.
 - **DJ35 into an HVIO PLL costs a gate.** Ungated it can only feed bank 2A's IO96B sites (run 1); gated it reaches
   HVIO (run 2's placement) but takes a gate that V16 or BF23 may need.
-- **The next check** is a third fit of the same revision without the spare DJ35 PLL (or with `pll_pix` ungated at
-  `X106_Y53_N346`): about 5 minutes to the periphery result, 10 to timing. Not run here: the two runs allowed for
-  this work are spent.
+- **Hence fits 3-7, below.**
 
-The probe's RTL hooks (`PROBE_CLK_SWAP` in `de25/de25_top.sv` and `sys/de25/sys_top_de25.sv`, and the qpf's revision
-line) are kept as `probe/clk/probe_clk.patch` against `a950e3b`, not applied to this branch's sources, which other
-work on this branch is changing. To rebuild: apply the patch, run `probe/clk/mkrev.sh`, then
-`de25/tools/build.sh --to compile Probe_CLK_A_DE25`.
+Fits 3-7 (the same Quartus, 2026-12-09, `--to compile`, the slot lock held; logs, fit reports and timing summaries in
+`clk-probe/` with the bench notes). Fits 3, 4 and 7 are Template revisions written by `probe/clk/mkrev.sh` (variants
+A3, A1, A1U). Fits 5 and 6 are arrangement B of PROBES with PSX's full clock set, LPDDR4B and the reconfigurable HDMI
+PLL, with the swap added (`probe/clk/mkrev_psx.sh` on branch `de25-pll-probes`). "Setup" and "hold" are the worst
+slack of any clock, all corners (COMPILE):
+
+| fit | revision | `pll_pix` reference and site | result | worst setup / hold (ns) |
+|---|---|---|---|---|
+| 3 | `Probe_CLK_A3_DE25`: no DJ35 spare | gated V16, `X1_Y3_N346`; 297/5/20, TX 5008 ps; V16 at 50.1 MHz | fits; `gate_pix` at `CLKGATE_X0_Y51_N104` | **−0.044** (`hdmi_tx_clk`, the phase only) / 0.000 |
+| 4 | `Probe_CLK_A1_DE25` | gated V16, `X1_Y3_N346`; **A1: 49.5 MHz, M 60, N 1, C 20**, TX 5261 ps | fits | **+0.218** (`hdmi_tx_clk`) / +0.001: **met** |
+| 5 | `Probe_PLL_BA_DE25`: PSX + LPDDR4B | gated V16, `X1_Y3_N346` | **no fit**: Error 175001, PSX's `de25_clkmux` has no gate site (below) | – |
+| 6 | `Probe_PLL_BAU_DE25`: PSX + LPDDR4B | **ungated** V16, `X106_Y53_N346`; `pll_ddr` at `X1_Y3_N346`; TX 5260 ps | fits, all nine sites, four gates | −0.119 (`hdmi_tx_clk`, the phase only) / 0.000 |
+| 7 | `Probe_CLK_A1U_DE25` | **ungated** V16, `X106_Y53_N346`; `pll_ddr` at `X121_Y31_N846`; A1 counters, TX 5500 ps (5513 built) | fits, three gates | **+0.115** (`hdmi_tx_clk`) / 0.000: **met** |
+
+Every other clock met timing in fits 3, 4, 6 and 7. The two failures were HDMI_TX_CLK's output phase, a site
+constant: fit 4 closes at 5261 ps at `X1_Y3_N346` (PROBES' figure), fit 7 at 5513 ps at `X106_Y53_N346`. Fit 6
+used the first figure at the second site. A hold slack of 0.000 on `clk_v16` and `pll_ddr` is the shell's as
+today's Template builds it (met).
+
+Where everything was placed (fit reports' "PLL Usage Summary" and "Global & Other Fast Signals"):
+
+| what | reference | fit 4 (A1, gated) | fit 7 (A1, ungated) | fit 6 (PSX + LPDDR4B, ungated) |
+|---|---|---|---|---|
+| `pll_pix` (HDMI) | V16 | `IOPLL_X1_Y3_N346` (HVIO) | `IOPLL_X106_Y53_N346` (HVIO) | `IOPLL_X106_Y53_N346` (HVIO, reconfigurable) |
+| `pll_ddr` | BF23 (`gate_br`) | `IOPLL_X106_Y53_N346` | `IOPLL_X121_Y31_N846` | `IOPLL_X1_Y3_N346` |
+| `pll_audio` | BF23 (`gate_fab`) | `IOPLL_X121_Y6_N846` | `IOPLL_X121_Y6_N846` | `IOPLL_X121_Y6_N846` |
+| core `pll` | BF23 (`gate_fab`) or the cascade | `IOPLL_X63_Y0_N91` | `IOPLL_X63_Y0_N91` | `IOPLL_X63_Y0_N91`, cascaded from `pll_up` |
+| `pll_up` (cascade upstream) | BF23 (`gate_fab`) | – | – | `IOPLL_X63_Y0_N0` (IO96B, VCO 2962.5 MHz) |
+| PSX `pll_vid`, `pll_vid_alt` | BF23 (`gate_fab`) | – | – | `IOPLL_X106_Y2_N346`, `IOPLL_X121_Y31_N846` |
+| LPDDR4B EMIF | DK39 | – | – | `IOPLL_X63_Y0_N84` |
+| HPS EMIF | B55 | `IOPLL_X63_Y53_N84` | `IOPLL_X63_Y53_N84` | `IOPLL_X63_Y53_N84` |
+| `gate_br`, `gate_fab` | BF23 | `CLKGATE_X121_Y51_N104`, `X121_Y4_N151` | `X121_Y51_N104`, `X121_Y51_N151` | `X121_Y51_N104`, `X121_Y4_N151` |
+| `gate_pix` | V16 | `CLKGATE_X0_Y51_N104` | none | none |
+| `gate_ddr`, PSX `de25_clkmux` | PLL outputs | `X60_Y51_N151`, – | `X60_Y51_N151`, – | `X60_Y51_N151`, `X0_Y51_N104` |
+
+What fits 3-7 show (COMPILE):
+
+- **The swap fits without the DJ35 spare**, and V16's gate goes to the left edge, `CLKGATE_X0_Y51_N104`, a site
+  run 2 never offered it (fit 3). So "V16 reaches only right-edge gates" (run 2) was wrong. It reaches that one
+  too, once the right edge is taken by BF23's two gates.
+- **A1's counters are accepted.** The IP reports "Able to implement PLL with user settings", and the fitter places
+  it with a 49.5 MHz reference, VCO 2970 MHz, M 60, N 1, 148.5 MHz at 0 and 5261/5513 ps. The SDC constrains V16
+  at 20.202 ns (49.5 MHz); every `pll_pix` clock derives from it. Neither site reports a PLL error (fits 4, 7).
+- **An ungated V16 feeds its own HVIO IOPLL** (fits 6, 7): no Error 175005, unlike DJ35 into an HVIO site (run 1).
+  So route A needs no V16 gate at all, and `pll_pix`'s reset (`rst_pllref` or `rst_pllpix`, released at the
+  release) is what keeps its output quiet before user mode.
+- **PSX + LPDDR4B fit only ungated.** In fit 5 `gate_pix` took `CLKGATE_X0_Y51_N104`. PSX's `de25_clkmux` needs that
+  gate (PROBES B placed it there). Of the four locations left, `X121_Y51_N151` lost its enable route to
+  `gate_br`/`gate_pix`, and `X121_Y4_N104`, `X0_Y4_N104` and `X60_Y4_N151` had no path from core logic to the
+  enable (Errors 24403/24404, 23276). Fit 6, ungated, places everything, at nine of the 11 IOPLLs as PROBES B does.
+  The two left are the bank-3A sites, which change the HPS hash.
+- **So the PSX + LPDDR4B budget holds under route A.** The cascade upstream is `pll_up` on BF23 (option K), not
+  `pll_pix`. The core clock no longer follows V16's trim (PLL caveat 2). The HDMI PLL stays the one reconfigurable
+  HVIO PLL (A1 + R). A1's counters in that arrangement are INFERRED from fit 7 (same site, same counters); fit 6
+  used 297/5.
+- **The site census does not change:** route A uses no more PLLs than today. It moves `pll_pix` off IO96B, which
+  PROBES B did already, and costs no gate if V16 goes ungated.
+
+To rebuild fits 3, 4 and 7: apply `probe/clk/probe_clk.patch` to this branch at `fa4c0df` (or `a950e3b`); it adds the
+`PROBE_CLK_*` hooks to `de25/de25_top.sv` and `sys/de25/sys_top_de25.sv`, `probe/clk/pix_counters` to make-ip.sh,
+and that file's phase to build.sh's stale-IP check. Then run `probe/clk/mkrev.sh A3|A1|A1U` (A for run 2) and
+`de25/tools/build.sh --to compile Probe_CLK_<V>_DE25`, one at a time per worktree. For fits 5 and 6: branch
+`de25-pll-probes` at `1d1677a`, `probe/clk/probe_clk_psx.patch`, `probe/clk/probe_clk.sdc`, then
+`probe/clk/mkrev_psx.sh [U]` and `build.sh --to compile Probe_PLL_BA[U]_DE25`.
 
 ## 3. Every I2C bus and device
 
@@ -291,7 +351,7 @@ unreachable (PIX 3.4, before SI). The two FPGA buses are on separate pins (UM ta
 | **S** | frame-length servo | `vsync_adjust=2` by stretching one frame now and then (PIX 5.8 route 1) | an idea |
 | **X** | external hardware | AX's bridge (U24 pads to a header), a USB-I2C adapter, a future board revision | AX's bridge BOARD theirs (identity reads); no Rev C is published (PIX 3.4: Terasic's revision document lists only a memory-speed change A→B) |
 
-### 4.2 Route A's counter catch, and A1 (COMPUTED)
+### 4.2 Route A's counter catch, and A1 (COMPUTED; A1's counters COMPILE)
 
 - **148.5 MHz from 50 MHz has one form.** VCO = 148.5 × C must be 600-3200 MHz, so C 5..21; 50 × M ÷ N = VCO needs
   M/N = 2.97 C. Only C = 20 gives a VCO (2970 MHz) with M ≤ 320 and N ≤ 5, as M 297, N 5 (297/5 is irreducible).
@@ -305,17 +365,51 @@ unreachable (PIX 3.4, before SI). The two FPGA buses are on separate pins (UM ta
   0.002 ppm).
 - **A1's range.** With M 60, N 1, C 20 fixed: f_pix = 3 × V16. The VCO (60 × V16) must stay in 600-3200 MHz, so V16
   10.0-53.3 MHz and **f_pix 30-160 MHz**, continuous. The chip allows ID1 5-250 MHz and LVCMOS 5-170 MHz (DS p.1); the
-  HVIO clock input ≤ 156.25 MHz (PIX 6.1). A second fixed output, C 40, gives 15-80 MHz from the same VCO; the two
-  behind `de25_clkmux` (PLL 2.3) cover 15-160 MHz with no IOPLL reconfiguration, if the site gives four outputs to
-  the fabric (two rates × data and `HDMI_TX_CLK`; UNMEASURED at `X1_Y3_N346`: PIX 6.1 lists 2 outputs for HVIO
-  fabric-feeding PLLs in banks 6E-6H).
+  HVIO clock input ≤ 156.25 MHz (PIX 6.1). A second fixed output from the same VCO covers the rest (the table
+  below); the two behind `de25_clkmux` (PLL 2.3) need no IOPLL reconfiguration, if the site gives four outputs to
+  the fabric (two rates × data and `HDMI_TX_CLK`; UNMEASURED at `X106_Y53_N346` and `X1_Y3_N346`: PIX 6.1 lists 2
+  outputs for HVIO fabric-feeding PLLs in banks 6E-6H). Quartus accepted M 60, N 1, C 20 from 49.5 MHz at both
+  sites (fits 4 and 7, 2.3): phase detector 49.5 MHz, VCO 2970 MHz, both in range.
+- **Every standard mode, one fixed `pll_pix`** (`probe/clk/a1_modes.py`; Main's `vmodes[]` and `tvmodes[]` in
+  `video.cpp`, plus the ÷1.001 rates). One VCO, 60 × V16, with outputs ×3 (C 20, 30-160 MHz), ×1 (C 60, 10-53.3
+  MHz) and, only for the two modes above 160 MHz, ×4 (C 15, 40-213 MHz). Each mode takes the output that puts V16
+  highest (the highest phase-detector rate). "Trim room" is how far V16 may move from there, to 10 or 53.333 MHz:
+
+| mode | f_pix MHz | output | V16 MHz | V16 vs 50 MHz | trim room to 10 / 53.333 MHz | ID1 D |
+|---|---|---|---|---|---|---|
+| 0 1280x720@60, 7 @50 | 74.2500 | x3 (C 20) | 24.750000 | -50.50 % | -59.6 / +115.5 % | 101.0101 |
+| 0 1280x720@59.94 | 74.1758 | x3 (C 20) | 24.725275 | -50.55 % | -59.6 / +115.7 % | 101.1111 |
+| 1 1024x768@60 | 65.0000 | x3 (C 20) | 21.666667 | -56.67 % | -53.8 / +146.2 % | 115.3846 |
+| 2 720x480@60, 3 720x576@50 | 27.0000 | x1 (C 60) | 27.000000 | -46.00 % | -63.0 / +97.5 % | 92.5926 |
+| 2 720x480@59.94 | 26.9730 | x1 (C 60) | 26.973027 | -46.05 % | -62.9 / +97.7 % | 92.6852 |
+| 4 1280x1024@60 | 108.0000 | x3 (C 20) | 36.000000 | -28.00 % | -72.2 / +48.1 % | 69.4444 |
+| 5 800x600@60 | 40.0000 | x1 (C 60) | 40.000000 | -20.00 % | -75.0 / +33.3 % | 62.5000 |
+| 6 640x480@59.94, tv 31K | 25.1750 | x1 (C 60) | 25.175000 | -49.65 % | -60.3 / +111.9 % | 99.3049 |
+| 640x480@60 | 25.2000 | x1 (C 60) | 25.200000 | -49.60 % | -60.3 / +111.6 % | 99.2063 |
+| 8 1920x1080@60, 9 @50 | 148.5000 | x3 (C 20) | 49.500000 | -1.00 % | -79.8 / +7.7 % | 50.5051 |
+| 8 1920x1080@59.94 | 148.3516 | x3 (C 20) | 49.450549 | -1.10 % | -79.8 / +7.9 % | 50.5556 |
+| 10 1366x768@60 | 85.5000 | x3 (C 20) | 28.500000 | -43.00 % | -64.9 / +87.1 % | 87.7193 |
+| 11 1024x600@60 | 48.9600 | x1 (C 60) | 48.960000 | -2.08 % | -79.6 / +8.9 % | 51.0621 |
+| 12 1920x1440@60 | 185.2030 | x4 (C 15) | 46.300750 | -7.40 % | -78.4 / +15.2 % | 53.9948 |
+| 13 2048x1536@60 | 209.3180 | x4 (C 15) | 52.329500 | +4.66 % | -80.9 / +1.9 % | 47.7742 |
+| 14 2560x1440@60 (pr) | 120.7500 | x3 (C 20) | 40.250000 | -19.50 % | -75.2 / +32.5 % | 62.1118 |
+| tv 15K NTSC/PAL | 12.5870 | x1 (C 60) | 12.587000 | -74.83 % | -20.6 / +323.7 % | 198.6176 |
+
+- **×3 alone covers 10 of the 17 rows** (30-160 MHz; 40 and 48.96 MHz too, listed on ×1 for a higher V16).
+  **×1 (C 60) is the second fixed setting**: 480p, 576p, 640×480 and the 15 kHz modes, and 10-53.3 MHz in general. ×3 and ×1 together cover 10-160 MHz with no gap,
+  from one VCO, through `de25_clkmux`.
+- **1920×1440 and 2048×1536 (185.2, 209.3 MHz) need ×4 (C 15)**, a third output. They are past the ADV7513's
+  165 MHz (UM §3.7.3) anyway; 2048×1536 sits 1.9 % under the VCO ceiling.
+- **V16 runs at 12.6-52.3 MHz across these modes, up to 75 % below 50 MHz.** R3 (a core expecting 50 MHz) and R4
+  (OUT0B's unknown load) weigh far more than at ±2000 ppm. ID1's divider stays in range: D 47.8-198.6 (10-255).
 - **What it reaches** at 1080p timing (f_pix = 148.5 × r ÷ 60, V16 = f_pix ÷ 3): 59.94 Hz −999 ppm; a PlayStation's
   59.826 Hz −2900 ppm; Neo Geo's 59.1856 Hz −13573 ppm (V16 48.83 MHz); an NES's 60.0988 Hz +1647 ppm. All inside
   A1's range with standard timings, no porch trick.
 - **Its cost.** V16 rests at 49.5 MHz while a route-A core runs, so a core that expects 50 MHz must never run on it
   (section 6, R3). The guard's window (SI §13.6) becomes a frequency range, not ±2000 ppm; it stays harmless to the
-  board, because in route A V16 feeds `pll_pix` and nothing else (INFERRED, given CLKPROBE's netlist). The SDC
-  constrains V16 at the range's top. Large steps are taken with `pll_pix` in reset (a mode change blanks anyway);
+  board, because in route A V16 feeds `pll_pix` and nothing else (COMPILE: CLKPROBE fits 4, 7). The fits
+  constrain V16 at its 49.5 MHz nominal. A build that trims upwards must constrain it at the top of the range it
+  uses (53.333 MHz is 160 MHz on the ×3 output), which no fit has timed yet. Large steps are taken with `pll_pix` in reset (a mode change blanks anyway);
   whether an IOPLL follows a large glitch-free step without losing lock is UNMEASURED (SI §5.4).
 
 ### 4.3 Per need
@@ -328,7 +422,7 @@ Each cell: what it gives, what it costs, and its tag. "–" means the option doe
 |---|---|---|---|
 | I (today) | 148.5 MHz only: 1080p60 and 1080p50 right; other timings run at the wrong rate (720p60 timing gives 120 Hz) | nothing | BOARD (1080p60) |
 | R | 52,240 reachable frequencies 10-220 MHz; standard modes exact except ÷1.001 rates (−126 ppm) (PIX 4.1) | sequencer, `0x20` re-decode, Main's integer solver, per-frequency TX phase (PIX 5.3-5.7); the one reconfigurable HVIO PLL | COMPILE |
-| A1 | any pixel clock 30-160 MHz (15-160 with a second output) to 0.005 ppm; ÷1.001 rates exact | the pin swap (2.3); the guard and host trim path; V16 off nominal while it runs | COMPUTED; CLKPROBE |
+| A1 | any pixel clock 30-160 MHz (10-160 with a ×1 second output, 4.2) to 0.005 ppm; ÷1.001 rates exact | the pin swap (2.3); the guard and host trim path; V16 off nominal while it runs | COMPUTED; counters and swap COMPILE (CLKPROBE fits 4, 7) |
 | A (N 5) | 148.5 MHz up to +2000 ppm | pin swap | COMPUTED |
 | A1 + R | both: R picks the range, A1 the fine value | both costs | COMPUTED |
 | B, H | – (B trims down only, H is 2 % steps) | | |
@@ -416,7 +510,7 @@ audible or buffer effect (PLL 5.3). Keep I.
 
 | need | recommended | fallback | still to verify |
 |---|---|---|---|
-| pixel clock per mode | **A1**: V16 nominal 49.5 MHz, `pll_pix` M 60 N 1 C 20 on V16 alone (ungated at `X106_Y53_N346`, V16's own HVIO IOPLL, or gated at `X1_Y3_N346` if a right-edge gate is free); trim per mode | R (arrangement B) with Main's integer solver | the swap's third fit (2.3); the first ID1 flip (SI §9 step 3-4); a V16-vs-BF23 counter; IOPLL lock across steps of 1, 100, 1000 ppm and a 10 % step with `pll_pix` in reset; HDMI_TX_CLK phase across 30-160 MHz (PIX 5.7) |
+| pixel clock per mode | **A1**: V16 nominal 49.5 MHz, `pll_pix` M 60 N 1 C 20 on V16 alone, **ungated at `X106_Y53_N346`** (V16's own HVIO IOPLL; fits 6 and 7), TX phase 5513 ps there; a ×1 (C 60) second output for 10-30 MHz modes; trim per mode | R (arrangement B) with Main's integer solver | a fit at V16's range top (160 MHz); the first ID1 flip (SI §9 step 3-4); a V16-vs-BF23 counter; IOPLL lock across steps of 1, 100, 1000 ppm and a 10 % step with `pll_pix` in reset; HDMI_TX_CLK phase across 30-160 MHz (PIX 5.7) |
 | `vsync_adjust=1` | **A1** | R + P | as above; slips counted over hours (PIX 5.11 item 4) |
 | `vsync_adjust=2` | **A1** with a `pll_hdmi_adj`-style loop | S as an experiment value; else behave as `=1` and say so (PIX 5.8) | loop stability with I2C latency; frame-counter floor 0.6 ppm |
 | VRR | **V** (fabric) with the packet window; A1 raises the ceiling | V at 148.5 MHz | `vrr_mode=4` on a screen; the packet window |
@@ -443,7 +537,7 @@ then **H** (coarse, glitches). A1 and R are not exclusive; R is the safe path wh
 | R8 | the HVIO `pll_pix` loses lock on a step | picture drops | low for ppm steps (SI §5.4), unknown for % steps | per-flip step limit (SI §13.6); large steps with `pll_pix` in reset; read `locked` (PLL caveat 6) |
 | R9 | a universal input pin owns ID1's frequency select (FS) | the bank flip is inert | unknown | SI §9 step 3: identical banks, then a flip, harmless either way (SI §13.7 item 1) |
 | R10 | `pll_pix` at 297/5 below 50 MHz | phase detector below its 10 MHz floor: out of spec, maybe lock loss | certain with downward trims | A1's N = 1 counters (4.2) |
-| R11 | the pin swap runs out of clock gates a pad can reach | no fit (shown with a test gate on DJ35, 2.3); a core with its own gates (PSX's `de25_clkmux`) competes too | medium | budget the right-edge gates; feed `pll_pix` ungated at `IOPLL_X106_Y53_N346`; never gate DJ35 in a route-A build; one more fit (2.3); keep the swap behind a macro until a board run |
+| R11 | the pin swap runs out of clock gates a pad can reach | no fit: shown with a test gate on DJ35 (run 2) and with a gated V16 beside PSX's `de25_clkmux` (fit 5) | settled (COMPILE) | feed `pll_pix` ungated at `IOPLL_X106_Y53_N346` (fits 6, 7: no V16 gate, PSX + LPDDR4B fit); never gate DJ35 in a route-A build; keep the swap behind a macro until a board run |
 | R12 | a PLL of ours in bank 3A, or unassigned | HPS IO hash change: the image no longer pairs with the boot image | known | every PLL pinned (PLL 1.1, caveat 8); D (DK39) stays in bank 2A |
 | R13 | DJ35 is a 3.3 V CMOS driver into a 1.1 V pin through an unknown network | DJ35's levels or the attenuator out of spec | low (Terasic's demos use it) | do not use DJ35 for anything that needs it beyond Terasic's use; keep BF23 as route A's shell pin |
 
@@ -453,10 +547,12 @@ then **H** (coarse, glitches). A1 and R are not exclusive; R is the safe path wh
 2. OUT0B and OUT3B: connected or not (R4).
 3. CLKIN_2/3 and INPUT1-3: where they go, what the NVM assigns them.
 4. The first ID1 flip and a V16-vs-BF23 counter (SI §9 steps 3-4); the probe core has no counter yet.
-5. The swap's third fit (2.3): without the DJ35 test gate, or with `pll_pix` ungated at `X106_Y53_N346` and
-   `pll_ddr` at another HVIO site (in a PSX build, `pll_ddr` and `pll_pix` exchange sites). Then on the board: lock,
-   picture, a 49.5 MHz reference with N 1 (A1), and large steps.
-6. Outputs to the fabric from `pll_pix`'s site (A1's two-rate variant).
+5. ~~The swap's third fit~~: done (2.3, fits 3-7). Route A fits and meets timing with `pll_pix` ungated at
+   `X106_Y53_N346`, PSX + LPDDR4B included (TX phase aside in fit 6). Still open: a fit with V16 constrained at
+   53.333 MHz (160 MHz pixel paths), A1's counters in the PSX arrangement (INFERRED from fit 7), then on the board:
+   lock from an ungated pad, picture, the 49.5 MHz reference, and large steps.
+6. Outputs to the fabric from `pll_pix`'s site (A1's two-rate variant: ×3 and ×1, each with an `HDMI_TX_CLK`, so
+   four outputs; ×4 for the two modes past 165 MHz would be a fifth). One fit with those outputs settles it.
 7. DK39 as a fabric PLL reference without LPDDR4B (option D).
 8. The HPS 1x4 header's location and pinout; what `HPS_GSENSOR_I2C_EN` really drives.
 9. The crystal's own ppm, common to every clock (PLL 7, SI §13.7 item 7).
@@ -464,11 +560,12 @@ then **H** (coarse, glitches). A1 and R are not exclusive; R is the safe path wh
 ## Sources
 
 - This branch: SI, PLL, PIX (`docs/`); `de25/de25_pins.tcl`, `de25/de25_top.sv`, `sys/de25/sys_top_de25.sv`,
-  `probe/i2c/README.md`; CLKPROBE: `probe/clk/` (`mkrev.sh`, which writes `Probe_CLK_A_DE25.qsf` and
-  `probe_clk_pins.tcl`; `probe_clk.sdc`; `probe_clk.patch`, the `PROBE_CLK_SWAP` hooks).
+  `probe/i2c/README.md`; CLKPROBE: `probe/clk/` (`mkrev.sh`, which writes `Probe_CLK_<V>_DE25.qsf`,
+  `probe_clk_pins.tcl` and `pix_counters`; `probe_clk.sdc`; `probe_clk.patch`, the `PROBE_CLK_*` hooks;
+  `mkrev_psx.sh` and `probe_clk_psx.patch` for branch `de25-pll-probes`; `a1_modes.py`, 4.2's mode table).
 - Fit reports: `output_files/Template_DE25.fit.rpt` (this branch, 2026-12-08); `Probe_PLL_B_DE25.fit.rpt` and the
-  census log, kept with the bench notes (`pll-probe/`); the two `Probe_CLK_A_DE25` build logs and the second fit report,
-  kept with the bench notes (`clk-probe/`).
+  census log, kept with the bench notes (`pll-probe/`); the `Probe_CLK_*` and `Probe_PLL_BA*` build logs, fit
+  reports and timing summaries of runs 1-7, kept with the bench notes (`clk-probe/`).
 - Branch `de25-pll-probes`, `docs/DE25-PLL-PROBES.md` (PROBES).
 - Terasic DE25-Nano rev B resource package v1.0.0: the user manual (figs. 3-12, 3-13, 3-30; tables 3-6, 3-7, 3-12,
   3-13, 3-18, 3-25), GHRD and the FPGA demonstrations, the data sheets of the LIS2DW12, AMC6821, ADV7513, USB3320,

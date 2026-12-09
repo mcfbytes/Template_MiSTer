@@ -1,58 +1,57 @@
-diff --git a/Template_DE25.qpf b/Template_DE25.qpf
-index 4a1583e..0457ac1 100644
---- a/Template_DE25.qpf
-+++ b/Template_DE25.qpf
-@@ -2,4 +2,5 @@
- # The DE25-Nano (Agilex 5) revision of the Template, for Quartus Prime Pro 26.3 (de25/README.md).
- # The DE10-Nano revision is Template.qpf; the two never share a build directory's output.
- QUARTUS_VERSION = "26.3"
-+PROJECT_REVISION = "Probe_CLK_A_DE25"
- PROJECT_REVISION = "Template_DE25"
 diff --git a/de25/de25_top.sv b/de25/de25_top.sv
-index ca3b440..be9ef0e 100644
+index ca3b440..8cc6a39 100644
 --- a/de25/de25_top.sv
 +++ b/de25/de25_top.sv
-@@ -96,6 +96,10 @@ module de25_top
+@@ -96,6 +96,12 @@ module de25_top
  (
  	// the board's 50 MHz clock input V16 (manual table 3-6); CLOCK0_50 (DJ35) and CLOCK2_50 (BF23) are not used
  	input  wire         CLOCK1_50,
 +`ifdef PROBE_CLK_SWAP
 +	input  wire         CLOCK_PIX,    // probe/clk: V16 (CLOCK1_50 is BF23 in this revision)
++`ifdef PROBE_CLK_DJ
 +	input  wire         CLOCK0_50,    // probe/clk: DJ35
++`endif
 +`endif
  
  	input  wire   [1:0] KEY,
  	input  wire   [3:0] SW,
-@@ -418,6 +422,17 @@ de25_clkgate gate_fab
+@@ -418,6 +424,24 @@ de25_clkgate gate_fab
  	.outclk(clk_fab)
  );
  
 +`ifdef PROBE_CLK_SWAP
-+// probe/clk (docs/DE25-CLOCKS-INVENTORY.md): V16 feeds only the pixel PLL, through a gate open from user mode;
-+// DJ35 feeds a spare PLL at an HVIO site through a gate (ungated, the Fitter wants an IO96B site: Error 175005),
-+// and its divided output toggles LED[7].
-+wire clk_pix, clk_djg, clk_dj, dj_locked;
++// probe/clk (docs/DE25-CLOCKS-INVENTORY.md): V16 feeds only the pixel PLL, through a gate open from user mode,
++// or straight from the pad with PROBE_CLK_PIX_UNGATED (pll_pix at V16's own IOPLL).
++wire clk_pix;
++`ifdef PROBE_CLK_PIX_UNGATED
++assign clk_pix = CLOCK_PIX;
++`else
 +de25_clkgate gate_pix(.inclk(CLOCK_PIX), .ena(~ninit_done), .outclk(clk_pix));
++`endif
++`ifdef PROBE_CLK_DJ
++// PROBE_CLK_DJ (runs 1-2): DJ35 through a gate into a spare PLL whose divided output toggles LED[7]
++wire clk_djg, clk_dj, dj_locked;
 +de25_clkgate gate_dj(.inclk(CLOCK0_50), .ena(~ninit_done), .outclk(clk_djg));
 +de25_pll_ddr pll_dj(.refclk(clk_djg), .rst(ninit_done), .outclk_0(clk_dj), .locked(dj_locked));
 +reg [26:0] dj_cnt = 0;
 +always @(posedge clk_dj) dj_cnt <= dj_cnt + 1'd1;
 +`endif
++`endif
  // rst_shell: the shell restarts with a warm reboot of the HPS, RELEASE with it.
  de25_rst_sync br_rst(.clk(clk_br), .src(ninit_done | h2f_reset), .q(rst_br));
  
-@@ -851,6 +866,10 @@ always @(posedge clk_f2s) begin
+@@ -851,6 +875,10 @@ always @(posedge clk_f2s) begin
  end
  
  /////////////////////////  The framework and the core  ////////////////////////////////
-+`ifdef PROBE_CLK_SWAP
++`ifdef PROBE_CLK_DJ
 +wire [7:0] led_sys;
 +assign LED = led_sys ^ {dj_cnt[26] & dj_locked, 7'd0};
 +`endif
  
  sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
  (
-@@ -860,6 +879,9 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
+@@ -860,6 +888,9 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
  	.ninit_done(ninit_done),
  	.clk_lw(clk_lw),
  	.clk50(clk50),
@@ -62,11 +61,11 @@ index ca3b440..be9ef0e 100644
  	.hps_rst_n(~h2f_reset),
  	.pll_rst(~fab_clk_en | ninit_done),
  	.clk_f2s(clk_f2s),
-@@ -987,7 +1009,11 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
+@@ -987,7 +1018,11 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
  
  	.KEY(KEY),
  	.SW(SW),
-+`ifdef PROBE_CLK_SWAP
++`ifdef PROBE_CLK_DJ
 +	.LED(led_sys),
 +`else
  	.LED(LED),
@@ -74,6 +73,36 @@ index ca3b440..be9ef0e 100644
  
  	.SDRAM_A(SDRAM_A),
  	.SDRAM_DQ(SDRAM_DQ),
+diff --git a/de25/ip/make-ip.sh b/de25/ip/make-ip.sh
+index fccfaec..42a65a5 100755
+--- a/de25/ip/make-ip.sh
++++ b/de25/ip/make-ip.sh
+@@ -154,6 +154,12 @@ if [ -s de25/core_casc ]; then
+ 	mkpll_adv de25_pll_pix 50 297 5 "20 20@${PIX_TX_PS}ps $casc_d" --component-parameter=gui_enable_upstream_out_clk=true
+ 	freqs=24.576;    mkpll de25_pll_audio
+ 	mkpll_adv de25_pll_core "$casc_ref" "$casc_m" "$casc_n" "$casc_cs" --component-parameter=gui_enable_permit_cal=true
++elif [ -s probe/clk/pix_counters ]; then
++	# probe/clk route A1: `REF M N C [TX_PS]`, pll_pix on its own V16 reference (DE25-CLOCKS-INVENTORY.md 4.2)
++	read -r pix_ref pix_m pix_n pix_c pix_ps < probe/clk/pix_counters
++	mkpll_adv de25_pll_pix "$pix_ref" "$pix_m" "$pix_n" "$pix_c $pix_c@${pix_ps:-$PIX_TX_PS}ps"
++	freqs=24.576;    mkpll de25_pll_audio
++	freqs=$CORE_MHZ; mkpll de25_pll_core
+ else
+ freqs="148.5 148.5@${PIX_TX_PS}ps"; mkpll de25_pll_pix
+ freqs=24.576;    mkpll de25_pll_audio
+diff --git a/de25/tools/build.sh b/de25/tools/build.sh
+index 3fde332..06c6bf5 100755
+--- a/de25/tools/build.sh
++++ b/de25/tools/build.sh
+@@ -121,6 +121,8 @@ step() { say "== $1: $2"; }
+ # (gui_ps_units1 ps, gui_phase_shift1 PIX_TX_PS.0); otherwise prints what it found and fails
+ pix_ip_phase() {
+ 	want_ps=$(sed -n 's/^PIX_TX_PS=\([0-9][0-9]*\)$/\1/p' "$2")
++	# probe/clk: a route-A1 pll_pix carries its own phase (probe/clk/pix_counters, field 5)
++	[ -s probe/clk/pix_counters ] && read -r _ _ _ _ p5 < probe/clk/pix_counters && [ -n "$p5" ] && want_ps=$p5
+ 	[ "$(printf '%s\n' "$want_ps" | grep -c .)" = 1 ] || { echo "$2: PIX_TX_PS is not set once, to whole ps"; return 1; }
+ 	[ -f "$1" ] || { echo "no $1"; return 1; }
+ 	got=$(awk '/parameterId="gui_ps_units1"/ { p = "u" } /parameterId="gui_phase_shift1"/ { p = "s" }
 diff --git a/sys/de25/sys_top_de25.sv b/sys/de25/sys_top_de25.sv
 index 816829a..b3ae197 100644
 --- a/sys/de25/sys_top_de25.sv
