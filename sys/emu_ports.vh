@@ -10,6 +10,14 @@
 `endif
 `endif
 
+`ifdef MISTER_DE25
+`ifdef MISTER_DE25_PROBE
+// Bench only: two status words on CLK_50M and a control byte (sys/de25/de25_fb_regs.sv words 11 and 15)
+output [63:0] PROBE_STATUS,
+input   [7:0] PROBE_CTL,
+`endif
+`endif
+
 //Master input clock
 input         CLK_50M,
 
