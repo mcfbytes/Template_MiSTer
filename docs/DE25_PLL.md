@@ -223,7 +223,10 @@ project**. `pll_audio` is then at an HVIO site on `clk_br`, where the memory's c
 project without the memory keeps `pll_audio` at `IOPLL_X63_Y0_N0` and has `IOPLL_X63_Y0_N84` for `pll_up` (not
 built).
 
-COMPILE: the PSX core's fit, in its `de25/README.md`. BOARD: nothing of `de25/core_up` has run. The `pll_pix`
+COMPILE (PSX on route A with the fabric-side LPDDR4 and the Si5332 block, 2026-12-10): `pll_up` at
+`IOPLL_X63_Y0_N0` gives 52,105,263 Hz, and the core's IOPLL at `IOPLL_X63_Y0_N91` gives 33,868,420, 67,736,841 and
+101,605,262 Hz with the fourth output at 4921 ps. Those are the figures of the `de25-psx-20261206` release's fit
+report. The fit uses 9 of 11 PLLs and meets timing. BOARD: nothing of `de25/core_up` has run. The `pll_pix`
 cascade it replaces ran on the board (2026-12-06 and 12-07): MemTest on the cascaded 101.605 MHz clock without an
 error (2 minutes; 40 passes in 3 minutes the next day), and the PSX core boots a game with picture and sound and
 takes a savestate.
