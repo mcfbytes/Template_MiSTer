@@ -2177,6 +2177,11 @@ generate if (1) begin : g_casc_refused
 end endgenerate
 wire clk_casc = 1'b0;
 `endif
+`ifdef MISTER_DE25_UP
+// de25/core_up: the upstream of a core's cascaded pll, on clk50 (BF23) at an IO96B site; nothing of pll_pix or V16
+wire clk_up, up_locked;
+de25_pll_up    pll_up   (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_up), .locked(up_locked));
+`endif
 // pll_pix on V16 (ungated: its HVIO site needs a reference from user mode), reconfigured per 0x20 frame by de25_pclk
 wire [8:0] pix_avl_address;
 wire       pix_avl_read, pix_avl_write;
@@ -3067,6 +3072,10 @@ emu emu
 `ifdef MISTER_DE25_CASC
 	.PLL_CASCCLK(clk_casc),
 	.PLL_CASCLOCKED(pix_locked),
+`endif
+`ifdef MISTER_DE25_UP
+	.PLL_UPCLK(clk_up),
+	.PLL_UPLOCKED(up_locked),
 `endif
 	.RESET(reset),
 	// HPS_BUS[383:46]: the LW window's clk_sys lines (lw_sys_window's hps_lw; bit map: docs/LW_BRIDGE.md)

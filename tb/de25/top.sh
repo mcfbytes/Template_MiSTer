@@ -24,8 +24,8 @@
 #   e     tb/de25/same16754.sh: osd.v and audio_out.sv, with MISTER_DE25 and without, give the same outputs on every
 #         clock (Warning 16754's sites moved out of their always blocks); Icarus's own warning for the construct is
 #         absent from the DE25 build's text
-#   lint  verilator --lint-only -Wall over the same design, without and with the video macro, and with o100's OCRAM
-#         tiers: any %Error, and any implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus
+#   lint  verilator --lint-only -Wall over the same design, without and with the video macro, with o100's OCRAM
+#         tiers, and with MISTER_DE25_UP (pll_up and emu's two ports): any %Error, and any implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus
 #         implicit-net warning
 #   F     (tb/de25/top.sh F) fault injection: each mutant of tb/de25/top_faults.txt is built into a scratch copy of
 #         the tree and its run must FAIL; a mutation that does not change its file fails the arm too; DE25_TB_JOBS
@@ -343,8 +343,9 @@ DE25_TB_INNER=1 sh tb/de25/hdmi.sh || fail=1
 DE25_TB_INNER=1 sh tb/de25/same16754.sh || fail=1
 
 if command -v verilator >/dev/null; then
-	for v in plain video ocram; do
+	for v in plain video ocram up; do
 		vd=; vs=; [ $v = video ] && { vd=$VIDEO; vs=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|"); }
+		[ $v = up ] && { vd="$VIDEO -DMISTER_DE25_UP=1"; vs=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|"); }
 		[ $v = ocram ] && { vd="$VIDEO $OCRAM_ALL"; vs="$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|") $OSRC"; }
 		# shellcheck disable=SC2086
 		verilator --lint-only --no-timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \

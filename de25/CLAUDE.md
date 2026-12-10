@@ -69,8 +69,9 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `tb/de25/lp4b.sh` | `de25_lp4b` on a stand-in EMIF with `de25_h2f_ram` and `de25_vbuf_route` (S), `de25_ddram_split` (D); `F` = mutants |
 | `tb/offstate.sh` | arm S of `tb/run.sh`: a build without `MISTER_LW` (and `MISTER_DE25`) reads upstream's text, sites J, K, L, N, O included |
 | `de25/tools/pixclk/{pll_cascade,pll_precision}.py` | the integer-N IOPLL precision study behind docs/DE25-PIXEL-CLOCK.md section 4 |
-| `de25/tools/pll-search.py` | the Integer-N counters nearest a core's clocks, their ppm, and the `core_mhz` or `core_casc` line (`--casc`); docs/DE25_PLL.md, "For a porter" |
+| `de25/tools/pll-search.py` | the Integer-N counters nearest a core's clocks, their ppm, and the `core_mhz` or `core_up` line (`--up`); docs/DE25_PLL.md, "For a porter" |
 | `de25/core_mhz` (a core's, optional) | the core's `pll` outputs as make-ip.sh's `CORE_MHZ` (`F` or `F@Pps` per outclk); build.sh passes it |
+| `de25/core_up` (a core's, optional, in place of `core_mhz`) | `UM UN UC M N C0 C1 ...`: the core's `pll` cascaded from `pll_up` on BF23 (macro `MISTER_DE25_UP`, emu's `PLL_UPCLK` and `PLL_UPLOCKED`, `de25/ip/de25_pll_up.ip` and an IO96B site for each in the qsf; lint-a5.sh (U)); docs/DE25_PLL.md section 2.4 |
 | `de25/core_casc` (a core's, optional, in place of `core_mhz`) | REFUSED on route A: make-ip.sh exits and `MISTER_DE25_CASC` stops elaboration (a core clock may not follow `pll_pix`; docs/DE25-VIDEO-INTERFACE.md section 9 lists the options) |
 
 Nothing of Altera's is committed: `de25/baseline/` and `de25/baseline_hps.tcl` are fetched and generated.
@@ -185,7 +186,8 @@ were issued for (`QUARTUS_MAC`); the licences are node-locked, so none is kept o
 
 Route A (docs/DE25-VIDEO-INTERFACE.md): the shell's clock pin is CLOCK2_50 (BF23); CLOCK1_50 (V16), which the
 Si5332 trims, is pll_pix's reference alone, ungated, at V16's own HVIO site. No core clock may come from pll_pix, V16
-or anything a trim or a mode change moves: `de25/core_casc` and `MISTER_DE25_CASC` are refused. Below, "V16" in the
+or anything a trim or a mode change moves: `de25/core_casc` and `MISTER_DE25_CASC` are refused, and a core that
+needs a cascade takes it from `pll_up` on BF23 (`de25/core_up`). Below, "V16" in the
 frequency rules means BF23. The manual says 50 MHz, Altera's baseline 100 MHz. An image is built for one
 value, `DE25_REFCLK_MHZ` (default 50; `DE25_REFCLK_MHZ=100 de25/tools/build.sh` builds the other): make-ip.sh generates
 every PLL for it and writes it to `de25/ip/refclk_mhz`, `de25.sdc` constrains V16 at it (every IOPLL output clock is

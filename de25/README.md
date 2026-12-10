@@ -181,7 +181,7 @@ at offset `0x6A374` (COMPILE: compile 3 and the baseline's own reports; `de25/ma
 | `de25/tools/clock-ip.py` | Lists the PLLs and clock IP the design adds (each could change the HPS IO hash). |
 | `de25/tools/stage1.py` | Says whether the shell would still meet timing on a 100 MHz board (section 7). |
 | `de25/tools/pixclk/` | The study scripts behind docs/DE25-PIXEL-CLOCK.md section 4. |
-| `de25/tools/pll-search.py` | Finds the Integer-N counters nearest a core's clocks, with the error in ppm and the `core_mhz` or `core_casc` line to write (docs/DE25_PLL.md, "For a porter"). python3 only. |
+| `de25/tools/pll-search.py` | Finds the Integer-N counters nearest a core's clocks, with the error in ppm and the `core_mhz` or `core_up` line to write (docs/DE25_PLL.md, "For a porter"). python3 only. |
 | `tb/de25/*.sh` | The benches (section 6.3). |
 
 ## 4. Porting a core
@@ -378,9 +378,10 @@ relied on either gets one of three things, each a file in its `de25/` directory.
   never locked.
 - **A second rate for that clock** (`de25/vid_alt_mhz`): a second fixed PLL and `de25_clkmux`, a glitch-free
   selector, as the PSX core's NTSC and PAL video clocks. The second PLL needs a site in the qsf.
-- **A closer core clock** (`de25/core_casc`, macro `MISTER_DE25_CASC`): REFUSED on route A, because the core clock
-  would follow every mode change and Si5332 trim of `pll_pix`. The options (a second core PLL on BF23) are in
-  [DE25-VIDEO-INTERFACE.md](../docs/DE25-VIDEO-INTERFACE.md) section 9.
+- **A closer core clock** (`de25/core_up`, macro `MISTER_DE25_UP`): the core's `pll` cascaded from `pll_up`, a second
+  IOPLL of the framework's on BF23, through emu's `PLL_UPCLK` and `PLL_UPLOCKED`; both PLLs at IO96B sites
+  ([DE25_PLL.md](../docs/DE25_PLL.md) section 2.4). The older `de25/core_casc` (from `pll_pix`) is REFUSED on route
+  A: the core clock would follow every mode change and Si5332 trim.
 
 What still runs at BF23's own rate: the shell, the LW window, the core's `CLK_50M` (a core that clocks logic from it
 directly sees 100 MHz in a 100 MHz image), and the key debouncer.

@@ -307,14 +307,11 @@ Concretely:
 - a core may not use `clk_hdmi`, `HDMI_TX_CLK` or `CLOCK1_50` as a clock.
 
 A core that needs a frequency one Integer-N PLL cannot reach from 50 MHz (the PSX core's 33.8688 MHz, −432 ppm from
-50 MHz) used `core_casc` before. The options on route A:
-
-1. **A second core PLL on BF23** (`pll_up`, at an IO96B site such as `IOPLL_X63_Y0_N0`, with `pll_audio` moved to an
-   HVIO site on `clk_br` as the DDRAM2 configuration already does) cascaded into the core's `pll`: the PSX figure
-   (−11.2 ppm) without `pll_pix`. Fit 6 of the clock probe shows such a pair fits for PSX. This needs a make-ip.sh
-   variant and a site plan per core, and is not built here.
-2. **The core's ppm as it is from BF23** (−432 ppm for PSX's 33.8688 MHz): worse than the DE10, so the owner's rule refuses it.
-3. **A board-side change**: none available.
+50 MHz) used `core_casc` before. On route A it writes **`de25/core_up`**: the framework builds a second IOPLL,
+`pll_up`, on `clk50` (BF23) at an IO96B site, and the core's `pll` is cascaded from it through emu's `PLL_UPCLK` and
+`PLL_UPLOCKED` (macro `MISTER_DE25_UP`). The PSX core's line, `297 5 57 39 1 60 30 20 20@4921ps`, gives the
+−11.2 ppm of its `pll_pix` cascade with the same core IOPLL, and nothing of it follows `pll_pix` or V16. The file's
+form, the sites and the closer counter sets are in [DE25_PLL.md](DE25_PLL.md) section 2.4.
 
 ## 10. Timing across the mode range
 

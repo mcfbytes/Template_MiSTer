@@ -47,7 +47,9 @@
 # HVIO reconfiguration port) is made with, or (after a fit) that output not 148.5 MHz, its phase outside the window
 # or more than half a VCO phase step (1/16 VCO period) from PIX_TX_PS, or (when the qsf lists
 # de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report; (P) after a fit, pll_pix anywhere but
-# IOPLL_X106_Y53_N346, or pll_audio at an HVIO site on clk50 (it starts at the release).
+# IOPLL_X106_Y53_N346, or pll_audio at an HVIO site on clk50 (it starts at the release); (U) de25/core_up, the macro
+# MISTER_DE25_UP and the qsf's de25_pll_up.ip line not all three or none, de25/core_casc or MISTER_DE25_CASC (a core
+# clock from pll_pix), or (after a fit) pll_up not at an IO96B site.
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
 # Warning 16746 (an initial value or attribute dropped from a net declared after an implicit use) in the synthesis
 # report, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
@@ -510,6 +512,17 @@ if tx_ps is not None:
     print('lint-a5: (T) HDMI_TX_CLK: pll_pix outclk1 at %d ps (%.2f degrees), window %d..%d ps' % (
         tx_ps, tx_ps * 360.0 / (2 * TX_HALF_PS), TX_LO_PS, TX_HI_PS))
 
+# ---- (U) a core's cascaded pll: de25/core_up, MISTER_DE25_UP and de25_pll_up.ip go together; pll_pix's is refused
+up_file = os.path.exists(os.path.join(root, 'de25/core_up'))
+up_ip = any(re.fullmatch(r'set_global_assignment\s+-name\s+IP_FILE\s+("?)de25/ip/de25_pll_up\.ip\1', l) for l in qn)
+if len(set([up_file, up_ip, 'MISTER_DE25_UP' in DEFS])) != 1:
+    err('(U) de25/core_up (%s), the macro MISTER_DE25_UP (%s) and the qsf\'s de25/ip/de25_pll_up.ip line (%s) do not '
+        'go together' % tuple('present' if x else 'absent' for x in (up_file, 'MISTER_DE25_UP' in DEFS, up_ip)))
+if 'MISTER_DE25_UP' in DEFS and 'MISTER_DE25_VIDEO' not in DEFS:
+    err('(U) MISTER_DE25_UP without MISTER_DE25_VIDEO: pll_up is built with the shell\'s PLLs')
+if os.path.exists(os.path.join(root, 'de25/core_casc')) or 'MISTER_DE25_CASC' in DEFS:
+    err('(U) de25/core_casc or MISTER_DE25_CASC: a core clock from pll_pix is refused on route A (de25/core_up)')
+
 # ---- (P) after a fit: every PLL and clock-control cell, its site and bank; BR's hash-preservation rule
 fit = fit_report or os.path.join(root, 'output_files', PROJ + '.fit.rpt')
 if fit_report and not os.path.exists(fit_report): err('(P) no fit report at %s' % fit_report)
@@ -586,6 +599,8 @@ if os.path.exists(fit):
                     'such an IOPLL does not lock' % (q['name'], q.get('site', '?')))
             elif re.search(r'(^|\|)emu\|', q['name']):
                 print('      an HVIO IOPLL: the core gives it PLL_REFCLK and PLL_REFRST, not CLK_50M, and gates its outputs')
+        if mine and re.search(r'(^|\|)pll_up\|', q['name']) and not q.get('type', '').startswith('IO96B'):
+            err('(U) pll_up fitted at %s (%s): a cascade\'s upstream needs an IO96B site' % (q.get('site', '?'), q.get('type', '?')))
         if mine and re.search(r'(^|\|)pll_pix\|', q['name']) and q.get('site') != PIX_SITE:
             err('(P) pll_pix fitted at %s, not V16\'s own %s (route A: its reference is the ungated pad)' % (q.get('site', '?'), PIX_SITE))
         if mine and la and q.get('site') not in la:

@@ -131,7 +131,8 @@ if {[get_collection_size $de25_osdv] > 0} {
 #    named after its instance (<instance>|de25_pll_<name>_refclk) and would otherwise fall into that PLL's group, so
 #    the shell, the window and a core on CLK_50M would be timed against that PLL's outputs as one clock. It holds the
 #    bridge side, the core reset, and a core that runs on CLK_50M directly;
-#  - the clocks derived inside emu (a core's PLL outputs, matched by wildcard), when there are any;
+#  - the clocks derived inside emu (a core's PLL outputs, matched by wildcard), when there are any, with pll_up's
+#    (de25/core_up: the reference of a core's cascaded pll, which clocks nothing else);
 #  - the HPS internal oscillator (created by the HPS IP's own constraints), as the baseline separates it;
 #  - with the video macro, each PLL of ours: clk_ddr, clk_hdmi (with its outclk1, HDMI_TX_CLK's, the forwarded
 #    hdmi_tx_clk and V16's clk_v16, its reference alone), clk_audio (created by the IOPLL IP's own constraints);
@@ -149,7 +150,7 @@ if {[llength $de25_pad] > 0} {
 } else {
 	post_message -type critical_warning "de25_lw.sdc: no clock on CLOCK2_50 (de25.sdc's clk_bf23); BF23's domains are in no clock group"
 }
-foreach de25_pats [list {*emu|*} {*pll_ddr*} {*pll_pix* hdmi_tx_clk clk_v16} {*pll_audio*} {*lp4b|emif_b*}] {
+foreach de25_pats [list {*emu|* *pll_up*} {*pll_ddr*} {*pll_pix* hdmi_tx_clk clk_v16} {*pll_audio*} {*lp4b|emif_b*}] {
 	set de25_names {}
 	foreach_in_collection de25_c [get_clocks -nowarn $de25_pats] {
 		set de25_n [get_clock_info -name $de25_c]
@@ -167,7 +168,7 @@ if {[llength $de25_groups] > 2} {
 	set_clock_groups -asynchronous {*}$de25_groups
 }
 
-# An upstream IOPLL's locked to the downstream's permit_cal (a core with de25/core_casc) only orders their
+# An upstream IOPLL's locked to the downstream's permit_cal (a core with de25/core_up) only orders their
 # calibrations: a level. The analyser would time it between the two PLLs' clocks, 0.2 ns apart (the PSX core).
 set de25_pc [get_pins -nowarn -compatibility_mode {*|tennm_ph2_iopll|permit_cal}]
 if {[get_collection_size $de25_pc] > 0} { set_false_path -through $de25_pc }

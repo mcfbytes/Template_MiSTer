@@ -24,6 +24,12 @@ input         PLL_REFRST,
 input         PLL_CASCCLK,
 input         PLL_CASCLOCKED,
 `endif
+`ifdef MISTER_DE25_UP
+// A core whose pll is cascaded from the framework's pll_up on BF23 (de25/core_up): its reference, and pll_up's
+// locked for the core IOPLL's permit_cal. Both PLLs sit at IO96B sites (docs/DE25_PLL.md, "A closer core clock").
+input         PLL_UPCLK,
+input         PLL_UPLOCKED,
+`endif
 `endif
 
 //Async reset from top-level module.

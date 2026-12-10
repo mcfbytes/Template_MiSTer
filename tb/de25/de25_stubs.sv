@@ -111,6 +111,11 @@ endmodule
 module de25_pll_audio(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
 de25_iopll_model #(.HALF_NS(20.345)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
 endmodule
+// de25/core_up's upstream (MISTER_DE25_UP): the reference passed on, as de25_pll_core's stand-in does
+module de25_pll_up(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
+assign outclk_0 = refclk;
+assign locked   = ~rst;
+endmodule
 module de25_pll_core(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
 assign outclk_0 = refclk;
 assign locked   = 1'b1;
