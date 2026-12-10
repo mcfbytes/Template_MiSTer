@@ -180,6 +180,7 @@ at offset `0x6A374` (COMPILE: compile 3 and the baseline's own reports; `de25/ma
 | `de25/tools/powerup.py` | Lists every register whose initial value Quartus ignored; stops the build if one that matters is listed. |
 | `de25/tools/clock-ip.py` | Lists the PLLs and clock IP the design adds (each could change the HPS IO hash). |
 | `de25/tools/stage1.py` | Says whether the shell would still meet timing on a 100 MHz board (section 7). |
+| `de25/tools/stage1.tcl` | A second path listing for `stage1.py`, without stage 2's paths. The build runs it when a full device's stage-2 paths fill the timing report's ten. |
 | `de25/tools/pixclk/` | The study scripts behind docs/DE25-PIXEL-CLOCK.md section 4. |
 | `de25/tools/pll-search.py` | Finds the Integer-N counters nearest a core's clocks, with the error in ppm and the `core_mhz` or `core_up` line to write (docs/DE25_PLL.md, "For a porter"). python3 only. |
 | `tb/de25/*.sh` | The benches (section 6.3). |

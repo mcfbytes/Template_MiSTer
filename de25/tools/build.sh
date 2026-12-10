@@ -253,6 +253,12 @@ if want reports; then
 	sed -n '/^lint-a5: (P)/,/^lint-a5: [0-9]* files/p' "$out/$rev.lint.txt" | sed '$d'
 	# stage 1 (clk_br) at 10 ns whatever the generation's V16: PASS or NOT SHOWN, never a stop (de25/tools/stage1.py)
 	python3 -I de25/tools/stage1.py "$out/$rev.stage1.txt" "$out/$rev.sta.rpt" "$out/$rev.sta.summary" || true
+	# a full device: stage 2's paths fill the report's ten per panel, so list again without stage 2's launch registers
+	if grep -qs 'not separable' "$out/$rev.stage1.txt"; then
+		if q quartus_sta -t de25/tools/stage1.tcl "$rev" "$out/$rev.stage1.rpt" > "$out/stage1.log" 2>&1; then
+			python3 -I de25/tools/stage1.py "$out/$rev.stage1.txt" "$out/$rev.stage1.rpt" || true
+		else say "de25/tools/stage1.tcl failed (see $out/stage1.log): the first stage-1 line stands"; fi
+	fi
 fi
 
 hash_of() {   # every HPS IO hash a file prints, one per line

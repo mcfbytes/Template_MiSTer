@@ -142,12 +142,15 @@ root; the revision argument defaults to it. Steps `reports`, `hash` and `manifes
 may have no python3). Timing not met: the build carries on and exits 3 at the end. One build at a time: about 10
 minutes and 7 GB. The reports step writes `<rev>.fwdref.txt` (Warnings 16746, 16749, 16788: use before declaration),
 `<rev>.powerup.txt`, `<rev>.clocks.txt`, `<rev>.lint.txt` (lint-a5.sh post-fit; a failure stops the build), and
-`<rev>.stage1.txt` (`de25/tools/stage1.py`): whether stage 1 (`clk_br`) meets 10 ns whatever the generation's
-BF23 (its clock is the Clocks table's base clock on `CLOCK2_50`, named in the line if it is not `clk_bf23`), PASS or
-NOT SHOWN, repeated in the build's summary and never a stop; an image built for 50 MHz must still answer TICKS on
-a 100 MHz board, so the host can refuse it. PASS covers `clk_br` only: on a board whose V16 is not the
-generation's frequency, the port's free domain also runs before the host refuses the image, with `pll_ddr`
-at twice its frequency (its reference is `clk_br`), and nothing times that.
+`<rev>.stage1.txt` (`de25/tools/stage1.py`): whether stage 1 (`clk_br`) meets 10 ns whatever the generation's BF23
+(its clock is the Clocks table's base clock on `CLOCK2_50`, named in the line if it is not `clk_bf23`), PASS or NOT
+SHOWN, repeated in the build's summary and never a stop; an image built for 50 MHz must still answer TICKS on a 100
+MHz board, so the host can refuse it. In a full device (PSX with the Si5332 block) the report's ten paths per panel
+are all stage 2's (`pclk`), and the line reads NOT SHOWN, "not separable": build.sh then runs `de25/tools/stage1.tcl`
+(`quartus_sta`, about a minute), which lists the ten again without the registers `gate_fab` and `gate_ddr` clock
+(`get_fanouts -stop_at_clocks` of the gates' outputs), and the line says so. PASS covers `clk_br` only: on a board
+whose V16 is not the generation's frequency, the port's free domain also runs before the host refuses the image, with
+`pll_ddr` at twice its frequency (its reference is `clk_br`), and nothing times that.
 
 It runs through `de25/tools/quartus-run.sh` (`QUARTUS_RUN`, this tree's own) with the pinned image (`QUARTUS_IMAGE`,
 default `de25/quartus-pro:26.3.0.114-agilex5`; the `check` step refuses another Quartus build). Products in

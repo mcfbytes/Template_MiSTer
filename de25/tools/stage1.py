@@ -18,6 +18,8 @@
 #     the clock uncertainty and on-chip variation at 10 ns are not recomputed.
 #   - Missing evidence is NOT SHOWN, never PASS: a listed path without a parsable Launch Clock row, or panels whose
 #     paths include no stage-1 path (stage 1 always has paths into BF23's clock).
+# When the ten are all stage 2's, build.sh lists again with stage 2's launch registers left out (de25/tools/stage1.tcl)
+# and runs this on that listing: its paths are sorted and bounded in the same way.
 # usage: python3 -I de25/tools/stage1.py DST STA_RPT [STA_SUMMARY]
 import os
 import re
@@ -97,12 +99,14 @@ if period <= TARGET + 1e-6:
 # the worst-case path panels latched by BF23's clock: a Command Info naming -setup or -recovery and -to_clock it,
 # then its paths until the next Command Info
 blocks = re.split(r'^; Command Info ;\s*$', text, flags=re.M)[1:]
-paths, panels = [], []
+paths, panels, LEFT = [], [], ''
 for b in blocks:
-    cmd = re.search(r'report_timing\s+(-setup|-recovery)\b[^\n]*-to_clock \[get_clocks \{%s\}\][^\n]*-npaths '
-                    r'(\d+)' % VQ, b)
+    cmd = re.search(r'report_timing\s+(?:-append\s+)?(-setup|-recovery)\b[^\n]*-to_clock \[get_clocks \{%s\}\][^\n]*'
+                    r'-npaths (\d+)' % VQ, b)
     if not cmd:
         continue
+    if ' -from ' in cmd.group(0):   # stage1.tcl's listing: stage 2's launch registers are not in it
+        LEFT = '; stage 2\'s launch registers left out of the listing (de25/tools/stage1.tcl)'
     kind, npaths = cmd.group(1)[1:], int(cmd.group(2))
     found = re.search(r'Found (\d+) %s paths' % kind, b)
     listed = []
@@ -154,8 +158,8 @@ if worst1[0] < 0:
     out('NOT SHOWN', 'a stage-1 %s path would have %.3f ns at 10 ns (%.3f at %.3f ns, relationship %.3f): from %s'
         % (worst1[3], worst1[0], worst1[1], period, worst1[2], worst1[4]))
 if unseen:
-    out('NOT SHOWN', 'stage 1 is not separable: %s (listed stage-1 worst %s)' %
-        ('; '.join(unseen), '%.3f ns at 10 ns' % worst1[0]))
+    out('NOT SHOWN', 'stage 1 is not separable: %s (listed stage-1 worst %s)%s' %
+        ('; '.join(unseen), '%.3f ns at 10 ns' % worst1[0], LEFT))
 out('PASS', 'every listed stage-1 setup/recovery path keeps slack at 10 ns (worst %s), and each panel\'s last path '
-            'bounds the unlisted ones (%s at %.3f ns; an estimate from the reported slack)' %
-    ('%.3f ns, from %s' % (worst1[0], worst1[4]), NAMED, period))
+            'bounds the unlisted ones (%s at %.3f ns; an estimate from the reported slack)%s' %
+    ('%.3f ns, from %s' % (worst1[0], worst1[4]), NAMED, period, LEFT))
