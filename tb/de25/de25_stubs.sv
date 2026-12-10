@@ -95,7 +95,10 @@ module de25_pll_ddr(input wire refclk, input wire rst, output wire outclk_0, out
 de25_iopll_model #(.HALF_NS(5.0)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
 endmodule
 // outclk_1 is outclk_0 delayed by DE25_PIX_TX_PS ps (top.sh takes it from de25/ip/make-ip.sh's PIX_TX_PS)
-module de25_pll_pix(input wire refclk, input wire rst, output wire outclk_0, output wire outclk_1, output wire locked);
+module de25_pll_pix(input wire refclk, input wire rst, output wire outclk_0, output wire outclk_1, output wire locked,
+                    input wire core_avl_clk, input wire [8:0] core_avl_address, input wire core_avl_read,
+                    input wire core_avl_write, input wire [7:0] core_avl_writedata, output wire [7:0] core_avl_readdata);
+assign core_avl_readdata = 8'h00;   // the reconfiguration port: tb/de25/pclk/iopll_avl_model.sv models it
 de25_iopll_model #(.HALF_NS(3.367)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
 `ifdef VERILATOR
 assign outclk_1 = outclk_0 & locked;

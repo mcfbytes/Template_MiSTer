@@ -21,6 +21,13 @@ set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) .
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_hdmi_out.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/ddr_axi4.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_f2h_ocram.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_pclk.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_pll_seq.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_vadj.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_i2c_host.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_i2c_guard.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_i2c_tguard.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_fcount.sv ]
 set_global_assignment -name SOURCE_FILE        [file join $::quartus(qip_path) ../sys/de25/de25_map.vh ]
 # sys/de25's files include "de25_map.vh" by its bare name
 set_global_assignment -name SEARCH_PATH        [file join $::quartus(qip_path) ../sys/de25 ]

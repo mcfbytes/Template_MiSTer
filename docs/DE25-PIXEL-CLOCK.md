@@ -516,6 +516,10 @@ counters and no reset: the PLL follows. That is what the Si5332 trim does (5.12)
 
 ### 3.3 What the DE25 framework does today
 
+**Superseded by route A** ([DE25-VIDEO-INTERFACE.md](DE25-VIDEO-INTERFACE.md)): `pll_pix` now sits alone on V16,
+is reconfigured from the `0x20` frame's M/N/C with `HDMI_TX_CLK`'s phase derived from them, and `vsync_adjust=2`
+trims V16 through the Si5332. The paragraph below describes the framework before it (ce4e2f5).
+
 `pll_pix`, the DE25 shell's pixel PLL, makes a fixed 148.5 MHz from 50 MHz (M 297, N 5, C 20, VCO 2970 MHz) and a
 second, delayed copy of it that is sent out as `HDMI_TX_CLK` (`de25/ip/make-ip.sh`, header comment;
 `sys/de25/sys_top_de25.sv:1954-1963`). It has no reconfiguration port. The PLL words of command `0x20` are accepted

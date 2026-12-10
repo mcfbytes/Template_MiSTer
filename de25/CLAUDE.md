@@ -71,7 +71,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/tools/pixclk/{pll_cascade,pll_precision}.py` | the integer-N IOPLL precision study behind docs/DE25-PIXEL-CLOCK.md section 4 |
 | `de25/tools/pll-search.py` | the Integer-N counters nearest a core's clocks, their ppm, and the `core_mhz` or `core_casc` line (`--casc`); docs/DE25_PLL.md, "For a porter" |
 | `de25/core_mhz` (a core's, optional) | the core's `pll` outputs as make-ip.sh's `CORE_MHZ` (`F` or `F@Pps` per outclk); build.sh passes it |
-| `de25/core_casc` (a core's, optional, in place of `core_mhz`) | the core's `pll` from a third output of `pll_pix` (`D M N C0 C1 ...`; macro `MISTER_DE25_CASC`, emu's `PLL_CASCCLK` and `PLL_CASCLOCKED`); make-ip.sh reads it; README "A closer core clock" |
+| `de25/core_casc` (a core's, optional, in place of `core_mhz`) | REFUSED on route A: make-ip.sh exits and `MISTER_DE25_CASC` stops elaboration (a core clock may not follow `pll_pix`; docs/DE25-VIDEO-INTERFACE.md section 9 lists the options) |
 
 Nothing of Altera's is committed: `de25/baseline/` and `de25/baseline_hps.tcl` are fetched and generated.
 
@@ -142,7 +142,7 @@ may have no python3). Timing not met: the build carries on and exits 3 at the en
 minutes and 7 GB. The reports step writes `<rev>.fwdref.txt` (Warnings 16746, 16749, 16788: use before declaration),
 `<rev>.powerup.txt`, `<rev>.clocks.txt`, `<rev>.lint.txt` (lint-a5.sh post-fit; a failure stops the build), and
 `<rev>.stage1.txt` (`de25/tools/stage1.py`): whether stage 1 (`clk_br`) meets 10 ns whatever the generation's
-V16 (its clock is the Clocks table's base clock on `CLOCK1_50`, named in the line if it is not `clk_v16`), PASS or
+BF23 (its clock is the Clocks table's base clock on `CLOCK2_50`, named in the line if it is not `clk_bf23`), PASS or
 NOT SHOWN, repeated in the build's summary and never a stop; an image built for 50 MHz must still answer TICKS on
 a 100 MHz board, so the host can refuse it. PASS covers `clk_br` only: on a board whose V16 is not the
 generation's frequency, the port's free domain also runs before the host refuses the image, with `pll_ddr`
@@ -183,7 +183,10 @@ were issued for (`QUARTUS_MAC`); the licences are node-locked, so none is kept o
 
 ## Clocks and resets
 
-The one clock pin is CLOCK1_50 (V16). The manual says 50 MHz, Altera's baseline 100 MHz. An image is built for one
+Route A (docs/DE25-VIDEO-INTERFACE.md): the shell's clock pin is CLOCK2_50 (BF23); CLOCK1_50 (V16), which the
+Si5332 trims, is pll_pix's reference alone, ungated, at V16's own HVIO site. No core clock may come from pll_pix, V16
+or anything a trim or a mode change moves: `de25/core_casc` and `MISTER_DE25_CASC` are refused. Below, "V16" in the
+frequency rules means BF23. The manual says 50 MHz, Altera's baseline 100 MHz. An image is built for one
 value, `DE25_REFCLK_MHZ` (default 50; `DE25_REFCLK_MHZ=100 de25/tools/build.sh` builds the other): make-ip.sh generates
 every PLL for it and writes it to `de25/ip/refclk_mhz`, `de25.sdc` constrains V16 at it (every IOPLL output clock is
 derived from that constraint by the PLL's own ratios, so it must be the generation's, never a faster "safe" value), the

@@ -85,12 +85,13 @@ module sys_top_de25
 `endif
 )
 (
-	input  wire         clk_br,       // stage 1: the bridge clock, V16 through a gate from ~ninit_done; pll_ddr's reference
+	input  wire         clk_br,       // stage 1: the bridge clock, BF23 through a gate from ~ninit_done; pll_ddr's reference
 	input  wire         rst_br,       // rst_shell: clk_br's reset (de25_top's de25_rst_sync on ninit_done | h2f_reset)
 	input  wire         ninit_done,   // the reset-release IP: high until the whole fabric is in user mode
 	output wire         fabric_release, // lw_gp's FABRIC_CTRL.RELEASE (clk_br): de25_top opens stage 2's gate on it
-	input  wire         clk_lw,       // stage 2: the LW window's bridge side, V16 through de25_top's second gate
-	input  wire         clk50,        // stage 2: CLK_50M, the key debouncer, pll_pix's and pll_audio's reference
+	input  wire         clk_lw,       // stage 2: the LW window's bridge side, BF23 through de25_top's second gate
+	input  wire         clk50,        // stage 2: CLK_50M, the key debouncer, pll_audio's reference
+	input  wire         clk_pixref,   // V16's pad, ungated: pll_pix's reference and nothing else's (route A)
 	input  wire         hps_rst_n,    // the HPS's fabric reset (hps_subsys h2f_reset, inverted), asynchronous
 	input  wire         pll_rst,      // ~fab_clk_en | ninit_done: pll_pix's, pll_audio's reset source; gate_ddr's ~enable
 	output wire         clk_f2s,      // the F2SDRAM port's clock: clk_ddr_f with the video macro, else clk_br
@@ -250,7 +251,9 @@ module sys_top_de25
 	output wire         HDMI_MCLK,
 	output wire         HDMI_SCLK,
 	output wire         HDMI_LRCLK,
-	output wire         HDMI_I2S
+	output wire         HDMI_I2S,
+	inout  wire         CAM_I2C_SCL,  // the Si5332's I2C (MISTER_DE25_SI5332), open drain
+	inout  wire         CAM_I2C_SDA
 `ifdef DE25_LP4B_PINS
 	// the fabric-side LPDDR4 (bank B, I/O bank 2A): de25_lp4b's, or the bench's de25_lp4b_probe's
 	,
@@ -532,7 +535,9 @@ wire [15:0] ddr_oob;
 wire  [1:0] ddr_port_open;       // ddr_axi4's port_open (clk_ddr_f): {ram2, ram1}
 wire        hdmi_init_done, hdmi_init_nack, hdmi_fan_nack;
 wire  [7:0] hdmi_ba;             // scan-out HDMI_CTL 7:0 (clk_lw): the ADV7513's 0xBA for every later walk
-wire        hdmi_rewalk;         // a store of 1 to HDMI_CTL bit 16 (clk_lw, one cycle)
+wire        hdmi_rewalk;         // a store of 1 to HDMI_CTL bit 16, or pll_pix's new setting (clk_lw, one cycle)
+wire        hdmi_rewalk_regs, pclk_rewalk, pclk_led;
+assign      hdmi_rewalk = hdmi_rewalk_regs | pclk_rewalk;
 wire        hdmi_no_int;         // HDMI_CTL bit 17 (clk_lw): HDMI_TX_INT starts no walk
 wire        hdmi_no_poll;        // HDMI_CTL bit 18 (clk_lw): a readback only after a walk
 wire [31:0] hdmi_st;             // scan-out HDMI_ST (clk_lw): de25_hdmi_out's readback and walk status
@@ -599,7 +604,7 @@ assign rst_f2s = rst_br;
 reg [7:0] led_overtake `DE25_I(8'd0);
 reg [7:0] led_state    `DE25_I(8'd0);
 `ifdef MISTER_DE25_VIDEO
-wire      led_locked   = pix_locked;
+wire      led_locked   = pclk_led;   // pll_pix locked; while vsync_adjust=2 runs, its loop locked (as the DE10's)
 `else
 wire      led_locked   = 1'b0;   // no pixel PLL without the video macro
 `endif
@@ -728,7 +733,7 @@ wire       audio_96k    = 1'b0;  // de25_hdmi_out's fixed ADV7513 table is 48 kH
 wire       audio_96k    = cfg[6];
 `endif
 wire       csync_en     = cfg[3];
-wire       lowlat       = 1'b0;  // command 0x20's PLL words are accepted and ignored: no low-latency tuning
+wire       lowlat;               // vsync_adjust=2 in effect: de25_pclk's (MISTER_DE25_SI5332), else 0
 
 // UIO_SET_VIDEO (0x20) reply: bit 0 pixel repetition, bit 1 VRR, bits 2+ a scaler feature compiled out.
 `ifdef MISTER_DISABLE_DOWNSCALE
@@ -811,6 +816,18 @@ reg        vs_d1   `DE25_I(1'b0);
 reg        vs_d2   `DE25_I(1'b0);
 reg  [4:0] acx_att `DE25_I(5'd0);
 reg  [1:0] sl_r    `DE25_I(2'd0);
+`ifdef MISTER_DE25_VIDEO
+// command 0x20's PLL words (sys_top.v's pairs): M, N, C and word 9 bit 15, handed to de25_pclk at the frame's end
+reg  [5:0] pw_a   `DE25_I(6'd0);
+reg [15:0] pw_lo  `DE25_I(16'd0);
+reg [17:0] pf_m   `DE25_I(18'd0);
+reg [17:0] pf_n   `DE25_I(18'd0);
+reg [17:0] pf_c   `DE25_I(18'd0);
+reg        pf_adj `DE25_I(1'b0);
+reg        pf_got `DE25_I(1'b0);
+reg        pf_go  `DE25_I(1'b0);
+wire       pf_busy;
+`endif
 
 always@(posedge clk_sys) begin
 	if(rst_sys) begin
@@ -866,11 +883,13 @@ always@(posedge clk_sys) begin
 		shadowmask_wr <= 0;
 		shadowmask_data <= 0;
 		fb_crc <= 0;
+		{pw_a, pw_lo, pf_m, pf_n, pf_c, pf_adj, pf_got, pf_go} <= 0;
 `endif
 	end
 	else begin
 		coef_wr <= 0;
 `ifdef MISTER_DE25_VIDEO
+		if(pf_go & ~pf_busy) pf_go <= 0;
 		shadowmask_wr <= 0;
 		fb_crc <= {scan_en, FB_EN, FB_FMT}
 				^ FB_WIDTH[7:0]  ^ FB_WIDTH[11:8]
@@ -881,6 +900,9 @@ always@(posedge clk_sys) begin
 		sl_r <= FB_EN ? 2'b00 : scanlines;
 
 		if(~io_uio) begin
+`ifdef MISTER_DE25_VIDEO
+			if(has_cmd && cmd == 'h20 && pf_got) {pf_go, pf_got} <= 2'b10;
+`endif
 			has_cmd <= 0;
 			cmd <= 0;
 			areset <= 0;
@@ -949,7 +971,23 @@ always@(posedge clk_sys) begin
 							7: VBP    <= io_din[11:0];
 						endcase
 					end
-					// words 8+ (the PLL words, lowlat, cfg_done) are accepted and ignored: pll_pix is fixed
+`ifdef MISTER_DE25_VIDEO
+					else begin
+						if(cnt[1:0]==0) pw_a <= io_din[5:0];
+						if(cnt == 8) pf_adj <= io_din[15];
+						if(cnt[1:0]==1) pw_lo <= io_din;
+						if(cnt[1:0]==2) begin
+							case(pw_a)
+								4: pf_m <= {io_din[1:0], pw_lo};
+								3: pf_n <= {io_din[1:0], pw_lo};
+								5: pf_c <= {io_din[1:0], pw_lo};
+								default: ;
+							endcase
+							pf_got <= 1;
+							cnt[2:0] <= 3'b100;
+						end
+					end
+`endif
 				end
 				if(cmd == 'h2F) begin
 					case(cnt[3:0])
@@ -1202,11 +1240,22 @@ localparam [31:0] DE25_CAP_CRAM = 32'd1 << `DE25_CAP_CORE_RAM;
 `else
 localparam [31:0] DE25_CAP_CRAM = 32'd0;
 `endif
+`ifdef MISTER_DE25_SI5332
+localparam [31:0] DE25_CAP_SI = 32'd1 << `DE25_CAP_SI5332;
+`else
+localparam [31:0] DE25_CAP_SI = 32'd0;
+`endif
 localparam [31:0] DE25_CAPS = (32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_DDR) | (32'd1 << `DE25_CAP_HDMI) |
-                              (32'd1 << `DE25_CAP_AUDIO) | (32'd1 << `DE25_CAP_HDMI_CTL) | DE25_CAP_CRAM;
-wire        fbr_rsel = (lw_raddr[20:12] == `DE25_FB_PAGE);
-wire        fbr_wsel = (lw_waddr[20:12] == `DE25_FB_PAGE);
-wire [31:0] fbr_rdata;
+                              (32'd1 << `DE25_CAP_AUDIO) | (32'd1 << `DE25_CAP_HDMI_CTL) | DE25_CAP_CRAM |
+                              (32'd1 << `DE25_CAP_PCLK) | DE25_CAP_SI;
+// page 0x1_3000 (DE25_PCLK_PAGE): de25_pclk's, read in place of the scan-out block's page
+wire        pclk_rsel = (lw_raddr[20:12] == `DE25_PCLK_PAGE);
+wire        pclk_wsel = (lw_waddr[20:12] == `DE25_PCLK_PAGE);
+wire [31:0] pclk_rdata;
+wire        fbr_rsel = (lw_raddr[20:12] == `DE25_FB_PAGE) | pclk_rsel;
+wire        fbr_wsel = (lw_waddr[20:12] == `DE25_FB_PAGE) | pclk_wsel;
+wire [31:0] fbr_rdata, fbr_rdata_fb;
+assign fbr_rdata = pclk_rsel ? pclk_rdata : fbr_rdata_fb;
 wire        fbr_show;
 wire [39:0] fbr_base;
 wire [11:0] fbr_width, fbr_height;
@@ -1235,7 +1284,7 @@ de25_fb_scan #(.SCR_LO(ASCAL_RAMBASE), .SCR_HI(ASCAL_RAMBASE + 3 * ASCAL_RAMSIZE
 (
 	.clk(clk_lw),
 	.rst(rst_lw),
-	.wr(win_write & fbr_wsel),
+	.wr(win_write & fbr_wsel & ~pclk_wsel),
 	.fb_show(fbr_show),
 	.fb_base(fbr_base),
 	.fb_width(fbr_width),
@@ -1268,9 +1317,9 @@ de25_fb_regs fb_regs
 	.clk(clk_lw),
 	.rst(rst_lw),
 	.raddr(lw_raddr),
-	.rdata(fbr_rdata),
+	.rdata(fbr_rdata_fb),
 	.waddr(lw_waddr),
-	.write(win_write & fbr_wsel),
+	.write(win_write & fbr_wsel & ~pclk_wsel),
 	.wdata(lw_wdata),
 	.be(lw_be),
 	.fb_show(fbr_show),
@@ -1288,7 +1337,7 @@ de25_fb_regs fb_regs
 	.ev_rd_err(scan_rd_err),
 	.ev_underrun(1'b0),          // never set here (ascal has no underrun output)
 	.hdmi_ba(hdmi_ba),
-	.hdmi_rewalk(hdmi_rewalk),
+	.hdmi_rewalk(hdmi_rewalk_regs),
 	.hdmi_no_int(hdmi_no_int),
 	.hdmi_no_poll(hdmi_no_poll),
 	.st_hdmi(hdmi_st)
@@ -2040,6 +2089,9 @@ de25_sync_fix sync_v(.clk(clk_vid), .rst(rst_vid), .sync_in(vs_emu), .sync_out(v
 de25_sync_fix sync_h(.clk(clk_vid), .rst(rst_vid), .sync_in(hs_emu), .sync_out(hs_fix));
 
 `ifndef MISTER_DE25_VIDEO
+assign lowlat      = 1'b0;
+assign CAM_I2C_SCL = 1'bz;
+assign CAM_I2C_SDA = 1'bz;
 assign hdmi_tx_vs = vs_fix;
 assign clk_ihdmi  = clk_vid;
 assign ce_hpix    = ce_pix;
@@ -2113,24 +2165,55 @@ end
 	assign fb_stride = 0;
 `endif
 
-// pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh), each on a gated global of V16. The V16 pad routes
-// to two clock loads, gate_br and gate_fab, not a third: pll_ddr (at V16's own IOPLL) takes clk_br, open from user
-// mode, so it runs before the release and through a warm reboot. pll_pix and pll_audio take clk50 (gate_fab): their
-// sites (the bottom edge) are not IOPLLs V16's dedicated path reaches, and gated, they see no reference edge before
-// the release. gate_ddr (de25_clkgate, the shell's gate entity) gives the shared
-// text clk_ddr with no edge before the release, as gate_fab does for the rest of stage 2.
+// pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh). Route A: pll_ddr on clk_br (BF23, open from user
+// mode, so the F2SDRAM port runs before the release), pll_audio on clk50 (BF23, gated), pll_pix alone on V16's pad.
+// gate_ddr (de25_clkgate) gives the shared text clk_ddr with no edge before the release, as gate_fab does for stage 2.
 de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr), .outclk_0(clk_ddr_f), .locked(ddr_locked));
 de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
 `ifdef MISTER_DE25_CASC
-// A third output (de25/core_casc: VCO / D) is the reference of the core's pll: core clock network cascading, pll_pix
-// the upstream. The core gives pix_locked to its IOPLL's permit_cal, which orders the two calibrations.
-wire clk_casc;
-de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
-                         .outclk_2(clk_casc), .locked(pix_locked));
-`else
-de25_pll_pix   pll_pix  (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
-                         .locked(pix_locked));
+// a core clock cascaded from pll_pix would move with every mode change and Si5332 trim (docs/DE25-VIDEO-INTERFACE.md)
+generate if (1) begin : g_casc_refused
+	initial $error("MISTER_DE25_CASC: no core clock may come from pll_pix on route A (de25/core_casc is refused)");
+end endgenerate
+wire clk_casc = 1'b0;
 `endif
+// pll_pix on V16 (ungated: its HVIO site needs a reference from user mode), reconfigured per 0x20 frame by de25_pclk
+wire [8:0] pix_avl_address;
+wire       pix_avl_read, pix_avl_write;
+wire [7:0] pix_avl_writedata, pix_avl_readdata;
+de25_pll_pix   pll_pix  (.refclk(clk_pixref), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
+                         .locked(pix_locked), .core_avl_clk(clk_lw), .core_avl_address(pix_avl_address),
+                         .core_avl_read(pix_avl_read), .core_avl_write(pix_avl_write),
+                         .core_avl_writedata(pix_avl_writedata), .core_avl_readdata(pix_avl_readdata));
+
+// the frame's PLL words cross from clk_sys; de25_pclk runs on clk_lw (docs/DE25-VIDEO-INTERFACE.md)
+wire [54:0] pf_lw;
+wire        pf_v;
+lw_xfer #(.W(55)) pf_xfer(.s_clk(clk_sys), .s_go(pf_go), .s_d({pf_adj, pf_c, pf_n, pf_m}), .s_busy(pf_busy),
+                          .d_clk(clk_lw), .d_q(pf_lw), .d_v(pf_v));
+wire [15:0] lltune;
+wire        lowlat_lw;
+wire        cam_scl_oe, cam_sda_oe;
+`ifdef MISTER_DE25_SI5332
+localparam integer PCLK_SI = 1;
+`else
+localparam integer PCLK_SI = 0;
+`endif
+de25_pclk #(.SI(PCLK_SI), .TX_PS(`DE25_PIX_TX_PS)) pclk
+(
+	.clk(clk_lw), .rst(rst_lw),
+	.f_v(pf_v), .f_m(pf_lw[17:0]), .f_n(pf_lw[35:18]), .f_c(pf_lw[53:36]), .f_adj(pf_lw[54]),
+	.rword(lw_raddr[11:2]), .rdata(pclk_rdata), .wr(win_write & pclk_wsel), .wword(lw_waddr[11:2]), .wdata(lw_wdata),
+	.be(lw_be),
+	.core_avl_address(pix_avl_address), .core_avl_read(pix_avl_read), .core_avl_write(pix_avl_write),
+	.core_avl_writedata(pix_avl_writedata), .core_avl_readdata(pix_avl_readdata), .pix_locked(pix_locked),
+	.clk_pix(clk_hdmi), .locks({ddr_locked, aud_locked, pix_locked}), .i_clk(clk_ihdmi), .lltune(lltune),
+	.scl_pin(CAM_I2C_SCL), .sda_pin(CAM_I2C_SDA), .scl_oe(cam_scl_oe), .sda_oe(cam_sda_oe),
+	.lowlat(lowlat_lw), .rewalk(pclk_rewalk), .led_locked(pclk_led)
+);
+assign CAM_I2C_SCL = cam_scl_oe ? 1'b0 : 1'bz;
+assign CAM_I2C_SDA = cam_sda_oe ? 1'b0 : 1'bz;
+lw_sync lowlat_sync(.clk(clk_sys), .d(lowlat_lw), .q(lowlat));
 `ifdef DE25_LP4B_PINS
 // The memory's controller takes pll_pix's IOPLL, pll_pix takes pll_audio's, and pll_audio goes to an HVIO IOPLL. An
 // IOPLL there locks only on a reference that runs from user mode (de25/CLAUDE.md, Clocks and resets): clk_br. Its
@@ -2423,7 +2506,7 @@ ascal
 	.o_de     (hdmi_de),
 	.o_vbl    (hdmi_vbl),
 	.o_brd    (hdmi_brd),
-	.o_lltune (),
+	.o_lltune (lltune),
 	.htotal   (WIDTH + HFP + HBP + HS[11:0]),
 	.hsstart  (WIDTH + HFP),
 	.hsend    (WIDTH + HFP + HS[11:0]),

@@ -79,7 +79,8 @@ Each term is also explained where it is first used.
 | **clock** | A signal that ticks at a steady rate; every register changes on a tick. MHz = millions of ticks per second; ns = 10⁻⁹ s, ps = 10⁻¹² s. |
 | **PLL, IOPLL** | A circuit that makes a new clock from a reference clock by multiplying and dividing. IOPLL is the Agilex 5's PLL. |
 | **Integer-N** | A PLL whose multiplier is a whole number. The DE25's are Integer-N, so some frequencies are only approximate. docs/DE25_PLL.md explains. |
-| **V16, `CLOCK1_50`** | The board's one fabric clock pin (pin V16) and its signal name. The manual says 50 MHz, Altera's baseline 100 MHz; BOARD: 50 MHz to within 2 % (2026-12-04). |
+| **V16, `CLOCK1_50`** | Pin V16 and its signal name: on route A the pixel PLL's reference alone, trimmed through the Si5332. The manual says 50 MHz, Altera's baseline 100 MHz; BOARD: 50 MHz to within 2 % (2026-12-04). |
+| **BF23, `CLOCK2_50`** | Pin BF23: on route A the shell's clock, the core's `CLK_50M` and every other PLL's reference. 50 MHz (manual), never trimmed. |
 | **clock gate** | A switch on a clock network: closed, the logic behind it sees no tick at all. |
 | **user mode, `ninit_done`** | The FPGA is configured and running ("user mode") when `ninit_done` falls. |
 | **LW bridge** | The HPS's lightweight bus into the fabric. Main reads and writes fabric registers through it. |
@@ -326,10 +327,12 @@ the gitignored `.quartus-run/` on first use; without that stub the licence manag
 
 ## 7. Clocks and resets
 
-**One clock pin.** The fabric has one clock input, `CLOCK1_50` on pin V16. The board manual says 50 MHz; Altera's
-baseline says 100 MHz (BOARD, 2026-12-04: 50 MHz to within 2 %, by U-Boot's `TICKS` check). An image is built for one of
-them, `DE25_REFCLK_MHZ` (default 50): every PLL is generated for it, the SDC constrains V16 at it, and the manifest
-records it. Before releasing the core, Main counts `TICKS` over a known time and refuses an image built for the wrong
+**Two clock pins (route A, [DE25-VIDEO-INTERFACE.md](../docs/DE25-VIDEO-INTERFACE.md)).** `CLOCK2_50` on pin BF23
+clocks the shell, the core's `CLK_50M` and every PLL but the pixel PLL; `CLOCK1_50` on pin V16 is the pixel PLL's
+reference alone, so a Si5332 trim of V16 moves the pixel clock and nothing a core uses. The board manual says 50 MHz;
+Altera's baseline says 100 MHz for V16 (BOARD, 2026-12-04: 50 MHz to within 2 %, by U-Boot's `TICKS` check). An image
+is built for one of them, `DE25_REFCLK_MHZ` (default 50): every PLL is generated for it, the SDC constrains BF23 at it,
+and the manifest records it. Before releasing the core, Main counts `TICKS` over a known time and refuses an image built for the wrong
 frequency.
 
 **Two stages.** Think of the fabric as a small porch and a house behind a locked door:
@@ -375,11 +378,11 @@ relied on either gets one of three things, each a file in its `de25/` directory.
   never locked.
 - **A second rate for that clock** (`de25/vid_alt_mhz`): a second fixed PLL and `de25_clkmux`, a glitch-free
   selector, as the PSX core's NTSC and PAL video clocks. The second PLL needs a site in the qsf.
-- **A closer core clock** (`de25/core_casc`, macro `MISTER_DE25_CASC`): the core's `pll` takes its reference from a
-  third output of `pll_pix`. The PSX core's 33.8688 MHz is 432 ppm slow from 50 MHz and 11.2 ppm slow this way
-  (COMPUTED). One cascade per project, and the core clock then follows the pixel clock.
+- **A closer core clock** (`de25/core_casc`, macro `MISTER_DE25_CASC`): REFUSED on route A, because the core clock
+  would follow every mode change and Si5332 trim of `pll_pix`. The options (a second core PLL on BF23) are in
+  [DE25-VIDEO-INTERFACE.md](../docs/DE25-VIDEO-INTERFACE.md) section 9.
 
-What still runs at V16's own rate: the shell, the LW window, the core's `CLK_50M` (a core that clocks logic from it
+What still runs at BF23's own rate: the shell, the LW window, the core's `CLK_50M` (a core that clocks logic from it
 directly sees 100 MHz in a 100 MHz image), and the key debouncer.
 
 ## 8. The video path

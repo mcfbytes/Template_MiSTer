@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# de25/tools/build.sh's stage-1 check, after the fit: does stage 1 (clk_br, V16 through gate_br: the shell page, the
-# firewall, lw_gp's TICKS, the LW/H2F/F2H interfaces, and gate_fab's enable) meet 10 ns, whatever V16 frequency the
-# image was generated for? An image built for 50 MHz must still answer TICKS on a board whose V16 is 100 MHz, so the
+# de25/tools/build.sh's stage-1 check, after the fit: does stage 1 (clk_br, BF23 through gate_br: the shell page, the
+# firewall, lw_gp's TICKS, the LW/H2F/F2H interfaces, and gate_fab's enable) meet 10 ns, whatever BF23 frequency the
+# image was generated for? An image built for 50 MHz must still answer TICKS on a board whose BF23 is 100 MHz, so the
 # host can measure it and refuse the image; stage 2 never runs there (the host never releases it).
-# It reads the timing analyser's report (<rev>.sta.rpt; else the summary, for the whole V16 domain only) and prints
+# It reads the timing analyser's report (<rev>.sta.rpt; else the summary, for the whole BF23 domain only) and prints
 # one line, PASS or NOT SHOWN, to DST and to stdout. It never fails the build: exit 0 either way (2: no report).
-# V16's clock is the Clocks table's base clock whose target is CLOCK1_50, whatever its name: clk_v16 when de25.sdc
+# BF23's clock is the Clocks table's base clock whose target is CLOCK2_50, whatever its name: clk_bf23 when de25.sdc
 # was read before the IP's SDC files, else the IOPLL base clock that took the pad first (de25.sdc then warns); the
-# line names it when it is not clk_v16. The summary names no targets: there it must be clk_v16.
-#   - V16 constrained at 10 ns or less: PASS, the image is timed at 100 MHz.
-#   - Otherwise each reported setup and recovery path latched by V16's clock is moved to 10 ns by its own relationship
+# line names it when it is not clk_bf23. The summary names no targets: there it must be clk_bf23.
+#   - BF23 constrained at 10 ns or less: PASS, the image is timed at 100 MHz.
+#   - Otherwise each reported setup and recovery path latched by BF23's clock is moved to 10 ns by its own relationship
 #     R (slack - R * (1 - 10 / period): a same-edge path loses period - 10 ns, a half-cycle path half that) and
 #     sorted into stage 1 (its launch clock path runs through gate_br, or through no gate: the pin's own latches)
 #     or stage 2 (through gate_fab or gate_ddr, or another clock). The report lists only the worst N paths of each
@@ -17,7 +17,7 @@
 #     period, still meets 10 ns, no unlisted path can fail. An estimate from the reported slack, not a re-timing:
 #     the clock uncertainty and on-chip variation at 10 ns are not recomputed.
 #   - Missing evidence is NOT SHOWN, never PASS: a listed path without a parsable Launch Clock row, or panels whose
-#     paths include no stage-1 path (stage 1 always has paths into V16's clock).
+#     paths include no stage-1 path (stage 1 always has paths into BF23's clock).
 # usage: python3 -I de25/tools/stage1.py DST STA_RPT [STA_SUMMARY]
 import os
 import re
@@ -44,9 +44,9 @@ def num(s):
         return None
 
 
-def domain_only(text, period, how, clk='clk_v16'):
-    # the Setup and Recovery Summary rows of V16's clock (the timing report's tables, or the summary file's Type/Slack
-    # pairs): the whole V16 domain, both stages
+def domain_only(text, period, how, clk='clk_bf23'):
+    # the Setup and Recovery Summary rows of BF23's clock (the timing report's tables, or the summary file's Type/Slack
+    # pairs): the whole BF23 domain, both stages
     got = {}
     q = re.escape(clk)
     for kind in ('Setup', 'Recovery'):
@@ -66,9 +66,9 @@ def domain_only(text, period, how, clk='clk_v16'):
     if 'Recovery' not in got:
         what += '; no recovery row for %s' % clk
     if moved[worst] >= 0:
-        out('PASS', 'the whole V16 domain (both stages: %s does not separate them) keeps %.3f ns at 10 ns (%s)'
+        out('PASS', 'the whole BF23 domain (both stages: %s does not separate them) keeps %.3f ns at 10 ns (%s)'
             % (how, moved[worst], what))
-    out('NOT SHOWN', 'the whole V16 domain (both stages: %s does not separate them) would be %.3f ns at 10 ns in %s (%s)'
+    out('NOT SHOWN', 'the whole BF23 domain (both stages: %s does not separate them) would be %.3f ns at 10 ns in %s (%s)'
         % (how, moved[worst], worst.lower(), what))
 
 
@@ -78,23 +78,23 @@ if not os.path.exists(rpt):
         if period is None:
             out('NOT SHOWN', 'no %s, and %s names no period' % (rpt, summ))
         if period <= TARGET + 1e-6:
-            out('PASS', 'clk_v16 is constrained at %.3f ns (the image is timed at 100 MHz or faster)' % period)
+            out('PASS', 'clk_bf23 is constrained at %.3f ns (the image is timed at 100 MHz or faster)' % period)
         domain_only(open(summ, errors='replace').read(), period, summ)
     print('build.sh: %s: no %s' % (TAG, rpt))
     sys.exit(2)
 
 text = open(rpt, errors='replace').read()
 # the Clocks table's rows: name ; type ; period ; ... ; targets
-pads = re.findall(r'^;\s*(\S[^;]*?)\s*;\s*Base\s*;\s*([\d.]+)\s*;[^\n]*;\s*\{\s*CLOCK1_50\s*\}\s*;\s*$', text, re.M)
+pads = re.findall(r'^;\s*(\S[^;]*?)\s*;\s*Base\s*;\s*([\d.]+)\s*;[^\n]*;\s*\{\s*CLOCK2_50\s*\}\s*;\s*$', text, re.M)
 if len(pads) != 1:
-    out('NOT SHOWN', '%s has %s base clock on CLOCK1_50 in its Clocks table' % (rpt, 'no' if not pads else 'more than one'))
-V16, period = pads[0][0], float(pads[0][1])
-VQ = re.escape(V16)
-NAMED = V16 if V16 == 'clk_v16' else '%s (not clk_v16: an IP\'s SDC took the pad first)' % V16
+    out('NOT SHOWN', '%s has %s base clock on CLOCK2_50 in its Clocks table' % (rpt, 'no' if not pads else 'more than one'))
+BF23, period = pads[0][0], float(pads[0][1])
+VQ = re.escape(BF23)
+NAMED = BF23 if BF23 == 'clk_bf23' else '%s (not clk_bf23: an IP\'s SDC took the pad first)' % BF23
 if period <= TARGET + 1e-6:
     out('PASS', '%s is constrained at %.3f ns (the image is timed at 100 MHz or faster)' % (NAMED, period))
 
-# the worst-case path panels latched by V16's clock: a Command Info naming -setup or -recovery and -to_clock it,
+# the worst-case path panels latched by BF23's clock: a Command Info naming -setup or -recovery and -to_clock it,
 # then its paths until the next Command Info
 blocks = re.split(r'^; Command Info ;\s*$', text, flags=re.M)[1:]
 paths, panels = [], []
@@ -118,7 +118,7 @@ for b in blocks:
                 % (kind, rpt, p.split()[0] if p.split() else '?', frm.group(1) if frm else '?'))
         if 'gate_fab|' in clk or 'gate_ddr|' in clk:
             stage = 2
-        elif launch.group(1) == V16:
+        elif launch.group(1) == BF23:
             stage = 1   # through gate_br, or the pin itself
         else:
             stage = 2   # launched by another clock: not stage 1's own timing
@@ -133,7 +133,7 @@ for b in blocks:
     panels.append((kind, npaths, int(found.group(1)) if found else len(listed), listed))
 
 if not panels or not any(p[3] for p in panels):
-    domain_only(text, period, rpt + ' (no path panel for %s)' % V16, V16)
+    domain_only(text, period, rpt + ' (no path panel for %s)' % BF23, BF23)
 
 worst1, unseen = None, []
 for kind, npaths, found, listed in panels:
@@ -147,9 +147,9 @@ for kind, npaths, found, listed in panels:
             unseen.append('%s beyond the %d listed (the last at %.3f ns would be %.3f at 10 ns)' %
                           (kind, len(listed), last, bound))
 
-if worst1 is None:   # stage 1 (clk_br) always has paths into V16's clock: none classified is missing evidence
+if worst1 is None:   # stage 1 (clk_br) always has paths into BF23's clock: none classified is missing evidence
     out('NOT SHOWN', 'the %s path panels for %s list %d path(s), none classified as stage 1 (the report\'s format '
-        'may have changed)' % (rpt, V16, sum(len(p[3]) for p in panels)))
+        'may have changed)' % (rpt, BF23, sum(len(p[3]) for p in panels)))
 if worst1[0] < 0:
     out('NOT SHOWN', 'a stage-1 %s path would have %.3f ns at 10 ns (%.3f at %.3f ns, relationship %.3f): from %s'
         % (worst1[3], worst1[0], worst1[1], period, worst1[2], worst1[4]))

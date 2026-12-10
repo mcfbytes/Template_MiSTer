@@ -6,9 +6,8 @@
 # The .ip files it writes are generated (gitignored, never committed: this script is their source); quartus_ipgenerate
 # then generates their RTL.
 #
-# REF_MHZ (default 50): the frequency of V16 (CLOCK1_50), the reference of every PLL the shell adds (pll_ddr, pll_pix
-# and pll_audio) and of a core's `pll`. The board manual says 50; Altera's baseline sets its own PLL for 100. It is
-# the one number to change if the pin is measured otherwise; the clock gate below does not use it.
+# REF_MHZ (default 50): the frequency of BF23 (CLOCK2_50: pll_ddr, pll_audio, a core's `pll`) and of V16 (CLOCK1_50:
+# pll_pix alone, route A). The board manual says 50 for both; pll_pix's counters (M 297, N 5) need 50.
 # CORE_MHZ (default "20", the Template's rtl/pll.v): the core's `pll` outputs, one frequency per outclk, in order. An
 # entry may carry a phase, `F@Pps` (the clock at F MHz, P ps after the others' rising edge, whole ps; the IP takes
 # the nearest step of its VCO): a core's SDRAM_CLK, e.g. "85.909091 85.909091@2909ps" (de25_sdram_clk.sv).
@@ -17,7 +16,8 @@
 # reconfiguration port (the parameters are the baseline's sys_pll.ip's, its src/ip/), ports refclk, rst, outclk_N,
 # locked. Their sites are the qsf's location assignments (Template_DE25.qsf), none in bank 3A; no CLOCK_SPINE.
 #   de25_pll_ddr    100 MHz      clk_ddr: ddr_axi4, the F2SDRAM port, ascal's Avalon side, hps_io's clk_100 slot
-#   de25_pll_pix    148.5 MHz    clk_hdmi: ascal's output, the osd, the ADV7513 pixel bus (fixed: no reconfiguration);
+#   de25_pll_pix    148.5 MHz    clk_hdmi: ascal's output, the osd, the ADV7513 pixel bus; M 297 N 5 C 20, with the
+#                   HVIO reconfiguration port (gui_en_hvio_reconf): de25_pclk sets M/N/C per 0x20 frame;
 #                   + 148.5 at PIX_TX_PS: HDMI_TX_CLK, forwarded from the PLL (not a LUT inversion of clk_hdmi)
 #   de25_pll_audio  24.576 MHz   clk_audio: audio_out, ddr_svc, the ADV7513's MCLK; Integer-N from 50 MHz cannot make
 #                                it exactly, so the IP's actual frequency (its .ip, gui_actual_output_clock_frequency0)
@@ -55,14 +55,10 @@
 #                                the two, so clkselect may be asynchronous and no runt pulse reaches the core; the
 #                                IP builds this from a few registers and gates ahead of the clock-control block
 #
-# PIX_TX_PS: HDMI_TX_CLK's phase, ps after clk_hdmi's rising edge, a TIME, so every REF_MHZ gets the same one; the
-# IP takes the nearest step of its VCO (2970 MHz at a 50 MHz reference: 1/8 VCO period = 42.09 ps). 3367 (180
-# degrees) + 1641 (39 steps): 119 steps = 5008.4 ps = 267.75 degrees. 180 degrees put the ADV7513's edge 1.78 ns
-# before the middle of the pixel bus's window at the pins (compile 3, worst of all corners: setup -0.531, hold +3.038 ns);
-# the later edge is limited to 180 degrees + 0.8..1.7 ns, which de25/tools/lint-a5.sh (T) checks, here and in a fit.
-# One figure for pll_pix's two sites: IOPLL_X63_Y0_N84, and N0 in a project whose fabric memory takes N84 (there
-# 4840 ps, the figure until 2026-12-06, missed setup by 0.018 ns).
-PIX_TX_PS=5008
+# PIX_TX_PS: HDMI_TX_CLK's phase, ps after clk_hdmi's rising edge, a TIME, kept in every mode (de25_pll_seq rounds it
+# up to the VCO's 1/8 step); route A's site IOPLL_X106_Y53_N346 needs 5400..6000 (lint-a5.sh (T); docs/DE25-VIDEO-INTERFACE.md).
+# 5555 = 16.5 VCO periods at 2970 MHz; it must equal de25_map.vh's DE25_PIX_TX_PS.
+PIX_TX_PS=5555
 set -eu
 prog=${0##*/}
 REF_MHZ=${1:-50}
@@ -144,21 +140,15 @@ mkpll_adv() {
 	[ -f "de25/ip/$name.ip" ] || { echo "$prog: ip-deploy wrote no de25/ip/$name.ip" >&2; exit 1; }
 	echo "$prog: de25/ip/$name.ip written (reference $ref MHz, M $m, N $nn, C $cs)"
 }
-if [ -s de25/core_casc ]; then
-	[ ! -e de25/core_mhz ] || { echo "$prog: de25/core_casc and de25/core_mhz both exist: the core's pll has one of them" >&2; exit 1; }
-	[ "$REF_MHZ" = 50 ] || { echo "$prog: de25/core_casc needs a 50 MHz reference (pll_pix's VCO at 2970 MHz)" >&2; exit 1; }
-	read -r casc_d casc_m casc_n casc_cs < de25/core_casc
-	case $casc_d in ''|*[!0-9]*) echo "$prog: de25/core_casc is not 'D M N C0[@Pps] C1 ...'" >&2; exit 1;; esac
-	[ -n "$casc_cs" ] || { echo "$prog: de25/core_casc names no output counter" >&2; exit 1; }
-	casc_ref=$(awk -v d="$casc_d" 'BEGIN { printf "%.6f", 2970 / d }')
-	mkpll_adv de25_pll_pix 50 297 5 "20 20@${PIX_TX_PS}ps $casc_d" --component-parameter=gui_enable_upstream_out_clk=true
-	freqs=24.576;    mkpll de25_pll_audio
-	mkpll_adv de25_pll_core "$casc_ref" "$casc_m" "$casc_n" "$casc_cs" --component-parameter=gui_enable_permit_cal=true
-else
-freqs="148.5 148.5@${PIX_TX_PS}ps"; mkpll de25_pll_pix
+# route A: no core clock may come from pll_pix, which every mode change and Si5332 trim moves (the framework rule)
+if [ -e de25/core_casc ]; then
+	echo "$prog: de25/core_casc is refused on route A: a core clock would follow pll_pix (docs/DE25-VIDEO-INTERFACE.md, core ports)" >&2
+	exit 1
+fi
+[ "$REF_MHZ" = 50 ] || { echo "$prog: pll_pix's counters (M 297, N 5) need a 50 MHz V16" >&2; exit 1; }
+mkpll_adv de25_pll_pix 50 297 5 "20 20@${PIX_TX_PS}ps" --component-parameter=gui_en_hvio_reconf=true
 freqs=24.576;    mkpll de25_pll_audio
 freqs=$CORE_MHZ; mkpll de25_pll_core
-fi
 # a core's second PLL, when it has a clock no output of de25_pll_core can make (one VCO): de25/vid_mhz, a list as
 # CORE_MHZ, read here (build.sh passes only CORE_MHZ). At an HVIO site it takes emu's PLL_REFCLK and PLL_REFRST
 # (sys/emu_ports.vh), and the core gates its outputs until CLK_50M runs (the PSX core's de25/rtl/pll2.sv).

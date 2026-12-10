@@ -82,6 +82,9 @@
 `define DE25_CAP_HDMI_CTL       4
 `define DE25_CAP_CORE_RAM       5
 `define DE25_CAP_CORE_RAM_CPU   6
+// PCLK: the page DE25_PCLK_PAGE (route A's pll_pix, vsync_adjust=2); SI5332: its Si5332 words (docs/DE25-VIDEO-INTERFACE.md)
+`define DE25_CAP_PCLK           7
+`define DE25_CAP_SI5332         8
 
 // SHELL_STAT bits: {27'd0, cram_fail, cram_ready, released, ddr_idle, 1'b0}; released is RELEASE as stage 2 sees
 // it, never the gate enable. CRAM_READY: the fabric-side memory serves (calibrated, the fabric released). CRAM_FAIL:
@@ -113,6 +116,13 @@
 // the scan-out block's page, LW 0x1_2000 (DESIGN.md 2.6; sys/de25/de25_fb_regs.sv), decoded by sys_top_de25
 `define DE25_FB_BASE            21'h01_2000
 `define DE25_FB_PAGE            9'h012
+// route A's pixel clock page, LW 0x1_3000 (sys/de25/de25_pclk.sv), with the video macro
+`define DE25_PCLK_BASE          21'h01_3000
+`define DE25_PCLK_PAGE          9'h013
+// HDMI_TX_CLK's delay after clk_hdmi, ps, in every mode: make-ip.sh's PIX_TX_PS (lint-a5.sh (T) checks they agree)
+`ifndef DE25_PIX_TX_PS
+`define DE25_PIX_TX_PS          5555
+`endif
 // bench (MISTER_DE25_LP4B_PROBE): de25_lp4b_probe's page
 `define DE25_LP4B_PAGE          9'h014
 
