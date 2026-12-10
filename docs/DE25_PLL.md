@@ -59,10 +59,12 @@ framework, and still hold for it. The board itself offers more: its clock chip's
 drives only OUT0, which is V16, and a bank switch moves it live in 0.0048 ppm steps (COMPUTED). BOARD (2026-12-09,
 probe v3, branch `de25-i2c-probe`): V16 trimmed to ±10, ±100 and ±1000 ppm and back to exactly 0, counted against
 BF23 (`CLOCK2_50`) to 0.06 ppm, with `pll_pix`, `pll_audio` and `pll_ddr` locked throughout. BF23 and DJ35
-(`CLOCK0_50`) come from an integer divider and cannot be trimmed live. Route A would give V16 to `pll_pix` alone,
-ungated at `IOPLL_X106_Y53_N346`, and move the shell, the core PLL, `pll_ddr` and `pll_audio` to BF23; that fits and
-meets timing, and PSX with LPDDR4B fits at 9 of 11 PLLs (COMPILE, 2026-12-09). Nothing of route A has run on a
-board. Detail: [DE25-SI5332.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332.md)
+(`CLOCK0_50`) come from an integer divider and cannot be trimmed live. Route A gives V16 to `pll_pix` alone,
+ungated at `IOPLL_X106_Y53_N346`, and moves the shell, the core PLL, `pll_ddr` and `pll_audio` to BF23
+(DE25-VIDEO-INTERFACE.md). COMPILE (2026-12-10): the Template, PSX with LPDDR4B (9 of 11 PLLs) and MemTest (7 of
+11) fit and meet timing. BOARD (2026-12-10, the Template's image, unattended): `pll_pix` locks from boot, five video
+modes are each within 0.05 ppm, four out-of-range settings are refused with the clock kept, and the fallback with
+the I2C master off works. `vsync_adjust=2` is not yet shown, and no core has run on route A. Detail: [DE25-SI5332.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332.md)
 and [DE25-CLOCKS-INVENTORY.md](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-CLOCKS-INVENTORY.md)
 on that branch; for the pixel clock, DE25-PIXEL-CLOCK.md 5.12.
 
@@ -220,16 +222,17 @@ What the tool requires, each found by a failed compile (PSX, 2026-12-06):
 So both ends need an IO96B site, and bank 2A has three. With the fabric-side LPDDR4 the memory's controller holds
 `IOPLL_X63_Y0_N84`, `pll_up` takes `IOPLL_X63_Y0_N0` and the core's `pll` `IOPLL_X63_Y0_N91`: **one cascade per
 project**. `pll_audio` is then at an HVIO site on `clk_br`, where the memory's configuration already puts it. A
-project without the memory keeps `pll_audio` at `IOPLL_X63_Y0_N0` and has `IOPLL_X63_Y0_N84` for `pll_up` (not
-built).
+project without the memory keeps `pll_audio` at `IOPLL_X63_Y0_N0` and has `IOPLL_X63_Y0_N84` for `pll_up`
+(MemTest).
 
 COMPILE (PSX on route A with the fabric-side LPDDR4 and the Si5332 block, 2026-12-10): `pll_up` at
 `IOPLL_X63_Y0_N0` gives 52,105,263 Hz, and the core's IOPLL at `IOPLL_X63_Y0_N91` gives 33,868,420, 67,736,841 and
 101,605,262 Hz with the fourth output at 4921 ps. Those are the figures of the `de25-psx-20261206` release's fit
-report. The fit uses 9 of 11 PLLs and meets timing. BOARD: nothing of `de25/core_up` has run. The `pll_pix`
-cascade it replaces ran on the board (2026-12-06 and 12-07): MemTest on the cascaded 101.605 MHz clock without an
-error (2 minutes; 40 passes in 3 minutes the next day), and the PSX core boots a game with picture and sound and
-takes a savestate.
+report. The fit uses 9 of 11 PLLs and meets timing. MemTest, without the memory (2026-12-10): `pll_up` at
+`IOPLL_X63_Y0_N84` and 101,605,262 Hz at 0 and 4921 ps, its release's figures; 7 of 11 PLLs, timing met.
+BOARD: nothing of `de25/core_up` has run. The `pll_pix` cascade it replaces ran on the board (2026-12-06 and
+12-07): MemTest on the cascaded 101.605 MHz clock without an error (2 minutes; 40 passes in 3 minutes the next day),
+and the PSX core boots a game with picture and sound and takes a savestate.
 
 ### 2.5 What is not offered
 
