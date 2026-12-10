@@ -108,18 +108,24 @@ function automatic integer live_i; live_i = {si.regs[si.live_b() ? 8'h5A : 8'h4E
 function automatic integer live_r; live_r = {si.regs[(si.live_b() ? 8'h5A : 8'h4E) + 2][6:0], si.regs[(si.live_b() ? 8'h5A : 8'h4E) + 3]}; endfunction
 `endif
 
-// the loop until it reports lock, or `lim` output frames
+// the loop until it tracks (rate within 15 ppm of the core's, phase within 1/1024 of osize) or locks, or `lim` frames;
+// the lock bit (phase within 1/2^18) needs the DE10's frame scale: vadj_tb
 integer nf, upd0;
+function automatic bit tracks(input [31:0] v, input [31:0] x);
+	real p;
+	p = (1.0 - $itor(x) / 209708800.0) * 1e6;
+	tracks = v[12:8] >= 5'd10 && p > -PPM_IN - 15.0 && p < -PPM_IN + 15.0;
+endfunction
 task converge(input integer lim, output integer took);
 	integer n0;
 begin
 	n0 = n_ofr; took = -1;
 	while (n_ofr < n0 + lim && took < 0) begin
 		frames(4); rd(10'd20, v); rd(10'd24, x);
-		if (v[30] && took < 0) took = n_ofr - n0;
+		if ((v[30] || tracks(v, x)) && took < 0) took = n_ofr - n0;
 	end
 	rd(10'd22, st);
-	$display("  loop: %0s after %0d frames, VADJ_STAT 0x%h, X %0d (%0.1f ppm), udiff %0d", took >= 0 ? "locked" : "NOT locked",
+	$display("  loop: %0s after %0d frames, VADJ_STAT 0x%h, X %0d (%0.1f ppm), udiff %0d", took >= 0 ? (v[30] ? "locked" : "tracking") : "NOT tracking",
 	         n_ofr - n0, v, x, (1.0 - $itor(x) / 209708800.0) * 1e6, $signed(st));
 end
 endtask
@@ -164,11 +170,11 @@ initial begin
 	check(st[18:16] == 3 && st[3] && st[4] && !st[5] && lowlat, $sformatf("vsync_adjust=2 on the same mode: no rewrite, low lag: STATUS 0x%h", st));
  `ifdef SC_A
 	converge(400, took);
-	check(took >= 0, "the loop locks");
+	check(took >= 0, "the loop tracks the core");
 	frames(40); rd(10'd20, v); rd(10'd24, x);
 	per = (1.0 - $itor(x) / 209708800.0) * 1e6;
-	check(v[30] && per > -PPM_IN - 15.0 && per < -PPM_IN + 15.0,
-	      $sformatf("held for 40 frames at %0.1f ppm (the core is %0.1f): VADJ 0x%h", per, -PPM_IN, v));
+	check((v[30] || tracks(v, x)) && per > -PPM_IN - 15.0 && per < -PPM_IN + 15.0,
+	      $sformatf("still tracking 40 frames on at %0.1f ppm (the core is %0.1f): VADJ 0x%h", per, -PPM_IN, v));
 	check(live_i() * 32767 + live_r() - $signed(x) < 32767 * 2 && $signed(x) - (live_i() * 32767 + live_r()) < 32767 * 2,
 	      $sformatf("the chip follows the goal: live %0d/%0d", live_i(), live_r()));
 	model_clean;
@@ -191,7 +197,7 @@ initial begin
 	check(st[2] && st[18:16] == 2 && x[12] && lk && v[31] && lowlat && pll.ct(pll.r[23]) == 40,
 	      $sformatf("M 321 refused, 74.25 kept, loop on: STATUS 0x%h VADJ 0x%h SEQ 0x%h", st, v, x));
 	converge(400, took);
-	check(took >= 0, "the loop locks after the toggles");
+	check(took >= 0, "the loop tracks after the toggles");
 	model_clean;
  `elsif SC_OFF
 	frames(24); rd(10'd24, x);

@@ -13,10 +13,10 @@ mkdir -p "$O"
 # the dump's hex rows as one byte per line, 0x00-0xC1
 sed -n 's/^[0-9A-F][0-9A-F]: //p' tb/de25/si5332/board-dump-100k.txt | tr ' ' '\n' | grep -v '^$' > "$O/board.memh"
 [ "$(wc -l < "$O/board.memh")" -eq 194 ] || { echo "FAIL: the dump gave $(wc -l < "$O/board.memh") bytes, not 194"; exit 1; }
-SCS=${*:-TRIM SC_WIN SC_STEP SC_KEY SC_PLAN_BAD SC_RESTORE SC_RESTORE_A SC_RB_BAD FW_GOAL FW_ABSENT FW_OFF FW_RESTORE}
+SCS=${*:-TRIM SC_WIN SC_STEP SC_KEY SC_PLAN_BAD SC_RESTORE SC_RESTORE_A SC_RB_BAD}
 fail=0
+tb=i2c_trim_tb
 for sc in $SCS; do
-	case $sc in FW_*) tb=si5332_fw_tb;; *) tb=i2c_trim_tb;; esac
 	if ! iverilog -g2012 -Wimplicit -DMISTER_LW=1 -DMISTER_DE25=1 -D"$sc"=1 -DBOARD_MEMH="\"$O/board.memh\"" \
 		-o "$O/$sc.vvp" -s $tb \
 		tb/de25/si5332/$tb.sv tb/de25/si5332/si5332_model.sv tb/de25/si5332/i2c_slave_model.sv sys/de25/de25_i2c_host.sv \

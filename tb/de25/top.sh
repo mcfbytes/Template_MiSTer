@@ -51,7 +51,7 @@ fi
 
 if [ -z "${DE25_TB_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]'; then
 	[ -n "${DE25_TB_IMAGE:-}" ] || { echo "tb/de25/top.sh: needs Icarus Verilog >= 12, or DE25_TB_IMAGE" >&2; exit 2; }
-	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -e DE25_TB_JOBS="${DE25_TB_JOBS:-4}" \
+	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -e DE25_TB_JOBS="${DE25_TB_JOBS:-4}" -e DE25_TB_RUNS="${DE25_TB_RUNS:-}" \
 		-v "$PWD:/w" -w /w "$DE25_TB_IMAGE" sh tb/de25/top.sh $ARM
 fi
 

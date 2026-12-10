@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Route A's pixel clock: the pll_pix sequencer and the vsync_adjust=2 loop (tb/de25/pclk/), in Icarus Verilog.
+# vadj takes about 40 minutes and pclk_A/TOGGLE about 10 each; run several at once, one bench per call.
 # usage: tb/de25/pclk.sh [bench...]    env: DE25_TB_IMAGE (default de25-tb-iv:local) without iverilog
 set -eu
 cd "$(dirname "$0")/../.."
@@ -11,9 +12,10 @@ if [ -z "${DE25_TB_INNER:-}" ] && ! command -v iverilog >/dev/null; then
 fi
 mkdir -p "$O"
 fail=0
-for b in ${*:-pll_seq pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF}; do
+for b in ${*:-pll_seq vadj pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF}; do
 	tb=${b%%_*}_tb; sc=${b#*_}; [ "$sc" = "$b" ] && sc=NONE
 	case $tb in
+		vadj_tb) src="tb/de25/pclk/vadj_tb.sv sys/de25/de25_vadj.sv";;
 		pll_tb) tb=pll_seq_tb; src="tb/de25/pclk/pll_seq_tb.sv tb/de25/pclk/iopll_avl_model.sv sys/de25/de25_pll_seq.sv";;
 		pclk_tb) src="tb/de25/pclk/pclk_tb.sv tb/de25/pclk/iopll_avl_model.sv tb/de25/si5332/si5332_model.sv
 			tb/de25/si5332/i2c_slave_model.sv sys/de25/de25_pclk.sv sys/de25/de25_pll_seq.sv sys/de25/de25_vadj.sv

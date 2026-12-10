@@ -190,6 +190,18 @@ Differences from the DE10, all deliberate:
 The loop runs only while the last frame asked for it, the Si5332 is usable, `pll_pix` is idle and locked, and no
 new frame is in progress.
 
+**Lock and tracking.** VADJ_STAT bit 30 is the DE10's lock rule unchanged: both the rate search and the phase search
+at 1/2^18 of two output frames or better (about 6 clocks of `clk_lw` at 60 Hz). The rate is held well before that:
+VADJ_STAT bits 13:8 (the phase search's exponent) rising past 10 with X steady means the loop is tracking. The
+simulation (`tb/de25/pclk.sh vadj`) runs the loop at the DE10's frame scale with V16 following X at once; the
+system benches (`pclk_A`, `pclk_TOGGLE`) run it through the I2C host and the chip model at frames 5 times shorter,
+where the 1-clock measurement is 5 times coarser and the lock bit is out of reach, so they check tracking (rate within
+15 ppm of the core's, phase within 1/1024 of two frames). In `vadj`, a core 300 ppm fast first locks after 291
+frames (4.9 s at 60 Hz). The bit then comes and goes for a while: the rate search's last steps are 2^-22 of X (0.24 ppm
+every 8 frames) while the phase rule wants 6 clocks, and the DE10's loop has the same steps, the same rule and the same
+50 MHz counter. How long the lock takes on the board, with the I2C transactions' latency inside the phase steps, is a
+board measurement (test plan item 5).
+
 ## 6. The Si5332
 
 Built with the macro `MISTER_DE25_SI5332` (on in `Template_DE25.qsf`). SHELL_CAPS bit 8 says it is built. Without
@@ -318,5 +330,13 @@ covers:
   setting at or below 148.5 MHz whose step outweighs its own T − 6734 ps by more than that).
 - **Crossings** into and out of `clk_hdmi` are asynchronous clock groups and `lw_cdc` cells: frequency-independent.
 
-The extra STA points (a pixel clock compiled at 74.25 MHz, and one at VCO 600 MHz) are in the build archive's
-manifest (`/mnt/source/de25-bench/fw-routea-*/`). They confirm the rule at those points.
+Two extra fits compiled `pll_pix` at other settings, with C1 at the phase the sequencer derives for them, and confirm
+the rule (worst slack, ns, all corners):
+
+| compiled pll_pix | VCO | C1 | hdmi_tx_clk setup | hdmi_tx_clk hold | pll_pix setup |
+|---|---|---|---|---|---|
+| 297/5/20, 148.5 MHz (the image) | 2970 | 5556 ps | 0.415 | 0.490 | 1.317 |
+| 64/1/32, 100 MHz | 3200 | 5586 ps | 0.445 | 3.720 | 4.206 |
+| 12/1/24, 25 MHz | 600 | 5625 ps | 0.424 | 33.561 | 33.959 |
+
+Setup at the pins stays within 30 ps whatever the mode; hold grows with the period.
