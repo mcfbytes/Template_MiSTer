@@ -191,13 +191,15 @@ an IO96B site in the qsf. The core's `pll` takes `PLL_UPCLK` as its reference an
 `lint-a5.sh` (U) checks that the file, the macro and the IP line go together and, after a fit, that `pll_up` sits at
 an IO96B site.
 
-The PSX core's `297 5 57 39 1 60 30 20 20@4921ps` (COMPUTED): 50 × 297 ÷ 5 = 2970 MHz; ÷ 57 = 52.105263 MHz; × 39 =
-2032.105 MHz; ÷ 60, 30 and 20 = 33.868421, 67.736842 and 101.605263 MHz. The 1:2:3 ratios are exact and the clocks
-are 11.2 ppm below the DE10's. These are the counters of the `de25-psx-20261206` release, which took the same
-52.105263 MHz from a third output of `pll_pix` (`de25/core_casc`, refused since route A): the core's IOPLL is
+The PSX core's first line, `297 5 57 39 1 60 30 20 20@4921ps` (COMPUTED): 50 × 297 ÷ 5 = 2970 MHz; ÷ 57 = 52.105263
+MHz; × 39 = 2032.105 MHz; ÷ 60, 30 and 20 = 33.868421, 67.736842 and 101.605263 MHz. The 1:2:3 ratios are exact and
+the clocks are 11.2 ppm below the DE10's. These are the counters of the `de25-psx-20261206` release, which took the
+same 52.105263 MHz from a third output of `pll_pix` (`de25/core_casc`, refused since route A): the core's IOPLL is
 generated with the same parameters, at the same site, behind an upstream at the same site.
 
-With `pll_up`'s VCO free, closer sets exist, and `pll-search.py --up` lists them (COMPUTED; none has run on a board):
+With `pll_up`'s VCO free, closer sets exist, and `pll-search.py --up` lists them (COMPUTED). The PSX core takes the
+third (MEASURED 2026-12-15, one board: `clk_1x` counted against BF23 in two runs of 512 windows reads 33.868802 MHz,
+within 0.01 ppm of the counters, and neither PLL lost lock). The second and fourth have not run on a board:
 
 | `de25/core_up` | `pll_up` | core IOPLL | PSX `clk_1x` |
 |---|---|---|---|
@@ -254,10 +256,10 @@ makes the frequency; from `core_mhz` the IP may pick an equal one (the PAL PLL i
 | NES `clk85` | 85.909088 (the DE10 IP's figure for 945 ÷ 11) | 85.909091 | 189 / 5 / 22 | 0 against 945 ÷ 11 |
 | MemTest video | 27 | 27 | 297 / 5 / 110 | 0 |
 | PSX `clk_1x`, one PLL | 33.8688 | 33.854167 | 195 / 4 / 72 | −432 ppm; the next best is +593 ppm |
-| PSX `clk_1x`, cascaded | 33.8688 | 33.868421 | 39 / 1 / 60 on `pll_up`'s 2970 ÷ 57 | −11.2 ppm; closer sets in section 2.4 |
+| PSX `clk_1x`, cascaded | 33.8688 | 33.868802 | 79 / 1 / 66 on `pll_up`'s 3112.5 ÷ 110 | +0.05 ppm; the sets are in section 2.4 |
 | PSX `clk_vid`, NTSC | 53.693175 | 53.693182 | 189 / 4 / 44 | +0.13 ppm |
 | PSX `clk_vid`, PAL | 53.203425 | 53.205128 | 83 / 2 / 39 | +32.0 ppm; the next best is −64 ppm |
-| PSX and MemTest SDRAM clock | 101.6064 | 101.605263 | the cascade's ÷ 20 | −11.2 ppm |
+| PSX and MemTest SDRAM clock | 101.6064 | 101.606405 | the cascade's ÷ 22 | +0.05 ppm |
 
 The PSX rows keep the 1:2:3 ratios exact, which the core needs: it passes signals between those clocks at their
 coincident edges. One PLL making the PSX core's four clocks and its video clock together would be 1765 and 1498 ppm
@@ -381,8 +383,8 @@ So, with Main's behaviour as `video.cpp` has it on the DE10 (DE25-PIXEL-CLOCK.md
 - With the fabric-side LPDDR4, `pll_audio` moves to an HVIO site and takes `pll_ddr`'s reference. BOARD
   (2026-12-06): on `CLK_50M` there, its domain never left reset: no ADV7513 set-up and no I2S, behind a picture
   that looked right (docs/DE25.md, "A second DDR port").
-- A core's own sound follows the core's clock, not `pll_audio`: PSX 11.2 ppm low with the cascade, 432 ppm low
-  without (COMPUTED). Neither is audible as pitch.
+- A core's own sound follows the core's clock, not `pll_audio`: PSX 0.05 ppm high with its `de25/core_up` line,
+  432 ppm low from one PLL (COMPUTED). Neither is audible as pitch.
 
 ### 5.4 The SDRAM clock's phase
 

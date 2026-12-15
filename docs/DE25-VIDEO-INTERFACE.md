@@ -309,8 +309,8 @@ Concretely:
 A core that needs a frequency one Integer-N PLL cannot reach from 50 MHz (the PSX core's 33.8688 MHz, −432 ppm from
 50 MHz) used `core_casc` before. On route A it writes **`de25/core_up`**: the framework builds a second IOPLL,
 `pll_up`, on `clk50` (BF23) at an IO96B site, and the core's `pll` is cascaded from it through emu's `PLL_UPCLK` and
-`PLL_UPLOCKED` (macro `MISTER_DE25_UP`). The PSX core's line, `297 5 57 39 1 60 30 20 20@4921ps`, gives the
-−11.2 ppm of its `pll_pix` cascade with the same core IOPLL, and nothing of it follows `pll_pix` or V16. The file's
+`PLL_UPLOCKED` (macro `MISTER_DE25_UP`). The PSX core's line, `249 4 110 79 1 66 33 22 22@4921ps`, puts its
+clocks 0.05 ppm above the DE10's (its `pll_pix` cascade gave −11.2 ppm), and nothing of it follows `pll_pix` or V16. The file's
 form, the sites and the closer counter sets are in [DE25_PLL.md](DE25_PLL.md) section 2.4.
 
 ## 10. Timing across the mode range
