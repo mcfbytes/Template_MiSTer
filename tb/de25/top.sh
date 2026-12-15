@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The DE25-Nano top-level arm (tb/de25/top_tb.sv): de25_top with the Template's emu against a bench HPS.
 #   x50   the bridge clock at 50 MHz, the shell's registers and every reset cell starting at X (DE25_TB_XSTART)
-#   x100  the same at 100 MHz (CLOCK1_50's frequency is unmeasured: 50 by the board manual, 100 by Altera's baseline)
+#   x100  the same at 100 MHz (the clocks are 50 MHz by the board manual; Altera's baseline says 100)
 #   z50   50 MHz with the reset cells and the stage-2 gate's enable starting at 0 (DE25_TB_RS0), the rest at X:
 #         with x50, no reset rests on a flop's power-up value while its clock is stopped
 #   i50   50 MHz with the declaration initial values, as Quartus builds it
@@ -24,8 +24,8 @@
 #   e     tb/de25/same16754.sh: osd.v and audio_out.sv, with MISTER_DE25 and without, give the same outputs on every
 #         clock (Warning 16754's sites moved out of their always blocks); Icarus's own warning for the construct is
 #         absent from the DE25 build's text
-#   lint  verilator --lint-only -Wall over the same design, without and with the video macro, and with o100's OCRAM
-#         tiers: any %Error, and any implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus
+#   lint  verilator --lint-only -Wall over the same design, without and with the video macro, with o100's OCRAM
+#         tiers, and with MISTER_DE25_UP (pll_up and emu's two ports): any %Error, and any implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus
 #         implicit-net warning
 #   F     (tb/de25/top.sh F) fault injection: each mutant of tb/de25/top_faults.txt is built into a scratch copy of
 #         the tree and its run must FAIL; a mutation that does not change its file fails the arm too; DE25_TB_JOBS
@@ -51,7 +51,7 @@ fi
 
 if [ -z "${DE25_TB_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]'; then
 	[ -n "${DE25_TB_IMAGE:-}" ] || { echo "tb/de25/top.sh: needs Icarus Verilog >= 12, or DE25_TB_IMAGE" >&2; exit 2; }
-	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -e DE25_TB_JOBS="${DE25_TB_JOBS:-4}" \
+	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -e DE25_TB_JOBS="${DE25_TB_JOBS:-4}" -e DE25_TB_RUNS="${DE25_TB_RUNS:-}" \
 		-v "$PWD:/w" -w /w "$DE25_TB_IMAGE" sh tb/de25/top.sh $ARM
 fi
 
@@ -170,7 +170,7 @@ SRC="tb/de25/top_tb.sv tb/de25/hps_subsys_bfm.sv tb/de25/de25_stubs.sv de25/de25
 TXPS=$(sed -n 's/^PIX_TX_PS=\([0-9][0-9]*\)$/\1/p' de25/ip/make-ip.sh)
 [ "$(echo "$TXPS" | wc -w)" = 1 ] || { echo "tb/de25/top.sh: no single PIX_TX_PS in de25/ip/make-ip.sh" >&2; exit 2; }
 DEFS="-DMISTER_DE25=1 -DMISTER_LW=1 -DMISTER_LW_PAD=1 -DMISTER_LW_EVT=1 -DDE25_PIX_TX_PS=$TXPS"
-VIDEO="-DMISTER_DE25_VIDEO=1"
+VIDEO="-DMISTER_DE25_VIDEO=1 -DMISTER_DE25_SI5332=1"
 # the OCRAM arms: the mailbox floor and its OSD tier (o50), and every tier the Template's hps_io takes beside the LW
 # PAD and EVT blocks (o100: SECTOR on slot 2, the mount slots, the download player with UIO); a short poll period
 OCRAM="-DMISTER_OCRAM=1 -DMISTER_OCRAM_OSD=1 -DMISTER_OCRAM_POLL=8"
@@ -179,6 +179,8 @@ OSRC="sys/de25/de25_f2h_ocram.sv sys/hps_ocram_master.sv sys/ocram_axi.sv sys/oc
  sys/hps_ocram_rx.sv sys/ocram_xing.sv sys/ocram_ring_rd.sv sys/ocram_bind.sv sys/ocram_mnt_wr.sv sys/ocram_osd_wr.sv
  sys/ocram_blk_req.sv"
 VSRC="sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/scanlines.v sys/shadowmask.sv
+ sys/de25/de25_pclk.sv sys/de25/de25_pll_seq.sv sys/de25/de25_vadj.sv sys/de25/de25_i2c_host.sv
+ sys/de25/de25_i2c_guard.sv sys/de25/de25_i2c_tguard.sv sys/de25/de25_fcount.sv
  $O/osd_tb.v sys/math.sv $O/ddr_svc_tb.sv tb/de25/audio_out_stub.sv
  $O/ascal_wrap.sv $O/ascal_nl.v"
 # sys/ddr_svc.sv assigns its output ram_bcnt in an always block, which Quartus takes and Icarus does not: the bench
@@ -341,8 +343,9 @@ DE25_TB_INNER=1 sh tb/de25/hdmi.sh || fail=1
 DE25_TB_INNER=1 sh tb/de25/same16754.sh || fail=1
 
 if command -v verilator >/dev/null; then
-	for v in plain video ocram; do
+	for v in plain video ocram up; do
 		vd=; vs=; [ $v = video ] && { vd=$VIDEO; vs=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|"); }
+		[ $v = up ] && { vd="$VIDEO -DMISTER_DE25_UP=1"; vs=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|"); }
 		[ $v = ocram ] && { vd="$VIDEO $OCRAM_ALL"; vs="$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|") $OSRC"; }
 		# shellcheck disable=SC2086
 		verilator --lint-only --no-timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \

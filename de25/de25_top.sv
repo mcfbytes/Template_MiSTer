@@ -24,19 +24,21 @@
 // - The EMIF and HPS I/O pins pass straight through under the baseline's own port names: the baseline's pin and
 //   I/O assignments (de25/baseline_hps.tcl) apply to them unchanged.
 // - The fabric is released in two stages (DESIGN.md 2.2). Stage 1, the SHELL (sys_top_de25's firewall, the
-//   hps2fpga answer-all, lw_gp's bridge side; the f2h/f2s keep registers here): clk_br, V16 through gate_br, enabled
+//   hps2fpga answer-all, lw_gp's bridge side; the f2h/f2s keep registers here): clk_br, BF23 through gate_br, enabled
 //   by ~ninit_done itself. Stage 2, the FABRIC (everything else: the LW window and blocks, the scan-out block,
-//   sys_top_de25's own logic, the shared sys/ modules, emu and its clocks): clk_fab, V16 through gate_fab, enabled
+//   sys_top_de25's own logic, the shared sys/ modules, emu and its clocks): clk_fab, BF23 through gate_fab, enabled
 //   by fab_clk_en & ~ninit_done. fab_clk_en is set by the first store to FABRIC_CTRL.RELEASE and cleared only by
 //   ninit_done, asynchronously. clk_fab is two nets of one clock: clk_lw (the window's bridge side) and clk50 (the
-//   core's CLK_50M, the reference of its pll, pll_pix and pll_audio). Before the release no stage-2 register sees a
-//   clock edge; the shell answers, every address outside its page reads 0xDEADBEEF, and the host measures V16
+//   core's CLK_50M and pll_audio's reference). Before the release no stage-2 register sees a
+//   clock edge; the shell answers, every address outside its page reads 0xDEADBEEF, and the host measures BF23
 //   (TICKS) first. The one
 //   exception (the video macro): pll_ddr runs from user mode, so the F2SDRAM port is clocked for the boot firmware's
 //   handshake; ddr_axi4 beside it is held in reset until the release, the shared text on a gated copy.
-// - No clock pin but V16 (CLOCK1_50), no PLL. V16 is 50 MHz by the board manual and 100 MHz by Altera's baseline;
-//   an image is built for one (DE25_REFCLK_MHZ: the PLLs' generation, de25.sdc's constraint, the manifest's
-//   refclk_hz), and the host refuses it on a board whose V16 (TICKS) differs.
+// - Route A (docs/DE25-VIDEO-INTERFACE.md): BF23 (CLOCK2_50) is the shell's and every core-facing clock's pin;
+//   V16 (CLOCK1_50), which the Si5332 trims, is pll_pix's reference alone, ungated, and nothing else's. No PLL here.
+//   Both pins are 50 MHz by the board manual; an image is built for one frequency (DE25_REFCLK_MHZ: the PLLs'
+//   generation, de25.sdc's constraint, the manifest's refclk_hz), and the host refuses it on a board whose BF23
+//   (TICKS) differs.
 // - Resets: every reset here and in sys_top_de25 is one de25_rst_sync cell: ASSERTED ASYNCHRONOUSLY by its sources
 //   (so while its clock is stopped, whatever its flops woke as) and released synchronously on the third edge of
 //   its clock. rst_br is rst_shell, from ninit_done | h2f_reset; sys_top_de25 makes each stage-2 domain's from
@@ -94,7 +96,8 @@ module de25_top
 	parameter [20:0] INIT_HOLD = 21'd1999999   // sys_top_de25's: clk_br cycles of core reset after the release
 )
 (
-	// the board's 50 MHz clock input V16 (manual table 3-6); CLOCK0_50 (DJ35) and CLOCK2_50 (BF23) are not used
+	// the board's 50 MHz clock inputs (manual table 3-6): BF23 the shell's, V16 pll_pix's alone; DJ35 is not used
+	input  wire         CLOCK2_50,
 	input  wire         CLOCK1_50,
 
 	input  wire   [1:0] KEY,
@@ -128,6 +131,10 @@ module de25_top
 	output wire         HDMI_SCLK,
 	output wire         HDMI_LRCLK,
 	output wire         HDMI_I2S,
+
+	// the MIPI connector's I2C (manual table 3-7), the Si5332's at 0x6A, 3.3 V; released without MISTER_DE25_SI5332
+	inout  wire         CAM_I2C_SCL,
+	inout  wire         CAM_I2C_SDA,
 
 	// the HPS EMIF, under the baseline's names
 	input  wire         emif_hps_emif_ref_clk_0_clk,
@@ -401,14 +408,14 @@ user_rst_clkgate rst_release
 
 de25_clkgate gate_br
 (
-	.inclk(CLOCK1_50),
+	.inclk(CLOCK2_50),
 	.ena(~ninit_done),
 	.outclk(clk_br)
 );
 
 de25_clkgate gate_fab
 (
-	.inclk(CLOCK1_50),
+	.inclk(CLOCK2_50),
 	.ena(fab_clk_en & ~ninit_done),
 	.outclk(clk_fab)
 );
@@ -855,6 +862,7 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.ninit_done(ninit_done),
 	.clk_lw(clk_lw),
 	.clk50(clk50),
+	.clk_pixref(CLOCK1_50),
 	.hps_rst_n(~h2f_reset),
 	.pll_rst(~fab_clk_en | ninit_done),
 	.clk_f2s(clk_f2s),
@@ -1008,7 +1016,9 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.HDMI_MCLK(HDMI_MCLK),
 	.HDMI_SCLK(HDMI_SCLK),
 	.HDMI_LRCLK(HDMI_LRCLK),
-	.HDMI_I2S(HDMI_I2S)
+	.HDMI_I2S(HDMI_I2S),
+	.CAM_I2C_SCL(CAM_I2C_SCL),
+	.CAM_I2C_SDA(CAM_I2C_SDA)
 `ifdef MISTER_DE25_DDRAM2_CPU
 	,
 	.h2f_ram_nr_ev(h2f_ram_nr_ev)

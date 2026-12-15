@@ -78,8 +78,9 @@ Each term is also explained where it is first used.
 | **IP, ipgen** | Vendor-generated blocks (PLLs, a clock gate). `de25/ip/make-ip.sh` writes their settings; the `ipgen` build step generates them. |
 | **clock** | A signal that ticks at a steady rate; every register changes on a tick. MHz = millions of ticks per second; ns = 10⁻⁹ s, ps = 10⁻¹² s. |
 | **PLL, IOPLL** | A circuit that makes a new clock from a reference clock by multiplying and dividing. IOPLL is the Agilex 5's PLL. |
-| **Integer-N** | A PLL whose multiplier is a whole number. The DE25's are Integer-N, so some frequencies are only approximate. docs/DE25-PIXEL-CLOCK.md explains. |
-| **V16, `CLOCK1_50`** | The board's one fabric clock pin (pin V16) and its signal name. The manual says 50 MHz, Altera's baseline 100 MHz (UNMEASURED). |
+| **Integer-N** | A PLL whose multiplier is a whole number. The DE25's are Integer-N, so some frequencies are only approximate. docs/DE25_PLL.md explains. |
+| **V16, `CLOCK1_50`** | Pin V16 and its signal name: on route A the pixel PLL's reference alone, trimmed through the Si5332. The manual says 50 MHz, Altera's baseline 100 MHz; BOARD: 50 MHz to within 2 % (2026-12-04). |
+| **BF23, `CLOCK2_50`** | Pin BF23: on route A the shell's clock, the core's `CLK_50M` and every other PLL's reference. 50 MHz (manual), never trimmed. |
 | **clock gate** | A switch on a clock network: closed, the logic behind it sees no tick at all. |
 | **user mode, `ninit_done`** | The FPGA is configured and running ("user mode") when `ninit_done` falls. |
 | **LW bridge** | The HPS's lightweight bus into the fabric. Main reads and writes fabric registers through it. |
@@ -179,7 +180,9 @@ at offset `0x6A374` (COMPILE: compile 3 and the baseline's own reports; `de25/ma
 | `de25/tools/powerup.py` | Lists every register whose initial value Quartus ignored; stops the build if one that matters is listed. |
 | `de25/tools/clock-ip.py` | Lists the PLLs and clock IP the design adds (each could change the HPS IO hash). |
 | `de25/tools/stage1.py` | Says whether the shell would still meet timing on a 100 MHz board (section 7). |
+| `de25/tools/stage1.tcl` | A second path listing for `stage1.py`, without stage 2's paths. The build runs it when a full device's stage-2 paths fill the timing report's ten. |
 | `de25/tools/pixclk/` | The study scripts behind docs/DE25-PIXEL-CLOCK.md section 4. |
+| `de25/tools/pll-search.py` | Finds the Integer-N counters nearest a core's clocks, with the error in ppm and the `core_mhz` or `core_up` line to write (docs/DE25_PLL.md, "For a porter"). python3 only. |
 | `tb/de25/*.sh` | The benches (section 6.3). |
 
 ## 4. Porting a core
@@ -198,7 +201,8 @@ adds:
    the Template's (one 20 MHz output). Put the core's frequencies in a file `de25/core_mhz`, one per output; an output
    that needs a phase is written `F@Pps`. Its reference is `CLK_50M`, which has no tick until the release. Change the
    qsf's location assignment for the core `pll` to the core's instance path; every further PLL of the core needs an
-   assignment too, outside bank 3A.
+   assignment too, outside bank 3A. Choosing the frequencies, and what to do with a PLL the DE10 core retunes while
+   it runs: [docs/DE25_PLL.md](../docs/DE25_PLL.md), "For a porter".
 4. **Its RAM.** Agilex 5 has no M10K, and Quartus Prime Pro **rejects** `(* ramstyle = "M10K" *)` (error 272006).
    Use `"M20K"` under `` `ifdef MISTER_DE25 ``. For MiSTer's `rtl/dpram.vhd` wrappers (`spram`, `spram_sz`, `dpram`,
    `dpram_dif`, `dpram_difclk`) list `de25/rtl/ram_a5.vhd` and `ram_a5.sv` instead: same names and ports, M20K.
@@ -213,8 +217,8 @@ adds:
 **Worked example: a core with an SDRAM controller.** Say the core runs its logic at 85.909091 MHz and needs the SDRAM
 clock 2909 ps later. Its `de25/core_mhz` reads `85.909091 85.909091@2909ps`: `make-ip.sh` makes two outputs, the
 second shifted by the nearest step its PLL can make to 2909 ps. The core drives the SDRAM clock pin through
-`sys/de25/de25_sdram_clk.sv` instead of `altddio_out`. The right phase on this board's 1.8 V SDRAM is the core's own to
-find (UNMEASURED; docs/DE25.md's SDRAM paragraph reports what another project measured).
+`sys/de25/de25_sdram_clk.sv` instead of `altddio_out`. On this board's 1.8 V SDRAM, check the controller's
+ACTIVE-to-READ gap first, then sweep the phase (docs/DE25.md, the SDRAM paragraph: NES needed 2 clocks, at 208 degrees).
 
 docs/DE25.md, "What a core must do", is the full porting guide; section 5 below explains why each rule exists.
 
@@ -324,10 +328,13 @@ the gitignored `.quartus-run/` on first use; without that stub the licence manag
 
 ## 7. Clocks and resets
 
-**One clock pin.** The fabric has one clock input, `CLOCK1_50` on pin V16. The board manual says 50 MHz; Altera's
-baseline says 100 MHz (UNMEASURED). An image is built for one of them, `DE25_REFCLK_MHZ` (default 50): every PLL is
-generated for it, the SDC constrains V16 at it, and the manifest records it. Before releasing the core, Main counts
-`TICKS` over a known time and refuses an image built for the wrong frequency.
+**Two clock pins (route A, [DE25-VIDEO-INTERFACE.md](../docs/DE25-VIDEO-INTERFACE.md)).** `CLOCK2_50` on pin BF23
+clocks the shell, the core's `CLK_50M` and every PLL but the pixel PLL; `CLOCK1_50` on pin V16 is the pixel PLL's
+reference alone, so a Si5332 trim of V16 moves the pixel clock and nothing a core uses. The board manual says 50 MHz;
+Altera's baseline says 100 MHz for V16 (BOARD, 2026-12-04: 50 MHz to within 2 %, by U-Boot's `TICKS` check). An image
+is built for one of them, `DE25_REFCLK_MHZ` (default 50): every PLL is generated for it, the SDC constrains BF23 at it,
+and the manifest records it. Before releasing the core, Main counts `TICKS` over a known time and refuses an image built for the wrong
+frequency.
 
 **Two stages.** Think of the fabric as a small porch and a house behind a locked door:
 
@@ -363,40 +370,21 @@ generated for it, the SDC constrains V16 at it, and the manifest records it. Bef
 Every PLL takes a gated copy of V16, never the pin: the V16 pad can drive only two clock loads (COMPILE: compile 3's
 first try failed, Error 24419, when it drove three). Each PLL has a fixed site in the qsf.
 
-**A core's extra PLL.** A core whose clocks one PLL cannot make lists a second one in `de25/vid_mhz`. If the fitter
-puts it at an HVIO site (bank 6, where `pll_ddr` is), give it emu's `PLL_REFCLK` and `PLL_REFRST` instead of
-`CLK_50M`, and gate its outputs until `CLK_50M` runs. BOARD: on `CLK_50M`, which starts only at the release, such a
-PLL never locked (the PSX core's video clock ran free near 20 MHz); on `PLL_REFCLK` it locked on every load.
-[CLAUDE.md](CLAUDE.md), "Clocks and resets", has the detail.
+**When one fixed PLL is not enough.** No IOPLL here is fractional and none can be retuned, so a core whose DE10 PLL
+relied on either gets one of three things, each a file in its `de25/` directory.
+[docs/DE25_PLL.md](../docs/DE25_PLL.md) has the rules, the caveats, what was measured and a how-to.
 
-**A second rate for that clock.** No IOPLL here can be retuned, so a core that switches a clock between two rates
-(the PSX core's NTSC and PAL video clocks) lists the second rate in `de25/vid_alt_mhz`. `make-ip.sh` then also makes
-`de25_pll_vid_alt` and `de25_clkmux`, the clock-control block with two inputs and a glitch-free select. The core's
-module puts the selector after the two PLLs, in place of the clock gate (its `ena` is the gate's). Give the second
-PLL a site in the qsf: left to itself the fitter took one in bank 3A, which changes the HPS IO hash (COMPILE, the PSX
-core, 2026-12-06; both free bank-6 sites fit). BOARD (the PSX core, one board, 2026-12-06): a PAL disc moves the
-clock to 53.205 MHz while the core runs and an NTSC disc moves it back to 53.693 MHz, with no loss of lock counted.
+- **A core's extra PLL** (`de25/vid_mhz`): a second IOPLL for a clock the first cannot make. At an HVIO site it
+  takes emu's `PLL_REFCLK` and `PLL_REFRST`, not `CLK_50M`, and gates its outputs. BOARD: on `CLK_50M` such a PLL
+  never locked.
+- **A second rate for that clock** (`de25/vid_alt_mhz`): a second fixed PLL and `de25_clkmux`, a glitch-free
+  selector, as the PSX core's NTSC and PAL video clocks. The second PLL needs a site in the qsf.
+- **A closer core clock** (`de25/core_up`, macro `MISTER_DE25_UP`): the core's `pll` cascaded from `pll_up`, a second
+  IOPLL of the framework's on BF23, through emu's `PLL_UPCLK` and `PLL_UPLOCKED`; both PLLs at IO96B sites
+  ([DE25_PLL.md](../docs/DE25_PLL.md) section 2.4). The older `de25/core_casc` (from `pll_pix`) is REFUSED on route
+  A: the core clock would follow every mode change and Si5332 trim.
 
-**A closer core clock.** One Integer-N IOPLL from 50 MHz cannot reach every frequency: the PSX core's 33.8688 MHz
-comes out 432 ppm slow. A core can take its `pll`'s reference from a third output of `pll_pix` instead (Quartus's
-core clock network cascading). It writes `de25/core_casc` in place of `de25/core_mhz`, one line `D M N C0 C1 ...`:
-`pll_pix`'s VCO (2970 MHz) / `D` is the reference, times `M` / `N` is the core PLL's VCO, and each output is that
-/ `C` (`C@Pps` for a phase). The PSX core's `57 39 1 60 30 20 20@4921ps` gives 33.868421 MHz, 11.2 ppm slow. The
-project sets the macro `MISTER_DE25_CASC`; the core's `pll` module takes `PLL_CASCCLK` as its reference and gives
-`PLL_CASCLOCKED` to the IOPLL's `permit_cal`. What to know:
-
-- Both PLLs need an IO96 site. No HVIO IOPLL can be either end (fitter error 175005, COMPILE), so in a project with
-  the fabric memory the two sites are `pll_pix`'s and the core's, and there is room for one cascade.
-- `pll_pix`'s lock to `permit_cal` is not timed (`de25_lw.sdc`): the analyser relates the two clocks 0.2 ns apart.
-- The core's clock now follows `pll_pix`: it starts when `pll_pix` has locked, and it is right only while the pixel
-  clock is 148.5 MHz.
-- A project without the file and the macro gets the same IP, ports and `HDMI_TX_CLK` phase as before.
-
-COMPILE: the PSX core and MemTest fit and meet timing with it, the HPS IO hash unchanged (2026-12-06). BOARD (one
-board, 2026-12-06): MemTest ran two minutes without an error on the cascaded 101.605 MHz clock, and the PSX core
-boots a game with picture and sound and takes a savestate. The lock words were not read on that build.
-
-What still runs at V16's own rate: the shell, the LW window, the core's `CLK_50M` (a core that clocks logic from it
+What still runs at BF23's own rate: the shell, the LW window, the core's `CLK_50M` (a core that clocks logic from it
 directly sees 100 MHz in a 100 MHz image), and the key debouncer.
 
 ## 8. The video path
@@ -461,9 +449,10 @@ How it behaves:
    bit 5 monitor sense. `WALK_NACK` or `READ_NACK` means no chip answered and nothing changed;
 5. look at a fine test pattern and record whether it is clean.
 
-Keep `0x60` unless it sits at an edge of the clean span. The bit meanings are the ADV7513 programming guide's, not
-yet seen on a board (UNMEASURED). [CLAUDE.md](CLAUDE.md), "The ADV7513 words", has the exact rules (merging requests,
-the switches, re-plug timing, the crossings).
+Keep `0x60` unless it sits at an edge of the clean span. The bit meanings are the ADV7513 programming guide's.
+BOARD (2026-12-04): monitor sense, mode 16 and PLL lock read as described, and lock and mode stayed clear while no
+pixel clock ran; the clean span was not recorded. [CLAUDE.md](CLAUDE.md), "The ADV7513 words", has the exact rules
+(merging requests, the switches, re-plug timing, the crossings).
 
 ## 10. How this build differs from the DE10
 
@@ -477,10 +466,15 @@ the switches, re-plug timing, the crossings).
 
 ## 11. What is not yet shown
 
-Nothing here has run on a board. The main unknowns: whether Agilex 5 honours non-zero initial values at all, the real
-frequency of V16, whether the bridges and the DDR port come up as the boot firmware is read to need, the HDMI clock
-phase and the ADV7513's answers on real hardware, and PLL lock times. docs/DE25.md, "Not yet shown on a board", lists
-each one and the order to test them on the first board. Two items specific to this build:
+BOARD (one board, 2026-12-04 to 2026-12-08): the HPS-first boot with the Menu core's picture from U-Boot, HDMI
+1080p60 with sound, loads from Linux, the fan's auto mode, V16 at 50 MHz to within 2 %, the bridges and the DDR port
+after a load, the ADV7513's answers, and the NES, PSX and MemTest ports with `de25/vid_mhz`, `de25/vid_alt_mhz`,
+`de25/core_casc` and `DDRAM2`. docs/DE25.md, "Shown on one board", lists them with dates and the known faults: PSX's
+"DDR3 Framebuffer" option garbles the picture, and only the 1080p60 family is right.
+
+The main unknowns left: whether Agilex 5 honours non-zero initial values at all (the cores ran, but nothing singles
+this out), V16 in ppm, the HDMI clock phase's margins, and PLL lock times after a cold power-on. docs/DE25.md, "Not
+yet shown on a board", lists each one. Two items specific to this build:
 
 - `ascal`'s writes stay inside its buffers by its own arithmetic (checked by the benches), not by a hardware fence;
   `ddr_axi4`'s window reaches only memory reserved from Linux.
@@ -491,6 +485,8 @@ each one and the order to test them on the first board. Two items specific to th
 
 - [docs/DE25.md](../docs/DE25.md): porting a core in full, and writing HPS-side software (the shell page, the release
   sequence, DDR and the framebuffer, the guarded shared-file sites, what is unmeasured).
+- [docs/DE25_PLL.md](../docs/DE25_PLL.md): the PLLs against the DE10's, what the framework offers in their place,
+  the caveats, and the effect on cores, HDMI, audio and the SDRAM clock.
 - [docs/DE25-PIXEL-CLOCK.md](../docs/DE25-PIXEL-CLOCK.md): the HDMI pixel clock, why it is fixed today, and the plan.
 - [docs/LW_BRIDGE.md](../docs/LW_BRIDGE.md): the LW bridge framework, its tiers and the PAD block.
 - [docs/OCRAM_MAILBOX.md](../docs/OCRAM_MAILBOX.md): the proposed OCRAM mailbox (`MISTER_OCRAM`).

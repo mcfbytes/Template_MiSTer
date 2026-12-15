@@ -112,6 +112,10 @@ if {[get_collection_size $de25_txclk] > 0 && [get_collection_size [get_ports -no
 }
 set_false_path -to   [get_ports -nowarn {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_MCLK HDMI_SCLK HDMI_LRCLK HDMI_I2S}]
 set_false_path -from [get_ports -nowarn {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_TX_INT}]
+# the Si5332's I2C (de25_pclk): open-drain pulls and synchronised samples; the PLLs' locked levels into its lw_syncs
+set_false_path -to   [get_ports -nowarn {CAM_I2C_SCL CAM_I2C_SDA}]
+set_false_path -from [get_ports -nowarn {CAM_I2C_SCL CAM_I2C_SDA}]
+set_false_path -to [get_keepers -nowarn {*sys_top|pclk|*lk_sync|lws0_q* *sys_top|pclk|seq|lock_sync|lws0_q*}]
 
 # sys_top.sdc's same-clock rules for the shared video blocks (the cross-clock reads they also list are cut by the
 # groups below)
@@ -122,30 +126,31 @@ if {[get_collection_size $de25_osdv] > 0} {
 }
 
 # The clock groups, asynchronous to one another:
-#  - the pad clock: clk_v16, or the clock an IP's SDC put on CLOCK1_50 before de25.sdc was read (de25.sdc says so).
+#  - the pad clock: clk_bf23, or the clock an IP's SDC put on CLOCK2_50 before de25.sdc was read (de25.sdc says so).
 #    It is found by its target, never by its name, and kept out of every other group: an IOPLL's own base clock is
 #    named after its instance (<instance>|de25_pll_<name>_refclk) and would otherwise fall into that PLL's group, so
 #    the shell, the window and a core on CLK_50M would be timed against that PLL's outputs as one clock. It holds the
 #    bridge side, the core reset, and a core that runs on CLK_50M directly;
-#  - the clocks derived inside emu (a core's PLL outputs, matched by wildcard), when there are any;
+#  - the clocks derived inside emu (a core's PLL outputs, matched by wildcard), when there are any, with pll_up's
+#    (de25/core_up: the reference of a core's cascaded pll, which clocks nothing else);
 #  - the HPS internal oscillator (created by the HPS IP's own constraints), as the baseline separates it;
-#  - with the video macro, each PLL of ours: clk_ddr, clk_hdmi (with its outclk1, HDMI_TX_CLK's, and the forwarded
-#    hdmi_tx_clk), clk_audio (created by the IOPLL IP's own constraints, matched by instance name);
-#  - bench (de25_lp4b_probe): the fabric EMIF's own clocks; its AXI4 side is on clk_ddr, its AXI4-Lite side on V16.
+#  - with the video macro, each PLL of ours: clk_ddr, clk_hdmi (with its outclk1, HDMI_TX_CLK's, the forwarded
+#    hdmi_tx_clk and V16's clk_v16, its reference alone), clk_audio (created by the IOPLL IP's own constraints);
+#  - bench (de25_lp4b_probe): the fabric EMIF's own clocks; its AXI4 side is on clk_ddr, its AXI4-Lite side on BF23.
 set de25_pad {}
 foreach_in_collection de25_c [get_clocks -nowarn] {
 	if {![is_clock_defined $de25_c]} { continue }
 	foreach_in_collection de25_t [get_clock_info -targets $de25_c] {
-		if {[get_node_info -name $de25_t] eq {CLOCK1_50}} { lappend de25_pad [get_clock_info -name $de25_c] }
+		if {[get_node_info -name $de25_t] eq {CLOCK2_50}} { lappend de25_pad [get_clock_info -name $de25_c] }
 	}
 }
 set de25_groups {}
 if {[llength $de25_pad] > 0} {
 	lappend de25_groups -group [get_clocks $de25_pad]
 } else {
-	post_message -type critical_warning "de25_lw.sdc: no clock on CLOCK1_50 (de25.sdc's clk_v16); V16's domains are in no clock group"
+	post_message -type critical_warning "de25_lw.sdc: no clock on CLOCK2_50 (de25.sdc's clk_bf23); BF23's domains are in no clock group"
 }
-foreach de25_pats [list {*emu|*} {*pll_ddr*} {*pll_pix* hdmi_tx_clk} {*pll_audio*} {*lp4b|emif_b*}] {
+foreach de25_pats [list {*emu|* *pll_up*} {*pll_ddr*} {*pll_pix* hdmi_tx_clk clk_v16} {*pll_audio*} {*lp4b|emif_b*}] {
 	set de25_names {}
 	foreach_in_collection de25_c [get_clocks -nowarn $de25_pats] {
 		set de25_n [get_clock_info -name $de25_c]
@@ -163,7 +168,7 @@ if {[llength $de25_groups] > 2} {
 	set_clock_groups -asynchronous {*}$de25_groups
 }
 
-# An upstream IOPLL's locked to the downstream's permit_cal (a core with de25/core_casc) only orders their
+# An upstream IOPLL's locked to the downstream's permit_cal (a core with de25/core_up) only orders their
 # calibrations: a level. The analyser would time it between the two PLLs' clocks, 0.2 ns apart (the PSX core).
 set de25_pc [get_pins -nowarn -compatibility_mode {*|tennm_ph2_iopll|permit_cal}]
 if {[get_collection_size $de25_pc] > 0} { set_false_path -through $de25_pc }

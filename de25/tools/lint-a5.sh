@@ -40,11 +40,16 @@
 # baseline .pin) not its pins and signals, or (with this build's .pin) an HPS or EMIF row that differs from the
 # baseline's; (B) a pin WE add (de25/de25_pins.tcl) in an HPS or EMIF bank, with an unknown bank, or one the baseline
 # uses for a signal other than the one de25/de25_banks.txt declares our port takes over; (S) de25/de25.sdc not listed
-# once in the qsf before its first IP_FILE line, or listed by a qip too (clk_v16 must be on V16's pad before any
-# IOPLL's SDC is read); (T) de25/ip/make-ip.sh's PIX_TX_PS (HDMI_TX_CLK's phase) not one whole number of ps inside
-# half the 148.5 MHz period + 800..1500 ps, or not what de25_pll_pix's second output is made with, or (after a fit)
-# that output not 148.5 MHz, its phase outside that window or more than half a VCO phase step (1/16 VCO period) from
-# PIX_TX_PS, or (when the qsf lists de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report.
+# once in the qsf before its first IP_FILE line, or listed by a qip too (clk_bf23 and clk_v16 must be on their pads
+# before any IOPLL's SDC is read); (T) route A (docs/DE25-VIDEO-INTERFACE.md): de25/ip/make-ip.sh's PIX_TX_PS
+# (HDMI_TX_CLK's phase) not one whole number of ps in 5400..6000 (V16's site IOPLL_X106_Y53_N346), not
+# de25_map.vh's DE25_PIX_TX_PS (de25_pll_seq keeps it in every mode), or not what de25_pll_pix (M 297 N 5 C 20, the
+# HVIO reconfiguration port) is made with, or (after a fit) that output not 148.5 MHz, its phase outside the window
+# or more than half a VCO phase step (1/16 VCO period) from PIX_TX_PS, or (when the qsf lists
+# de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report; (P) after a fit, pll_pix anywhere but
+# IOPLL_X106_Y53_N346, or pll_audio at an HVIO site on clk50 (it starts at the release); (U) de25/core_up, the macro
+# MISTER_DE25_UP and the qsf's de25_pll_up.ip line not all three or none, de25/core_casc or MISTER_DE25_CASC (a core
+# clock from pll_pix), or (after a fit) pll_up not at an IO96B site.
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
 # Warning 16746 (an initial value or attribute dropped from a net declared after an implicit use) in the synthesis
 # report, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
@@ -344,7 +349,7 @@ if len(sdc_at) != 1:
     err('(S) ' + PROJ + '.qsf lists de25/de25.sdc %d times, not once' % len(sdc_at))
 elif ip_at and sdc_at[0] > ip_at[0]:
     err('(S) ' + PROJ + '.qsf lists de25/de25.sdc after an IP_FILE line: an IOPLL\'s SDC would put its own clock on '
-        'CLOCK1_50 first')
+        'CLOCK2_50 or CLOCK1_50 first')
 if in_qip:
     err('(S) %s lists de25.sdc too: it is read once, from ' + PROJ + '.qsf' % ', '.join(in_qip))
 if len(sdc_at) == 1 and not in_qip and not (ip_at and sdc_at[0] > ip_at[0]):
@@ -483,8 +488,9 @@ for port, p in sorted(pins.items(), key=lambda x: x[1]):
         elif (ours_rows is not None or base is not None) and row['std'] != std_of(port):
             err('(B) %s (PIN_%s): I/O standard %s, the baseline\'s %s' % (port, p, std_of(port), row['std']))
 
-# ---- (T) HDMI_TX_CLK's phase: pll_pix outclk1 PIX_TX_PS after clk_hdmi, inside the window de25/ip/make-ip.sh states
-TX_HALF_PS, TX_LO_PS, TX_HI_PS = 3367, 3367 + 800, 3367 + 1700
+# ---- (T) HDMI_TX_CLK's phase: pll_pix outclk1 PIX_TX_PS after clk_hdmi, inside route A's window (make-ip.sh)
+TX_HALF_PS, TX_LO_PS, TX_HI_PS = 3367, 5400, 6000
+PIX_SITE = 'IOPLL_X106_Y53_N346'
 mk = open(os.path.join(root, 'de25/ip/make-ip.sh')).read().splitlines()
 tx_defs = [l for l in mk if re.match(r'\s*PIX_TX_PS=', l)]
 tx_ps = None
@@ -493,13 +499,29 @@ if len(tx_defs) != 1 or not re.fullmatch(r'\s*PIX_TX_PS=(\d+)\s*', tx_defs[0]):
 else:
     tx_ps = int(tx_defs[0].split('=')[1])
     if not TX_LO_PS <= tx_ps <= TX_HI_PS:
-        err('(T) de25/ip/make-ip.sh: PIX_TX_PS %d ps is outside %d..%d (180 degrees + 0.8..1.7 ns)' % (tx_ps, TX_LO_PS, TX_HI_PS))
-pix = [l for l in no_comment(mk) if re.search(r'\bmkpll\s+de25_pll_pix\b', l)]
-if len(pix) != 1 or not re.search(r'freqs="148\.5 148\.5@\$\{?PIX_TX_PS\}?ps"', pix[0]):
-    err('(T) de25/ip/make-ip.sh: de25_pll_pix is not made once as "148.5 148.5@${PIX_TX_PS}ps" (found %s)' % (pix or 'none'))
+        err('(T) de25/ip/make-ip.sh: PIX_TX_PS %d ps is outside %d..%d (route A\'s window)' % (tx_ps, TX_LO_PS, TX_HI_PS))
+    mp = re.findall(r'^`define\s+DE25_PIX_TX_PS\s+(\d+)\s*$', open(os.path.join(root, 'sys/de25/de25_map.vh')).read(), re.M)
+    if mp != [str(tx_ps)]:
+        err('(T) sys/de25/de25_map.vh: DE25_PIX_TX_PS %s, not make-ip.sh\'s PIX_TX_PS %d (de25_pll_seq\'s phase)' % (mp or 'missing', tx_ps))
+pix = [l for l in no_comment(mk) if re.search(r'\bmkpll(_adv)?\s+de25_pll_pix\b', l)]
+if len(pix) != 1 or not re.search(r'mkpll_adv\s+de25_pll_pix\s+50\s+297\s+5\s+"20 20@\$\{?PIX_TX_PS\}?ps"\s+'
+                                   r'--component-parameter=gui_en_hvio_reconf=true\s*$', pix[0]):
+    err('(T) de25/ip/make-ip.sh: de25_pll_pix is not made once as mkpll_adv 50 297 5 "20 20@${PIX_TX_PS}ps" with '
+        'gui_en_hvio_reconf (found %s)' % (pix or 'none'))
 if tx_ps is not None:
     print('lint-a5: (T) HDMI_TX_CLK: pll_pix outclk1 at %d ps (%.2f degrees), window %d..%d ps' % (
         tx_ps, tx_ps * 360.0 / (2 * TX_HALF_PS), TX_LO_PS, TX_HI_PS))
+
+# ---- (U) a core's cascaded pll: de25/core_up, MISTER_DE25_UP and de25_pll_up.ip go together; pll_pix's is refused
+up_file = os.path.exists(os.path.join(root, 'de25/core_up'))
+up_ip = any(re.fullmatch(r'set_global_assignment\s+-name\s+IP_FILE\s+("?)de25/ip/de25_pll_up\.ip\1', l) for l in qn)
+if len(set([up_file, up_ip, 'MISTER_DE25_UP' in DEFS])) != 1:
+    err('(U) de25/core_up (%s), the macro MISTER_DE25_UP (%s) and the qsf\'s de25/ip/de25_pll_up.ip line (%s) do not '
+        'go together' % tuple('present' if x else 'absent' for x in (up_file, 'MISTER_DE25_UP' in DEFS, up_ip)))
+if 'MISTER_DE25_UP' in DEFS and 'MISTER_DE25_VIDEO' not in DEFS:
+    err('(U) MISTER_DE25_UP without MISTER_DE25_VIDEO: pll_up is built with the shell\'s PLLs')
+if os.path.exists(os.path.join(root, 'de25/core_casc')) or 'MISTER_DE25_CASC' in DEFS:
+    err('(U) de25/core_casc or MISTER_DE25_CASC: a core clock from pll_pix is refused on route A (de25/core_up)')
 
 # ---- (P) after a fit: every PLL and clock-control cell, its site and bank; BR's hash-preservation rule
 fit = fit_report or os.path.join(root, 'output_files', PROJ + '.fit.rpt')
@@ -571,13 +593,16 @@ if os.path.exists(fit):
         print('      outputs %s' % (', '.join('%s at %s' % (f_, ph) for f_, ph in q.get('outs', [])) or '(not reported)'))
         # an HVIO IOPLL locks only on a reference that runs from user mode (de25/CLAUDE.md, Clocks and resets)
         if mine and q.get('type', '').startswith('HVIO'):
-            if re.search(r'(^|\|)pll_pix\|', q['name']) or (re.search(r'(^|\|)pll_audio\|', q['name'])
-                                                            and not DEFS & {'MISTER_DE25_DDRAM2',
-                    'MISTER_DE25_DDRAM2_CPU', 'MISTER_DE25_LP4B_PROBE'}):
+            if re.search(r'(^|\|)pll_audio\|', q['name']) and not DEFS & {'MISTER_DE25_DDRAM2',
+                    'MISTER_DE25_DDRAM2_CPU', 'MISTER_DE25_LP4B_PROBE'}:
                 err('(P) PLL %s fitted at %s, an HVIO IOPLL, and its reference is CLK_50M\'s (it starts at the release): '
                     'such an IOPLL does not lock' % (q['name'], q.get('site', '?')))
             elif re.search(r'(^|\|)emu\|', q['name']):
                 print('      an HVIO IOPLL: the core gives it PLL_REFCLK and PLL_REFRST, not CLK_50M, and gates its outputs')
+        if mine and re.search(r'(^|\|)pll_up\|', q['name']) and not q.get('type', '').startswith('IO96B'):
+            err('(U) pll_up fitted at %s (%s): a cascade\'s upstream needs an IO96B site' % (q.get('site', '?'), q.get('type', '?')))
+        if mine and re.search(r'(^|\|)pll_pix\|', q['name']) and q.get('site') != PIX_SITE:
+            err('(P) pll_pix fitted at %s, not V16\'s own %s (route A: its reference is the ungated pad)' % (q.get('site', '?'), PIX_SITE))
         if mine and la and q.get('site') not in la:
             err('(P) PLL %s fitted at %s, not at its location assignment %s' % (q['name'], q.get('site', '?'), ' '.join(la)))
         if mine and re.search(r'(^|\|)de25_pll_pix\|', q['name']) and tx_ps is not None:
@@ -587,7 +612,7 @@ if os.path.exists(fit):
                 err('(T) %s: no second output at 148.5 MHz with a phase in ps, or no VCO frequency, in the fit report '
                     '(outputs %s, VCO %s)' % (q['name'], outs, q.get('vco', '?')))
             elif not TX_LO_PS <= int(ph.group(1)) <= TX_HI_PS:
-                err('(T) %s: HDMI_TX_CLK fitted at %s ps, outside %d..%d (180 degrees + 0.8..1.7 ns)' % (
+                err('(T) %s: HDMI_TX_CLK fitted at %s ps, outside %d..%d (route A\'s window)' % (
                     q['name'], ph.group(1), TX_LO_PS, TX_HI_PS))
             elif abs(int(ph.group(1)) - tx_ps) > 1e12 / vco / 16:
                 err('(T) %s: HDMI_TX_CLK fitted at %s ps, not PIX_TX_PS %d ps to the nearest step of %.1f ps (VCO %s): '

@@ -21,10 +21,14 @@
 # R11..BL2 SDRAM_*     DRAM_*, 1.8V (golden_top)  - (unused)                          6G/6H locations agree in two golden_top
 #                                                                                         copies; manual table UNCHECKED
 #
-# V16 is the only clock pin: the bridge clock, the core's CLK_50M and every PLL's reference. Not assigned in this
-# revision: CLOCK0_50 (DJ35), CLOCK2_50 (BF23), the GPIO headers, the fabric LPDDR4B.
+# Route A (docs/DE25-VIDEO-INTERFACE.md): BF23 (CLOCK2_50) is the bridge clock, the core's CLK_50M and the
+# reference of every PLL but pll_pix; V16 (CLOCK1_50) is pll_pix's alone. Not assigned: CLOCK0_50 (DJ35), the GPIO
+# headers, the fabric LPDDR4B.
 
-# the clock (manual table 3-6)
+# the clocks (manual table 3-6): BF23 in bank 6E, V16 in 6C
+set_location_assignment PIN_BF23 -to CLOCK2_50
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK2_50
+set_instance_assignment -name INPUT_TERMINATION OFF -to CLOCK2_50
 set_location_assignment PIN_V16 -to CLOCK1_50
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK1_50
 set_instance_assignment -name INPUT_TERMINATION OFF -to CLOCK1_50
@@ -107,6 +111,11 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to HDMI_LRCLK
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to HDMI_SCLK
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to HDMI_I2C_SCL
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to HDMI_I2C_SDA
+# the MIPI connector's I2C (manual table 3-7, bank 6F), the Si5332's at 0x6A: driven with MISTER_DE25_SI5332
+set_location_assignment PIN_BP2 -to CAM_I2C_SCL
+set_location_assignment PIN_BP1 -to CAM_I2C_SDA
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CAM_I2C_SCL
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CAM_I2C_SDA
 set_instance_assignment -name IO_STANDARD "1.1-V" -to HDMI_TX_CLK
 set_instance_assignment -name INPUT_TERMINATION OFF -to HDMI_TX_INT
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to HDMI_TX_D[*]

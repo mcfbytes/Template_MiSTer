@@ -55,6 +55,7 @@ module de25_fb_regs
 	output wire   [7:0] probe_ctl, // bench: word 11's stored byte 0, reset 0
 	input  wire [191:0] st_vbp,    // bench: words 16 to 21, low word first (on clk)
 	output reg          vbp_clr,   // bench: a store to word 16 changes it
+	input  wire  [31:0] st_up,     // bench: word 22, pll_up's lock history (0 without MISTER_DE25_UP)
 `endif
 	input  wire        clk,          // clk_lw
 	input  wire        rst,          // synchronous to clk: the window domain's reset (rst_lw)
@@ -189,6 +190,7 @@ always @(*) begin
 `ifdef MISTER_DE25_PROBE
 	else if (raddr[11:4] == 8'd4) rdata = st_vbp[{raddr[3:2], 5'd0} +: 32];
 	else if (raddr[11:3] == 9'd10) rdata = raddr[2] ? st_vbp[191:160] : st_vbp[159:128];
+	else if (raddr[11:2] == 10'd22) rdata = st_up;
 `endif
 end
 

@@ -40,25 +40,27 @@ set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
 # Video, audio and DDR (ascal, the scan-out block, de25_hdmi_out, audio_out, ddr_axi4, the PLLs) with SHELL_CAPS bits
 # 1-4; without it the build is compile 1's shape (no picture, no DDR master).
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
+# The Si5332 on CAM_I2C: route A's guarded V16 trim and vsync_adjust=2 (docs/DE25-VIDEO-INTERFACE.md); needs the video macro
+set_global_assignment -name VERILOG_MACRO "MISTER_DE25_SI5332=1"
 # ascal builds with OHRES 2048 (the output is 1920 wide); uncomment for upstream's 2304 (a custom mode of 2049-2304 pixels without pr)
 #set_global_assignment -name VERILOG_MACRO "MISTER_DE25_FULL_HRES=1"
 # Not on this board: MISTER_DUAL_SDRAM. MISTER_OCRAM* (the OCRAM mailbox, docs/DE25.md) needs MISTER_DE25_VIDEO.
 # The framework's other LW macros (Template.qsf) apply as they do there.
 
-# The shell's clocks first, before any IP's SDC: each IOPLL's SDC derives its clocks from a clock already on V16's
-# pad, and creates one of its own there only if there is none (de25/de25.sdc). de25.qip lists the other two SDC files.
+# The shell's clocks first, before any IP's SDC: each IOPLL's SDC derives its clocks from a clock already on its
+# pad (BF23's or V16's), and creates one of its own there only if there is none (de25/de25.sdc). de25.qip lists the other two SDC files.
 set_global_assignment -name SDC_FILE de25/de25.sdc
 # the shell's clock gate (de25/ip/make-ip.sh writes the variant, quartus_ipgenerate its RTL); a qip may not list it
 set_global_assignment -name IP_FILE de25/ip/de25_clkgate.ip
 # the IOPLLs (de25/ip/make-ip.sh), each placed by hand outside bank 3A (DESIGN.md 2.2; no CLOCK_SPINE line):
-# pll_ddr at V16's own bank-6 site (the baseline's sys_pll site), the others at the bottom IO96B sites a third-party
-# DE25 port fits its PLLs to. The fit report names each fitted site (lint-a5.sh --fit prints them).
+# route A (docs/DE25-VIDEO-INTERFACE.md): pll_pix alone at V16's own HVIO site, on the ungated pad; pll_ddr at an
+# HVIO site on clk_br (BF23, open from user mode); pll_audio and the core's pll at bottom IO96B sites on BF23's clk50.
 set_global_assignment -name IP_FILE de25/ip/de25_pll_ddr.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_pix.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_audio.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_core.ip
-set_location_assignment IOPLL_X106_Y53_N346 -to "sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll"
-set_location_assignment IOPLL_X63_Y0_N84    -to "sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll"
+set_location_assignment IOPLL_X121_Y31_N846 -to "sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll"
+set_location_assignment IOPLL_X106_Y53_N346 -to "sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll"
 set_location_assignment IOPLL_X63_Y0_N0     -to "sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll"
 set_location_assignment IOPLL_X63_Y0_N91    -to "sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll"
 # Quartus Prime Pro reads .v strictly as Verilog-2001 (no [N] array ranges, 16959); the shared sys/ text and most

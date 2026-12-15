@@ -95,7 +95,10 @@ module de25_pll_ddr(input wire refclk, input wire rst, output wire outclk_0, out
 de25_iopll_model #(.HALF_NS(5.0)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
 endmodule
 // outclk_1 is outclk_0 delayed by DE25_PIX_TX_PS ps (top.sh takes it from de25/ip/make-ip.sh's PIX_TX_PS)
-module de25_pll_pix(input wire refclk, input wire rst, output wire outclk_0, output wire outclk_1, output wire locked);
+module de25_pll_pix(input wire refclk, input wire rst, output wire outclk_0, output wire outclk_1, output wire locked,
+                    input wire core_avl_clk, input wire [8:0] core_avl_address, input wire core_avl_read,
+                    input wire core_avl_write, input wire [7:0] core_avl_writedata, output wire [7:0] core_avl_readdata);
+assign core_avl_readdata = 8'h00;   // the reconfiguration port: tb/de25/pclk/iopll_avl_model.sv models it
 de25_iopll_model #(.HALF_NS(3.367)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
 `ifdef VERILATOR
 assign outclk_1 = outclk_0 & locked;
@@ -107,6 +110,11 @@ assign outclk_1 = tx & locked;
 endmodule
 module de25_pll_audio(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
 de25_iopll_model #(.HALF_NS(20.345)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
+endmodule
+// de25/core_up's upstream (MISTER_DE25_UP): the reference passed on, as de25_pll_core's stand-in does
+module de25_pll_up(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
+assign outclk_0 = refclk;
+assign locked   = ~rst;
 endmodule
 module de25_pll_core(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
 assign outclk_0 = refclk;
