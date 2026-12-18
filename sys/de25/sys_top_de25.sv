@@ -2907,6 +2907,7 @@ ddr_axi4 #(.DDR_LO(ASCAL_RAMBASE), .DDR_HI(DDR_WIN_HI), .DDR_OFS(DDR_WIN_OFS), .
 	.rst(rst_ddr),
 	.run(ddr_run_d),
 	.idle(ddr_idle_d),
+	.drained(),          // SHELL_STAT.ddr_idle is idle: no stop here waits on the segment queues (LP4B's drain does)
 	.oob(ddr_oob),
 	.rerr(ddr_rerr),
 	.port_open(ddr_port_open),
