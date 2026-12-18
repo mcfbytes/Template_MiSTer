@@ -4,8 +4,6 @@
 # The first walk must be the revision before the ADV7513 words, byte for byte (tb/de25/golden/adv7513_walk.txt) and
 # edge for edge (adv7513_walk_edges.txt: each SCL/SDA change in ps from the first, to the walk's last STOP); then the
 # bench's rows (HDMI_ST, sweeps, requests during a walk, re-plug, INT glitch and stuck, periodic readback, NACK).
-# Owed: the edges golden must be regenerated after the I2C timing change (QDIV 62, START, repeated START and STOP two
-# quarters each), which moves every edge: tb/de25/hdmi.sh --golden HEAD. Until then this arm fails on the edges row.
 # usage: tb/de25/hdmi.sh [ROOT]        the arm on ROOT (default this tree; logs in $DE25_TB_OUT/hdmi, or ROOT/out/hdmi)
 #        tb/de25/hdmi.sh --golden REV  rewrite the golden files from REV's de25_hdmi_out.sv (git; HDMI_BASE): the
 #                                      capture goes to $DE25_TB_OUT/hdmi-golden, and only a run with no FAIL line
