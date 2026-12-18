@@ -19,7 +19,8 @@
 #         mailbox hello through de25_f2h_ocram to the bench's OCRAM model, then RUN dropped and the stop proof (top_tb 12)
 #   o100  v100 with every OCRAM tier the Template takes beside its LW blocks (SECTOR slot 2, the download player, UIO)
 #   h     tb/de25/hdmi.sh: de25_hdmi_out with the scan-out block's registers and an ADV7513 model; the first walk is
-#         the golden one (the revision before the ADV7513 words) byte for byte and edge for edge, then HDMI_CTL and
+#         the golden one byte for byte (the revision before the ADV7513 words) and edge for edge (tb/de25/hdmi.sh's
+#         --golden; owed after the I2C timing change), then HDMI_CTL and
 #         HDMI_ST: sweeps, requests during a walk, re-plug, INT glitch and stuck, periodic readback, a NACKing chip
 #   e     tb/de25/same16754.sh: osd.v and audio_out.sv, with MISTER_DE25 and without, give the same outputs on every
 #         clock (Warning 16754's sites moved out of their always blocks); Icarus's own warning for the construct is

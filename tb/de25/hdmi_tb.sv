@@ -4,15 +4,17 @@
 // 50 MHz) and a fast I2C (2 MHz asked; QDIV 4, 1.536 MHz, as top_tb's) so a walk takes about 1.1 ms, the first,
 // with the fan entries, about 1.33 ms (COMPUTED from the Standard-mode walk's 17.4 and 20.7 ms).
 //   default  the first walk's register writes are tb/de25/golden/adv7513_walk.txt, and its SCL/SDA edges, timed from the
-//            first, are adv7513_walk_edges.txt: both captured from the revision before the ADV7513 words (HDMI_BASE)
+//            first, are adv7513_walk_edges.txt: the table captured from the revision before the ADV7513 words; the
+//            edges are owed a capture from a revision with the Standard-mode timing (HDMI_BASE_LW, tb/de25/hdmi.sh)
 //   ...      HDMI_ST after the walk, a host sweep, BA alone, back-to-back requests during a walk, a re-plug, an INT
 //            glitch, an INT held low, the periodic readback, a NACKing chip, HDMI_CTL's byte enables; then HDMI_CTL bits
 //            17 (no INT walks) and 18 (no periodic readback), each also set mid-walk and mid-readback, and the
 //            state outside the encoding (rows below; rows 11 on run after the default rows, so these are unchanged);
 //            rows 16 to 18: the fan controller (a second model at 0x2E) gets its table once per rst, CONF1 last, and
 //            a missing one sets STATUS bit 9 alone
-// HDMI_BASE builds the bench around that revision's module (no LW side) and writes the two golden files' contents to
-// +wlog= and +edges= instead of comparing; tb/de25/hdmi.sh --golden does it from git.
+// HDMI_BASE builds the bench around a revision's module and writes the two golden files' contents to +wlog= and
+// +edges= instead of comparing; with HDMI_BASE_LW that module has the LW side, tied idle (ba 0x60, no request, INT and
+// readback enabled). tb/de25/hdmi.sh --golden does it from git. The edges file covers the walk up to init_done.
 `timescale 1ns/1ps
 `default_nettype none
 
@@ -38,7 +40,20 @@ adv7513_model #(.ADDR(7'h2E)) fanc(.scl(scl), .sda(sda), .int_n(fan_int_n));
 wire init_done, init_nack, fan_nack;
 integer fails = 0;
 
-`ifdef HDMI_BASE
+`ifdef HDMI_BASE_LW
+// a revision whose module has the LW side (tb/de25/hdmi.sh --golden picks it): that side idle, as HDMI_CTL's reset
+de25_hdmi_out #(.CLK_HZ(CLK_HZ), .I2C_HZ(I2C_HZ), .WAIT_CY(WAIT_CY), .DEB_CY(DEB_CY), .HOLD_CY(HOLD_CY),
+                .RD_CY(RD_CY)) dut
+(
+	.clk(clk), .rst(rst), .pclk(pclk), .pclk_tx(pclk), .prst(prst),
+	.d(24'd0), .hs(1'b0), .vs(1'b0), .de(1'b0),
+	.HDMI_TX_CLK(), .HDMI_TX_D(), .HDMI_TX_DE(), .HDMI_TX_HS(), .HDMI_TX_VS(),
+	.HDMI_I2C_SCL(scl), .HDMI_I2C_SDA(sda), .int_n(int_n),
+	.init_done(init_done), .init_nack(init_nack), .fan_nack(fan_nack),
+	.lw_clk(lw_clk), .lw_rst(lw_rst), .lw_ba(8'h60), .lw_rewalk(1'b0), .lw_no_int(1'b0), .lw_no_poll(1'b0),
+	.lw_stat()
+);
+`elsif HDMI_BASE
 de25_hdmi_out #(.CLK_HZ(CLK_HZ), .I2C_HZ(I2C_HZ), .WAIT_CY(WAIT_CY)) dut
 (
 	.clk(clk), .rst(rst), .pclk(pclk), .pclk_tx(pclk), .prst(prst),
@@ -186,6 +201,7 @@ initial begin : main
 
 `ifdef HDMI_BASE
 	wait (init_done === 1'b1);
+	elog = 1'b0;   // the walk's last STOP is behind; a module with a readback starts it after init_done
 	#20000;
 	for (i = 0; i < adv.nw; i = i + 1) $fdisplay(wfd, "%04h", adv.wlog[i]);
 	$display("hdmi_tb base: %0d writes, %0d edges, nack %b, %0d protocol errors", adv.nw, nedge, init_nack, adv.perr);

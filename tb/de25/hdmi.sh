@@ -5,11 +5,13 @@
 # edge for edge (adv7513_walk_edges.txt: each SCL/SDA change in ps from the first, to the walk's last STOP); then the
 # bench's rows (HDMI_ST, sweeps, requests during a walk, re-plug, INT glitch and stuck, periodic readback, NACK).
 # Owed: the edges golden must be regenerated after the I2C timing change (QDIV 62, START, repeated START and STOP two
-# quarters each), which moves every edge; --golden captures from a revision's module, so from one that carries it.
+# quarters each), which moves every edge: tb/de25/hdmi.sh --golden HEAD. Until then this arm fails on the edges row.
 # usage: tb/de25/hdmi.sh [ROOT]        the arm on ROOT (default this tree; logs in $DE25_TB_OUT/hdmi, or ROOT/out/hdmi)
-#        tb/de25/hdmi.sh --golden REV  rewrite the two golden files from REV's de25_hdmi_out.sv (git; HDMI_BASE): the
+#        tb/de25/hdmi.sh --golden REV  rewrite the golden files from REV's de25_hdmi_out.sv (git; HDMI_BASE): the
 #                                      capture goes to $DE25_TB_OUT/hdmi-golden, and only a run with no FAIL line
-#                                      and both files written is copied into tb/de25/golden
+#                                      and both files written is copied into tb/de25/golden. A module with the LW
+#                                      side (lw_ba) is built with HDMI_BASE_LW, that side idle; its writes must be
+#                                      tb/de25/golden/adv7513_walk.txt byte for byte, and only the edges are copied
 # env:   DE25_TB_OUT (default tb/out/de25, relative or absolute); DE25_TB_IMAGE as tb/de25/top.sh, when the host has
 #        no iverilog. Exit 1: a check failed; 3: the bench does not compile (tb/de25/top.sh F: not a kill)
 set -eu
@@ -39,7 +41,10 @@ if [ "${1:-}" = --golden ]; then
 	g=$O/hdmi-golden
 	[ -s "$g/de25_hdmi_out.sv" ] || { echo "tb/de25/hdmi.sh: no $g/de25_hdmi_out.sv (git show of $2)" >&2; exit 2; }
 	rm -f "$g/adv7513_walk.txt" "$g/adv7513_walk_edges.txt"
-	iverilog -g2012 -Wimplicit $D -DHDMI_BASE -o "$g/base.vvp" -s hdmi_tb tb/de25/hdmi_tb.sv tb/de25/adv7513_model.sv \
+	B=-DHDMI_BASE; lw=0
+	if grep -q '\<lw_ba\>' "$g/de25_hdmi_out.sv"; then B="-DHDMI_BASE -DHDMI_BASE_LW"; lw=1; fi
+	# shellcheck disable=SC2086
+	iverilog -g2012 -Wimplicit $D $B -I sys/de25 -o "$g/base.vvp" -s hdmi_tb tb/de25/hdmi_tb.sv tb/de25/adv7513_model.sv \
 		"$g/de25_hdmi_out.sv" sys/lw_cdc.sv > "$g/base.err" 2>&1 || { cat "$g/base.err"; exit 3; }
 	vvp -n "$g/base.vvp" +wlog="$g/adv7513_walk.txt" +edges="$g/adv7513_walk_edges.txt" > "$g/base.log" 2>&1 || true
 	cat "$g/base.log"
@@ -47,7 +52,15 @@ if [ "${1:-}" = --golden ]; then
 			[ ! -s "$g/adv7513_walk_edges.txt" ]; then
 		echo "FAIL hdmi --golden: the capture from $2 is not clean ($g/base.log); tb/de25/golden unchanged"; exit 1
 	fi
-	cp "$g/adv7513_walk.txt" "$g/adv7513_walk_edges.txt" tb/de25/golden/
+	if [ $lw -eq 1 ]; then
+		# the table stays the pre-ADV7513 revision's: a module with the LW side may move the edges, never the writes
+		cmp -s "$g/adv7513_walk.txt" tb/de25/golden/adv7513_walk.txt || {
+			echo "FAIL hdmi --golden: $2's walk writes differ from tb/de25/golden/adv7513_walk.txt; tb/de25/golden unchanged"
+			exit 1; }
+		cp "$g/adv7513_walk_edges.txt" tb/de25/golden/
+	else
+		cp "$g/adv7513_walk.txt" "$g/adv7513_walk_edges.txt" tb/de25/golden/
+	fi
 	echo "tb/de25/hdmi.sh: golden files written from $2: $(wc -l < tb/de25/golden/adv7513_walk.txt) writes, $(wc -l < tb/de25/golden/adv7513_walk_edges.txt) edges"
 	exit 0
 fi
