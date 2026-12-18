@@ -68,8 +68,9 @@ export DE25_TB_OUT="$O"
 printf '`define BUILD_DATE "000000"' > "$O/build_id.v"
 
 # xcheck.vh: every register the shell's own files declare with `DE25_I, by clock domain (the always block that
-# assigns it), checked for X just after its domain's reset ends. A domain whose clock never runs (its reset never
-# ends, e.g. the DDR stand-in when the core ties DDRAM_CLK low) is reported and skipped.
+# assigns it), checked for X just after its domain's reset ends. A domain whose reset never ends is a FAIL unless
+# SKIP_OK lists it for the run (rst_ram without DE25_TB_RAMCLK: the core ties DDRAM_CLK low), which is reported and
+# skipped; and a run that checks no register at all fails (xn 0).
 python3 -I - "$O/xcheck.vh" de25/de25_top.sv sys/de25/sys_top_de25.sv sys/de25/de25_fb_scan.sv <<'PYEOF'
 import re, sys
 dst, top, sysf, scanf = sys.argv[1:5]
@@ -143,6 +144,8 @@ DEFS = BASE; plain = collect()
 DEFS = BASE | {'MISTER_DE25_VIDEO'}; video = collect()
 # each group once: in both builds, or under the video macro, or without it
 allg = [(g, 'both' if g in video else 'plain') for g in plain] + [(g, 'video') for g in video if g not in plain]
+# the resets whose clock may never run in a run: the reset's name -> the define with which it runs (and must end)
+SKIP_OK = {'rst_ram': 'DE25_TB_RAMCLK'}
 # the link front's own registers, absent when lw_link plays a lane (DE25_LANE_LINK: o100's MISTER_OCRAM_FIO)
 DEFS = BASE | {'MISTER_DE25_VIDEO', 'DE25_LANE_LINK'}
 nolane = set(r for g, regs in video for r in regs) - set(r for g, regs in collect() for r in regs)
@@ -154,8 +157,15 @@ with open(dst, 'w') as f:
         if which != 'both': f.write('`ifdef MISTER_DE25_VIDEO\n' if which == 'video' else '`ifndef MISTER_DE25_VIDEO\n')
         f.write('\t\tbegin : xd%d\n\t\t\tinteger t;\n\t\t\twait (dut.ninit_done === 1\'b0);\n\t\t\tt = 0;\n' % k)
         f.write('\t\t\twhile (%s !== 1\'b0 && t < 400000) begin #0.5; t = t + 1; end\n' % rst)
-        f.write('\t\t\tif (%s !== 1\'b0) $display("  -- xcheck: %s never ends (its clock does not run): %d registers '
-                'skipped");\n\t\t\telse begin\n' % (rst, rst, len(regs)))
+        f.write('\t\t\tif (%s !== 1\'b0) begin\n' % rst)
+        ok = SKIP_OK.get(rst.rsplit('.', 1)[-1])
+        if ok:
+            f.write('`ifndef %s\n\t\t\t\t$display("  -- xcheck: %s never ends (its clock does not run without %s): '
+                    '%d registers skipped");\n`else\n' % (ok, rst, ok, len(regs)))
+        f.write('\t\t\t\t$display("FAIL xcheck: %s never ends (its clock does not run): %d registers unchecked"); '
+                'xbad = xbad + 1;\n' % (rst, len(regs)))
+        if ok: f.write('`endif\n')
+        f.write('\t\t\tend\n\t\t\telse begin\n')
         for r in regs:
             if r in nolane: f.write('`ifndef MISTER_OCRAM_FIO\n')
             f.write('\t\t\t\txn = xn + 1;\n\t\t\t\tif ((^%s) === 1\'bx) begin $display("FAIL X after the reset: %s"); '
@@ -163,7 +173,9 @@ with open(dst, 'w') as f:
             if r in nolane: f.write('`endif\n')
         f.write('\t\t\tend\n\t\tend\n')
         if which != 'both': f.write('`endif\n')
-    f.write('\t\tjoin\n\t\txdone = 1\'b1;\n\tend\nendtask\n')
+    f.write('\t\tjoin\n')
+    f.write('\t\tif (xn == 0) begin $display("FAIL xcheck: no register checked"); xbad = xbad + 1; end\n')
+    f.write('\t\txdone = 1\'b1;\n\tend\nendtask\n')
 print('top.sh: xcheck over %d registers in %d groups (both builds)' % (n, len(allg)))
 PYEOF
 
