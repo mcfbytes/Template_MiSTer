@@ -59,7 +59,8 @@
 // With OCRAM_TB_TWIN (arm J, plain only) the frozen pair of tb/golden/ runs beside the live one on the same bench
 // inputs, and every output of the pair (OCRAM_TB_TWIN_OUTS, near the end) is compared with the gold one on every edge
 // (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); cases 30, 31 and 32
-// (P1-5, 3.1.1 and 3.1.2, which the frozen pair predates) do not run there.
+// (P1-5, 3.1.1 and 3.1.2, which the frozen pair predates) and 22 (the DIAG freeze, whose crossing 3.1.17 moved by
+// clk_sys edges) do not run there.
 
 `timescale 1ns/1ps
 `default_nettype none
@@ -5351,7 +5352,9 @@ initial begin
 	case20;
 	case21;
 `ifdef MISTER_OCRAM_DIAG
+`ifndef OCRAM_TB_TWIN
 	case22;
+`endif
 	case23;
 	case24;
 	case25;
