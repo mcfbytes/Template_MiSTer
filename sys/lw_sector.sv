@@ -123,10 +123,10 @@ reg  [63:0] rq_xlba = 0;
 reg   [2:0] ans = 0;                // {X1, X0, primary}: a BEGIN/WACK for the offered request entered the FIFO
 reg   [8:0] btag = 0;               // per slot, 3 bits: the count of its BEGIN/WACK entries, carried in each entry
 reg         abort_pend = 0;         // an ABORT store found the FIFO full: it enters in the first cycle with room
-reg  [12:0] flen_w = FRAME;
+reg  [12:0] flen_w = 13'd0;          // the OPEN frame's length (a WACK's is 0)
 reg  [12:0] exp_w = 0;
 reg  [11:0] fdrops = 0;
-reg         bfail = 0;
+reg         bfail = 1;              // closed: no frame is open (from configuration, as after the enable's fall)
 wire        f_lvl, f_fall, hen_s, hgo_s, rest;   // the enable link's level and its fall; on clk_sys, the level,
                                               // new starts allowed (hgo_s) and rest
 
@@ -262,8 +262,14 @@ always @(posedge clk) begin
 	if (wvis != wcom) wvis <= wvis + 1'd1;
 	sector_w_lwgray <= wvis ^ (wvis >> 1);
 
-	// the frame being stored; a BEGIN refused opens none, and a withdrawn frame takes no more words
-	if (w_begin) begin
+	// the frame being stored; a BEGIN refused opens none, a withdrawn frame takes no more words, and the level's
+	// fall closes any frame (no store is taken from the enable's fall to there)
+	if (f_fall) begin
+		exp_w  <= 0;
+		flen_w <= 0;
+		bfail  <= 1;
+	end
+	else if (w_begin) begin
 		exp_w  <= 0;
 		flen_w <= p_ok ? blen : 13'd0;
 		wsl    <= bsel;
