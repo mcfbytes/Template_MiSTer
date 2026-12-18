@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# What became of each SDC_FILE of the core's DE10 files.qip that the DE25 build (the qsf, de25/files_de25.qip) does
+# not list; de25/tools/port-check.py fails on one with no line here. One line each, the path as files.qip has it:
+#   <path>|dropped|<reason>
+#   <path>|ported as <de25 path>       (the DE25 copy, listed in de25/files_de25.qip after de25.sdc, its clock
+#                                       names rewritten for the IOPLL's: port-check --post matches them to the STA)
+Template.sdc|dropped|derive_pll_clocks and derive_clock_uncertainty only; de25.sdc and the IP SDCs cover it
