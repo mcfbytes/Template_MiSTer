@@ -47,6 +47,9 @@
 //   RD_CY clk cycles (1 s) when nothing else is due, unless lw_no_poll; a NACK ends it with a STOP. No step waits on
 //   the bus (no clock stretching, no arbitration): every walk and readback ends in a bounded number of cycles, whatever
 //   the pins do.
+// - Bus timing (Standard-mode): a quarter-bit is QDIV clk cycles, rounded up so the bus never runs above I2C_HZ; a
+//   bit is SCL low two quarters, high two; each step of a START, repeated START or STOP holds two quarters. At
+//   24.576 MHz and 100 kHz (QDIV 62, 99.10 kHz) tHD;STA, tSU;STA, tSU;STO, tLOW and tHIGH are 5.05 us (COMPUTED).
 // - lw_no_int and lw_no_poll (scan-out word 8 bits 17 and 18) are read only when no transfer is running, to choose the
 //   next one: a change during a walk or readback lets it complete, bit for bit. Clearing lw_no_poll after RD_CY has
 //   passed starts a readback at the next idle cycle. A state outside the encoding returns to idle, the bus released.
@@ -125,7 +128,8 @@ assign HDMI_TX_CLK = pclk_tx;
 
 /////////////////////////////// the ADV7513 table ///////////////////////////////
 
-localparam QDIV = CLK_HZ / (I2C_HZ * 4);
+// a quarter-bit in clk cycles, rounded up so the bus never runs above I2C_HZ: 62 at 24.576 MHz (99.10 kHz, 2.523 us)
+localparam QDIV = (CLK_HZ + I2C_HZ * 4 - 1) / (I2C_HZ * 4);
 // DEB_CY 0 would read INT as low with the pin high: refused at elaboration
 if (DEB_CY < 1) begin : deb_cy_below_1
 	de25_hdmi_out_DEB_CY_must_be_at_least_1 refused();
@@ -220,6 +224,8 @@ wire  [7:0] cur = byte_n == 2'd0 ? (fan ? 8'h5C : 8'h72) : byte_n == 2'd1 ? (job
                   byte_n == 2'd2 ? (job_rd ? 8'h73 : e[7:0]) : 8'hFF;
 wire        int_lo = int_cnt == DEB_CY;
 wire        int_go = int_lo && hold_cnt == 0 && !no_int;   // an INT walk is due
+// START, repeated START and STOP take two quarters a step: Standard-mode's 4.0/4.7 us setup and hold at 100 kHz
+wire        q2x = st == S_START || st == S_RSTART || st == S_STOP;
 
 always @(posedge clk) begin
 	if (rst) begin
@@ -254,7 +260,7 @@ always @(posedge clk) begin
 				init_done <= 0; walk_nack <= 0; rd_valid <= 0;
 			end
 		end
-		else if (cnt != QDIV - 1) cnt <= cnt + 1'd1;
+		else if (cnt != (q2x ? 2 * QDIV - 1 : QDIV - 1)) cnt <= cnt + 1'd1;
 		else begin
 			cnt <= 0;
 			q <= q + 2'd1;

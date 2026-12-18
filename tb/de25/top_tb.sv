@@ -179,7 +179,7 @@ pullup(hdmi_sda);
 `define DE25_TB_ADV
 wire adv_int_n;
 pullup(adv_int_n);
-adv7513_model adv(.scl(hdmi_scl), .sda(hdmi_sda), .int_n(adv_int_n));
+adv7513_model #(.I2C_HZ(2_000_000)) adv(.scl(hdmi_scl), .sda(hdmi_sda), .int_n(adv_int_n));   // hdmi_out's rate below
 initial begin adv.regs[8'h42] = 8'h60; adv.regs[8'h3E] = 8'h40; adv.regs[8'h9E] = 8'h10; end
 `endif
 `endif
@@ -684,9 +684,10 @@ task automatic video_path;
 		frames(2);
 		rd(FB + 'h24, d);    expect1("a SLVERR read: STATUS read error (bit 1)", d[1], 1'b1);
 		rd(SH + 'h1C, d);    expect1("a SLVERR read: DDR_STAT rerr (bit 16)", d[16], 1'b1);
-		// the transmitter's table walk, with no ADV7513 on the bench: done, and NACKed
+		// the transmitter's table walk, with no ADV7513 on the bench: done, and NACKed (64 entries at 2 MHz with
+		// Standard-mode START and STOP steps: 64 x 512 clk_audio cycles, 1.33 ms)
 		w = 0; d = 0;
-		while (!d[7] && w < 400) begin #2000; rd(FB + 'h24, d); w = w + 1; end
+		while (!d[7] && w < 1000) begin #2000; rd(FB + 'h24, d); w = w + 1; end
 		expect1("FB STATUS 7: the ADV7513 table walked", d[7], 1'b1);
 `ifdef DE25_TB_ADV
 		expect1("FB STATUS 8: not NACKed (the bench's ADV7513 ACKs)", d[8], 1'b0);

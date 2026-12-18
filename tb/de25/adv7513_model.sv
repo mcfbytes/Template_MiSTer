@@ -8,8 +8,12 @@
 // register write (wlog) and every read (rlog) as {reg, value}, keeps a register file the reads are served from, ACKs
 // only while nack_all is 0, and drives int_n low while irq is set; a write of 1s to 0x96 clears irq (the chip's
 // interrupt bits are cleared by writing 1 to them) unless int_stuck is set.
+// The instance at 0x39 also checks the bus against Standard-mode's minimums (NXP UM10204 table 10), scaled by
+// 100 kHz / I2C_HZ (the master's nominal rate; at 100 kHz they are the table's own): tHD;STA 4.0 us, tSU;STA 4.7,
+// tSU;STO 4.0, tLOW 4.7, tHIGH 4.0, tBUF 4.7 and an SCL period of 10 us. It prints the first violation of each as
+// "FAIL i2c timing: <param> <measured>" and counts all of them in terr. The benches run 2 MHz (hdmi_tb, top_tb).
 `timescale 1ns/1ps
-module adv7513_model #(parameter [6:0] ADDR = 7'h39)
+module adv7513_model #(parameter [6:0] ADDR = 7'h39, parameter integer I2C_HZ = 2_000_000)
 (
 	inout wire  scl,
 	inout wire  sda,
@@ -102,4 +106,39 @@ always @(negedge scl) begin
 		default: ;
 	endcase
 end
+
+// Standard-mode timing, the master's (the model's own SDA changes follow SCL's fall, never with SCL high)
+localparam real TS = 100_000.0 / I2C_HZ;   // ns of this bus per ns of a 100 kHz one
+integer    terr = 0;
+reg  [6:0] tseen = 7'd0;   // a violation of that parameter has been printed
+realtime   t_sclr = -1, t_sclf = -1, t_sta = -1, t_sto = -1, t_per = -1;
+task automatic tmin(input integer k, input string what, input realtime got, input realtime min_ns); begin
+	if (got < min_ns * TS) begin
+		if (!tseen[k]) $display("FAIL i2c timing: %0s %0.3f ns, below %0.3f ns (%0.1f us at 100 kHz) at %0t", what, got,
+		                        min_ns * TS, min_ns / 1000.0, $time);
+		tseen[k] = 1'b1;
+		terr = terr + 1;
+	end
+end endtask
+generate if (ADDR == 7'h39) begin : tmon
+always @(negedge sda) if (scl === 1'b1) begin   // START or repeated START
+	if (t_sclr >= 0) tmin(1, "tSU;STA", $realtime - t_sclr, 4700.0);
+	if (t_sto >= 0 && t_sto > t_sclr) tmin(5, "tBUF", $realtime - t_sto, 4700.0);
+	t_sta = $realtime;
+end
+always @(posedge sda) if (scl === 1'b1) begin   // STOP
+	if (t_sclr >= 0) tmin(2, "tSU;STO", $realtime - t_sclr, 4000.0);
+	t_sto = $realtime;
+end
+always @(posedge scl) if ($time > 0) begin
+	if (t_sclf >= 0) tmin(3, "tLOW", $realtime - t_sclf, 4700.0);
+	if (t_per >= 0) tmin(6, "SCL period", $realtime - t_per, 10000.0);
+	t_sclr = $realtime; t_per = $realtime;
+end
+always @(negedge scl) if ($time > 0) begin
+	if (t_sclr >= 0) tmin(4, "tHIGH", $realtime - t_sclr, 4000.0);
+	if (t_sta >= 0) tmin(0, "tHD;STA", $realtime - t_sta, 4000.0);
+	t_sclf = $realtime; t_sta = -1;
+end
+end endgenerate
 endmodule
