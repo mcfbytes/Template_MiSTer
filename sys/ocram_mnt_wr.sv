@@ -33,8 +33,9 @@
 // fin and keeps the one counter k (k_zero, k_step). Its head {SEC_HEAD, wr, slot, lba} crosses; accept raises the
 // slot's ack and each of the mn words is fetched by one DATA token, held in m_wd (the answer's d) until the master
 // takes it; after the head store (m_pub) the end token (d[0] = 1) drops the ack. A refusal, or the end token's
-// answer, ends the WRITE for the slot's record (w_done) until the next record lands. The EVT ring's stop sends the
-// end token at the next word. job, the ack up (post), the word held and the word outstanding are state decodes.
+// answer, ends the WRITE for the slot's record (w_done) until the next record lands; a record landing in that same
+// cycle wins (its WRITE is not masked). The EVT ring's stop sends the end token at the next word. job, the ack up
+// (post), the word held and the word outstanding are state decodes.
 
 module ocram_mnt_wr
 (
@@ -100,11 +101,11 @@ always @(posedge clk) begin
 		M_ANS: if (done_v) begin
 			// accepted: the ack is up and the words follow; else it is over for this record
 			if (done_c == A_ACCEPT) ms <= M_TOK;
-			else begin w_done_q[slot == 2'd2] <= 1'b1; ms <= M_IDLE; end
+			else begin w_done_q[slot == 2'd2] <= ~land[slot == 2'd2]; ms <= M_IDLE; end
 		end
 		M_TOK: if (!fwd_busy) ms <= M_WD;         // x_go launches the token
 		M_WD: if (done_v) begin
-			if (m_end) begin w_done_q[slot == 2'd2] <= 1'b1; ms <= M_IDLE; end   // ack down
+			if (m_end) begin w_done_q[slot == 2'd2] <= ~land[slot == 2'd2]; ms <= M_IDLE; end   // ack down
 			else if (evt_stop) begin m_end <= 1'b1; ms <= M_TOK; end
 			else ms <= M_WH;
 		end

@@ -4017,6 +4017,64 @@ task mnt_case5;
 		core_drop;
 	end
 endtask
+
+// M7 (3.1.4). A second ocram_mnt_wr, driven by the bench alone: the full bench cannot put the two lw_xfer arrivals in
+// one cycle. A request landing (land) in the cycle of its slot's WRITE done (the refusal answer, the end token's
+// answer) wins: the slot's WRITE is not over (w_done 0), so the WRITE of the record that landed is not masked.
+reg        mt_hello = 1'b0, mt_live = 1'b0, mt_go = 1'b0, mt_dv = 1'b0, mt_stop = 1'b0;
+reg  [1:0] mt_slot = 2'd1, mt_dc = 2'd0, mt_land = 2'd0;
+wire [1:0] mt_done;
+ocram_mnt_wr mw_t
+(
+	.clk(clk), .s_hello(mt_hello), .s_live(mt_live), .go(mt_go), .slot(mt_slot), .lba(32'h0000_0D70), .mn(11'd128),
+	.k(14'd0), .fwd_busy(1'b0), .done_v(mt_dv), .done_c(mt_dc), .evt_stop(mt_stop), .m_start(1'b0), .m_wtake(1'b0),
+	.m_pub(1'b0), .land(mt_land),
+	.x_go(), .x_d(), .x_out(), .k_zero(), .k_step(), .fin(), .job(), .post(), .have(), .w_done(mt_done)
+);
+task mnt_case7;
+	begin
+		$display("-- mount M7: a record landing in the cycle of its slot's WRITE done wins: that WRITE is not masked");
+		@(negedge clk); mt_hello = 1'b1; mt_live = 1'b1;
+		@(negedge clk); mt_hello = 1'b0;
+		// the refusal answer: slot 1's head refused (no request) in the cycle slot 1's next record lands
+		mt_slot = 2'd1; mt_go = 1'b1;
+		@(negedge clk); mt_go = 1'b0;                              // M_HGO; the cell is free
+		@(negedge clk);
+		check("M7: slot 1's head is out (M_ANS)", mw_t.ms, 2);
+		mt_dv = 1'b1; mt_dc = 2'd3; mt_land = 2'b01;
+		@(negedge clk); mt_dv = 1'b0; mt_land = 2'b00;
+		check("M7: the refusal answer ends the WRITE", mw_t.ms, 0);
+		check("M7: slot 1's record landed with the refusal: its WRITE is not over", mt_done, 2'b00);
+		// the same answer with no record landing: over until one lands
+		mt_go = 1'b1;
+		@(negedge clk); mt_go = 1'b0;
+		@(negedge clk);
+		mt_dv = 1'b1; mt_dc = 2'd3;
+		@(negedge clk); mt_dv = 1'b0;
+		check("M7: a refusal with no record landing: slot 1's WRITE is over", mt_done, 2'b01);
+		mt_land = 2'b01;
+		@(negedge clk); mt_land = 2'b00;
+		check("M7: then a record landing clears it", mt_done, 2'b00);
+		// the end token's answer: slot 2's head accepted, the EVT ring's stop at the first word's answer, then the end
+		// token's answer in the cycle slot 2's next record lands
+		mt_slot = 2'd2; mt_go = 1'b1;
+		@(negedge clk); mt_go = 1'b0;
+		@(negedge clk);
+		mt_dv = 1'b1; mt_dc = 2'd1;                                // A_ACCEPT: M_TOK
+		@(negedge clk); mt_dv = 1'b0;
+		@(negedge clk);                                            // the token launched: M_WD
+		check("M7: slot 2's first token is out (M_WD)", mw_t.ms, 4);
+		mt_dv = 1'b1; mt_dc = 2'd0; mt_stop = 1'b1;               // its answer with the stop: the end token next
+		@(negedge clk); mt_dv = 1'b0; mt_stop = 1'b0;
+		@(negedge clk);
+		check("M7: slot 2's end token is out", {mw_t.ms, mw_t.m_end}, {3'd4, 1'b1});
+		mt_dv = 1'b1; mt_land = 2'b10;
+		@(negedge clk); mt_dv = 1'b0; mt_land = 2'b00;
+		check("M7: the end token's answer ends the WRITE", mw_t.ms, 0);
+		check("M7: slot 2's record landed with the end token's answer: its WRITE is not over", mt_done, 2'b00);
+		mt_live = 1'b0;
+	end
+endtask
 `endif
 
 // 26. an HPS reset in the middle of a row
@@ -5121,6 +5179,7 @@ initial begin
 	mnt_case4;
 	mnt_case5;
 	mnt_case6;
+	mnt_case7;
 `endif
 `ifdef MISTER_OCRAM_FIO
 	fio_case1;
