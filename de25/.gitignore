@@ -8,4 +8,6 @@
 /ip/de25_clkmux/
 /ip/de25_pll_*/
 /ip/refclk_mhz
+/ip/inputs.sha256
+/ip/inputs.sha256.pending
 /ip/de25_emif_b/

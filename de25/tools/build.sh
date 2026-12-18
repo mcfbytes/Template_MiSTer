@@ -217,8 +217,8 @@ fi
 
 if want compile; then
 	step compile "quartus_sh --flow compile"
-	# de25.sdc constrains V16 at de25/ip/refclk_mhz, the generation's: a DE25_REFCLK_MHZ given for a compile without
-	# the ipgen step must be the one the IP was generated for
+	# de25.sdc checks de25/ip/refclk_mhz (50, the only reference make-ip.sh accepts): a DE25_REFCLK_MHZ given for a
+	# compile without the ipgen step must be the one the IP was generated for
 	[ -s de25/ip/refclk_mhz ] || die "no de25/ip/refclk_mhz: run the ipgen step first"
 	[ -z "$ref_set" ] || [ "$(cat de25/ip/refclk_mhz)" = "$DE25_REFCLK_MHZ" ] ||
 		die "DE25_REFCLK_MHZ is $DE25_REFCLK_MHZ but de25/ip was generated for $(cat de25/ip/refclk_mhz) MHz: run ipgen"

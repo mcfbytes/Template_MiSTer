@@ -275,7 +275,7 @@ if [ "$emif" = 1 ]; then
 	echo "$prog: de25/ip/de25_emif_b.ip written"
 fi
 
-# the reference the PLLs were made for: de25.sdc constrains V16 at it, build.sh's manifest step records it as refclk_hz
+# the reference the PLLs were made for: de25.sdc checks it is 50, build.sh's manifest step records it as refclk_hz
 echo "$REF_MHZ" > de25/ip/refclk_mhz
 echo "$prog: de25/ip/refclk_mhz = $REF_MHZ"
 # last: the stamp of every input this run read (de25/ip/inputs-stamp.sh), which build.sh's compile step checks
