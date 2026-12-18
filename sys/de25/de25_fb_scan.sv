@@ -43,13 +43,15 @@
 //   scratch [SCR_LO, SCR_HI) while the block owns ascal's framebuffer mode (sys_en, synchronised to clk_ddr), so a
 //   core's own MISTER_FB framebuffer, read while CTRL is 0, is not the block's. At each boundary with en 0 a clear
 //   request crosses to clk_ddr (lw_xfer), which answers whether such a read was taken since the previous clear, and
-//   clears. idle rises on an answer of "none" with en 0; a boundary with en 1 clears it. An answer's interval began
-//   at the previous clear, so the first answer after en falls covers the whole en stretch and idle rises at the
-//   second answer at the earliest, a frame later. ascal's switch lags sys_en by a few cycles (FB_EN on clk_sys,
-//   then ascal's copy on clk_ddr), so a block read can follow ownership's end, but only by those cycles: it precedes
-//   any answer that can raise idle. Reset: 1 (stage 2's reset resets ascal, which then reads only its scratch).
-// - rd_err: one clk pulse per DDR master event: rerr rising, or the oob count changing (a framebuffer past the
-//   window). Both are clk_ddr registers; one toggle carries them.
+//   clears. idle rises on an answer of "none" with en 0 and no boundary taking en 1 in that cycle; a boundary with
+//   en 1 clears it. An answer's interval began at the previous clear, so the first answer after en falls covers the
+//   whole en stretch and idle rises at the second answer at the earliest, a frame later. ascal's switch lags sys_en
+//   by a few cycles (FB_EN on clk_sys, then ascal's copy on clk_ddr), so a block read can follow ownership's end,
+//   but only by those cycles: it precedes any answer that can raise idle. Reset: 1 (stage 2's reset resets ascal,
+//   which then reads only its scratch).
+// - rd_err: a clk pulse per DDR master event: rerr rising, or the oob count changing (a framebuffer past the
+//   window). Both are clk_ddr registers; an event sets a pending bit that crosses by handshake (lw_xfer ev_xfer):
+//   the events while one crosses coalesce into the next pulse, none is lost.
 // Resets: rst (clk), rst_sys (clk_sys), rst_ddr (clk_ddr), synchronous, each its domain's; every register's
 // declaration initialiser is its reset value. clk_ddr (sys_top_de25's clk_ddr_f) runs from user mode, before the
 // release: its registers rest on rst_ddr, held until the release, not on their initialisers (DE25_I). The lw_sync
@@ -120,25 +122,24 @@ wire valid = fb_base[39:32] == 8'd0 && {1'b0, fb_base[31:0]} >= REG_LO && reg_en
              fb_stride[15:14] == 2'd0 && fb_stride >= {2'd0, fb_width, 2'b00};
 wire ok = fb_show & valid;
 
-wire vs_s, ack_v, ack_q, ev_s, req_busy;
+wire vs_s, ack_v, ack_q, ev_v, req_busy;
 lw_sync #(.W(1)) vs_sync(.clk(clk), .d(vs), .q(vs_s));
 
-reg  vs_q = 1'b0, pend = 1'b0, en = 1'b0, waiting = 1'b0, req_go = 1'b0, ev_q = 1'b0;
+reg  vs_q = 1'b0, pend = 1'b0, en = 1'b0, waiting = 1'b0, req_go = 1'b0;
 wire edge_f = vs_s & ~vs_q;
 wire go     = (edge_f | pend) && settle_q == 2'd0;   // the boundary, taken
 assign accepted = en;
 
 always @(posedge clk) begin
 	if (rst) begin
-		vs_q <= 0; pend <= 0; en <= 0; waiting <= 0; req_go <= 0; ev_q <= 0; prod_q <= 0; settle_q <= 0;
+		vs_q <= 0; pend <= 0; en <= 0; waiting <= 0; req_go <= 0; prod_q <= 0; settle_q <= 0;
 		frames <= 0; idle <= 1; black <= 0; rd_err <= 0;
 	end
 	else begin
 		prod_q   <= ({1'b0, fb_height} + 13'd1) * fb_stride[15:8];
 		settle_q <= wr ? 2'd2 : settle_q - {1'b0, settle_q != 2'd0};
 		vs_q     <= vs_s;
-		ev_q     <= ev_s;
-		rd_err   <= ev_s ^ ev_q;
+		rd_err   <= ev_v;
 		pend     <= (edge_f | pend) & ~go;
 		if (req_go && !req_busy) req_go <= 0;
 		if (go) begin
@@ -150,7 +151,7 @@ always @(posedge clk) begin
 		end
 		if (ack_v) begin
 			waiting <= 0;
-			if (!en && !ack_q) idle <= 1;
+			if (!en && !ack_q && !(go && ok)) idle <= 1;
 		end
 	end
 end
@@ -193,17 +194,19 @@ wire fb_rd = own_s && vbuf_read && !vbuf_waitrequest &&
 
 // clk_ddr is pll_ddr's free clock, running before the release: these registers rest on rst_ddr alone (their
 // initialiser is DE25_I, which the top bench's XSTART arms remove)
-reg        seen `DE25_I(1'b0), rep `DE25_I(1'b0), ack_go `DE25_I(1'b0), ev_t `DE25_I(1'b0), rerr_q `DE25_I(1'b0);
+reg        seen `DE25_I(1'b0), rep `DE25_I(1'b0), ack_go `DE25_I(1'b0), ev_p `DE25_I(1'b0), rerr_q `DE25_I(1'b0);
 reg [15:0] oob_q `DE25_I(16'd0);
-wire       ack_busy;
+wire       ack_busy, ev_busy;
 always @(posedge clk_ddr) begin
 	if (rst_ddr) begin
-		seen <= 0; rep <= 0; ack_go <= 0; ev_t <= 0; rerr_q <= 0; oob_q <= 0;
+		seen <= 0; rep <= 0; ack_go <= 0; ev_p <= 0; rerr_q <= 0; oob_q <= 0;
 	end
 	else begin
 		rerr_q <= rerr;
 		oob_q  <= oob;
-		if ((rerr & ~rerr_q) | (oob != oob_q)) ev_t <= ~ev_t;
+		// an event sets ev_p, its launch clears it; a set wins, so an event in the launch's cycle waits for the next
+		if ((rerr & ~rerr_q) | (oob != oob_q)) ev_p <= 1;
+		else if (!ev_busy) ev_p <= 0;
 		if (ack_go && !ack_busy) ack_go <= 0;
 		if (req_v) begin
 			rep    <= seen | fb_rd;
@@ -215,7 +218,8 @@ always @(posedge clk_ddr) begin
 end
 
 lw_xfer #(.W(1)) x_ack(.s_clk(clk_ddr), .s_go(ack_go), .s_d(rep), .s_busy(ack_busy), .d_clk(clk), .d_q(ack_q), .d_v(ack_v));
-lw_sync #(.W(1)) ev_sync(.clk(clk), .d(ev_t), .q(ev_s));
+lw_xfer #(.W(1)) ev_xfer(.s_clk(clk_ddr), .s_go(ev_p & ~ev_busy), .s_d(1'b1), .s_busy(ev_busy), .d_clk(clk), .d_q(),
+                         .d_v(ev_v));
 
 endmodule
 
