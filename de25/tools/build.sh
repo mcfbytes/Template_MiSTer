@@ -9,7 +9,9 @@
 #   --from/--to   run only the steps from/to STEP (inclusive)
 #   --ipgen-only  = --to ipgen            --no-asm  = --to compile
 #   --detached    print, and do not run, the detached `docker run -d` form of the container steps (check..info),
-#                 for a run that must outlive this shell; finish with `de25/tools/build.sh --from reports REVISION`
+#                 for a run that must outlive this shell; finish with `de25/tools/build.sh --from reports REVISION`.
+#                 It checks the baseline on the host first (fetch-baseline.sh --check) and needs the libudev stub
+#                 built; --to, --ipgen-only, --no-asm and a --from past info are refused with it
 # env (all from the caller; this script holds no licence path and no NIC ID):
 #   QUARTUS_IMAGE    the pinned image, default de25/quartus-pro:26.3.0.114-agilex5 (`check` refuses another build)
 #   QUARTUS_LICENSE  licence file(s), colon-separated, as quartus-run.sh takes them (a compile needs them)
@@ -23,26 +25,31 @@
 #   DE25_BUILD_SLOTS how many builds may run at once on this machine (default 2, 0 = no limit); a build waits for
 #                    a free slot, an flock on a file in DE25_BUILD_SLOT_DIR (default $XDG_RUNTIME_DIR/de25-build-slots)
 #
-# Steps. check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
+# Steps. Before the container steps, on the host with python3: de25/tools/port-check.py --pre (a failure stops the
+# build). check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
 # build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ, then quartus_ipgenerate. compile: de25/ip must
 # carry make-ip.sh's stamp of the inputs as they are now (de25/ip/inputs.sha256, de25/ip/inputs-stamp.sh), then
 # quartus_sh --flow compile (the qsf disables the assembler). asm: quartus_asm. pfg: the HPS-first core image; the file
 # quartus_pfg actually wrote (x.core.rbf, or x.core.core.rbf where the token doubles) is the one the loader is given,
 # and output_files/<rev>.rbf-name records it. info: quartus_pfg -i on it. The last three steps are Python and run on
-# the host (the image may have no python3; a --detached run stops after info). reports: <rev>.fwdref.txt (Warnings
-# 16746, 16749, 16788: use before declaration), <rev>.powerup.txt (every register whose initial or power-up value
-# synthesis reports ignored, don't-care or not implemented, Warning 16754 and its relatives), <rev>.clocks.txt (the
-# PLLs and clock IP the design adds, hash-risk items), lint-a5.sh's post-fit run, <rev>.lint.txt (a failure
-# stops the build), and <rev>.stage1.txt (stage 1 at 10 ns: PASS or NOT SHOWN, repeated in the summary, never a
-# stop). hash: the HPS IO hash from every source that prints one (the assembler report, the pfg log's
+# the host (the image may have no python3; a --detached run stops after info). reports: only for this compile's
+# image (the sof no older than the fit report, the fit report no older than the synthesis report), each report's
+# first line its sof's sha256: <rev>.fwdref.txt (Warnings 16746, 16749, 16788: use before declaration),
+# <rev>.powerup.txt (every register whose initial or power-up value synthesis reports ignored, don't-care or not
+# implemented, Warning 16754 and its relatives; no synthesis or flow report is a failure), <rev>.clocks.txt (the
+# PLLs and clock IP the design adds, hash-risk items; placed clock gates not the sources' count is a failure),
+# lint-a5.sh's post-fit run, <rev>.lint.txt (a failure stops the build), port-check.py --post (likewise), and
+# <rev>.stage1.txt (stage 1 at 10 ns: PASS or NOT SHOWN, repeated in the summary, never a stop; no line at all is
+# one). hash: the HPS IO hash from every source that prints one (the assembler report, the pfg log's
 # Info (19848), the info); sources that print none are not a mismatch, sources that disagree are a failure, and so
 # is no source at all; then de25/tools/hps_io_hash.py PARSES the hash from the image (the IO section the u32 at 0x408
 # points to, its magic and type checked, the hash at +0x374) and cross-checks it by a search for the reported value:
 # a bad magic or type, a parsed value that is not the reported one, or a search that does not find it exactly once
 # at the parsed offset is a failure; the offset is shown against generation 1's 0x6A374. manifest: <image name less
-# .rbf>.json beside the image (DESIGN.md 2.9), with the parsed hash and offset. Timing is reported after compile
-# and, if any requirement is not met, the script carries on and exits 3 at the end. One build at a time: about 10
-# minutes and 7 GB; past DE25_BUILD_SLOTS builds at once (default 2), a build waits for a slot.
+# .rbf>.json beside the image (DESIGN.md 2.9), with the hash and offset parsed again from the image, which must be
+# the hash step's. Timing is reported after compile and, if any requirement is not met, the script carries on and
+# exits 3 at the end. One build at a time: about 10 minutes and 7 GB; past DE25_BUILD_SLOTS builds at once (default
+# 2), a build waits for a slot.
 set -eu
 
 prog=${0##*/}
@@ -55,21 +62,27 @@ cd "$root"
 STEPS="check prep ipgen compile asm pfg info reports hash manifest"
 # the project: the one *_DE25.qpf in the root (Template_DE25 in the Template, <core>_DE25 in a core)
 proj=$(ls *_DE25.qpf 2>/dev/null | sed -n '1s/\.qpf$//p'); [ "$(ls *_DE25.qpf 2>/dev/null | wc -l)" -eq 1 ] || proj=Template_DE25
-from=check to=manifest detached=0 rev=$proj
+from=check to=manifest to_set='' detached=0 rev=$proj
 while [ $# -gt 0 ]; do
 	case $1 in
 		--from) [ $# -ge 2 ] || die "--from needs a step"; from=$2; shift 2;;
-		--to) [ $# -ge 2 ] || die "--to needs a step"; to=$2; shift 2;;
-		--ipgen-only) to=ipgen; shift;;
-		--no-asm) to=compile; shift;;
+		--to) [ $# -ge 2 ] || die "--to needs a step"; to=$2; to_set=$1; shift 2;;
+		--ipgen-only) to=ipgen; to_set=$1; shift;;
+		--no-asm) to=compile; to_set=$1; shift;;
 		--detached) detached=1; shift;;
-		-h|--help) sed -n '3,30p' "$0"; exit 0;;
+		-h|--help) sed -n '3,/^# Steps\./p' "$0" | sed '$d'; exit 0;;
 		-*) die "unknown option $1 (see --help)";;
 		*) rev=$1; shift;;
 	esac
 done
 idx() { i=0; for s in $STEPS; do i=$((i + 1)); [ "$s" = "$1" ] && { echo $i; return; }; done; die "no step '$1' ($STEPS)"; }
 nf=$(idx "$from"); nt=$(idx "$to")
+# --detached always runs the container steps up to info: an end of the caller's, or a host step to start from, is refused
+if [ "$detached" = 1 ]; then
+	[ -z "$to_set" ] || die "--detached runs the container steps up to info: $to_set is refused (run without --detached)"
+	[ "$nf" -le "$(idx info)" ] ||
+		die "--detached runs the container steps (check..info); --from $from is a host step: run de25/tools/build.sh --from $from $rev"
+fi
 [ "$nf" -le "$nt" ] || die "--from $from comes after --to $to"
 want() { n=$(idx "$1"); [ "$n" -ge "$nf" ] && [ "$n" -le "$nt" ]; }
 
@@ -91,9 +104,17 @@ export QUARTUS_IMAGE
 : "${QUARTUS_RUN:=$root/de25/tools/quartus-run.sh}"
 PINNED_BUILD="Version 26.3.0 Build 114"
 
+# porting checks before the container steps, on the host (the image may have no python3): a failure stops the build
+if [ "${DE25_IN_CONTAINER:-0}" != 1 ] && [ "$nf" -le "$(idx info)" ] && command -v python3 >/dev/null; then
+	python3 -I de25/tools/port-check.py --pre "$rev" >&2 || die "de25/tools/port-check.py --pre $rev fails (above)"
+fi
+
 if [ "$detached" = 1 ]; then
 	stub=$root/.quartus-run/libudev-stub.so
-	[ -f "$stub" ] || say "note: $stub does not exist yet; any quartus-run.sh call builds it (e.g. '$QUARTUS_RUN true')"
+	# docker would create a directory at a missing mount source, so the stub must exist before the command is given
+	[ -f "$stub" ] || die "no $stub: build it first with any quartus-run.sh call (e.g. '$QUARTUS_RUN true')"
+	# the container's prep step only sees that de25/baseline_hps.tcl exists: the baseline is checked here, on the host
+	de25/tools/fetch-baseline.sh --check >&2 || die "de25/tools/fetch-baseline.sh --check fails: the detached command is not given"
 	mounts= lmf= n=0
 	if [ -n "${QUARTUS_LICENSE:-}" ]; then
 		old_ifs=$IFS; IFS=:
@@ -247,28 +268,53 @@ if want info; then
 fi
 
 if want reports; then
-	step reports "the forward-reference report, the power-up report and the clock IP"
+	step reports "the forward-reference report, the power-up report, the clock IP, lint after the fit, stage 1"
+	rm -f "$out/$rev.stage1.txt"
+	# the reports are this compile's: the sof no older than the fit report, the fit report no older than synthesis's;
+	# each report written here starts with the sof's sha256, the image it describes
+	for f in "$sof" "$out/$rev.fit.rpt" "$out/$rev.syn.rpt" "$out/$rev.flow.rpt"; do
+		[ -f "$f" ] || die "no $f: the reports need a compile and its asm (--from compile)"
+	done
+	[ -z "$(find "$out/$rev.fit.rpt" -prune -newer "$sof")" ] ||
+		die "$sof is older than $out/$rev.fit.rpt (another fit since its asm): run asm (--from asm)"
+	[ -z "$(find "$out/$rev.syn.rpt" -prune -newer "$out/$rev.fit.rpt")" ] ||
+		die "$out/$rev.fit.rpt is older than $out/$rev.syn.rpt (a synthesis since that fit): run from compile (--from compile)"
+	sof_sha=$(sha256sum "$sof" | cut -d' ' -f1)
+	bind() { { echo "sof sha256 $sof_sha"; cat "$1"; } > "$1.tmp" && mv "$1.tmp" "$1"; }
 	# Quartus Prime Pro's use-before-declaration warnings (16746 an implicit net, 16749, 16788 an undriven one in a
 	# generate block), every one listed: a shared-file site the lead rules on
-	grep -h -E '\((16746|16749|16788)\)' "$out/$rev.syn.rpt" "$out/compile.log" 2>/dev/null | sort -u > "$out/$rev.fwdref.txt" || true
-	say "$out/$rev.fwdref.txt: $(wc -l < "$out/$rev.fwdref.txt") lines (Warnings 16746, 16749, 16788)"
-	sed 's/^/  /' "$out/$rev.fwdref.txt"
-	python3 -I de25/tools/powerup.py "$out/$rev.powerup.txt" "$out/$rev.syn.rpt" "$out/$rev.flow.rpt" "$out/compile.log"
+	grep -h -E '\((16746|16749|16788)\)' "$out/$rev.syn.rpt" | sort -u > "$out/$rev.fwdref.txt"
+	bind "$out/$rev.fwdref.txt"
+	say "$out/$rev.fwdref.txt: $(($(wc -l < "$out/$rev.fwdref.txt") - 1)) lines (Warnings 16746, 16749, 16788)"
+	sed '1d; s/^/  /' "$out/$rev.fwdref.txt"
+	python3 -I de25/tools/powerup.py "$out/$rev.powerup.txt" "$out/$rev.syn.rpt" "$out/$rev.flow.rpt"
+	bind "$out/$rev.powerup.txt"
 	python3 -I de25/tools/clock-ip.py "$out/$rev.clocks.txt" "$out/$rev.fit.rpt" "$rev.qsf"
+	bind "$out/$rev.clocks.txt"
 	# every PLL and clock-control cell with its site and bank, and a location for each PLL of ours: lint-a5.sh's post-fit
 	# mode; the synthesis report is named, and a missing or unrecognisable one fails it
+	lint_rc=0
 	de25/tools/lint-a5.sh --fit-report "$out/$rev.fit.rpt" --syn-report "$out/$rev.syn.rpt" > "$out/$rev.lint.txt" 2>&1 ||
-		{ cat "$out/$rev.lint.txt" >&2; die "lint-a5.sh fails after the fit (see $out/$rev.lint.txt)"; }
+		lint_rc=$?
+	bind "$out/$rev.lint.txt"
+	[ "$lint_rc" = 0 ] || { cat "$out/$rev.lint.txt" >&2; die "lint-a5.sh fails after the fit (see $out/$rev.lint.txt)"; }
 	grep '^lint-a5: (1) ' "$out/$rev.lint.txt" || true
 	sed -n '/^lint-a5: (P)/,/^lint-a5: [0-9]* files/p' "$out/$rev.lint.txt" | sed '$d'
-	# stage 1 (clk_br) at 10 ns whatever the generation's V16: PASS or NOT SHOWN, never a stop (de25/tools/stage1.py)
-	python3 -I de25/tools/stage1.py "$out/$rev.stage1.txt" "$out/$rev.sta.rpt" "$out/$rev.sta.summary" || true
+	# the porting checks after the fit (de25/tools/port-check.py): a failure stops the build
+	python3 -I de25/tools/port-check.py --post "$rev" "$out/$rev.fit.rpt" "$out/$rev.sta.rpt" ||
+		die "de25/tools/port-check.py --post $rev fails (above)"
+	# stage 1 (clk_br) at 10 ns whatever the generation's V16: PASS or NOT SHOWN, never a stop; stage1.py failing to
+	# give either (no report, its own error) is one (de25/tools/stage1.py)
+	python3 -I de25/tools/stage1.py "$out/$rev.stage1.txt" "$out/$rev.sta.rpt" "$out/$rev.sta.summary" ||
+		die "de25/tools/stage1.py gave no stage-1 line"
 	# a full device: stage 2's paths fill the report's ten per panel, so list again without stage 2's launch registers
 	if grep -qs 'not separable' "$out/$rev.stage1.txt"; then
 		if q quartus_sta -t de25/tools/stage1.tcl "$rev" "$out/$rev.stage1.rpt" > "$out/stage1.log" 2>&1; then
-			python3 -I de25/tools/stage1.py "$out/$rev.stage1.txt" "$out/$rev.stage1.rpt" || true
+			python3 -I de25/tools/stage1.py "$out/$rev.stage1.txt" "$out/$rev.stage1.rpt" ||
+				die "de25/tools/stage1.py gave no stage-1 line from $out/$rev.stage1.rpt"
 		else say "de25/tools/stage1.tcl failed (see $out/stage1.log): the first stage-1 line stands"; fi
 	fi
+	bind "$out/$rev.stage1.txt"
 fi
 
 hash_of() {   # every HPS IO hash a file prints, one per line
@@ -319,6 +365,11 @@ if want manifest; then
 	[ -n "$hps_hash" ] && [ -n "$hash_off" ] || die "the manifest needs the hash step (run with --from hash)"
 	[ -f "$out/$rev.quartus-version" ] || die "no $out/$rev.quartus-version (the check step writes it)"
 	[ -s de25/ip/refclk_mhz ] || die "no de25/ip/refclk_mhz (make-ip.sh, the ipgen step, writes it)"
+	# the hash and its offset are this image's: parsed again from it, they must be the hash step's ($out/$rev.hash)
+	reparsed=$(python3 -I de25/tools/hps_io_hash.py "$rbf" "$hps_hash") ||
+		die "the HPS IO hash parsed again from ${rbf##*/} fails its checks (above): run from hash (--from hash)"
+	[ "$reparsed" = "$hps_hash $hash_off $hash_count" ] ||
+		die "${rbf##*/} parses as '$reparsed', not the hash step's '$hps_hash $hash_off $hash_count': run from hash (--from hash)"
 	baseline=$(git -C de25/baseline rev-parse HEAD)
 	python3 -I de25/tools/manifest.py "$rev" "$rbf" "$man" "$(cat "$out/$rev.quartus-version")" "$baseline" \
 		"$hps_hash" sys/de25/de25_map.vh "$hash_off" "$hash_count" "$hash_src" "$(cat de25/ip/refclk_mhz)"
@@ -326,7 +377,7 @@ if want manifest; then
 fi
 
 if grep -qs 'NOT SHOWN' "$out/$rev.stage1.txt"; then
-	say "NOTE: $(cat "$out/$rev.stage1.txt") (do not run this image on a board whose V16 is unmeasured)"
+	say "NOTE: $(grep -v '^sof sha256 ' "$out/$rev.stage1.txt") (do not run this image on a board whose V16 is unmeasured)"
 fi
 if [ "$timing_failed" = 1 ]; then
 	say "DONE with TIMING NOT MET (see $out/$rev.sta.rpt)"; exit 3

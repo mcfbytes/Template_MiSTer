@@ -4,7 +4,8 @@
 # image was generated for? An image built for 50 MHz must still answer TICKS on a board whose BF23 is 100 MHz, so the
 # host can measure it and refuse the image; stage 2 never runs there (the host never releases it).
 # It reads the timing analyser's report (<rev>.sta.rpt; else the summary, for the whole BF23 domain only) and prints
-# one line, PASS or NOT SHOWN, to DST and to stdout. It never fails the build: exit 0 either way (2: no report).
+# one line, PASS or NOT SHOWN, to DST and to stdout. Its verdict never fails the build: exit 0 either way; nonzero
+# only when it cannot give one (2: no report; 1: its own error), which build.sh's reports step treats as fatal.
 # BF23's clock is the Clocks table's base clock whose target is CLOCK2_50, whatever its name: clk_bf23 when de25.sdc
 # was read before the IP's SDC files, else the IOPLL base clock that took the pad first (de25.sdc then warns); the
 # line names it when it is not clk_bf23. The summary names no targets: there it must be clk_bf23.

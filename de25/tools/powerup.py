@@ -1,14 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # de25/tools/build.sh's power-up report: every register whose initial or power-up value Quartus Prime Pro reports
-# ignored, don't-care or not implemented (Warning 16754 and its relatives), from the synthesis report and the
-# compile logs, to one text file. A register listed must not depend on its value (CORRECTIONS-r2 C2); the one that
-# does, de25/rtl/pll.sv's por, listed is a failure.
-# usage: python3 -I de25/tools/powerup.py DST REPORT...   (reports that do not exist are skipped)
+# ignored, don't-care or not implemented (Warning 16754 and its relatives), from the reports named (build.sh: the
+# synthesis report and the flow report), to one text file. A register listed must not depend on its value
+# (CORRECTIONS-r2 C2); the one that does, de25/rtl/pll.sv's por, listed is a failure, and so is a report named that
+# does not exist (no DST is written then, and an old one is removed), or none named.
+# usage: python3 -I de25/tools/powerup.py DST REPORT...
 import os
 import re
 import sys
 
-dst, srcs = sys.argv[1], [p for p in sys.argv[2:] if os.path.exists(p)]
+if len(sys.argv) < 3:
+    sys.exit('usage: powerup.py DST REPORT...')
+dst, srcs = sys.argv[1], sys.argv[2:]
+gone = [p for p in srcs if not os.path.isfile(p)]
+if gone:
+    if os.path.exists(dst):
+        os.remove(dst)
+    sys.exit('build.sh: FATAL: the power-up report needs %s (no such file)' % ', '.join(gone))
 # the message text of 16754's relatives: a power-up level ignored or don't-care, an initial value or condition
 # ignored or not implemented, a register's power-up changed by retiming or duplication
 WORDS = re.compile(r"power[- ]?up|initial (value|condition)|don'?t[- ]care|not implemented", re.I)
@@ -42,13 +50,11 @@ for p in srcs:
             sect = None
 with open(dst, 'w') as f:
     f.write("# registers whose initial or power-up value synthesis reports ignored, don't-care or not implemented\n")
-    f.write('# sources: %s\n' % (' '.join(srcs) or 'NONE FOUND'))
+    f.write('# sources: %s\n' % ' '.join(srcs))
     for r in rows:
         f.write(r + '\n')
 print('build.sh: %s: %d lines%s' % (dst, len(rows), '' if not rows else
       ' (read them: a register listed here must not depend on its value, CORRECTIONS-r2 C2)'))
-if not srcs:
-    print('build.sh: WARNING: no synthesis report or compile log was found for the power-up report')
 # the one register of ours that rests on its power-up value (de25/rtl/pll.sv's por, 4'hF: its clock has no edge
 # before the release): listed here, the core's PLL may never leave reset or never be held, so the build stops
 # named by its hierarchy (...|pll|por, ...|pll|por[3]) or by its own name beside its file ("por" ... pll.sv)
