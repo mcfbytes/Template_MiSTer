@@ -4130,6 +4130,47 @@ task fresh_cases;
 endtask
 
 `ifdef MISTER_LW_SECTOR_SLOT
+// 3.1.10: ACCEPT with no frame open. From configuration, before any BEGIN, it reads not ok and closed, and a DATA
+// store is ignored: no phantom frame of the primary's length takes it. (sec_accept_fall: the enable's fall.)
+task sec_accept_idle;
+	reg [9:0] w0;
+	begin
+		$display("-- SECTOR ACCEPT from configuration (3.1.10): no frame open, a DATA store before any BEGIN ignored");
+		rd("ACCEPT before any BEGIN: not ok, closed, nothing taken", SEC + S_ACCEPT, 32'h40000000);
+		w0 = win.sec.sector.wspec;
+		sec_data(0, pat(32'd0, 0));
+		sec_data(1, pat(32'd0, 1));
+		rd("two DATA stores before any BEGIN: still not ok, next_index 0", SEC + S_ACCEPT, 32'h40000000);
+		check("... and they entered nothing", {win.sec.sector.wspec == w0, win.sec.sector.wcom == w0}, 2'b11);
+	end
+endtask
+// 3.1.10: a frame stored whole reads ok; the enable's fall closes it, so ACCEPT reads not ok and closed again,
+// next_index 0, under that enable's end and under the next one until its BEGIN.
+task sec_accept_fall;
+	reg [31:0] v, lba;
+	begin
+		$display("-- SECTOR ACCEPT after the enable's fall (3.1.10): not ok, closed");
+		lba = 32'h00007E00;
+		ena_short;
+		sec_wr(S_CTRL, C_EN0); settle;
+		n0 = cd_frames;
+		cd_request(lba); settle; cause_drain(SEC);
+		sec_wr(S_BEGIN0, lba);
+		frame_data(lba, 0, TB_FRAME);
+		rd("a frame stored whole: ACCEPT ok", SEC + S_ACCEPT, 32'h80000000 | TB_FRAME);
+		wait_frame(n0);
+		check_buf("that frame completes", lba, TB_FRAME);
+		host_end;
+		ena_rd(v);
+		check("the ID view ended the enable", v[31], 0);
+		repeat (slow(200)) @(negedge clk);
+		rd("after the enable's fall: not ok, closed, next_index 0", SEC + S_ACCEPT, 32'h40000000);
+		ena_short;
+		rd("under the next enable, before its BEGIN: still not ok, closed", SEC + S_ACCEPT, 32'h40000000);
+		cause_drain(SEC); host_end;
+	end
+endtask
+
 // SECTOR at the next program's ID view, in each state of the primary slot, with clk_sys running or stopped
 // across it. The ack completes, en_sys drops, the slot is SPI's again, and an SPI frame serves it.
 integer sx_fs = -1;     // the feeder's state in the cycle the enable fell
@@ -4365,6 +4406,7 @@ endtask
 task sec_view_cases;
 	integer sc;
 	begin
+		sec_accept_fall;
 		for (sc = 0; sc < 6; sc = sc + 1) sec_view(sc, 1'b0);
 		sec_view(1, 1'b1);
 		sec_view(3, 1'b1);
@@ -6454,6 +6496,9 @@ initial begin
 
 	dir_cases;
 	ena_up;
+`ifdef MISTER_LW_SECTOR_SLOT
+	sec_accept_idle;
+`endif
 
 	$display("-- scratch");
 	axi_write(SCR, 32'hA5A55A5A, 4'hF);
