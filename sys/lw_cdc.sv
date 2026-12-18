@@ -153,7 +153,8 @@ module lw_fence
 
 	input wire  clk_sys,
 	input wire  rest,       // the clk_sys half is at rest, combinational over its own registers
-	output wire hen_s       // the enable level on clk_sys
+	output wire hen_s,      // the enable level on clk_sys
+	output wire hgo_s       // new starts allowed, on clk_sys
 );
 
 localparam [2:0] L_DOWN = 3'd0, L_IDLE = 3'd1, L_RISE = 3'd2, L_OPEN = 3'd3, L_DRAIN = 3'd4;
@@ -161,12 +162,14 @@ localparam [2:0] L_DOWN = 3'd0, L_IDLE = 3'd1, L_RISE = 3'd2, L_OPEN = 3'd3, L_D
 reg            [2:0] st = L_DOWN;
 reg            [3:0] n  = 4'd0;
 (* preserve *) reg   hen_lwx = 1'b0;
+(* preserve *) reg   hgo_lwx = 1'b0;     // the closing level for new starts: OPEN, or RISE with hen
 (* preserve *) reg   ack_lwx   = 1'b0;     // clk_sys
 reg            [1:0] rest_n    = 2'd0;     // clk_sys: consecutive cycles of rest, saturating at 3
 
 wire ack_s;
 lw_sync #(.W(1)) ack_sync(.clk(clk), .d(ack_lwx), .q(ack_s));
 lw_sync #(.W(1)) hen_sync(.clk(clk_sys), .d(hen_lwx), .q(hen_s));
+lw_sync #(.W(1)) hgo_sync(.clk(clk_sys), .d(hgo_lwx), .q(hgo_s));
 
 reg  [2:0] st_d;
 reg  [3:0] n_d;
@@ -201,6 +204,7 @@ always @(posedge clk) begin
 	st        <= st_d;
 	n         <= n_d;
 	hen_lwx <= up_d;
+	hgo_lwx <= (st_d == L_OPEN) || (st_d == L_RISE && hen);
 end
 
 assign open  = st == L_OPEN;

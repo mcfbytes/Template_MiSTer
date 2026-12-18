@@ -127,7 +127,8 @@ reg  [12:0] flen_w = FRAME;
 reg  [12:0] exp_w = 0;
 reg  [11:0] fdrops = 0;
 reg         bfail = 0;
-wire        f_lvl, f_fall, hen_s, rest;   // the enable link's level and its fall; on clk_sys, the level and rest
+wire        f_lvl, f_fall, hen_s, hgo_s, rest;   // the enable link's level and its fall; on clk_sys, the level,
+                                              // new starts allowed (hgo_s) and rest
 
 (* preserve *) reg [11:0] sys_lwx = 0;
 wire [11:0] sb1;
@@ -283,7 +284,7 @@ assign doorbell = |cause;
 lw_fence fence (.clk(clk), .hen(hen), .take(take),
                 .drain(!abort_pend && !unc && wvis == wcom && sector_w_lwgray == (wvis ^ (wvis >> 1))), .fin(1'b1),
                 .open(f_open), .owned(f_owned), .idle(f_idle), .lvl(f_lvl), .fall(f_fall),
-                .clk_sys(clk_sys), .rest(rest), .hen_s(hen_s));
+                .clk_sys(clk_sys), .rest(rest), .hen_s(hen_s), .hgo_s(hgo_s));
 
 wire ok = (exp_w == flen_w) & ~bfail;
 
@@ -356,7 +357,7 @@ wire       cut  = fs == F_STREAM && rempty && !qv && !em &&
 
 // An answer taken with the enable and not served: in idle, one whose slot, direction or LBA is not the live
 // request's (outside TEST); while a frame streams, any BEGIN (the frame is zero-filled). Its slot's record says so.
-wire       q_beg  = qv && hen_s && qt == T_BEGIN;
+wire       q_beg  = qv && hgo_s && qt == T_BEGIN;
 wire       rj     = q_beg && ((fidle && !(test_s && !bwk) && !bmatch) || fs == F_STREAM);
 wire [2:0] rj_set = {3{rj}} & onehot(bs);
 
@@ -454,7 +455,7 @@ always @(posedge clk_sys) begin
 		// without the enable an entry is discarded (an answer's request stands for SPI); a rejected answer is
 		// dropped with the DATA behind it, which is popped here and does nothing, as an ABORT does
 		F_IDLE:
-			if (hen_s && qt == T_BEGIN) begin
+			if (hgo_s && qt == T_BEGIN) begin
 				fexp <= 0;
 				if (test_s && !bwk) begin
 					tmode <= 1;
