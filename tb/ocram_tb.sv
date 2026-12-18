@@ -20,7 +20,8 @@
 // period, clk_100m, and a clk_sys of 50 MHz unrelated in phase. The AXI slave models the 64 KB OCRAM (a word
 // array) with a seeded latency and ready-delay distribution (or a fast one for the torture cases), and modes
 // normal, secure-refused (a non-OKAY response when AxPROT[1] = 0) and never-answer; it can also fail one chosen
-// read and one chosen write once, and hold the write or the read channel's readies low. The host model runs on its own 66.7 MHz clock and stores GPO 60-600 ns apart,
+// read (or a chosen number of reads, or every read, of one address) and one chosen write once, and hold the write or
+// the read channel's readies low. The host model runs on its own 66.7 MHz clock and stores GPO 60-600 ns apart,
 // and peeks and pokes the array as the HPS's strongly-ordered accesses.
 //
 // Two real sys/osd.v instances prove the OSD tier: osd_spi is fed only by the SPI command protocol through its
@@ -57,8 +58,8 @@
 // ring (and the SECTOR ring, with its tier) served meanwhile.
 // With OCRAM_TB_TWIN (arm J, plain only) the frozen pair of tb/golden/ runs beside the live one on the same bench
 // inputs, and every output of the pair (OCRAM_TB_TWIN_OUTS, near the end) is compared with the gold one on every edge
-// (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); cases 30 and 31 (P1-5
-// and 3.1.1, which the frozen pair predates) do not run there.
+// (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); cases 30, 31 and 32
+// (P1-5, 3.1.1 and 3.1.2, which the frozen pair predates) do not run there.
 
 `timescale 1ns/1ps
 `default_nettype none
@@ -530,6 +531,7 @@ integer mode = M_NORMAL;
 reg     fast_lat = 1'b0;               // the torture cases: a short latency and no ready delays
 reg     inj_rd_en = 0, inj_wr_en = 0;
 reg [15:0] inj_rd_addr = 0, inj_wr_addr = 0;
+integer inj_rd_cnt = 0;       // the read injection fails this many reads of its address (0 or 1: once; -1: every one)
 // case 30 (P1-5): the write channel's readies (hold_w) or the read channel's (hold_r) held low, the rest normal
 reg     hold_w = 0, hold_r = 0;
 // the SECTOR cases' stalls: the next write of the data word stall_wd, or the next read of stall_ra, waits stall_n
@@ -670,7 +672,10 @@ always @(posedge clk) begin
 		rdata_r <= mem[araddr[15:2]];
 		rerr_q  <= (mode == M_SECURE_REFUSE && arprot[1] == 1'b0) ||
 		           (inj_rd_en && (araddr[15:0] == inj_rd_addr));
-		if (inj_rd_en && (araddr[15:0] == inj_rd_addr)) inj_rd_en <= 1'b0;
+		if (inj_rd_en && (araddr[15:0] == inj_rd_addr)) begin
+			if (inj_rd_cnt > 1) inj_rd_cnt <= inj_rd_cnt - 1;
+			else if (inj_rd_cnt >= 0) inj_rd_en <= 1'b0;
+		end
 		rlat <= lat_pick();
 		if (stall_r_en && araddr[15:0] == stall_ra) begin rlat <= stall_n; stall_r_en <= 1'b0; stall_on <= 1'b1; end
 		ardy <= rdy_pick();
@@ -736,7 +741,7 @@ task reset_floor;
 	begin
 		mode = M_NORMAL;
 		fast_lat = 1'b0;
-		inj_rd_en = 0; inj_wr_en = 0;
+		inj_rd_en = 0; inj_wr_en = 0; inj_rd_cnt = 0;
 		hold_w = 0; hold_r = 0;
 		gpo_reg = GPO_IO;
 		repeat (8) @(posedge clk);
@@ -2354,6 +2359,66 @@ task case31;
 		check("3.1.1: its header is stored twice, the failed store and the one made again", a0, 2);
 		core_drop;
 `endif
+	end
+endtask
+
+// 32. 3.1.2: a ring word whose reads keep failing. Seven SLVERRs in a row on one payload word are each tried again
+// and the row lands with no fault; a word that fails every read stops the OSD ring at its eighth SLVERR in a row,
+// C_STATE bit 10 is stored, the row's tail is not, and the next hello clears it. Before the fix the walker read the
+// word again forever: no fault, and no other ring served.
+task case32;
+	integer e0;
+	begin
+		$display("-- 3.1.2: seven SLVERRs in a row are tried again; a word that always fails faults its ring");
+		reset_floor;
+		osd_clear;
+		start_session(0, 0, 0, 16'h0A32, ok);
+		osd_bind_now(16'h0A32, ok);
+		make_row(0); make_row(1);
+		spi_row(0);
+		osd_head = 0;
+		e0 = m_rd_err;
+		inj_rd_addr = OSD_BASE + ((5 & (OSD_WORDS - 1)) << 2); inj_rd_cnt = 7; inj_rd_en = 1;
+		osd_publish_row(0);
+		osd_publish;
+		osd_wait_tail(65, 10000, ok);
+		check("3.1.2: the row lands past seven SLVERRs in a row", ok, 1);
+		check("3.1.2: the injection is spent", inj_rd_en, 0);
+		check("3.1.2: the monitor saw the seven read errors", m_rd_err - e0, 7);
+		peek(C_STATE, v); check("3.1.2: seven in a row is not a fault", v[10], 0);
+		// row 1's fifth payload word fails every read
+		e0 = m_rd_err;
+		inj_rd_addr = OSD_BASE + (((osd_head + 5) & (OSD_WORDS - 1)) << 2); inj_rd_cnt = -1; inj_rd_en = 1;
+		osd_publish_row(1);
+		osd_publish;
+		ok = 0; i = 0;
+		while (!ok && i < 100000) begin
+			@(posedge clk); i = i + 1;
+			peek(C_STATE, v);
+			if (v[10] === 1'b1) ok = 1;
+		end
+		check("3.1.2: C_STATE bit 10 is stored", ok, 1);
+		repeat (2000) @(posedge clk);
+		check("3.1.2: the ring faulted at the eighth SLVERR in a row, and read the word no more", m_rd_err - e0, 8);
+		peek(C_IDX2, v); check("3.1.2: the failing row's tail is not stored", v[15:0], 16'd65);
+		inj_rd_en = 0; inj_rd_cnt = 0;
+		// the next hello clears it and rows draw again
+		poke(H_HELLO, 32'd0);
+		wait_armed(1000, ok);
+		osd_clear;
+		osd_head = 0;
+		poke(H_IDX2, 32'd0);
+		poke(H_BIND, 32'h0000_0800);
+		poke(H_HELLO, {16'h4F43, 16'h0A33});
+		wait_echo(16'h0A33, 1000, ok);
+		peek(C_STATE, v); check("3.1.2: the new hello clears the fault bit", v[10], 0);
+		spi_row(1);
+		osd_publish_row(1);
+		osd_publish;
+		osd_wait_tail(65, 10000, ok);
+		check("3.1.2: a row draws after the new hello", ok, 1);
+		osd_compare(bad);
+		check("3.1.2: osd B's buffer equals osd A's after the fault", bad, 0);
 	end
 endtask
 
@@ -5279,6 +5344,7 @@ initial begin
 	case29;
 `ifndef OCRAM_TB_TWIN
 	case31;
+	case32;
 `endif
 	case18;
 	case19;

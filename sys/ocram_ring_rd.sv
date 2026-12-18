@@ -34,7 +34,9 @@
 // walker states mean one thing on every ring; the record classifiers in W_HDR are each ring's own rules. The binds
 // (ocram_bind, one per slot) and the mount WRITE (ocram_mnt_wr, which borrows the forward cell) are its parts; the
 // crossing (ocram_xing) holds every cell and every crossing source register: x_* launches a word, done_* is its
-// answer, bind_d is the bind levels' next value and bind_q the levels.
+// answer, bind_d is the bind levels' next value and bind_q the levels. A non-OKAY answer is tried again, up to seven
+// in a row on a ring (bad, reset by an OKAY one); the eighth stops that ring for the session with its fault (a
+// capture frame, whose REPLY is open in the EVT ring, is tried again until the session ends).
 
 module ocram_ring_rd #(parameter ROWS = 16, parameter OSD_EN = 1, parameter SEC_EN = 0,
                        parameter [31:0] FRAME = 32'd128,
@@ -198,6 +200,7 @@ reg         rq_posted = 1'b0, fresh = 1'b0;
 reg   [1:0] m_posted = 2'd0;           // each slot's request has its REQUEST or WRITE begun
 reg   [1:0] mfk = 2'd1;                // the slot of the mount FRAME or WRITE being walked
 reg  [39:0] mr1 = 40'd0, mr2 = 40'd0;  // each slot's last request record {wr, blk_cnt, offered, lba}
+reg  [11:0] bad = 12'd0;               // each ring's non-OKAY answers in a row, 3 bits by ring id
 `ifdef MISTER_OCRAM_DIAG
 reg  [15:0] rows_q = 16'd0, deepest_q = 16'd0;
 assign osd_rows = rows_q;
@@ -252,6 +255,8 @@ wire [15:0] am_r    = AV_MASK[{ring, 4'd0} +: 16];
 wire [16:0] rlen    = {1'b0, c_rdata[15:0]} + 17'd1;
 wire        c_new   = c_done && c_ok;
 wire        c_bad   = c_done && !c_ok;
+wire  [3:0] bad_i   = {1'b0, ring, 1'b0} + {2'd0, ring};   // ring * 3, sized to index bad
+wire  [2:0] bad_r   = bad[bad_i +: 3];
 wire [16:0] ravail  = {1'b0, av_r};
 wire [15:0] rwords  = W_TAB[{ring, 4'd0} +: 16];
 // an LFRAME the player takes: kind 0x30, arg {odd, 0, sel} with sel in the mask, a len of at least one word; with
@@ -299,6 +304,7 @@ assign p_arg  = cap_hdr_q[23:16];
 assign p_n    = cap_n_q;
 assign p_wv   = p_have;
 assign p_wd   = done_q[33:2];
+wire        cap_open = cap_q;          // a capture frame's REPLY is open in the EVT ring
 `else
 wire        job_f  = walk_f && (!mt_f || due[RG_FIO]);
 assign p_post = 1'b0;
@@ -306,8 +312,11 @@ assign p_arg  = 8'd0;
 assign p_n    = 11'd0;
 assign p_wv   = 1'b0;
 assign p_wd   = 32'd0;
+wire        cap_open = 1'b0;
 `endif
 wire        job_m  = walk_m && (m_wjob || !mt_m || due[RG_MNT]);
+// the eighth non-OKAY answer in a row on the ring faults it, unless a capture frame's REPLY is open (it is tried again)
+wire        bad_end = c_bad && bad_r == 3'd7 && wst != W_IDLE && !cap_open;
 wire        streaming = ring == RG_SEC && wst != W_IDLE;
 wire        mstream   = ring == RG_MNT && wst != W_IDLE;
 
@@ -617,6 +626,19 @@ always @(posedge clk) begin
 	end
 	default: wst <= W_IDLE;
 	endcase
+
+	// each ring's non-OKAY answers in a row: an OKAY one resets the count, and the eighth stops the ring with its
+	// fault, as a host defect does, instead of trying again
+	if (s_hello) bad <= 12'd0;
+	else if (c_done && s_live && wst != W_IDLE) begin
+		bad[bad_i +: 3] <= c_ok ? 3'd0 : (bad_r == 3'd7) ? 3'd7 : bad_r + 3'd1;
+		if (bad_end) begin
+			stop[ring] <= 1'b1; flt[ring] <= 1'b1; mid[ring] <= 1'b0;
+			if (ring == RG_SEC) fl_pend <= 1'b0;
+			req <= 1'b0; rd_pend <= 1'b0; st_pend <= 1'b0;
+			wst <= W_IDLE;
+		end
+	end
 end
 
 endmodule
