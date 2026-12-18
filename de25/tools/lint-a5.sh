@@ -24,9 +24,10 @@
 #   (a .pin older than de25/de25_pins.tcl lists, not fails, a port added since whose pin it shows unused)
 #   --manual F        the board manual as text: each assigned pin's line in it is printed beside the pin
 #
-# The file list is the build's: every SYSTEMVERILOG_FILE, VERILOG_FILE and SOURCE_FILE of de25/de25.qip and
-# de25/files_de25.qip, in that order, each read as the build reads it: preprocessed with the qsf's VERILOG_MACROs
-# (MISTER_DE25 among them) and the `define/`undef of the files before it. Ours = de25/ and sys/de25/; shared = the
+# The file list is the build's: every SYSTEMVERILOG_FILE, VERILOG_FILE and SOURCE_FILE of the project's qsf and the
+# qips it lists (de25/de25.qip, de25/files_de25.qip), in that order, as de25/tools/qfiles.py reads them (a _FILE line
+# it cannot read is an error), each read as the build reads it: preprocessed with the VERILOG_MACROs (MISTER_DE25
+# among them) and the `define/`undef of the files before it. Ours = de25/ and sys/de25/; shared = the
 # rest of sys/; core = everything else.
 # Errors (exit 1): in OUR files and the SHARED sys/ files, (1) a register, integer or logic declared with an initial
 # value inside an always or initial block, or inside a function or task that is not automatic, in the text the build
@@ -47,7 +48,9 @@
 # HVIO reconfiguration port) is made with, or (after a fit) that output not 148.5 MHz, its phase outside the window
 # or more than half a VCO phase step (1/16 VCO period) from PIX_TX_PS, or (when the qsf lists
 # de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report; (P) after a fit, pll_pix anywhere but
-# IOPLL_X106_Y53_N346, or pll_audio at an HVIO site on clk50 (it starts at the release); (U) de25/core_up, the macro
+# IOPLL_X106_Y53_N346, pll_audio at an HVIO site on clk50 (it starts at the release), or a count of de25_clkgate
+# instances placed at CLKGATE_ sites that is not the count the sources instantiate (as the build reads them); (U)
+# de25/core_up, the macro
 # MISTER_DE25_UP and the qsf's de25_pll_up.ip line not all three or none, de25/core_casc or MISTER_DE25_CASC (a core
 # clock from pll_pix), or (after a fit) pll_up not at an IO96B site.
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
@@ -80,55 +83,27 @@ def rel(x): return os.path.relpath(x, root) if os.path.abspath(x).startswith(roo
 def err(m): errors.append(m)
 def note(m): notes.append(m)
 
-# ---- the file list
-files = []
-for qip in ('de25/de25.qip', 'de25/files_de25.qip'):
-    d = os.path.dirname(qip)
-    for l in open(os.path.join(root, qip)):
-        m = re.match(r'\s*set_global_assignment\s+-name\s+(SYSTEMVERILOG_FILE|VERILOG_FILE|SOURCE_FILE)\s+'
-                     r'\[file join \$::quartus\(qip_path\)\s+(\S+)\s*\]', l)
-        if m:
-            files.append(os.path.normpath(os.path.join(d, m.group(2))))
+# ---- the file list and the macros: the project's qsf, its QIP_FILEs read in place (de25/tools/qfiles.py, the one
+# reader of qip/qsf lines: a _FILE line it cannot read is an error)
+sys.path.insert(0, root + '/de25/tools')
+import qfiles
+import glob as _glob
+_q = sorted(_glob.glob(os.path.join(root, '*_DE25.qpf')))
+PROJ = os.path.basename(_q[0])[:-4] if len(_q) == 1 else 'Template_DE25'   # the one *_DE25.qpf, as build.sh
+try:
+    QF = qfiles.parse(os.path.join(root, PROJ + '.qsf'), root)
+except (qfiles.QFileError, OSError) as e:
+    print('lint-a5: FAIL: the file list: %s' % e); sys.exit(1)
+files = [e.value for e in QF if e.kind in qfiles.HDL]
 def kind(f):
     if f.startswith(('de25/', 'sys/de25/')): return 'ours'
     if f.startswith('sys/'): return 'shared'
     return 'core'
 
-# the build's macros: the qsf's VERILOG_MACROs, then each file's `define and `undef in file-list order
-DEFS = set()
-import glob as _glob
-_q = sorted(_glob.glob(os.path.join(root, '*_DE25.qpf')))
-PROJ = os.path.basename(_q[0])[:-4] if len(_q) == 1 else 'Template_DE25'   # the one *_DE25.qpf, as build.sh
-for l in open(os.path.join(root, PROJ + '.qsf')):
-    m = re.match(r'\s*set_global_assignment\s+-name\s+VERILOG_MACRO\s+"(\w+)(=[^"]*)?"', l)
-    if m: DEFS.add(m.group(1))
-def preprocess(src):
-    # the lines a build reads: inactive `ifdef branches and every directive line blanked, line numbers kept
-    out, stack = [], []          # stack: [parent active, a branch taken, this branch active]
-    active = True
-    for l in src.split('\n'):
-        m = re.match(r'\s*`(ifdef|ifndef|elsif|else|endif|define|undef)\b\s*(\w*)', l)
-        if not m:
-            out.append(l if active else '')
-            if active and re.match(r'\s*`(include|timescale|default_nettype|resetall|celldefine|endcelldefine)\b', l):
-                out[-1] = ''
-            continue
-        d, n = m.group(1), m.group(2)
-        if d in ('ifdef', 'ifndef'):
-            c = (n in DEFS) == (d == 'ifdef')
-            stack.append([active, c, active and c]); active = active and c
-        elif d == 'elsif':
-            t = stack[-1]; c = (not t[1]) and n in DEFS
-            t[1] = t[1] or c; t[2] = t[0] and c; active = t[2]
-        elif d == 'else':
-            t = stack[-1]; c = not t[1]
-            t[1] = True; t[2] = t[0] and c; active = t[2]
-        elif d == 'endif':
-            if stack: active = stack.pop()[0]
-        elif active and d == 'define': DEFS.add(n)
-        elif active and d == 'undef': DEFS.discard(n)
-        out.append('')
-    return '\n'.join(out)
+# the build's macros: the qsf's VERILOG_MACROs (QMACROS), then each file's `define and `undef in file-list order
+QMACROS = frozenset(qfiles.macros(QF))
+DEFS = set(QMACROS)
+def preprocess(src): return qfiles.preprocess(src, DEFS)
 
 def strip(src):
     src = re.sub(r'/\*.*?\*/', lambda m: re.sub(r'[^\n]', ' ', m.group(0)), src, flags=re.S)
@@ -172,6 +147,9 @@ def scan(f):
         return
     k = kind(f)
     text = strip(open(path, errors='replace').read())
+    # the shell's clock gates as the build reads them: after a fit, each must be placed (P)
+    for m in re.finditer(r'^[ \t]*de25_clkgate\s+(?:#\s*\([^;]*?\)\s*)?(\w+)\s*\(', text, re.M):
+        gate_insts.append('%s:%d %s' % (f, text.count('\n', 0, m.start(1)) + 1, m.group(1)))
     # (2) atoms, in every file
     for n, l in enumerate(text.split('\n'), 1):
         m = ATOMS.search(l)
@@ -249,6 +227,7 @@ def scan(f):
                 f, a, len(clks), ', '.join(sorted(clks)))
             (err if (k == 'ours' or strict) else note)(msg)
 
+gate_insts = []
 for f in files:
     scan(f)
 
@@ -514,7 +493,8 @@ if tx_ps is not None:
 
 # ---- (U) a core's cascaded pll: de25/core_up, MISTER_DE25_UP and de25_pll_up.ip go together; pll_pix's is refused
 up_file = os.path.exists(os.path.join(root, 'de25/core_up'))
-up_ip = any(re.fullmatch(r'set_global_assignment\s+-name\s+IP_FILE\s+("?)de25/ip/de25_pll_up\.ip\1', l) for l in qn)
+IPS = set(e.value for e in QF if e.kind == 'IP_FILE')    # the project's IP_FILEs, as qfiles.py reads them
+up_ip = 'de25/ip/de25_pll_up.ip' in IPS
 if len(set([up_file, up_ip, 'MISTER_DE25_UP' in DEFS])) != 1:
     err('(U) de25/core_up (%s), the macro MISTER_DE25_UP (%s) and the qsf\'s de25/ip/de25_pll_up.ip line (%s) do not '
         'go together' % tuple('present' if x else 'absent' for x in (up_file, 'MISTER_DE25_UP' in DEFS, up_ip)))
@@ -621,17 +601,28 @@ if os.path.exists(fit):
         if mine and not la:
             err('(P) PLL %s (fitted at %s) has no location assignment in the qsf (DESIGN.md 2.2: every PLL of ours is '
                 'placed outside the HPS I/O banks)' % (q['name'], q.get('site', '?')))
-    pix_in_qsf = any(re.fullmatch(r'set_global_assignment\s+-name\s+IP_FILE\s+("?)de25/ip/de25_pll_pix\.ip\1', l) for l in qn)
+    pix_in_qsf = 'de25/ip/de25_pll_pix.ip' in IPS
     pix_plls = [q['name'] for q in plls if re.search(r'(^|\|)de25_pll_pix\|', q['name'])]
     if pix_in_qsf and len(pix_plls) != 1:
         err('(T) the qsf lists de25/ip/de25_pll_pix.ip but the fit report\'s PLL Usage Summary has %d de25_pll_pix '
             'PLLs (%s), not one: HDMI_TX_CLK\'s phase is not shown' % (len(pix_plls), ', '.join(pix_plls) or 'none'))
     gl = [r for r in table('Global & Other Fast Signals Summary') if len(r) > 1 and r[0] != 'Name']
     for r in gl:
-        if re.search(r'(clk_gate|clkctrl|clkena|IOPLL|PLL)', r[0] + r[1], re.I):
+        if re.search(r'(clk_gate|clkctrl|clkena|de25_clkgate|CLKGATE_|IOPLL|PLL)', r[0] + r[1], re.I):
             b, dist = bank_at(coord(r[1]))
             print('  clock %s\n      site %s, bank %s (nearest pin %.1f away), region %s' %
                   (r[0], r[1], b, dist or -1, r[3] if len(r) > 3 else '?'))
+    # the clock gates: every de25_clkgate the sources instantiate (as the build reads them) placed at a CLKGATE_ site
+    placed_gates = {}
+    for l in ft:
+        m = re.match(r';\s*(\S+?\|de25_clkgate)\|\S*\s*;\s*(CLKGATE_X\d+_Y\d+_N\d+)\s*;', l)
+        if m: placed_gates.setdefault(m.group(1), set()).add(m.group(2))
+    for g, sites in sorted(placed_gates.items()):
+        print('  clock gate %s at %s' % (g, ' '.join(sorted(sites))))
+        if len(sites) != 1: err('(P) clock gate %s placed at %d sites (%s)' % (g, len(sites), ' '.join(sorted(sites))))
+    if len(placed_gates) != len(gate_insts):
+        err('(P) %d de25_clkgate instance(s) placed (%s), but the sources instantiate %d (%s)' % (
+            len(placed_gates), ', '.join(sorted(placed_gates)) or 'none', len(gate_insts), ', '.join(gate_insts) or 'none'))
     if not plls: note('(P) the fit report lists no PLL: nothing to place')
 else:
     note('(P) no fit report yet (%s): PLL sites are checked after a compile' % rel(fit))

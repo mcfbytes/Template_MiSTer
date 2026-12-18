@@ -254,7 +254,7 @@ if want reports; then
 	say "$out/$rev.fwdref.txt: $(wc -l < "$out/$rev.fwdref.txt") lines (Warnings 16746, 16749, 16788)"
 	sed 's/^/  /' "$out/$rev.fwdref.txt"
 	python3 -I de25/tools/powerup.py "$out/$rev.powerup.txt" "$out/$rev.syn.rpt" "$out/$rev.flow.rpt" "$out/compile.log"
-	python3 -I de25/tools/clock-ip.py "$out/$rev.clocks.txt" "$out/$rev.fit.rpt" de25/de25.qip de25/files_de25.qip
+	python3 -I de25/tools/clock-ip.py "$out/$rev.clocks.txt" "$out/$rev.fit.rpt" "$rev.qsf"
 	# every PLL and clock-control cell with its site and bank, and a location for each PLL of ours: lint-a5.sh's post-fit
 	# mode; the synthesis report is named, and a missing or unrecognisable one fails it
 	de25/tools/lint-a5.sh --fit-report "$out/$rev.fit.rpt" --syn-report "$out/$rev.syn.rpt" > "$out/$rev.lint.txt" 2>&1 ||
