@@ -33,7 +33,7 @@ Every path is its own macro, off by default; a path that is not defined builds n
 
 One module wires the existing `cyclonev_hps_interface_fpga2hps` atom at its 32-bit width and is the only logic that drives it.
 
-- **It runs on `clk_100m`** (`h2f_user0_clk`), and no fabric reset holds it. It never abandons a transaction it has started: a core reset, a stopped `clk_sys` or a host that has gone cannot leave one in flight.
+- **It runs on `clk_100m`** (`h2f_user0_clk`), and no fabric reset holds it. It never abandons a transaction it has started: a core reset, a stopped `clk_sys` or a host that has gone cannot leave one in flight. While the HPS reset is seen, and in the cycle it ends, a transaction no part of which the bridge has accepted keeps its VALIDs low and is dropped when the reset ends, so a bridge that leaves reset first sees no handshake and owes no response. Outside the reset the cycles are as before.
 
 ### The layers
 
@@ -117,6 +117,11 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
 
 - **Raise the run bit only while the FPGA-to-HPS bridge is out of reset,** and hold it until the armed read.
 
+**Bus errors.** A non-OKAY response comes only from a protection fault; the master's own bounds keep it inside the mailbox. It is still handled:
+
+- **A store** answered non-OKAY is made again at the same offset and not committed; a record's head store is the publish, so a failed one heals on its retry. A failed C_BIND store is made again before its BIND record. Retries continue until the session ends.
+- **A ring read or tail store** answered non-OKAY is retried up to 7 times in a row for that ring; the 8th in a row faults the ring (its C_STATE fault bit) until the next hello. The LANE capture keeps retrying. A mount or download record faulted mid-payload leaves its consumer waiting for the rest, as any ring fault does.
+
 ### Doorbells
 
 - **Host to core: none.** The master polls the host half every `2^MISTER_OCRAM_POLL` cycles, and back to back only while a record can be consumed or a line is high. The worst case, 41 us by default, is invisible to an OSD row and small beside a block's service time.
@@ -138,13 +143,13 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
 
 ### The SECTOR tier as built
 
-`MISTER_OCRAM_SECTOR_SLOT` (the `hps_io` slot), `MISTER_OCRAM_SECTOR_FRAME` (a frame's 32-bit words, 1-4096, default 128), `MISTER_OCRAM_SECTOR_GAP` (cycles between strobes, 2-15, default 2) and `MISTER_OCRAM_BLKSZ` (`hps_io`'s BLKSZ, default 2) declare it; a 2,352-byte disc frame is 588 words at BLKSZ 3. The hello stores C_CAPS bit 4, C_RING[4] = `{kind 2, no line, 8,192 words, 0x7000}` and C_K[0, 1, 2, 4, 5]: K0 `{0, gap}`, K1 `{BLKSZ[10:8], wide[0]}`, K2 = 1, K4 `{RD 0x01, slot[19:16], frame words[12:0]}`, K5 = 32 (LBA bits); K3, K6 and K7 read 0.
+`MISTER_OCRAM_SECTOR_SLOT` (the `hps_io` slot), `MISTER_OCRAM_SECTOR_FRAME` (a frame's 32-bit words, 1-4096, default 128), `MISTER_OCRAM_SECTOR_GAP` (cycles between strobes, 2-15, default 2) and `MISTER_OCRAM_BLKSZ` (`hps_io`'s BLKSZ, default 2) declare it; a 2,352-byte disc frame is 588 words at BLKSZ 3. `MISTER_OCRAM_BLKSZ` other than `hps_io`'s `BLKSZ` stops the build (`ocram_blksz_differs_from_hps_io`), for the SECTOR tier alone too, and so does a slot above 9 or a VDNUM above 10 (`ocram_slot_outside_0_to_9`). The hello stores C_CAPS bit 4, C_RING[4] = `{kind 2, no line, 8,192 words, 0x7000}` and C_K[0, 1, 2, 4, 5]: K0 `{0, gap}`, K1 `{BLKSZ[10:8], wide[0]}`, K2 = 1, K4 `{RD 0x01, slot[19:16], frame words[12:0]}`, K5 = 32 (LBA bits); K3, K6 and K7 read 0.
 
 - **The walker** (`clk_100m`) serves both host-to-core rings at record granularity, alternating when both have work. It reads H_SECTOR in the session poll. Bit 0 set raises the bind level to `clk_sys`; C_BIND bit 0 is stored as 1 once the feeder's mux reads back on the mailbox.
 
 ### The mount slots as built
 
-`MISTER_OCRAM_MOUNT0_SLOT` and `MISTER_OCRAM_MOUNT1_SLOT` (each an `hps_io` slot, 0-15, neither the SECTOR slot nor the other's) and `MISTER_OCRAM_MOUNT_FRAME` (the largest request in 32-bit words: one block, `32 << BLKSZ`, to 1,020; default 128) declare them; a build stops on an unservable one (`ocram_mount_unservable_geometry`) and without `MISTER_OCRAM_SECTOR_SLOT` (`ocram_mount_needs_MISTER_OCRAM_SECTOR_SLOT`), whose feeder, walker and record writer they share. The core hooks each slot through `lw_save_mux`, its `core_din` the slot's `sd_buff_din`. The hello stores C_CAPS bit 0, C_IDX[0] = 0, C_RING[0] = `{kind 2, no line, 1,024 words, 0x6000}` (`0x10281800`) and C_K[10, 11].
+`MISTER_OCRAM_MOUNT0_SLOT` and `MISTER_OCRAM_MOUNT1_SLOT` (each an `hps_io` slot, 0-9 (`ocram_slot_outside_0_to_9`), neither the SECTOR slot nor the other's) and `MISTER_OCRAM_MOUNT_FRAME` (the largest request in 32-bit words: one block, `32 << BLKSZ`, to 1,020; default 128) declare them; a build stops on an unservable one (`ocram_mount_unservable_geometry`) and without `MISTER_OCRAM_SECTOR_SLOT` (`ocram_mount_needs_MISTER_OCRAM_SECTOR_SLOT`), whose feeder, walker and record writer they share. The core hooks each slot through `lw_save_mux`, its `core_din` the slot's `sd_buff_din`. The hello stores C_CAPS bit 0, C_IDX[0] = 0, C_RING[0] = `{kind 2, no line, 1,024 words, 0x6000}` (`0x10281800`) and C_K[10, 11].
 
 - **The binds:** H_SECTOR bit k asks for mount slot k and C_BIND bit k answers, under the SECTOR slot's rules, with no flush: no frame waits in ring 0.
 
@@ -153,6 +158,7 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
 `MISTER_OCRAM_FIO` declares it, with `MISTER_OCRAM_FIO_GAP` (cycles between strobes, 4-7, default 4) and `MISTER_OCRAM_FIO_RING` (ring 1's log2 words, default 10). A gap or ring outside those ranges stops the build (`ocram_fio_unservable_geometry`), and so does `MISTER_LW_LANE` beside it (`link_on_two_players`: two players on one set of link nets). The hello stores C_CAPS bit 1, C_IDX[1] = 0, C_RING[1] = `{kind 5, line 5, log2, 0, offset}` (`0x29680400` at the defaults) and C_K[9]. No H_BIND bit takes ring 1: the walker serves it in every session.
 
 - **A record is an LFRAME,** `{0x30, arg, len}` with `arg = {odd[7], 0[6:2], sel[1:0]}` and `len` ring words. Each ring word carries two link words, low half first; `odd` drops the last word's high half. Only a `sel` in C_K[9]'s mask is served: 1 (the FPGA select, the file-I/O block), and with `MISTER_OCRAM_UIO` also 0, 2 and 3 (below). A record of any other kind, a `sel` outside the mask, a non-zero `arg[6:2]` or a zero length is skipped by its length, silently: it is not a fault, and nothing of it reaches the link, so a host gates what it sends on C_K[9] (and on C_CAPS for the bits above `sel`). A head more than the ring ahead, or a length past the head, stops the ring on a fault (C_STATE bit 9); a session that ends mid-record sets bit 17 at the next hello.
+- **The session's enable falling ends a frame short:** the select drops and the rest of the record is discarded by the walker. The word in flight still waits for its acknowledge, which `ioctl_wait` withholds with no timeout (as it stalls a stock SPI host), so a core that holds `ioctl_wait` high keeps the player, and the next hello's echo, waiting until it drops it or is reset or reloaded (docs/LW_BRIDGE.md, LANE block).
 
 ### The UIO and OSD frames as built
 

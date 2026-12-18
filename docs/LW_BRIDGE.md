@@ -138,6 +138,8 @@ Offsets are from the window start; absolute LW offset = `0x40000` + offset. An a
 | `hrst` | the fabric sees the HPS reset now; no ENABLE is taken while it is 1 |
 | `idv` | GPO bit 31 reads 0 now (the ID view, or the core reset through GPO); no ENABLE is taken while it is 1 |
 
+**When the enable falls,** the SECTOR and LANE players start a frame only while their link is open to new starts (`hgo_s`, a level with its own synchroniser, low from the cycle the link leaves OPEN), so a frame queued behind the fall never starts: SECTOR pops a BEGIN_S or WACK_S it meets after the fall unserved, its request standing for SPI, and LANE holds its queue until the discard. Only a frame already playing completes; every entry queued behind it is discarded unplayed, committed or not.
+
 ### Interrupt lines
 
 A line is declared in one place: the LINE word of the entry it serves. Ordinal *k* is `f2h_irq[7 + k]`, the GIC's shared interrupt 47 + *k*, and no two entries name the same ordinal.
@@ -166,6 +168,7 @@ One store **is** one SPI set-command: a full 32-bit word (all four byte enables)
 | `0x46` (`MISTER_LW_KBM`) | 0-5 | `{joystick_rt_analog_<index>, joystick_lt_analog_<index>}` ← `data[15:0]` |
 
 - **Every level is latest-wins:** each of the 24 levels (the six digital pads, both sticks and the paddle of each player) keeps one slot, so a burst of stores delivers the last and nothing absolute is ever dropped, even while `clk_sys` is stopped.
+- **LW over SPI in one cycle:** `hps_io`'s LW write block follows the SPI arms, so when an LW word and an SPI word write the same register in the same `clk_sys` cycle, the LW word wins (both are latest-wins levels, so this only decides which of two simultaneous values stands).
 
 ### OSDBUF block (kind 3)
 
@@ -214,7 +217,7 @@ The block serves one primary `hps_io` read slot and up to two save slots through
 |---|---|---|
 | `0x000` | CAUSE | bit *k*: slot *k*'s request opened or re-opened while its EN is set (a refused or withdrawn answer re-opens it); a store clears each bit written as 1 |
 | `0x004` | REQ | `{pending[31], 0, k[17:16], GET_SDSTAT word[15:0]}` of the highest-priority open request (*k* = 0, 1, 2); 0 when none |
-| `0x010` | ACCEPT | `{ok[31], closed[30], 0, drops[27:16], 0, next_index[12:0]}` for the frame being stored; `ok`: every word taken (the primary), the frame committed (a save slot); `closed`: no frame is open, because the last BEGIN_S or WACK_S was refused (a full FIFO or a held ABORT) or its frame was withdrawn, and DATA is ignored until the next one; `drops` counts stores refused by a full FIFO |
+| `0x010` | ACCEPT | `{ok[31], closed[30], 0, drops[27:16], 0, next_index[12:0]}` for the frame being stored; `ok`: every word taken (the primary), the frame committed (a save slot); `closed`: no frame is open, because the last BEGIN_S or WACK_S was refused (a full FIFO or a held ABORT) or its frame was withdrawn, or none has been taken since configuration or the enable's fall, and DATA is ignored until the next one; `drops` counts stores refused by a full FIFO. From configuration and after the enable's fall ACCEPT reads `ok` 0, `closed` 1, `next_index` 0 (`0x40000000`); `drops` keeps its value. After a WACK_S it reads `ok` (its frame has length 0) |
 | `0x014` | ID | `0x33434553` ("SEC3") |
 | `0x100 + 0x20k` | RSTAT_S[k] | `{offered[31], answered[30], 0, GET_SDSTAT word[15:0]}` from slot *k*'s latest request record |
 | `0x104 + 0x20k` | LBA_S[k] | slot *k*'s LBA, from its latest request record |
@@ -246,6 +249,8 @@ The frame lane carries link transactions over the bridge. The HPS stores a frame
 | K9 | `{fifo_depth[31:16] = 1024, strobe_gap[15:0] = 4}` |
 | K10 | `{reply_depth[31:16] = 256, 0}` (minor 1) |
 
+**`ioctl_wait` has no timeout.** After each strobe the player waits with `io_wait` and `vs_wait` low, the terms that hold the link's ack, so a core that holds `ioctl_wait` high stops the frame in flight, and with it the lane (and the OCRAM download player, which shares it), as it stops a stock SPI host. The enable's fall does not cut it, since a cut would leave an `hps_io` word strobed and unacknowledged; the frame ends, and the lane returns to rest, once the core drops the wait, or at a core reset or reload.
+
 ## Hooking the SECTOR block
 
 The block replaces the HPS side of one `hps_io` slot. The core keeps its own reader. `sys/lw_blk_mux.sv` sits between `hps_io` and that reader:
@@ -266,6 +271,7 @@ lw_blk_mux blk_lw
 // sd_buff_addr/sd_buff_dout (with WIDE = 0 the data is blk_data[7:0], the address a byte index)
 ```
 
+- **A stale acknowledge is filtered.** On a save slot's LW route (`lw_save_mux`, with EN set) a core that raises a request again while the previous request's acknowledge is still high (it reset and restarted mid-block) sees no acknowledge and no strobe for it until that acknowledge has fallen, then gets it as a fresh request. The normal path, a request raised after the acknowledge fell, has the same cycles.
 - **The mux only switches between requests.** While the host's EN is off, everything passes through to `hps_io` and SPI serves the slot. Each slot's mux switches only while the slot is idle and its SPI ack is low, and moves to the LW side only while `hps_io`'s commit mark reads 0: from a GET_SDSTAT answer that shows the SPI host a request until that host's block transfer ends, or until a GET_SDSTAT shows none, no slot's mux moves. One mark covers every slot, so a bind may take effect one SPI transfer late.
 
 ## Clock-domain contracts
