@@ -174,7 +174,7 @@ def sdc_disposition(e10, e25, eq):
             s = line.strip()
             if not s or s.startswith('#'):
                 continue
-            f = [x.strip() for x in s.split('|')]
+            f = [x.strip() for x in s.split('|', 2)]   # a reason may hold a |
             path = os.path.normpath(f[0]) if f[0] else ''
             if len(f) == 3 and f[1] == 'dropped' and path and f[2]:
                 what = ('dropped', None)
@@ -210,7 +210,8 @@ def sdc_disposition(e10, e25, eq):
 
 
 def glob_re(pat):
-    # a Tcl string-match pattern (get_clocks'): * ? [set] and \c
+    # a get_clocks pattern: * and ? are wildcards, \c is c; brackets are literal, as in a bus index (sys_top.sdc's
+    # *[0].* matches general[0].gpll), not Tcl string match's [set]
     out, i = [], 0
     while i < len(pat):
         c = pat[i]
@@ -218,18 +219,9 @@ def glob_re(pat):
             out.append(re.escape(pat[i + 1]))
             i += 2
             continue
-        if c == '*':
-            out.append('.*')
-        elif c == '?':
-            out.append('.')
-        elif c == '[' and ']' in pat[i + 1:]:
-            j = pat.index(']', i + 1)
-            out.append('[' + pat[i + 1:j].replace('\\', '\\\\') + ']')
-            i = j
-        else:
-            out.append(re.escape(c))
+        out.append('.*' if c == '*' else '.' if c == '?' else re.escape(c))
         i += 1
-    return re.compile(''.join(out) + r'\Z')
+    return re.compile(''.join(out) + r'\Z', re.S)
 
 
 def sta_clocks(sta):
@@ -268,19 +260,20 @@ def sdc_clocks(core, sta):
         if not os.path.exists(os.path.join(ROOT, sdc)):
             err('%s: listed for the DE25, and not there' % sdc)
             continue
-        for k, line in enumerate(read(sdc).split('\n'), 1):
-            line = re.sub(r'(^|;)\s*#.*$', r'\1', line)
-            for m in GET_CLOCKS.finditer(line):
-                arg = m.group(2)
-                pats = arg[1:-1].split() if arg[0] in '{"' else [arg]
-                for p in pats:
-                    if '$' in p or (arg[0] != '{' and '[' in p):
-                        continue                 # a substitution: not a literal pattern
-                    n += 1
-                    if not any(glob_re(p).match(c) for c in clocks):
-                        err('%s:%d: get_clocks pattern %s matches no clock of %s\'s Clocks panel (%d clocks): an '
-                            'IOPLL clock has another name than the Cyclone V PLL\'s (de25/README.md)' %
-                            (sdc, k, p, sta, len(clocks)))
+        # comments out line by line, then the whole file: a braced pattern list may run over lines
+        text = '\n'.join(re.sub(r'(^|;)\s*#.*$', r'\1', x) for x in read(sdc).split('\n'))
+        for m in GET_CLOCKS.finditer(text):
+            k = text.count('\n', 0, m.start()) + 1
+            arg = m.group(2)
+            pats = arg[1:-1].replace('\\\n', ' ').split() if arg[0] in '{"' else [arg]
+            for p in pats:
+                if p.startswith('-') or '$' in p or (arg[0] != '{' and '[' in p):
+                    continue                     # an option (-nowarn alone), or a substitution: not a literal
+                n += 1
+                if not any(glob_re(p).match(c) for c in clocks):
+                    err('%s:%d: get_clocks pattern %s matches no clock of %s\'s Clocks panel (%d clocks): an '
+                        'IOPLL clock has another name than the Cyclone V PLL\'s (de25/README.md)' %
+                        (sdc, k, p, sta, len(clocks)))
     print('port-check: info (a) %d literal get_clocks pattern%s in the core SDCs, against %d clocks' %
           (n, '' if n == 1 else 's', len(clocks)))
 
@@ -491,8 +484,8 @@ def main():
             err('(c) %s: %s -> %s: no instance or generate label %s in module %s (%s)' %
                 (at, site, path, r[1], r[2], mods[r[2]][0]))
         elif r[0] == 'unknown':
-            err('(c) %s: %s -> %s: reaches %s, which is neither a module of the source list nor an IP_FILE' %
-                (at, site, path, r[1]))
+            print('port-check: info (c) %s: %s -> %s: reaches %s, neither a module of the source list nor an IP_FILE: '
+                  'not resolved below it (--post checks the name)' % (at, site, path, r[1]))
         elif r[0] == 'source':
             err('(c) %s: %s -> %s: ends in module %s, not inside a PLL IP' % (at, site, path, r[1]))
         elif r[0] == 'ip' and not r[2]:

@@ -135,6 +135,9 @@ for n, line in enumerate(open(ALLOW), 1):
     if len(f) != 4 or not f[3].strip() or f[2] not in ('arm-absent', 'word', 'word-absent', 'body', 'ref', 'reply',
                                                        'macro', 'same'):
         fail('%s:%d: not cmd|word|kind|reason with a known kind: %s' % (ALLOW, n, line)); continue
+    if (f[0] == '-') != (f[2] == 'macro') or (f[0] != '-' and not re.fullmatch(r'0[xX][0-9A-Fa-f]{1,2}', f[0])):
+        fail('%s:%d: cmd is 0xNN, or - on a macro line alone: %s' % (ALLOW, n, line)); continue
+    f[0] = f[0] if f[0] == '-' else '0x%02X' % int(f[0], 16)   # one spelling, as allowed() writes it
     allow.append((f[0], f[1], f[2], f[3].strip()))
 def allowed(c, w, kind):
     cs = '0x%02X' % c if isinstance(c, int) else c
