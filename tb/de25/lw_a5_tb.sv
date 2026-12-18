@@ -173,10 +173,12 @@ axi4_chk #(.DW(DW), .AW(AW), .IW(4), .BUS(BUS), .CHKDATA(1), .NAME("fw")) chk
 );
 `A5_GIVE_UP
 
-integer n_hrst = 0, n_rfreed = 0, n_wfreed = 0, n_rst = 0, n_wrst = 0;
+integer n_hrst = 0, n_rfreed = 0, n_wfreed = 0, n_rst = 0, n_wrst = 0, n_warmfreed = 0;
+reg     warm = 1'b0;   // a warm reboot's HPS reset, from its rise until the master leaves reset
 always @(posedge clk) begin
 	if (lw_freed[0]) n_rfreed = n_rfreed + 1;
 	if (lw_freed[1]) n_wfreed = n_wfreed + 1;
+	if (warm && |lw_freed) n_warmfreed = n_warmfreed + 1;
 	// while rst is high the slave is silent
 	if (rst) check(!awready && !wready && !arready && !bvalid && !rvalid, "a READY or VALID while rst is high");
 end
@@ -195,8 +197,9 @@ endtask
 
 // the HPS reset: the master is reset with it (its VALIDs and READYs drop at the next edge), the fabric sees
 // hps_rst_n at a random instant; the master issues nothing until the fabric has seen the release.  Half of them
-// are warm reboots: the shell's rst (h2f_reset in rst_shell) rises 0 to 3 cycles into the HPS reset, in the
-// middle of whatever the slave holds, and falls 1 to 10 cycles after hps_rst_n, 4 cycles or more after it rose
+// are warm reboots: the shell's rst rises at the instant hps_rst_n falls, as de25_top's rst_br (h2f_reset preset
+// into de25_rst_sync) does, in the middle of whatever the slave holds, and falls 1 to 10 cycles after hps_rst_n,
+// 4 cycles or more after it rose; rst reaches hrst_q before lw_hrst, so a warm reboot frees nothing
 reg hrst_go = 0;
 always begin : hps_resets
 	wait (hrst_go);
@@ -206,8 +209,8 @@ always begin : hps_resets
 		mrst = 1;
 		hps_rst_n = 0;
 		n_hrst = n_hrst + 1;
-		if (rnd(2)) fork begin : warm
-			cycles(rnd(4)); @(negedge clk) rst = 1; n_wrst = n_wrst + 1;
+		if (rnd(2)) fork begin : warm_reboot
+			rst = 1; warm = 1'b1; n_wrst = n_wrst + 1;
 			cycles(4); wait (hps_rst_n); cycles(1 + rnd(10)); @(negedge clk) rst = 0;
 		end join_none
 		if (rnd(5) == 0) #(0.3 + rnd(3000) / 1000.0);
@@ -216,7 +219,7 @@ always begin : hps_resets
 		cycles(8);
 		wait (!rst);
 		cycles(2);
-		@(negedge clk) mrst = 0;
+		@(negedge clk) begin mrst = 0; warm = 1'b0; end
 	end
 end
 
@@ -288,6 +291,7 @@ initial begin : main
 	check(wr_done + rd_done >= 2 * `A5_TXNS, "torture run incomplete");
 	check(n_hrst >= 5 && n_wrst >= 2, "too few HPS resets or warm reboots");
 	check(n_rfreed > 0 && n_wfreed > 0, "no orphan freed on one of the machines");
+	check(n_warmfreed == 0, "a machine freed in a warm reboot (rst reaches hrst_q first)");
 	check(chk.n_wfirst > 0, "no W before its AW");
 	check(chk.n_cross > 0 && chk.n_oversize > 0 && chk.n_narrow > 0, "no 4K-crossing, oversize or narrow read");
 	check(chk.n_fixed > 0 && chk.n_wrap > 0 && chk.n_rsvd > 0 && chk.n_long > 0, "a burst kind never ran");
