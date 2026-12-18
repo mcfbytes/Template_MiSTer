@@ -104,6 +104,8 @@ lp4b-drn4|de25_lp4b|.DRN(4)|de25_lp4b_bad_parameters
 lp4b-drn5|de25_lp4b|.DRN(5)|ok
 lp4b-drn31|de25_lp4b|.DRN(31)|de25_lp4b_bad_parameters
 lp4b-drn30|de25_lp4b|.DRN(30)|ok
+axi4-ofs-wraps|ddr_axi4|.DDR_LO(32'h0), .DDR_HI(32'h8000_0000), .DDR_OFS(32'hC000_0000)|ddr_axi4_bad_geometry
+axi4-ofs-ends-at-4g|ddr_axi4|.DDR_LO(32'h0), .DDR_HI(32'h4000_0000), .DDR_OFS(32'hC000_0000)|ok
 EOF
 		echo "G: $n rows"
 		;;

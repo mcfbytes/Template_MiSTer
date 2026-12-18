@@ -34,7 +34,8 @@
 //  * Window. CPU physical = core byte address + DDR_OFS. A client burst any byte of which lies outside core
 //    [DDR_LO, DDR_HI) never reaches AXI: a write is accepted and dropped, a read returns zeros, and `oob` counts
 //    it (saturating). Each AXI burst is compared again, at its issue, against the same constants; AxADDR[39:32]
-//    are constant 0. So the master can reach [DDR_OFS + DDR_LO, DDR_OFS + DDR_HI) and nothing else.
+//    are constant 0. So the master can reach [DDR_OFS + DDR_LO, DDR_OFS + DDR_HI) and nothing else; the guard
+//    refuses a window whose end passes 2^32, where the 32-bit sum would wrap.
 //  * Run and idle. A new AXI transaction starts only while `run` reads 1 (sampled one register after the input).
 //    When it falls, every transaction already started completes, all its beats; then `idle` (a register) reads 1,
 //    and only then: idle = 1 means no AW, W, B, AR or R is outstanding and none can start before run rises.
@@ -250,7 +251,8 @@ ddr_axi4_needs_MISTER_LW cdc_guard();
 generate
 	if (MAXB < 1 || MAXB > (1 << DA) || MAXB > 256 || RD_OUT < 1 || RD_OUT > 4 || WR_OUT < 1 || WR_OUT > 4 ||
 	    AGE < 1 || AGE > 7 || DA < 1 || DA > 8 || CA < 1 ||
-	    DDR_LO[4:0] != 5'd0 || DDR_HI[4:0] != 5'd0 || DDR_LO >= DDR_HI)
+	    DDR_LO[4:0] != 5'd0 || DDR_HI[4:0] != 5'd0 || DDR_LO >= DDR_HI ||
+	    ({1'b0, DDR_OFS} + {1'b0, DDR_HI}) > 33'h1_0000_0000 || ({1'b0, DDR_OFS} + {1'b0, DDR_LO}) > 33'h1_0000_0000)
 		begin : g_bad ddr_axi4_bad_geometry geometry_guard(); end
 endgenerate
 
