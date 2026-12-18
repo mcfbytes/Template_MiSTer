@@ -49,13 +49,14 @@
 // while it is low the open frame is abandoned and the reply FIFO's read pointer steps toward its write pointer, so
 // replies that land after the enable fell are discarded. The player learns of the enable from its enable link
 // alone (lw_fence, lw_cdc.sv): stores reach this block only while the link is open, which is after the player has
-// seen the enable; while its level is low the player completes the frame in
-// flight and pops every queued entry unplayed, in every cycle it is idle. Its rest, which the link acknowledges,
+// seen the enable; it starts a frame only while the link is open to new starts (hgo_s), so once the enable falls
+// the player completes the frame in flight and, from the level's fall, pops every queued entry unplayed, in every
+// cycle it is idle. Its rest, which the link acknowledges,
 // is the player idle with idle outputs and the frame FIFO empty; the link returns to IDLE only once the reply
 // FIFO has been stepped to empty too, so a new enable starts with both FIFOs empty. The player's busy input
 // includes the link's ID view (sys_top), so no frame starts while it is selected.
 // Crossings, each through lw_sync (lw_cdc.sv): the four Gray pointers of the two FIFOs, each recomputed from its
-// binary pointer in every cycle, the played and reply-drop toggles, and the enable link's two levels.
+// binary pointer in every cycle, the played and reply-drop toggles, and the enable link's levels.
 // lw_link and lw_link_seq, below, are built with this block or with the OCRAM download tier (MISTER_OCRAM_FIO), whose
 // player in hps_ocram_rx.sv takes the same p_* side and the same sequencer; a build has one player.
 
@@ -236,11 +237,11 @@ end
 
 // The enable link. Drain: no frame open, every committed entry visible to clk_sys. Last condition before IDLE:
 // the reply FIFO stepped to empty.
-wire        rest, hen_s;
+wire        rest, hen_s, hgo_s;
 wire        f_drain = !open && wspec == wcom && wvis == wcom && lane_w_lwgray == (wvis ^ (wvis >> 1));
 lw_fence fence (.clk(clk), .hen(hen), .take(take), .drain(f_drain), .fin(rcount == 0),
                 .open(f_open), .owned(f_owned), .idle(f_idle), .lvl(), .fall(),
-                .clk_sys(clk_sys), .rest(rest), .hen_s(hen_s));
+                .clk_sys(clk_sys), .rest(rest), .hen_s(hen_s), .hgo_s(hgo_s));
 
 always @(*) begin
 	case (raddr[11:2])
@@ -277,7 +278,7 @@ wire        s_idle, s_beg, s_stb, s_ack, s_nxt, s_rel;
 lw_link_seq #(.GAP(GAP)) seq
 (
 	.clk_sys(clk_sys), .l_busy(l_busy), .l_wait(l_wait),
-	.start(avail && qk[0] && hen_s), .fsel(q[17:16]), .more(avail && qk == K_WORD),
+	.start(avail && qk[0] && hgo_s), .fsel(q[17:16]), .more(avail && qk == K_WORD),
 	.stop(avail || (!hen_s && empty && ml == 2'd2)),
 	.own(own), .hold(hold), .sel(sel), .strobe(strobe),
 	.idle(s_idle), .beg(s_beg), .stb(s_stb), .ack(s_ack), .nxt(s_nxt), .rel(s_rel)

@@ -187,12 +187,12 @@ endgenerate
 
 wire        rest;
 wire        take = s_live & f_idle;
-/* verilator lint_off PINCONNECTEMPTY */   // OWNED, the launched level and the fall have no user here
+/* verilator lint_off PINCONNECTEMPTY */   // OWNED, the launched level, the fall and hgo_s have no user here
 lw_fence fence
 (
 	.clk(clk), .hen(s_live), .take(take), .drain(!x_out), .fin(1'b1),
 	.open(f_open), .owned(), .idle(f_idle), .lvl(), .fall(),
-	.clk_sys(clk_sys), .rest(rest), .hen_s(hen_s)
+	.clk_sys(clk_sys), .rest(rest), .hen_s(hen_s), .hgo_s()
 );
 /* verilator lint_on PINCONNECTEMPTY */
 

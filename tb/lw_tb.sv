@@ -4311,6 +4311,57 @@ task sec_view_queued;
 		ena_take; cause_drain(SEC); host_end;
 	end
 endtask
+// 3.1.6: a save-slot READ stored in full behind the primary's last two words, with clk_sys stopped from before
+// those stores to just after the ID view. The save frame commits whole on its last word, so its link stays in DRAIN,
+// the level up, for the ~257 cycles its entries take to become visible; on restart the feeder ends the primary's
+// frame and meets slot 1's BEGIN_S inside that window. The frame in flight completes; the queued one never starts
+// (no ack, no strobe), the queue is discarded once the level falls, and its request stands for SPI.
+integer sx_win = 0;     // clk_sys edges at which the idle feeder met a BEGIN with hen_s up and the enable low
+always @(posedge clk_sys)
+	if (win.sec.sector.qv && win.sec.sector.fidle && win.sec.sector.qt == 2'd1 && win.sec.sector.hen_s && !win.en_q)
+		sx_win = sx_win + 1;
+task sec_view_close;
+	reg [31:0] v, lba;
+	reg  [6:0] l;
+	reg        ok;
+	integer a0, s0x, t, lp, w0;
+	string  w;
+	begin
+		w = "a save-slot frame committed behind the primary's last words, the ID view at once";
+		$display("-- SECTOR closing to new starts (3.1.6): %s never starts", w);
+		lba = 32'h00007D00; l = 7'h4D; lp = TB_FRAME - 2;
+		ena_short;
+		sec_wr(S_CTRL, C_EN0 | C_EN1); settle;
+		check({w, ": both slots bound"}, {blk_dn[18], save_dn[9]}, 2'b11);
+		a0 = sv1.acks; s0x = sv1.strobes; n0 = cd_frames; w0 = sx_win;
+		cd_request(lba); sv1.go(0, l); settle; cause_drain(SEC);
+		sec_wr(S_BEGIN0, lba);
+		frame_data(lba, 0, lp);
+		t = 0;
+		while (!(win.sec.sector.fs == 2'd2 && win.sec.sector.fexp == lp && !win.sec.sector.em && !win.sec.sector.qv) &&
+		       t < slow(40000)) begin @(negedge clk); t = t + 1; end
+		check({w, ": the primary's frame waits for its last two words"}, win.sec.sector.fexp, lp);
+		@(negedge clk_sys); sys_run = 0; repeat (20) @(negedge clk);
+		frame_data(lba, lp, TB_FRAME);
+		sec_wr(S_BEGIN1, {25'd0, l});
+		sv_store({25'd0, l}, 0, TB_XFRAME0);              // its last store commits it whole
+		host_end;
+		sys_run = 1;
+		ena_rd(v);
+		check({w, ": the ID view ended the enable"}, v[31], 0);
+		wait_frame(n0);
+		check_buf({w, ": the frame in flight completes whole"}, lba, TB_FRAME);
+		t = 0; while ((blk_dn[18] || blk_dn[17]) && t < slow(5000)) begin @(negedge clk); t = t + 1; end
+		repeat (slow(2000)) @(negedge clk);
+		check({w, ": the idle feeder met slot 1's BEGIN_S with the level still up"}, sx_win - w0 > 0, 1);
+		check({w, ": no ack, no strobe: the queued frame never started"}, (sv1.acks - a0) + (sv1.strobes - s0x), 0);
+		check({w, ": the queue discarded"}, win.sec.sector.rptr == win.sec.sector.wcom, 1);
+		sv1_spi_wait(ok);
+		check({w, ": slot 1 back on SPI, its request seen by hps_io"}, ok, 1);
+		sv1_spi_serve(w, 16'h3D00);
+		ena_take; cause_drain(SEC); host_end;
+	end
+endtask
 task sec_view_cases;
 	integer sc;
 	begin
@@ -4323,6 +4374,7 @@ task sec_view_cases;
 		sec_view_save(3, 1'b1);
 		sec_view_save(4, 1'b1);
 		sec_view_queued;
+		sec_view_close;
 	end
 endtask
 `endif
@@ -4331,8 +4383,13 @@ endtask
 // The lane at the next program's ID view, with a frame open, three queued and one held mid-play by the link's
 // wait: the one in flight completes, the queued never strobe, the open one is abandoned, a link word after is
 // intact. A capture frame cut mid-play: its replies land after the enable fell and are discarded.
+// 3.1.6: clk_sys edges at which the idle player met a BEGIN with hen_s up and the enable low
+integer ln_win = 0, lw0 = 0;
+always @(posedge clk_sys)
+	if (win.lane.lane.s_idle && win.lane.lane.avail && win.lane.lane.qk[0] && win.lane.lane.hen_s && !win.en_q)
+		ln_win = ln_win + 1;
 task lane_view_cases;
-	reg [31:0] p, dr, rs;
+	reg [31:0] p, dr, rs, pc;
 	integer b0, k;
 	begin
 		$display("-- LANE at an ID view: one frame mid-play, three queued, one open");
@@ -4393,6 +4450,37 @@ task lane_view_cases;
 		check("cut capture: RSTAT under the new enable: none waiting, no drop counted", rs, {rd0, 16'd0});
 		rd("cut capture: CAUSE under the new enable: clear", LCAUSE, 32'd0);
 		check("cut capture: line 3 low under the new enable", lines[2], 0);
+
+		// 3.1.6: frame 2 queued behind frame 1, which the link's wait holds mid-play, then frame 3 of 600 words,
+		// whose END commits 602 entries at once just before the ID view: the link stays in DRAIN, its level up,
+		// while they become visible. Released, frame 1 completes (b); the idle player meets frame 2's BEGIN inside
+		// that window and must not start it (c): no strobe of 2 or 3, both popped once the level falls.
+		$display("-- LANE closing to new starts (3.1.6): the frame mid-play completes, the queued one never starts");
+		ena_short;
+		lane_count(p, dr);
+		f_set(0, 16'h001E, 4);
+		for (k = 0; k < 4; k = k + 1) fw[k] = 16'h7400 + k;
+		ioctl_wait = 1;
+		lane_send(1);
+		repeat (slow(200)) @(negedge clk);
+		check("closing: the first frame holds mid-play", lane_own, 1);
+		b0 = bus_n; lw0 = ln_win;
+		f_set(0, 16'h001E, 1); fw[0] = 16'h7500;
+		lane_send(1);                                      // frame 2, queued
+		f_set(0, 16'h0033, 600);
+		for (k = 0; k < 600; k = k + 1) fw[k] = 16'h7600 + k;
+		lane_send(1);                                      // frame 3: its END commits it whole
+		host_end;
+		@(negedge clk_sys); ioctl_wait = 0;
+		lane_wait(p + 1);
+		repeat (slow(400)) @(negedge clk);
+		check("closing (b): the frame in flight completed its strobes", bus_n - b0, 4);
+		check("closing: the idle player met frame 2's BEGIN with the level still up", ln_win - lw0 > 0, 1);
+		check("closing (c): the queued frames were popped, none strobed",
+		      {lane_own, win.lane.lane.rptr == win.lane.lane.wcom}, 2'b01);
+		lane_count(pc, dr);
+		check("closing: PLAYED counts the one frame", pc, p + 1);
+		ena_up;
 	end
 endtask
 reg [31:0] v_l, dr1_l;

@@ -62,7 +62,8 @@
 // other queued entry, committed or not (below), and its request stands for SPI.
 // The host enable (hen, the window's en_q; it falls at an ID view, a core reset through GPO or an HPS reset)
 // reaches the feeder through the block's enable link alone (lw_fence, lw_cdc.sv): stores reach this block only
-// while the link is open, which is after the feeder has seen the enable.
+// while the link is open, which is after the feeder has seen the enable. The feeder starts a frame only while the
+// link is open to new starts (hgo_s): a BEGIN or WACK it meets after the link has left OPEN is popped unserved.
 // One request, one path: hps_io's commit mark (c_commit) reads 1 from the GET_SDSTAT answer that shows the SPI host a
 // request until that host's transfer ends or a GET_SDSTAT shows none, and while it does no slot's en_sys rises
 // (falls are not held back). A request is hidden from hps_io from the cycle its en_sys rises, and a BEGIN or WACK is
@@ -220,7 +221,8 @@ reg   [7:0] n_rej = 0, n_skip = 0, n_abort = 0, n_rfill = 0;
 reg  [19:0] sum = 0;
 reg   [3:0] dseen = 0;              // the done count of the last word taken
 `endif
-wire        f_lvl, f_fall, hen_s, rest;   // the enable link's level and its fall; on clk_sys, the level and rest
+wire        f_lvl, f_fall, hen_s, hgo_s, rest;   // the enable link's level and its fall; on clk_sys, the level,
+                                              // new starts allowed (hgo_s) and rest
 
 // clk_sys -> clk_100m: the feeder's status levels and, with MISTER_LW_DIAG, its event toggles
 (* preserve *) reg [11:0] sys_lwx = 0;
@@ -421,7 +423,7 @@ assign doorbell = |cause;
 lw_fence fence (.clk(clk), .hen(hen), .take(take),
                 .drain(!abort_pend && !unc && wvis == wcom && sector_w_lwgray == (wvis ^ (wvis >> 1))), .fin(1'b1),
                 .open(f_open), .owned(f_owned), .idle(f_idle), .lvl(f_lvl), .fall(f_fall),
-                .clk_sys(clk_sys), .rest(rest), .hen_s(hen_s));
+                .clk_sys(clk_sys), .rest(rest), .hen_s(hen_s), .hgo_s(hgo_s));
 
 wire ok = (exp_w == flen_w) & ~bfail;
 
@@ -519,7 +521,7 @@ wire       cut  = fs == F_STREAM && rempty && !qv && !em &&
 
 // An answer taken with the enable and not served: in idle, one whose slot, direction or LBA is not the live
 // request's (outside TEST); while a frame streams, any BEGIN (the frame is zero-filled). Its slot's record says so.
-wire       q_beg  = qv && hen_s && qt == T_BEGIN;
+wire       q_beg  = qv && hgo_s && qt == T_BEGIN;
 wire       rj     = q_beg && ((fidle && !(test_s && !bwk) && !bmatch) || fs == F_STREAM);
 wire [2:0] rj_set = {3{rj}} & onehot(bs);
 
@@ -637,7 +639,7 @@ always @(posedge clk_sys) begin
 		// without the enable an entry is discarded (an answer's request stands for SPI); a rejected answer is
 		// dropped with the DATA behind it, which is popped here and does nothing, as an ABORT does
 		F_IDLE:
-			if (hen_s && qt == T_BEGIN) begin
+			if (hgo_s && qt == T_BEGIN) begin
 				fexp <= 0;
 `ifdef MISTER_LW_DIAG
 				fsum <= 0;

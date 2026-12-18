@@ -752,8 +752,8 @@ def domains(M):
     for mod, _, _, con in M['insts']:
         outs = {'lw_sync': [('q', 'clk')], 'lw_xfer': [('d_q', 'd_clk'), ('d_v', 'd_clk'), ('s_busy', 's_clk')],
                 'lw_arst': [('q', 'clk')],
-                'lw_fence': [('hen_s', 'clk_sys'), ('open', 'clk'), ('owned', 'clk'), ('idle', 'clk'),
-                             ('lvl', 'clk'), ('fall', 'clk')]}.get(mod, [])
+                'lw_fence': [('hen_s', 'clk_sys'), ('hgo_s', 'clk_sys'), ('open', 'clk'), ('owned', 'clk'),
+                             ('idle', 'clk'), ('lvl', 'clk'), ('fall', 'clk')]}.get(mod, [])
         for o, c in outs:
             for nm in lhs_names(con.get(o, []))[0]: cell[nm] = ''.join(con.get(c, []))
     clocks = {c for c, _ in M['blocks']}

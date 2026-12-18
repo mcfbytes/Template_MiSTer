@@ -257,8 +257,11 @@ end
 endmodule
 
 // An enable link: one level each way between the window and a block whose queue a clk_sys half consumes, and a
-// four-phase handshake on them. hen_lwx (clk) is the block's enable level; through lw_sync it is hen_s, the
-// only thing that tells the clk_sys half about the host enable. ack_lwx (clk_sys) is recomputed in every cycle as
+// four-phase handshake on them. hen_lwx (clk) is the block's enable level; through lw_sync it is hen_s. hgo_lwx
+// (clk), through its own lw_sync hgo_s, is the closing level for new starts: high in OPEN (and in RISE with hen),
+// low from the edge the link leaves OPEN. The two are all the clk_sys half learns of the host enable: it starts a
+// frame only on hgo_s, and hen_s still carries the drain (a frame in flight ends, then the queue is discarded), so
+// a frame queued behind an explicit disable never starts. ack_lwx (clk_sys) is recomputed in every cycle as
 // rest & (rest_n == 3): high after four consecutive cycles of rest, low within one cycle of hen_s rising, and
 // holding no history. rest is the half's own predicate: hen_s low, its machines idle with idle outputs, its
 // queues empty, nothing in flight, every Gray source equal to its pointer's code.
@@ -288,7 +291,8 @@ module lw_fence
 
 	input wire  clk_sys,
 	input wire  rest,       // the clk_sys half is at rest, combinational over its own registers
-	output wire hen_s       // the enable level on clk_sys
+	output wire hen_s,      // the enable level on clk_sys
+	output wire hgo_s       // new starts allowed, on clk_sys
 );
 
 localparam [2:0] L_DOWN = 3'd0, L_IDLE = 3'd1, L_RISE = 3'd2, L_OPEN = 3'd3, L_DRAIN = 3'd4;
@@ -296,12 +300,14 @@ localparam [2:0] L_DOWN = 3'd0, L_IDLE = 3'd1, L_RISE = 3'd2, L_OPEN = 3'd3, L_D
 reg            [2:0] st = L_DOWN;
 reg            [3:0] n  = 4'd0;
 (* preserve *) reg   hen_lwx = 1'b0;
+(* preserve *) reg   hgo_lwx = 1'b0;
 (* preserve *) reg   ack_lwx   = 1'b0;     // clk_sys
 reg            [1:0] rest_n    = 2'd0;     // clk_sys: consecutive cycles of rest, saturating at 3
 
 wire ack_s;
 lw_sync #(.W(1)) ack_sync(.clk(clk), .d(ack_lwx), .q(ack_s));
 lw_sync #(.W(1)) hen_sync(.clk(clk_sys), .d(hen_lwx), .q(hen_s));
+lw_sync #(.W(1)) hgo_sync(.clk(clk_sys), .d(hgo_lwx), .q(hgo_s));
 
 reg  [2:0] st_d;
 reg  [3:0] n_d;
@@ -336,6 +342,7 @@ always @(posedge clk) begin
 	st        <= st_d;
 	n         <= n_d;
 	hen_lwx <= up_d;
+	hgo_lwx <= (st_d == L_OPEN) || (st_d == L_RISE && hen);
 end
 
 assign open  = st == L_OPEN;
