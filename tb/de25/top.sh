@@ -25,8 +25,13 @@
 #         clock (Warning 16754's sites moved out of their always blocks); Icarus's own warning for the construct is
 #         absent from the DE25 build's text
 #   lint  verilator --lint-only -Wall over the same design, without and with the video macro, with o100's OCRAM
-#         tiers, and with MISTER_DE25_UP (pll_up and emu's two ports): any %Error, and any implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus
-#         implicit-net warning
+#         tiers, with MISTER_DE25_UP (pll_up and emu's two ports), and lint only (no top_tb run has them), each on
+#         the video macro: MISTER_DE25_DDRAM2 alone, with _CPU, with _FB (de25_lp4b and its parts on
+#         tb/de25/lp4b_emif_stub.sv), MISTER_DE25_LP4B_PROBE, MISTER_FB, MISTER_DE25_FULL_HRES: any %Error, and any
+#         implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus implicit-net warning
+#   legacy  compile only: Icarus elaborates video_mixer (GAMMA and HALF_DEPTH 0 and 1: gamma_corr, scandoubler,
+#         Hq2x), video_freak and video_freezer with MISTER_DE25, the DE25 branches no Quartus build has elaborated;
+#         a failure is a FAILURE (the DE10 text's result beside it says whether the DE25 branch is the cause)
 #   F     (tb/de25/top.sh F) fault injection: each run a mutant of tb/de25/top_faults.txt names runs once on the clean
 #         tree first and must PASS, else its mutants are not judged and the arm fails. Each mutant is then built into
 #         a scratch copy of the tree (the generated files are this invocation's, which those runs just used) and
@@ -393,11 +398,25 @@ done
 DE25_TB_INNER=1 sh tb/de25/hdmi.sh || fail=1
 DE25_TB_INNER=1 sh tb/de25/same16754.sh || fail=1
 
+# the lint-only arms' extra files: the fabric-side LPDDR4's shell on the bench's EMIF (ddr_axi4.sv is in VSRC)
+LSRC="sys/de25/de25_lp4b.sv sys/de25/de25_vbuf_route.sv sys/de25/de25_h2f_ram.sv sys/de25/de25_ddram_split.sv
+ tb/de25/lp4b_emif_stub.sv"
 if command -v verilator >/dev/null; then
-	for v in plain video ocram up; do
-		vd=; vs=; [ $v = video ] && { vd=$VIDEO; vs=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|"); }
-		[ $v = up ] && { vd="$VIDEO -DMISTER_DE25_UP=1"; vs=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|"); }
-		[ $v = ocram ] && { vd="$VIDEO $OCRAM_ALL"; vs="$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|") $OSRC"; }
+	vsl=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|")
+	for v in plain video ocram up ddram2 ddram2cpu ddram2fb lp4bprobe fb fullhres; do
+		case $v in
+			plain) vd=; vs=;;
+			video) vd=$VIDEO; vs=$vsl;;
+			up) vd="$VIDEO -DMISTER_DE25_UP=1"; vs=$vsl;;
+			ocram) vd="$VIDEO $OCRAM_ALL"; vs="$vsl $OSRC";;
+			ddram2) vd="$VIDEO -DMISTER_DE25_DDRAM2=1"; vs="$vsl $LSRC";;
+			ddram2cpu) vd="$VIDEO -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_CPU=1"; vs="$vsl $LSRC";;
+			ddram2fb) vd="$VIDEO -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_FB=1"; vs="$vsl $LSRC";;
+			lp4bprobe) vd="$VIDEO -DMISTER_DE25_LP4B_PROBE=1"
+			           vs="$vsl sys/de25/de25_lp4b_probe.sv sys/de25/de25_h2f_ram.sv tb/de25/lp4b_emif_stub.sv";;
+			fb) vd="$VIDEO -DMISTER_FB=1"; vs=$vsl;;
+			fullhres) vd="$VIDEO -DMISTER_DE25_FULL_HRES=1"; vs=$vsl;;
+		esac
 		# shellcheck disable=SC2086
 		verilator --lint-only --no-timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
 			-Wno-PINCONNECTEMPTY $DEFS $vd -I. -I"$O" -Isys/de25 -Isys --top-module de25_top \
@@ -407,7 +426,7 @@ if command -v verilator >/dev/null; then
 			sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv Template.sv rtl/lfsr.v rtl/mycore.v \
 			de25/rtl/pll.sv $vs > "$O/lint_$v.log" 2>&1 || true
 		errs=$(grep -E '^%Error|^%Warning-IMPLICIT' "$O/lint_$v.log" || true)
-		ours=$(grep -E '^%Warning' "$O/lint_$v.log" | grep -E 'de25/de25_top.sv|sys/de25/(sys_top_de25|de25_rst_sync|de25_fb_regs|de25_fb_scan|de25_hdmi_out|de25_f2h_ocram).sv|de25/rtl/pll.sv' || true)
+		ours=$(grep -E '^%Warning' "$O/lint_$v.log" | grep -E 'de25/de25_top.sv|sys/de25/(sys_top_de25|de25_rst_sync|de25_fb_regs|de25_fb_scan|de25_hdmi_out|de25_f2h_ocram|de25_lp4b|de25_lp4b_probe|de25_vbuf_route|de25_h2f_ram|de25_ddram_split).sv|de25/rtl/pll.sv' || true)
 		echo "lint $v: verilator -Wall: $(grep -c '^%Warning' "$O/lint_$v.log" || true) warnings, $(grep -c '^%Error' "$O/lint_$v.log" || true) errors"
 		if [ -n "$errs" ]; then echo "FAIL lint $v: errors or implicit nets:"; echo "$errs" | sed 's/^/  /'; fail=1; fi
 		if [ -n "$ours" ]; then echo "  warnings in the shell's files (listed):"; echo "$ours" | sed 's/^/    /'; fi
@@ -415,5 +434,23 @@ if command -v verilator >/dev/null; then
 else
 	echo "FAIL lint: no verilator"; fail=1
 fi
+
+# legacy: the DE25 branches of the shared video chain elaborate (compile only; the DE10 text's result is the control)
+LEG="sys/video_mixer.sv sys/gamma_corr.sv sys/scandoubler.v sys/hq2x.sv sys/video_freak.sv sys/video_freezer.sv sys/math.sv"
+for g in 0 1; do for h in 0 1; do
+	for b in de25 de10; do
+		m=; [ $b = de25 ] && m=-DMISTER_DE25=1
+		st=0
+		# shellcheck disable=SC2086
+		iverilog -g2012 $m -s video_mixer -s video_freak -s video_freezer -Pvideo_mixer.GAMMA=$g \
+			-Pvideo_mixer.HALF_DEPTH=$h -o "$O/legacy_$b$g$h.vvp" $LEG > "$O/legacy_$b$g$h.err" 2>&1 || st=1
+		if [ $b = de25 ]; then st_de25=$st; else st_de10=$st; fi
+	done
+	if [ "$st_de25" = 0 ]; then echo "PASS legacy GAMMA $g HALF_DEPTH $h: video_mixer, video_freak, video_freezer elaborate with MISTER_DE25"
+	else
+		echo "FAIL legacy GAMMA $g HALF_DEPTH $h: does not elaborate with MISTER_DE25 ($O/legacy_de25$g$h.err; the DE10 text $([ "$st_de10" = 0 ] && echo elaborates || echo fails too))"
+		grep -i -m5 'error' "$O/legacy_de25$g$h.err" | sed 's/^/  /'; fail=1
+	fi
+done; done
 
 [ $fail -eq 0 ] && echo "PASS tb/de25/top.sh" || { echo "FAIL tb/de25/top.sh"; exit 1; }
