@@ -38,6 +38,9 @@
 //   6  after 2: a warm reboot without a lock loss starts B again; then the PLL loses lock and clk_axi stops: ready
 //      and core_open fall while unlocked, fail rises; after clk_axi and the lock return (and the stub has
 //      calibrated again) B never runs and fail stays
+//   7  the status read is answered SLVERR (both status bits set) from the start: past the stub's calibration,
+//      neither calibrated nor fail; then the read is never answered (RVALID; after a new configuration, ARREADY):
+//      fail 2^16 clk_br cycles later each time
 // The verdict is the last line: PASS or FAIL.
 `timescale 1ns/1ps
 module lp4b_tb;
@@ -269,6 +272,29 @@ task lock_case;
 	end
 endtask
 
+// ---- variant 7: the status poll's response and its timeout
+task lite_case;
+	integer c0;
+	begin
+		while (dut.emif_b.s0_axi4_reset_n !== 1'b1) @(posedge clk_br);
+		repeat (2000) @(posedge clk_br);
+		$display("7 SLVERR: calibrated %b, fail %b, ready %b", dut.cal_lwx, fail, ready);
+		if (dut.cal_lwx || fail || ready) errors = errors + 1;
+		for (k = 3; k >= 2; k = k - 1) begin
+			#1 dut.emif_b.lite_mode = k; c0 = 0;
+			while (!fail && c0 < 70000) begin @(posedge clk_br); c0 = c0 + 1; end
+			$display("7 lite_mode %0d: fail after %0d clk_br cycles", k, c0);
+			if (!fail || c0 < 65536 || c0 > 65536 + 48) errors = errors + 1;
+			if (k == 3) begin
+				#1 ninit_done = 1; repeat (4) @(posedge clk_br); #1 ninit_done = 0; repeat (8) @(posedge clk_br);
+				if (fail) begin errors = errors + 1; $display("  fail not cleared by a new configuration"); end
+			end
+		end
+		if (errors == 0) $display("PASS"); else $display("FAIL");
+		$finish;
+	end
+endtask
+
 task axi_wr(input [29:0] a, input [7:0] len, input [2:0] size, input integer seed, input upd);
 	reg [29:0] ba; integer b, j, lane;
 	begin
@@ -408,6 +434,7 @@ initial begin
 	if ($value$plusargs("var=%d", var_ns)) $display("variant %0d", var_ns);
 	sd = var_ns + 1; i = $urandom(sd); i = $random(sd);
 	if (var_ns == 4) route_unit;
+	if (var_ns == 7) begin #1 dut.emif_b.lite_mode = 1; end   // after the stub's own initialiser
 	for (i = 0; i < 131072; i = i + 1) model[i] = 0;
 	for (i = 0; i < 4096; i = i + 1) dut.emif_b.mem[i] = 256'd0;
 	#95 ninit_done = 0; #200 locked = 1; #100 rst_br = 0;
@@ -429,6 +456,7 @@ initial begin
 		if (errors == 0) $display("PASS"); else $display("FAIL");
 		$finish;
 	end
+	if (var_ns == 7) lite_case;
 	// 2: ready follows the calibration
 	while (!ready) @(posedge clk_br);
 	$display("2 ready at %0t, t_cal %0d, core port open %b", $time, t_cal, core_open);

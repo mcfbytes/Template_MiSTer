@@ -19,8 +19,9 @@
 // A stand-in for de25_emif_b (the fabric-side LPDDR4's EMIF IP, de25/ip/make-ip.sh): an AXI4 memory of 2^MB beats of
 // 256 bits with random handshake delays, "calibrated" CAL_CYCLES after core_init_n, the status word at its
 // AXI4-Lite port (bit 0 calibrated, bit 1 failed: fail_inject). It counts protocol violations (viol): a VALID
-// withdrawn before its READY, a WLAST that does not close its burst. Bench knob: rdy_drop holds the port's
-// s0_axi4_reset_n low (its open bursts still end).
+// withdrawn before its READY, a WLAST that does not close its burst. Bench knobs: rdy_drop holds the port's
+// s0_axi4_reset_n low (its open bursts still end); lite_mode 1 answers the status read SLVERR (with both bits
+// set), 2 never takes its address, 3 takes it and never answers.
 `timescale 1ns/1ps
 module de25_emif_b #(parameter MB = 9, parameter CAL_CYCLES = 200, parameter FLIP_AT = -1)
 (
@@ -52,16 +53,17 @@ module de25_emif_b #(parameter MB = 9, parameter CAL_CYCLES = 200, parameter FLI
 );
 wire clk = s0_axi4_clock_in;
 reg [255:0] mem [0:(1<<MB)-1];
-integer calc = 0; reg rdy_drop = 0;
+integer calc = 0; reg rdy_drop = 0; reg [1:0] lite_mode = 0;
 initial begin s0_axi4_reset_n = 0; s0_axi4_bvalid = 0; s0_axi4_rvalid = 0; s0_axi4_rlast = 0; s0_axi4lite_rvalid = 0; end
 always @(posedge clk) if (!core_init_n) begin calc <= 0; s0_axi4_reset_n <= 0; end
 	else begin if (calc <= CAL_CYCLES) calc <= calc + 1; s0_axi4_reset_n <= (calc >= CAL_CYCLES) & ~rdy_drop; end
 // AXI4-Lite: the status word, bit 0 once calibrated
-assign s0_axi4lite_arready = 1; reg fail_inject = 0;
-assign s0_axi4lite_rdata = {30'd0, fail_inject, s0_axi4_reset_n & ~fail_inject} | 32'h100; assign s0_axi4lite_rresp = 0;
+assign s0_axi4lite_arready = (lite_mode != 2); reg fail_inject = 0;
+assign s0_axi4lite_rdata = (lite_mode == 1) ? 32'h103 : {30'd0, fail_inject, s0_axi4_reset_n & ~fail_inject} | 32'h100;
+assign s0_axi4lite_rresp = (lite_mode == 1) ? 2'b10 : 2'b00;
 assign s0_axi4lite_awready = 0; assign s0_axi4lite_wready = 0; assign s0_axi4lite_bvalid = 0; assign s0_axi4lite_bresp = 0;
 always @(posedge s0_axi4lite_clock) begin
-	if (s0_axi4lite_arvalid) s0_axi4lite_rvalid <= 1; else if (s0_axi4lite_rready) s0_axi4lite_rvalid <= 0;
+	if (s0_axi4lite_arvalid && lite_mode < 2) s0_axi4lite_rvalid <= 1; else if (s0_axi4lite_rready) s0_axi4lite_rvalid <= 0;
 end
 // protocol watch: a valid may not fall before its ready, WLAST must close exactly the burst's last beat
 reg p_aw = 0, p_w = 0, p_ar = 0; integer w_cnt = 0; reg [7:0] w_len = 0; integer viol = 0;

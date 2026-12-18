@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The fabric-side LPDDR4's shell path and the DDRAM/DDRAM2 splitter (docs/DE25.md, "A second DDR port").
 #   S     tb/de25/lp4b_tb.sv: de25_lp4b on a stand-in EMIF with de25_h2f_ram and de25_vbuf_route, three masters and
-#         one model; variants LP4B_TB_VARS (default 0 1 2 3 4 5 6), then the run whose calibration never comes
+#         one model; variants LP4B_TB_VARS (default 0 1 2 3 4 5 6 7), then the run whose calibration never comes
 #   D     tb/de25/ddram_split_tb.sv: de25_ddram_split, seeds LP4B_TB_SEEDS (default 1 2 3)
 #   F     each mutant below, built into a scratch copy of the one file it changes, must not stay green
-# usage: tb/de25/lp4b.sh [S|D|F ...]   (default: S D)
+#   G     the parameter guards, compile only: each bad row fails naming its guard, each legal neighbour compiles
+# usage: tb/de25/lp4b.sh [S|D|F|G ...]   (default: S D)
 # env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE, an image with Icarus Verilog >= 12 when the host has none
 set -eu
 cd "$(dirname "$0")/../.."
@@ -41,7 +42,7 @@ for arm in $ARMS; do
 	case $arm in
 	S)
 		shell s sys/de25/de25_lp4b.sv || { echo "FAIL S: compile ($O/s.err)"; cat "$O/s.err"; exit 1; }
-		for v in ${LP4B_TB_VARS:-0 1 2 3 4 5 6}; do
+		for v in ${LP4B_TB_VARS:-0 1 2 3 4 5 6 7}; do
 			vvp -n "$O/s.vvp" +var="$v" > "$O/s.$v.log" 2>&1 < /dev/null || true
 			if green "$O/s.$v.log"; then echo "ok   S variant $v"; else echo "FAIL S variant $v ($O/s.$v.log)"; bad=$((bad + 1)); fi
 		done
@@ -78,6 +79,33 @@ burst-follows-address|split|sys/de25/de25_ddram_split.sv|s/^wire        side  = 
 no-drain|shell|sys/de25/de25_lp4b.sv|s/bs <= B_DRAIN; run_b <= 1'b0;/bs <= B_HOLD; rst_b <= 1'b1; run_b <= 1'b0;/
 EOF
 		echo "F: $n mutants"
+		;;
+	G)
+		# name|module|parameters|want: one instance in a wrapper; want is ok, or the guard a bad row must name
+		n=0
+		while IFS='|' read -r name mod par want; do
+			case $name in ''|'#'*) continue;; esac
+			n=$((n + 1))
+			printf 'module g_top;\n%s #(%s) u ();\nendmodule\n' "$mod" "$par" > "$O/g_$name.sv"
+			if iverilog -g2012 -DDE25_TB_RS0 -DMISTER_LW -s g_top -o "$O/g_$name.vvp" "$O/g_$name.sv" \
+				tb/de25/lp4b_emif_stub.sv sys/de25/de25_lp4b.sv sys/de25/ddr_axi4.sv sys/de25/de25_rst_sync.sv \
+				sys/lw_cdc.sv > "$O/g_$name.err" 2>&1; then got=ok; else got=bad; fi
+			if [ "$want" = ok ]; then guard=; else guard=$want; want=bad; fi
+			if [ "$got" != "$want" ]; then echo "FAIL G $name: $got, expected $want ($O/g_$name.err)"; bad=$((bad + 1))
+			elif [ -n "$guard" ] && ! grep -q "$guard" "$O/g_$name.err"; then
+				echo "FAIL G $name: fails, but not on $guard ($O/g_$name.err)"; bad=$((bad + 1))
+			else echo "ok   G $name: $got"; fi
+		done <<'EOF'
+lp4b-tmo30|de25_lp4b|.TMO(30)|de25_lp4b_bad_parameters
+lp4b-tmo29|de25_lp4b|.TMO(29)|ok
+lp4b-tmo15|de25_lp4b|.TMO(15)|de25_lp4b_bad_parameters
+lp4b-tmo16|de25_lp4b|.TMO(16)|ok
+lp4b-drn4|de25_lp4b|.DRN(4)|de25_lp4b_bad_parameters
+lp4b-drn5|de25_lp4b|.DRN(5)|ok
+lp4b-drn31|de25_lp4b|.DRN(31)|de25_lp4b_bad_parameters
+lp4b-drn30|de25_lp4b|.DRN(30)|ok
+EOF
+		echo "G: $n rows"
 		;;
 	*) echo "tb/de25/lp4b.sh: no arm $arm" >&2; exit 2;;
 	esac

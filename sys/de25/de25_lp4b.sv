@@ -7,13 +7,14 @@
 //  - The device calibrates after every configuration and its content is then undefined. `ready` (clk_br) is 1
 //    while the memory serves: the EMIF's port is usable, its status word (AXI4-Lite 0x05000400, polled) says
 //    calibrated, the fabric is released, the master runs and (CPU = 1) the bridge's port is open. Until then every
-//    port holds waitrequest.
-//  - `fail` (clk_br) is sticky to the next configuration: a status word says failed, the EMIF's port is not
-//    usable and calibrated 2^TMO clk_br cycles after user mode, the port stops being usable later or the PLL
-//    loses lock after it was, the master ran and was then stopped by a fault or a lock loss (dead_lwx), or the
-//    EMIF keeps a burst (below). ready is 0 while fail is 1, and the master never runs again in that
-//    configuration. ready, core_open and rerr are also 0 while the PLL is unlocked (lock_s): clk_axi may then
-//    stop, and their clk_axi sources with it.
+//    port holds waitrequest. A status read answered with a non-OKAY RRESP is "not calibrated": it sets neither
+//    calibrated nor failed.
+//  - `fail` (clk_br) is sticky to the next configuration: a status word says failed, a status read waits 2^16
+//    clk_br cycles for its ARREADY or RVALID, the EMIF's port is not usable and calibrated 2^TMO clk_br cycles
+//    after user mode, the port stops being usable later or the PLL loses lock after it was, the master ran and
+//    was then stopped by a fault or a lock loss (dead_lwx), or the EMIF keeps a burst (below). ready is 0 while
+//    fail is 1, and the master never runs again in that configuration. ready, core_open and rerr are also 0
+//    while the PLL is unlocked (lock_s): clk_axi may then stop, and their clk_axi sources with it.
 //  - The EMIF outlives a reset of the shell (a warm reboot), so its port is never left mid-burst: when rst_ddr
 //    rises the master is stopped (run 0), drained (ddr_axi4's `drained`: idle, and every word its ports owe
 //    handed over), and only then reset, to start again after rst_ddr. A drain that has not ended after 2^DRN
@@ -25,7 +26,7 @@
 module de25_lp4b
 #(
 	parameter TMO = 29,            // fail when not calibrated 2^TMO clk_br cycles after user mode (16..29)
-	parameter DRN = 20,            // and when a drain has not ended after 2^DRN clk_axi cycles
+	parameter DRN = 20,            // and when a drain has not ended after 2^DRN clk_axi cycles (5..30)
 	parameter CPU = 1              // 1: ram2 is the bridge's port; 0: no such port (its inputs tied low)
 )
 (
@@ -110,6 +111,14 @@ wire  [6:0] b_bid, b_rid;
 
 wire        lt_arvalid, lt_arready, lt_rvalid, lt_rready;
 wire [31:0] lt_rdata;
+wire  [1:0] lt_rresp;
+
+// TMO 16..29 as documented (tcal_w's zero extension breaks above 30); DRN 5..30 (B_HOLD and the drain's floor
+// use bn[4], which the timeout bit must lie above)
+generate
+	if (TMO < 16 || TMO > 29 || DRN < 5 || DRN > 30)
+		begin : g_bad de25_lp4b_bad_parameters param_guard(); end
+endgenerate
 
 /* verilator lint_off PINCONNECTEMPTY */
 de25_emif_b emif_b
@@ -173,7 +182,7 @@ de25_emif_b emif_b
 	.s0_axi4lite_bvalid(),
 	.s0_axi4lite_rready(lt_rready),
 	.s0_axi4lite_rdata(lt_rdata),
-	.s0_axi4lite_rresp(),
+	.s0_axi4lite_rresp(lt_rresp),
 	.s0_axi4lite_rvalid(lt_rvalid),
 	.mem_0_cs(LPDDR4B_CS_n),
 	.mem_0_ca(LPDDR4B_CA),
@@ -215,6 +224,7 @@ reg         was_ok = 1'b0;         // the port was usable and calibrated at some
 reg         fail_lwx = 1'b0;       // fail, registered for its crossing
 reg   [1:0] ls = 2'd0;             // the status poll: 0 wait, 1 address, 2 data
 reg   [4:0] lwait = 5'd0;
+reg  [16:0] lto = 17'd0;           // clk_br cycles the poll has waited in 1 or 2 (16 bits and a sticky carry)
 
 assign lt_arvalid = (ls == 2'd1);
 assign lt_rready  = (ls == 2'd2);
@@ -224,19 +234,23 @@ wire [31:0] tcal_w = {{(31-TMO){1'b0}}, tm} >> 16;
 always @(posedge clk_br) begin
 	if (rst_tm) begin
 		tm <= {(TMO+1){1'b0}}; tcal_q <= 16'd0; cal_lwx <= 1'b0; was_ok <= 1'b0; ls <= 2'd0; lwait <= 5'd0; fail <= 1'b0;
-		fail_lwx <= 1'b0;
+		fail_lwx <= 1'b0; lto <= 17'd0;
 	end
 	else begin
 		if (~tm[TMO]) tm <= tm + 1'd1;
+		lto <= (ls == 2'd0) ? 17'd0 : lto + {16'd0, ~lto[16]};
 		case (ls)
 			2'd0: begin lwait <= lwait + 1'd1; if (&lwait) ls <= 2'd1; end
-			2'd1: if (lt_arready) ls <= 2'd2;
+			2'd1: if (lt_arready) begin ls <= 2'd2; lto <= 17'd0; end
 			default: if (lt_rvalid) begin
 				ls <= 2'd0;
-				if (lt_rdata[0] & ~cal_lwx) begin cal_lwx <= 1'b1; tcal_q <= tm[TMO] ? 16'hFFFF : tcal_w[15:0]; end
-				if (lt_rdata[1]) fail <= 1'b1;
+				if (lt_rresp == 2'b00) begin
+					if (lt_rdata[0] & ~cal_lwx) begin cal_lwx <= 1'b1; tcal_q <= tm[TMO] ? 16'hFFFF : tcal_w[15:0]; end
+					if (lt_rdata[1]) fail <= 1'b1;
+				end
 			end
 		endcase
+		if (lto[16] & (ls != 2'd0)) fail <= 1'b1;
 		if (port_s & cal_lwx) was_ok <= 1'b1;
 		if (was_ok & ~port_s) fail <= 1'b1;
 		if (was_ok & ~lock_s) fail <= 1'b1;
