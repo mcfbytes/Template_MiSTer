@@ -42,6 +42,8 @@
 //   W  warm reboot: the reset rises inside a W burst and inside an R burst; VALIDs low a cycle after its edge,
 //      none in reset, the clients held by waitrequest, then served exactly again
 //   T  throughput against a fixed-latency slave (prints figures)
+// On every arm: `drained` implies idle and, in the cycle it was taken from, every port's queues empty (no segment,
+// claim or reservation; while the port reads open, no command, split or read word left).
 // Plusargs: +lw_seed=N, +nb=N (bursts per client), +clkp=PS (clk period, ps).
 // Build defines: TB_RD_OUT, TB_WR_OUT, TB_MAXB, TB_DA.
 
@@ -807,7 +809,7 @@ task deposit(input integer k);
 	reg [255:0] r;
 	begin
 		r = {8{srnd(32'h7FFF_FFFF)}};
-		dut.run_r = k; dut.idle = k >> 1; dut.oob = r; dut.rerr = k;
+		dut.run_r = k; dut.idle = k >> 1; dut.drained = k >> 2; dut.oob = r; dut.rerr = k;
 		dut.m_awvalid = k; dut.m_awaddr = r; dut.m_awlen = k * 37; dut.m_arvalid = k >> 1; dut.m_araddr = ~r; dut.m_arlen = k * 53;
 		dut.wq_c = r; dut.wq_n = r >> 8; dut.wq_wp = k; dut.wq_wr = k >> 1; dut.wq_bp = k * 3; dut.wbeat = (k & 1) ? 8'hFF : k * 7;
 		dut.wq_a = ~r; dut.wage0 = k; dut.wage1 = k + 1;
@@ -956,6 +958,19 @@ end
 integer n_kmid = 0;
 
 reg fchk_off = 1'b0;   // arm F: deposited pointers, until the reset
+
+// drained, every arm: a register of the cycle before this negedge's edge, so it is held against drn_q, the queues
+// as the previous negedge saw them (the same cycle); idle is a register of that cycle too
+`define PORT_QUIET(p) (p.ws_wp == p.ws_rp && p.rs_wp == p.rs_rp && p.wclaim == 0 && p.rresv == 0 && \
+                       (!p.k_open || (!p.sp_v && !p.cq_v && p.f_rd.w_used == 0)))
+reg drn_q = 1'b0;
+always @(negedge clk) begin
+	if (!rst && !fchk_off && dut.drained === 1'b1) begin
+		if (idle !== 1'b1) `ERR("drained while idle is 0")
+		if (!drn_q) `ERR("drained with a port's segment, command or read word left")
+	end
+	drn_q = `PORT_QUIET(dut.p_ram1) && `PORT_QUIET(dut.p_ram2) && `PORT_QUIET(dut.p_vbuf);
+end
 // Every cross-clock FIFO: the reader never takes an entry the writer did not write (ddr_fifo_chk). A pointer that
 // moved under the reader (a lone reset published through) shows as a take with nothing written.
 ddr_fifo_chk #(.NM("ram1 f_cmd")) chk_ram1_f_cmd (

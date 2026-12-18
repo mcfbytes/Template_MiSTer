@@ -32,6 +32,9 @@
 // +var=N (0..3) moves the seeds and the first reboot's instant. Variants 4 and up are cases of their own:
 //   4  de25_vbuf_route alone (a second instance, simple A and B models): 64 words owed to B, b_ok low 17 cycles,
 //      then high: the 64 words are zeros, a read held through it is A's, owed returns to 0, then B serves again
+//   5  after 2: the EMIF's port drops (rdy_drop) at the first R beat of ram1's 128-word read, for 40 clk_axi
+//      cycles: ram1 gets all 128 words (each its own or a zero), the master's reset follows `drained`, not the
+//      drain's timeout; then fail 1, ready 0, and B never runs again once the port is back
 // The verdict is the last line: PASS or FAIL.
 `timescale 1ns/1ps
 module lp4b_tb;
@@ -192,6 +195,44 @@ task route_unit;
 		repeat (8) @(posedge clk_axi);
 		$display("4 router alone: words %0d, owed %0d, errors %0d", u_n, route4.owed, errors);
 		if (route4.owed != 0 || u_n != 96) errors = errors + 1;
+		if (errors == 0) $display("PASS"); else $display("FAIL");
+		$finish;
+	end
+endtask
+
+// ---- variant 5: the EMIF's port drops in the middle of a 128-word ram1 read
+integer v_rdv = 0, v_rise = 0, v_rise_ok = 0, v_runs = 0, vi;
+reg v_cnt = 0, v_drop = 0, rstb_d = 1, drn_seen = 0; reg [1:0] bs_d = 0; reg [63:0] v_e;
+always @(posedge clk_c) if (v_cnt && c_rdv) begin
+	for (vi = 0; vi < 8; vi = vi + 1) v_e[vi*8 +: 8] = model[((4096 + v_rdv) * 8 + vi) & 131071];
+	if (c_rdata !== 64'd0 && c_rdata !== v_e) begin
+		errors = errors + 1; if (errors < 12) $display("5 word %0d: %h, neither %h nor 0", v_rdv, c_rdata, v_e);
+	end
+	v_rdv = v_rdv + 1;
+end
+// B_DRAIN is 2, B_RUN 1: drn_seen once the drain saw drained; each rise of the master's reset after the drop counts
+always @(posedge clk_axi) begin
+	rstb_d <= dut.rst_b; bs_d <= dut.bs;
+	if (dut.bs == 2'd2 && dut.b_drained) drn_seen <= 1;
+	if (v_drop && dut.rst_b && !rstb_d) begin v_rise = v_rise + 1; if (drn_seen) v_rise_ok = v_rise_ok + 1; end
+	if (v_drop && dut.bs == 2'd1 && bs_d != 2'd1) v_runs = v_runs + 1;
+end
+task drop_case;
+	begin
+		core_wr(4096, 128);
+		repeat (50) @(posedge clk_c);
+		@(posedge clk_c); #1 c_a = 4096; c_bc = 128; c_rd = 1; v_cnt = 1;
+		@(posedge clk_c); while (c_wait) @(posedge clk_c);
+		#1 c_rd = 0;
+		@(posedge clk_axi); while (!dut.emif_b.s0_axi4_rvalid) @(posedge clk_axi);
+		#1 v_drop = 1; dut.emif_b.rdy_drop = 1;
+		repeat (40) @(posedge clk_axi);
+		#1 dut.emif_b.rdy_drop = 0;
+		repeat (20000) @(posedge clk_axi);
+		$display("5 port drop: ram1 words %0d, resets %0d (after drained %0d), stuck %b, fail %b ready %b, B runs %0d, viol %0d, errors %0d",
+		         v_rdv, v_rise, v_rise_ok, dut.stuck_lwx, fail, ready, v_runs, dut.emif_b.viol, errors);
+		if (v_rdv != 128 || v_rise != 1 || v_rise_ok != 1 || dut.stuck_lwx || !fail || ready || v_runs != 0 ||
+		    dut.emif_b.viol != 0) errors = errors + 1;
 		if (errors == 0) $display("PASS"); else $display("FAIL");
 		$finish;
 	end
@@ -360,6 +401,7 @@ initial begin
 	// 2: ready follows the calibration
 	while (!ready) @(posedge clk_br);
 	$display("2 ready at %0t, t_cal %0d, core port open %b", $time, t_cal, core_open);
+	if (var_ns == 5) drop_case;
 	// 3: each master alone, then each reads what another wrote
 	core_wr(4096, 8); core_rd(4096, 8);
 	axi_wr(30'h200, 3, 4, 3, 1); axi_rd(30'h200, 3, 4, 4, 0);

@@ -41,6 +41,12 @@
 //    While run is 0 the clients are served as usual: writes are taken and dropped, reads answered with zeros. A
 //    dropped write or a zero read waits only behind its own port's earlier work, never behind another port's
 //    transaction, so a slave that stops answering holds only the ports whose transactions it holds.
+//  * Drained. `drained` (a register) is idle's terms and, for every port, no segment queued, no write beat claimed,
+//    no read room reserved, and, while its clk side reads open, no command at its FIFO's head or in its splitter
+//    and no read word left in its read FIFO: every word a client was owed has been handed to its c side (a c side
+//    whose clock stops with words left keeps drained 0). A reset then loses nothing but a command the client gave
+//    in the last few cycles, not yet crossed. idle alone does not say this (the ports' zero reads and dropped
+//    writes are local); a closed port's queues are lost anyway.
 //  * Idle bound. Let the slave hold each AW, W beat and AR at most L cycles before its ready, and give each B,
 //    first R beat and later R beat at most L cycles after the handshake it follows. Then idle rises at most
 //    2 + max(WR_OUT, RD_OUT) * (MAXB * (L + 4) + 2 * L + 2) clk cycles after run falls (defaults: 18 * L + 68).
@@ -148,6 +154,7 @@ module ddr_axi4 #(
 	input wire          rst,
 	input wire          run,          // DDR_CTRL.RUN
 	output reg          idle `DDR_IV, // SHELL_STAT.ddr_idle
+	output reg          drained `DDR_IV, // idle, and every port's local queues empty (the contract)
 	output reg   [15:0] oob `DDR_IV,  // client bursts outside the window, saturating
 	output reg          rerr `DDR_IV,
 	output wire   [1:0] port_open,    // {ram2, ram1}: the cross-clock port is open (see the contract)
@@ -268,7 +275,7 @@ assign m_aruser  = AXUSER;
 assign m_arregion = 4'h0;
 
 // ports: 0 ram1, 1 ram2, 2 vbuf
-wire   [2:0] sp_v, sp_w, sp_ok, sp_rdy, oob_p, w_rdy, r_rdy;
+wire   [2:0] sp_v, sp_w, sp_ok, sp_rdy, oob_p, w_rdy, r_rdy, p_quiet;
 wire   [7:0] sp_n  [0:2];
 wire  [26:0] sp_a  [0:2];
 wire [287:0] w_q   [0:2];
@@ -283,7 +290,7 @@ ddr_axi4_port #(.CW(64), .AWID(29), .XCLK(1), .CA(CA), .DA(DA), .MAXB(MAXB), .LO
 	.c_readdatavalid(ram1_readdatavalid), .c_read(ram1_read), .c_writedata(ram1_writedata),
 	.c_byteenable(ram1_byteenable), .c_write(ram1_write),
 	.clk(clk), .rst(rst), .sp_v(sp_v[0]), .sp_w(sp_w[0]), .sp_n(sp_n[0]), .sp_a(sp_a[0]), .sp_ok(sp_ok[0]),
-	.sp_rdy(sp_rdy[0]), .opened(port_open[0]), .take(take[0]), .take_real(real_c[0]), .oob_p(oob_p[0]),
+	.sp_rdy(sp_rdy[0]), .opened(port_open[0]), .quiet(p_quiet[0]), .take(take[0]), .take_real(real_c[0]), .oob_p(oob_p[0]),
 	.w_q(w_q[0]), .w_rdy(w_rdy[0]), .w_pop(w_pop[0]), .r_rdy(r_rdy[0]), .r_push(r_push[0]), .r_data(r_data)
 );
 
@@ -294,7 +301,7 @@ ddr_axi4_port #(.CW(64), .AWID(29), .XCLK(1), .CA(CA), .DA(DA), .MAXB(MAXB), .LO
 	.c_readdatavalid(ram2_readdatavalid), .c_read(ram2_read), .c_writedata(ram2_writedata),
 	.c_byteenable(ram2_byteenable), .c_write(ram2_write),
 	.clk(clk), .rst(rst), .sp_v(sp_v[1]), .sp_w(sp_w[1]), .sp_n(sp_n[1]), .sp_a(sp_a[1]), .sp_ok(sp_ok[1]),
-	.sp_rdy(sp_rdy[1]), .opened(port_open[1]), .take(take[1]), .take_real(real_c[1]), .oob_p(oob_p[1]),
+	.sp_rdy(sp_rdy[1]), .opened(port_open[1]), .quiet(p_quiet[1]), .take(take[1]), .take_real(real_c[1]), .oob_p(oob_p[1]),
 	.w_q(w_q[1]), .w_rdy(w_rdy[1]), .w_pop(w_pop[1]), .r_rdy(r_rdy[1]), .r_push(r_push[1]), .r_data(r_data)
 );
 
@@ -305,7 +312,7 @@ ddr_axi4_port #(.CW(128), .AWID(28), .XCLK(0), .CA(CA), .DA(DA), .MAXB(MAXB), .L
 	.c_readdatavalid(vbuf_readdatavalid), .c_read(vbuf_read), .c_writedata(vbuf_writedata),
 	.c_byteenable(vbuf_byteenable), .c_write(vbuf_write),
 	.clk(clk), .rst(rst), .sp_v(sp_v[2]), .sp_w(sp_w[2]), .sp_n(sp_n[2]), .sp_a(sp_a[2]), .sp_ok(sp_ok[2]),
-	.sp_rdy(sp_rdy[2]), .opened(), .take(take[2]), .take_real(real_c[2]), .oob_p(oob_p[2]),
+	.sp_rdy(sp_rdy[2]), .opened(), .quiet(p_quiet[2]), .take(take[2]), .take_real(real_c[2]), .oob_p(oob_p[2]),
 	.w_q(w_q[2]), .w_rdy(w_rdy[2]), .w_pop(w_pop[2]), .r_rdy(r_rdy[2]), .r_push(r_push[2]), .r_data(r_data)
 );
 
@@ -436,6 +443,7 @@ always @(posedge clk) begin
 	if (rst) begin
 		run_r <= 1'b0;
 		idle  <= 1'b0;
+		drained <= 1'b0;
 		oob   <= 16'd0;
 		rerr  <= 1'b0;
 		m_awvalid <= 1'b0; m_awaddr <= 40'd0; m_awlen <= 8'd0;
@@ -494,12 +502,13 @@ always @(posedge clk) begin
 			rerr <= 1'b1;
 
 		idle <= !run_r && !m_awvalid && !m_arvalid && wr_out == 3'd0 && wq_wr == wq_wp && rd_out == 3'd0;
+		drained <= !run_r && !m_awvalid && !m_arvalid && wr_out == 3'd0 && wq_wr == wq_wp && rd_out == 3'd0 && (&p_quiet);
 		oob  <= oob_sum[16] ? 16'hFFFF : oob_sum[15:0];
 	end
 end
 
 `ifdef DDR_TB_XSTART
-wire tb_x = (^{run_r, idle, oob, rerr, m_awvalid, m_awaddr, m_awlen, m_arvalid, m_araddr, m_arlen, wq_c, wq_n,
+wire tb_x = (^{run_r, idle, drained, oob, rerr, m_awvalid, m_awaddr, m_awlen, m_arvalid, m_araddr, m_arlen, wq_c, wq_n,
                wq_wp, wq_wr, wq_bp, wbeat, wq_a, wq_e, wage0, wage1, rq_c, rq_n, rq_wp, rq_rp, rbeat,
                rcnt0, rcnt1, rcnt2, rage0, rage1} === 1'bx) || p_ram1.tb_x || p_ram2.tb_x || p_vbuf.tb_x;
 `endif
@@ -548,6 +557,7 @@ module ddr_axi4_port #(
 	output reg             sp_ok `DDR_IV, // the whole command lies in [LO, HI)
 	output wire            sp_rdy,
 	output wire            opened,        // clk: the port is open (k_open)
+	output wire            quiet,         // clk: nothing queued here that a reset would lose (ddr_axi4's drained)
 	input wire             take,          // the split is granted in this cycle
 	input wire             take_real,     // and goes to AXI
 	output wire            oob_p,         // a command outside the window was opened
@@ -714,6 +724,9 @@ assign        sp_rdy = sp_w ? (ws_room && e_wcnt - e_wclaim >= e_n) : (rs_room &
 assign        sp_v  = sp_open & (hd_left != 8'd0) & k_open;
 assign        ld    = k_open & cq_v & (~sp_v | (take & sp_l));
 assign        oob_p = ld & ~q_ok & ~q_nx;
+// a closed port's command, split and read words are lost anyway; its granted segments still end
+assign        quiet = ws_wp == ws_rp && rs_wp == rs_rp && wclaim == {(DA+1){1'b0}} && rresv == {(DA+1){1'b0}} &&
+                      !(k_open && (cq_v || (sp_open && hd_left != 8'd0) || r_used != {(DA+1){1'b0}}));
 
 // the head segments
 wire    [7:0] wsh_n = ws_n[ws_rp[1:0] * 8 +: 8];

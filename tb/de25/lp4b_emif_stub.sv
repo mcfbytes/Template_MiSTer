@@ -19,7 +19,8 @@
 // A stand-in for de25_emif_b (the fabric-side LPDDR4's EMIF IP, de25/ip/make-ip.sh): an AXI4 memory of 2^MB beats of
 // 256 bits with random handshake delays, "calibrated" CAL_CYCLES after core_init_n, the status word at its
 // AXI4-Lite port (bit 0 calibrated, bit 1 failed: fail_inject). It counts protocol violations (viol): a VALID
-// withdrawn before its READY, a WLAST that does not close its burst.
+// withdrawn before its READY, a WLAST that does not close its burst. Bench knob: rdy_drop holds the port's
+// s0_axi4_reset_n low (its open bursts still end).
 `timescale 1ns/1ps
 module de25_emif_b #(parameter MB = 9, parameter CAL_CYCLES = 200, parameter FLIP_AT = -1)
 (
@@ -51,10 +52,10 @@ module de25_emif_b #(parameter MB = 9, parameter CAL_CYCLES = 200, parameter FLI
 );
 wire clk = s0_axi4_clock_in;
 reg [255:0] mem [0:(1<<MB)-1];
-integer calc = 0;
+integer calc = 0; reg rdy_drop = 0;
 initial begin s0_axi4_reset_n = 0; s0_axi4_bvalid = 0; s0_axi4_rvalid = 0; s0_axi4_rlast = 0; s0_axi4lite_rvalid = 0; end
 always @(posedge clk) if (!core_init_n) begin calc <= 0; s0_axi4_reset_n <= 0; end
-	else begin calc <= calc + 1; if (calc == CAL_CYCLES) s0_axi4_reset_n <= 1; end
+	else begin if (calc <= CAL_CYCLES) calc <= calc + 1; s0_axi4_reset_n <= (calc >= CAL_CYCLES) & ~rdy_drop; end
 // AXI4-Lite: the status word, bit 0 once calibrated
 assign s0_axi4lite_arready = 1; reg fail_inject = 0;
 assign s0_axi4lite_rdata = {30'd0, fail_inject, s0_axi4_reset_n & ~fail_inject} | 32'h100; assign s0_axi4lite_rresp = 0;

@@ -12,8 +12,9 @@
 //    usable and calibrated 2^TMO clk_br cycles after user mode, the port stops being usable later, or the EMIF
 //    keeps a burst (below). ready is 0 while fail is 1.
 //  - The EMIF outlives a reset of the shell (a warm reboot), so its port is never left mid-burst: when rst_ddr
-//    rises the master is stopped (run 0), drained to idle, and only then reset, to start again after rst_ddr.
-//    A drain that has not ended after 2^DRN clk_axi cycles sets fail.
+//    rises the master is stopped (run 0), drained (ddr_axi4's `drained`: idle, and every word its ports owe
+//    handed over), and only then reset, to start again after rst_ddr. A drain that has not ended after 2^DRN
+//    clk_axi cycles sets fail.
 //  - t_cal: user mode to the first "calibrated" status word, in 2^16 clk_br cycles, saturating.
 
 `default_nettype none
@@ -245,7 +246,7 @@ reg   [1:0] bs = B_HOLD;
 reg         rst_b = 1'b1;          // ddr_axi4's reset: a register, as its contract asks
 reg         run_b = 1'b0;
 reg [DRN:0] bn = {(DRN+1){1'b0}};
-wire        b_idle, b_rerr;
+wire        b_drained, b_rerr;
 wire  [1:0] b_open;
 
 always @(posedge clk_axi) begin
@@ -268,7 +269,7 @@ always @(posedge clk_axi) begin
 			run_b <= 1'b0;
 			bn <= bn + 1'd1;
 			if (bn[DRN]) stuck_lwx <= 1'b1;
-			if ((b_idle & bn[4]) | bn[DRN]) begin bs <= B_HOLD; rst_b <= 1'b1; bn <= {(DRN+1){1'b0}}; end
+			if ((b_drained & bn[4]) | bn[DRN]) begin bs <= B_HOLD; rst_b <= 1'b1; bn <= {(DRN+1){1'b0}}; end
 		end
 	endcase
 end
@@ -294,7 +295,8 @@ ddr_axi4 #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_000
 	.clk(clk_axi),
 	.rst(rst_b),
 	.run(run_b),
-	.idle(b_idle),
+	.idle(),
+	.drained(b_drained),
 	.oob(),
 	.rerr(b_rerr),
 	.port_open(b_open),

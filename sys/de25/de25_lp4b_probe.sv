@@ -430,6 +430,7 @@ ddr_axi4 #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_000
 	.rst(rst_bist),
 	.run(sel_b & bridge_s),
 	.idle(b_idle),
+	.drained(),
 	.oob(b_oob),
 	.rerr(b_rerr),
 	.port_open(b_open),
