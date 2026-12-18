@@ -26,13 +26,16 @@
 #   de25_pll_up     de25/core_up the upstream of a core's cascaded `pll`, only when that file exists (below)
 #   de25_pll_vid    de25/vid_mhz a core's second PLL, only when that file exists (the core's own module wraps it)
 #   de25_pll_vid_alt  de25/vid_alt_mhz  a second fixed rate for that clock, only when that file exists (below)
+#   de25_pll_vid_alt2 de25/vid_alt2_mhz a third fixed rate, with de25_clkmux4 in place of de25_clkmux (below)
 #
 # de25/core_up (a core's, optional, in place of de25/core_mhz): `UM UN UC M N C0 C1 ...`, the core's `pll` cascaded
 # from de25_pll_up on BF23 (docs/DE25_PLL.md, "A closer core clock"). de25/core_casc, from pll_pix, is refused.
+# de25/vid_casc (in place of de25/vid_mhz): `S M N C0 ...`, de25_pll_vid cascaded from de25_pll_core's output S
+# (docs/DE25_PLL.md, "A closer video clock"); de25_pll_core is then the upstream, so not with de25/core_up.
 #
-# Every input (REF_MHZ, CORE_MHZ, de25/core_mhz, core_up, vid_mhz, vid_alt_mhz, core_casc) is checked before any IP
-# is written. An optional IP whose input is absent (de25_pll_up; de25_pll_vid; de25_pll_vid_alt and de25_clkmux;
-# de25_emif_b) is removed with its generated RTL. The run deletes de25/ip/inputs.sha256 first and writes it last
+# Every input (REF_MHZ, CORE_MHZ, de25/core_mhz, core_up, vid_mhz, vid_casc, vid_alt_mhz, vid_alt2_mhz, core_casc) is
+# checked before any IP is written. An optional IP whose input is absent (de25_pll_up; de25_pll_vid; de25_pll_vid_alt
+# and de25_clkmux; de25_pll_vid_alt2 and de25_clkmux4; de25_emif_b) is removed with its generated RTL. The run deletes de25/ip/inputs.sha256 first and writes it last
 # (de25/ip/inputs-stamp.sh: a sha256 over this script and those inputs), so a run that stops leaves none; build.sh's
 # compile step refuses de25/ip when it is missing or is not the stamp of the inputs as they are now.
 #
@@ -53,6 +56,8 @@
 #   GLITCH_FREE_SWITCHOVER true  the select is taken into each input's own domain and the output stops low between
 #                                the two, so clkselect may be asynchronous and no runt pulse reaches the core; the
 #                                IP builds this from a few registers and gates ahead of the clock-control block
+# de25_clkmux4 (only with de25/vid_alt2_mhz): NUM_CLOCKS 4, otherwise de25_clkmux's settings; ports inclk0x..inclk3x,
+# clkselect[1:0] (n = inclknx), ena, outclk.
 #
 # PIX_TX_PS: HDMI_TX_CLK's phase, ps after clk_hdmi's rising edge, a TIME, kept in every mode (de25_pll_seq rounds it
 # up to the VCO's 1/8 step); route A's site IOPLL_X106_Y53_N346 needs 5400..6000 (lint-a5.sh (T); docs/DE25-VIDEO-INTERFACE.md).
@@ -116,12 +121,40 @@ if [ -e de25/core_up ]; then
 		if (pfd < 10 || pfd > 325 || vco < 600 || vco > 3200 || cpfd < 10 || cpfd > 325 || cvco < 600 || cvco > 3200) exit 1
 		printf "%.6f", f }') || die "de25/core_up is outside an IOPLL's limits (M 4..320, C 1..510, phase detector 10..325 MHz, VCO 600..3200 MHz)"
 fi
-# a core's second PLL and its second rate (below): each file a list as CORE_MHZ
-vid=0 vid_alt=0
+# a core's video PLL cascaded from its own pll (de25/vid_casc, above): `S M N C0 C1 ...`, each C optionally C@Pps
+casc=0
+if [ -e de25/vid_casc ]; then
+	casc=1
+	[ "$up" = 0 ] || die "de25/vid_casc and de25/core_up both exist: one cascade per project, and no IOPLL is both ends"
+	[ ! -e de25/vid_mhz ] || die "de25/vid_casc and de25/vid_mhz both exist: the core's second PLL takes one"
+	{ [ -f de25/vid_casc ] && [ "$(grep -c '' de25/vid_casc)" = 1 ] && grep -q '[^[:space:]]' de25/vid_casc; } ||
+		die "de25/vid_casc is not exactly one non-empty line"
+	read -r casc_s vc_m vc_n vc_cs < de25/vid_casc || :
+	case $casc_s$vc_m$vc_n in ''|*[!0-9]*) die "de25/vid_casc is not 'S M N C0 C1 ...' in whole numbers";; esac
+	[ -n "$vc_cs" ] || die "de25/vid_casc names no output counter"
+	for c in $vc_cs; do
+		case $c in *@*ps) cv=${c%%@*}; p=${c#*@}; p=${p%ps};; *) cv=$c; p=0;; esac
+		case $cv$p in ''|*[!0-9]*) die "de25/vid_casc: output counter '$c' is not C or C@Pps (whole numbers)";; esac
+		[ -n "$cv" ] && [ -n "$p" ] && [ "$cv" -ge 1 ] 2>/dev/null && [ "$cv" -le 510 ] ||
+			die "de25/vid_casc: output counter '$c' is outside C 1..510"
+	done
+	# the reference is CORE_MHZ's output S, which must carry no phase
+	casc_ref=$(printf '%s\n' "$CORE_MHZ" | awk -v s="$casc_s" '{ if (s + 1 <= NF) print $(s + 1) }')
+	case $casc_ref in ''|*@*) die "de25/vid_casc: CORE_MHZ ($CORE_MHZ) has no output $casc_s without a phase";; esac
+	awk -v r="$casc_ref" -v m="$vc_m" -v n="$vc_n" 'BEGIN { if (n < 1 || m < 4 || m > 320) exit 1
+		pfd = r / n; vco = pfd * m; if (pfd < 10 || pfd > 325 || vco < 600 || vco > 3200) exit 1 }' ||
+		die "de25/vid_casc is outside an IOPLL's limits on $casc_ref MHz (M 4..320, phase detector 10..325 MHz, VCO 600..3200 MHz)"
+fi
+# a core's second PLL and its second and third rates (below): each file a list as CORE_MHZ
+vid=$casc vid_alt=0 vid_alt2=0
 if [ -s de25/vid_mhz ]; then vid=1; vid_freqs=$(cat de25/vid_mhz); freqs_ok de25/vid_mhz "$vid_freqs"; fi
 if [ -s de25/vid_alt_mhz ]; then
-	[ "$vid" = 1 ] || die "de25/vid_alt_mhz without de25/vid_mhz"
+	[ "$vid" = 1 ] || die "de25/vid_alt_mhz without de25/vid_mhz or de25/vid_casc"
 	vid_alt=1; alt_freqs=$(cat de25/vid_alt_mhz); freqs_ok de25/vid_alt_mhz "$alt_freqs"
+fi
+if [ -s de25/vid_alt2_mhz ]; then
+	[ "$vid_alt" = 1 ] || die "de25/vid_alt2_mhz without de25/vid_alt_mhz"
+	vid_alt2=1; alt2_freqs=$(cat de25/vid_alt2_mhz); freqs_ok de25/vid_alt2_mhz "$alt2_freqs"
 fi
 # the fabric EMIF: only when the project's qsf lists its IP (the same test the input stamp makes)
 emif=0; if sh de25/ip/inputs-stamp.sh --emif; then emif=1; fi
@@ -142,6 +175,8 @@ drop() {
 [ "$up" = 1 ] || drop de25_pll_up
 [ "$vid" = 1 ] || drop de25_pll_vid
 [ "$vid_alt" = 1 ] || drop de25_pll_vid_alt de25_clkmux
+[ "$vid_alt2" = 1 ] || drop de25_pll_vid_alt2 de25_clkmux4
+[ "$vid_alt2" = 0 ] || drop de25_clkmux
 [ "$emif" = 1 ] || drop de25_emif_b
 rm -rf de25/ip/de25_pll_core.ip de25/ip/de25_pll_core
 
@@ -153,9 +188,9 @@ ip-deploy --component-name=intelclkctrl --output-name=de25_clkgate --output-dire
 	--component-parameter=ENABLE_REGISTER_TYPE=1
 [ -f de25/ip/de25_clkgate.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/de25_clkgate.ip" >&2; exit 1; }
 echo "$prog: de25/ip/de25_clkgate.ip written"
-# mkpll NAME "F0 [F1 ...]": one IOPLL on a REF_MHZ reference (BF23); F@Pps sets that output's phase to P ps
+# mkpll NAME [ip-deploy arguments]: one IOPLL on a REF_MHZ reference (BF23), outputs $freqs; F@Pps sets a phase in ps
 mkpll() {
-	name=$1; n=0; set --
+	name=$1; shift; n=0
 	for f in $freqs; do
 		case $f in
 			*@*ps) ph=${f#*@}; ph=${ph%ps}
@@ -214,27 +249,33 @@ if [ "$up" = 1 ]; then
 	mkpll_adv de25_pll_up "$REF_MHZ" "$up_m" "$up_n" "$up_c" --component-parameter=gui_enable_upstream_out_clk=true
 	mkpll_adv de25_pll_core "$up_ref" "$casc_m" "$casc_n" "$casc_cs" --component-parameter=gui_enable_permit_cal=true
 else
-	freqs=$CORE_MHZ; mkpll de25_pll_core
+	freqs=$CORE_MHZ
+	if [ "$casc" = 1 ]; then mkpll de25_pll_core --component-parameter=gui_enable_upstream_out_clk=true
+	else mkpll de25_pll_core; fi
 fi
 # a core's second PLL, when it has a clock no output of de25_pll_core can make (one VCO): de25/vid_mhz, a list as
 # CORE_MHZ, read here (build.sh passes only CORE_MHZ). At an HVIO site it takes emu's PLL_REFCLK and PLL_REFRST
 # (sys/emu_ports.vh), and the core gates its outputs until CLK_50M runs (the PSX core's de25/rtl/pll2.sv).
-if [ "$vid" = 1 ]; then
+if [ "$casc" = 1 ]; then
+	mkpll_adv de25_pll_vid "$casc_ref" "$vc_m" "$vc_n" "$vc_cs" --component-parameter=gui_enable_permit_cal=true
+elif [ "$vid" = 1 ]; then
 	freqs=$vid_freqs; mkpll de25_pll_vid
 fi
 # a second fixed rate for that clock (the PSX core's PAL video clock): de25/vid_alt_mhz, the same form, and the
 # two-input selector de25_clkmux (above) that the core's module puts after the two PLLs
 if [ "$vid_alt" = 1 ]; then
 	freqs=$alt_freqs; mkpll de25_pll_vid_alt
-	ip-deploy --component-name=intelclkctrl --output-name=de25_clkmux --output-directory=de25/ip \
+	mux=de25_clkmux nmux=2
+	if [ "$vid_alt2" = 1 ]; then freqs=$alt2_freqs; mkpll de25_pll_vid_alt2; mux=de25_clkmux4 nmux=4; fi
+	ip-deploy --component-name=intelclkctrl --output-name=$mux --output-directory=de25/ip \
 		--family="Agilex 5" --part=A5EB013BB23BE4SCS \
-		--component-parameter=NUM_CLOCKS=2 \
+		--component-parameter=NUM_CLOCKS=$nmux \
 		--component-parameter=GLITCH_FREE_SWITCHOVER=true \
 		--component-parameter=ENABLE=true \
 		--component-parameter=ENABLE_TYPE=1 \
 		--component-parameter=ENABLE_REGISTER_TYPE=1
-	[ -f de25/ip/de25_clkmux.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/de25_clkmux.ip" >&2; exit 1; }
-	echo "$prog: de25/ip/de25_clkmux.ip written"
+	[ -f de25/ip/$mux.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/$mux.ip" >&2; exit 1; }
+	echo "$prog: de25/ip/$mux.ip written"
 fi
 
 # de25_emif_b (only when the project lists it): the fabric-side LPDDR4's EMIF, "External Memory Interfaces

@@ -56,7 +56,8 @@
 # clk50 (it starts at the release), or a count of de25_clkgate instances placed at CLKGATE_ sites that is not the
 # count the sources instantiate (as the build reads them); (U) de25/core_up, the macro
 # MISTER_DE25_UP and the qsf's de25_pll_up.ip line not all three or none, de25/core_casc or MISTER_DE25_CASC (a core
-# clock from pll_pix), or (after a fit) pll_up not at an IO96B site.
+# clock from pll_pix), or (after a fit) pll_up not at an IO96B site; de25/vid_casc with core_up, vid_mhz or no
+# de25_pll_vid.ip, vid_alt2_mhz without its two IP lines, or (after a fit) vid_casc's two PLLs not at IO96B sites.
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
 # Warning 16746 (an initial value or attribute dropped from a net declared after an implicit use) in the synthesis
 # report, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
@@ -526,6 +527,17 @@ if 'MISTER_DE25_UP' in DEFS and 'MISTER_DE25_VIDEO' not in DEFS:
     err('(U) MISTER_DE25_UP without MISTER_DE25_VIDEO: pll_up is built with the shell\'s PLLs')
 if os.path.exists(os.path.join(root, 'de25/core_casc')) or 'MISTER_DE25_CASC' in DEFS:
     err('(U) de25/core_casc or MISTER_DE25_CASC: a core clock from pll_pix is refused on route A (de25/core_up)')
+# a video PLL cascaded from the core's pll (de25/vid_casc), and a third video rate (de25/vid_alt2_mhz)
+casc_file = os.path.exists(os.path.join(root, 'de25/vid_casc'))
+if casc_file and (up_file or os.path.exists(os.path.join(root, 'de25/vid_mhz'))):
+    err('(U) de25/vid_casc with de25/core_up or de25/vid_mhz: one cascade per project, and one second PLL')
+if casc_file and 'de25/ip/de25_pll_vid.ip' not in IPS:
+    err('(U) de25/vid_casc without the qsf\'s de25/ip/de25_pll_vid.ip line')
+alt2 = [os.path.exists(os.path.join(root, 'de25/vid_alt2_mhz')), 'de25/ip/de25_pll_vid_alt2.ip' in IPS,
+        'de25/ip/de25_clkmux4.ip' in IPS]
+if len(set(alt2)) != 1:
+    err('(U) de25/vid_alt2_mhz (%s), the qsf\'s de25/ip/de25_pll_vid_alt2.ip (%s) and de25/ip/de25_clkmux4.ip (%s) '
+        'lines do not go together' % tuple('present' if x else 'absent' for x in alt2))
 
 # ---- (P) after a fit: every PLL and clock-control cell, its site and bank; BR's hash-preservation rule
 fit = fit_report or os.path.join(root, 'output_files', PROJ + '.fit.rpt')
@@ -612,6 +624,10 @@ if os.path.exists(fit):
                 print('      an HVIO IOPLL: the core gives it PLL_REFCLK and PLL_REFRST, not CLK_50M, and gates its outputs')
         if mine and re.search(r'(^|\|)pll_up\|', q['name']) and not q.get('type', '').startswith('IO96B'):
             err('(U) pll_up fitted at %s (%s): a cascade\'s upstream needs an IO96B site' % (q.get('site', '?'), q.get('type', '?')))
+        if (mine and casc_file and re.search(r'\|de25_pll_(core|vid)(\||$)', q['name'])
+                and not q.get('type', '').startswith('IO96B')):
+            err('(U) %s fitted at %s (%s): both ends of de25/vid_casc need an IO96B site' % (
+                q['name'], q.get('site', '?'), q.get('type', '?')))
         if mine and re.search(r'(^|\|)pll_pix\|', q['name']) and q.get('site') != PIX_SITE:
             err('(P) pll_pix fitted at %s, not V16\'s own %s (route A: its reference is the ungated pad)' % (q.get('site', '?'), PIX_SITE))
         if mine and la and q.get('site') not in la:

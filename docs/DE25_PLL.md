@@ -29,7 +29,8 @@ A fact read in the code names its file. Nothing marked COMPUTED or COMPILE has b
 - The framework offers four things in their place: a core PLL from the board clock (`de25/core_mhz`), a second PLL
   (`de25/vid_mhz`), a second fixed rate behind a glitch-free selector (`de25/vid_alt_mhz`), and a core PLL cascaded
   from a second PLL on BF23 for a closer frequency (`de25/core_up`; before route A it came from `pll_pix`, as
-  `de25/core_casc`).
+  `de25/core_casc`). For a video clock there are two more (section 2.5): a cascade from the core's own PLL
+  (`de25/vid_casc`) and a third rate (`de25/vid_alt2_mhz`, with a four-input selector). Neither has been compiled.
 - What that gave: NES's clock exact; the PSX core's 432 ppm slow from one PLL and +0.05 ppm with its current
   `de25/core_up` line (11.2 ppm slow with the first cascade line); its NTSC video clock +0.13 ppm, its PAL video
   clock +32 ppm; audio +11 ppm (COMPUTED). All three cores run (BOARD).
@@ -133,6 +134,8 @@ module of its own with the DE10 module's name (`pll`, `pll2`), so `emu` builds u
 | `de25/vid_mhz`: the same form | `de25_pll_vid` | a second PLL: another VCO, or a fifth clock |
 | `de25/vid_alt_mhz`: the same form | `de25_pll_vid_alt` and `de25_clkmux` | a second fixed rate for that clock |
 | `de25/core_up`: `UM UN UC M N C0 C1 ...`, `C@Pps` for a phase, in place of `core_mhz` | `de25_pll_up` on BF23, `de25_pll_core` with those counters and a `permit_cal` input | a core clock closer than 50 MHz allows |
+| `de25/vid_casc`: `S M N C0 ...`, in place of `vid_mhz` | `de25_pll_core` as an upstream, `de25_pll_vid` on its output S with those counters and a `permit_cal` input | a video clock closer than 50 MHz allows (section 2.5) |
+| `de25/vid_alt2_mhz`: the same form as `vid_mhz` | `de25_pll_vid_alt2` and `de25_clkmux4` in place of `de25_clkmux` | a third fixed rate for the video clock (section 2.5) |
 
 `emu` has four ports for them under `MISTER_DE25` (`sys/emu_ports.vh`): `PLL_REFCLK` and `PLL_REFRST`, and under
 `MISTER_DE25_UP` `PLL_UPCLK` and `PLL_UPLOCKED`.
@@ -181,7 +184,7 @@ selector takes the place of that clock's gate (its `ena` is the gate's).
   the hash unchanged (COMPILE); the first is the one run on the board.
 - Both clocks pass through a few logic cells ahead of the clock network. COMPILE (PSX `r4`): timing met; the
   NTSC clock's worst setup slack is +8.36 ns.
-- Two rates only. A third needs a third PLL and a selector the framework does not generate.
+- Two rates here; a third is `de25/vid_alt2_mhz` (section 2.5).
 
 ### 2.4 A closer core clock: `de25/core_up`
 
@@ -247,9 +250,36 @@ replaces ran on the board (2026-12-06 and
 12-07): MemTest on the cascaded 101.605 MHz clock without an error (2 minutes; 40 passes in 3 minutes the next day),
 and the PSX core boots a game with picture and sound and takes a savestate.
 
-### 2.5 What is not offered
+### 2.5 A closer video clock, and a third rate: `de25/vid_casc`, `de25/vid_alt2_mhz`
 
-No fractional PLL, no run-time retune of a core's PLL, no dynamic phase shift, no third rate, no second cascade.
+Added 2026-12-18 for the N64 core. COMPUTED only: nothing here has been through ipgen, a fit or a board.
+
+- **`de25/vid_casc`**, in place of `de25/vid_mhz`: one line `S M N C0 ...`. `de25_pll_vid` takes output S of the
+  core's `pll` as its reference (S counts from 0 in `de25/core_mhz`; that output may carry no phase) and makes
+  S's frequency × M ÷ (N × C). `de25_pll_core` is generated as the upstream (`gui_enable_upstream_out_clk`) and
+  `de25_pll_vid` as the downstream (`gui_enable_permit_cal`): section 2.4's cascade with the core's PLL at the
+  other end. The core wires the core `pll`'s `locked` to `permit_cal`, and resets `de25_pll_vid` with the core
+  IOPLL's own reset (`por`), as PSX's downstream is reset.
+- **Why.** A core whose own clocks are exact from 50 MHz and whose video clock is not spends its one cascade there
+  without moving its core PLL: the core's `pll` keeps `IOPLL_X63_Y0_N91` and `de25_pll_vid` takes
+  `IOPLL_X63_Y0_N0`, `pll_up`'s site. A `pll_up` cascade for the video clock needs both of those sites, so the
+  four-output core PLL would go to an HVIO site with three gated clocks, where bank 6F reaches one gate (section
+  1.1), and its SDRAM clock would leave the site its phase was measured at.
+- **What it reaches.** The reference is a core clock, not 50 MHz: `pll-search.py --ref 93.75 48.6818182` finds
+  48.681973 MHz (M 229, N 7, C 63; +3.18 ppm), where one PLL from 50 MHz gives +49.14 ppm.
+- Not with `de25/core_up`: one cascade per project, and the IP refuses a PLL that is both ends. `make-ip.sh`
+  checks the counters against section 1's limits; `lint-a5.sh` (U) checks the files and, after a fit, both sites.
+- **Open.** Whether ipgen and the fitter take an upstream whose cascaded output also clocks logic, beside an
+  output with a phase (the IP's own validation has no rule against it; read in `altera_iopll` 26.3); the lock
+  order and the jitter on the board.
+- **`de25/vid_alt2_mhz`**, with `de25/vid_alt_mhz`: a third fixed rate, `de25_pll_vid_alt2`, and `de25_clkmux4`
+  in place of `de25_clkmux`: the same glitch-free clock-control IP with four inputs (`inclk0x` to `inclk3x`,
+  `clkselect[1:0]`; the IP offers 1, 2 or 4). A core ties the fourth input low and never selects it. It needs
+  one more site: with the fabric-side LPDDR4 and `de25/vid_casc` that is the HVIO site `de25_pll_vid` leaves.
+
+### 2.6 What is not offered
+
+No fractional PLL, no run-time retune of a core's PLL, no dynamic phase shift, no fourth rate, no second cascade.
 `pll_pix` alone is retuned, by the shell (DE25-VIDEO-INTERFACE.md).
 
 ## 3. How close the clocks get

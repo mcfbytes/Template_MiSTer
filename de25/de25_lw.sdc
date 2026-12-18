@@ -218,7 +218,7 @@ if {[llength $de25_ungrouped] > 0} {
 	post_message -type critical_warning "de25_lw.sdc: clocks in no clock group (timed as synchronous to every other): [join $de25_ungrouped {, }]"
 }
 
-# An upstream IOPLL's locked to the downstream's permit_cal (a core with de25/core_up) only orders their
+# An upstream IOPLL's locked to the downstream's permit_cal (de25/core_up or de25/vid_casc) only orders their
 # calibrations: a level. The analyser would time it between the two PLLs' clocks, 0.2 ns apart (the PSX core).
 set de25_pc [get_pins -nowarn -compatibility_mode {*|tennm_ph2_iopll|permit_cal}]
 if {[get_collection_size $de25_pc] > 0} { set_false_path -through $de25_pc }

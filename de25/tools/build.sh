@@ -225,7 +225,7 @@ if want compile; then
 	[ -z "$ref_set" ] || [ "$(cat de25/ip/refclk_mhz)" = "$DE25_REFCLK_MHZ" ] ||
 		die "DE25_REFCLK_MHZ is $DE25_REFCLK_MHZ but de25/ip was generated for $(cat de25/ip/refclk_mhz) MHz: run ipgen"
 	# de25/ip is gitignored: IP made from other inputs than these (make-ip.sh, its arguments, de25/core_mhz, core_up,
-	# vid_mhz, vid_alt_mhz, core_casc, the qsf's de25_emif_b line) is caught here by make-ip.sh's stamp, not after the fit
+	# vid_mhz, vid_casc, vid_alt*, core_casc, the qsf's de25_emif_b line) is caught by make-ip.sh's stamp, not after the fit
 	[ -s de25/ip/inputs.sha256 ] ||
 		die "no de25/ip/inputs.sha256 (make-ip.sh writes it last; a failed or older ipgen leaves none): run ipgen (--from ipgen)"
 	stamp=$(sh de25/ip/inputs-stamp.sh "$(cat de25/ip/refclk_mhz)" ${core_mhz:+"$core_mhz"}) ||
