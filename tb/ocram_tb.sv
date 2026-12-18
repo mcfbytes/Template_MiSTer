@@ -20,7 +20,7 @@
 // period, clk_100m, and a clk_sys of 50 MHz unrelated in phase. The AXI slave models the 64 KB OCRAM (a word
 // array) with a seeded latency and ready-delay distribution (or a fast one for the torture cases), and modes
 // normal, secure-refused (a non-OKAY response when AxPROT[1] = 0) and never-answer; it can also fail one chosen
-// read and one chosen write once. The host model runs on its own 66.7 MHz clock and stores GPO 60-600 ns apart,
+// read and one chosen write once, and hold the write or the read channel's readies low. The host model runs on its own 66.7 MHz clock and stores GPO 60-600 ns apart,
 // and peeks and pokes the array as the HPS's strongly-ordered accesses.
 //
 // Two real sys/osd.v instances prove the OSD tier: osd_spi is fed only by the SPI command protocol through its
@@ -56,7 +56,9 @@
 // words, odd and even frames, the tag echoed; a capture frame held while the EVT ring lacks len + 1 words, the OSD
 // ring (and the SECTOR ring, with its tier) served meanwhile.
 // With OCRAM_TB_TWIN (arm J, plain only) the frozen pair of tb/golden/ runs beside the live one on the same bench
-// inputs, and every output of the pair (OCRAM_TB_TWIN_OUTS, near the end) is compared with the gold one on every edge.
+// inputs, and every output of the pair (OCRAM_TB_TWIN_OUTS, near the end) is compared with the gold one on every edge
+// (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); case 30 (P1-5, which
+// the frozen pair predates) does not run there.
 
 `timescale 1ns/1ps
 `default_nettype none
@@ -528,6 +530,8 @@ integer mode = M_NORMAL;
 reg     fast_lat = 1'b0;               // the torture cases: a short latency and no ready delays
 reg     inj_rd_en = 0, inj_wr_en = 0;
 reg [15:0] inj_rd_addr = 0, inj_wr_addr = 0;
+// case 30 (P1-5): the write channel's readies (hold_w) or the read channel's (hold_r) held low, the rest normal
+reg     hold_w = 0, hold_r = 0;
 // the SECTOR cases' stalls: the next write of the data word stall_wd, or the next read of stall_ra, waits stall_n
 reg     stall_w_en = 0, stall_r_en = 0, stall_on = 0;
 reg [31:0] stall_wd = 0;
@@ -577,8 +581,8 @@ reg         werr_q = 0;
 reg         bvalid_r = 0;
 reg  [1:0]  bresp_r = 0;
 
-assign awready = (mode != M_NEVER) && (wst == WS_IDLE) && !aw_seen && (awdly == 0);
-assign wready  = (mode != M_NEVER) && (wst == WS_IDLE) && !w_seen && (wdly == 0);
+assign awready = (mode != M_NEVER) && !hold_w && (wst == WS_IDLE) && !aw_seen && (awdly == 0);
+assign wready  = (mode != M_NEVER) && !hold_w && (wst == WS_IDLE) && !w_seen && (wdly == 0);
 assign bid     = 8'd0;
 assign bresp   = bresp_r;
 assign bvalid  = bvalid_r;
@@ -648,7 +652,7 @@ reg         rerr_q = 0;
 reg         rvalid_r = 0;
 reg  [1:0]  rresp_r = 0;
 
-assign arready = (mode != M_NEVER) && (rst == RS_IDLE) && (ardy == 0);
+assign arready = (mode != M_NEVER) && !hold_r && (rst == RS_IDLE) && (ardy == 0);
 assign rid     = 8'd0;
 assign rdata   = rdata_r;
 assign rresp   = rresp_r;
@@ -733,6 +737,7 @@ task reset_floor;
 		mode = M_NORMAL;
 		fast_lat = 1'b0;
 		inj_rd_en = 0; inj_wr_en = 0;
+		hold_w = 0; hold_r = 0;
 		gpo_reg = GPO_IO;
 		repeat (8) @(posedge clk);
 		hps_rst_n = 0;
@@ -2034,6 +2039,66 @@ task case14;
 		check("the HPS reset drops the hung read", dut.arvalid, 0);
 		check("no terminal store after the reset", m_term - term0, 0);
 		mode = M_NORMAL;
+	end
+endtask
+
+// 30. P1-5: the bridge (the slave model) leaves its reset before the master's hrst_fall, while a write (then a read)
+// waits with no part of it taken. The engine holds it off the bus while hrst_q (and in hrst_fall's cycle), drops it
+// at hrst_fall, and no B or R is left for it; the next transaction completes. Before the fix the slave took the
+// AW and W (the AR) while hrst_q, the master dropped the transaction at hrst_fall, and its B (R) was orphaned: the
+// slave held it with no ready, and the next write (read) never started.
+integer hs_rst = 0, drops = 0;
+always @(posedge clk) begin
+	if ((dut.hrst_q === 1'b1 || dut.hrst_fall === 1'b1) &&
+	    ((awvalid && awready) || (wvalid && wready) || (arvalid && arready))) hs_rst = hs_rst + 1;
+	if (dut.drop_q === 1'b1) drops = drops + 1;
+end
+task case30;
+	integer ph, h0, d0;
+	begin
+		for (ph = 0; ph < 2; ph = ph + 1) begin
+			$display("-- P1-5: the slave out of reset before hrst_fall, a %s waiting with nothing taken: held, dropped",
+			         ph ? "read" : "write");
+			reset_floor;
+			zero_page;
+			poke(H_LINE, 32'd0); poke(H_IDX3, 32'd0);
+			if (ph) begin
+				run_edge(0, 0); wait_armed(1000, ok);
+				check("P1-5 read: the RUN edge arms", ok, 1);
+				hold_r = 1;                              // the next poll read waits for ARREADY
+			end
+			else begin
+				hold_w = 1;                              // the store after the boot read waits for AWREADY, WREADY
+				run_edge(0, 0);
+			end
+			ok = 0; i = 0;
+			while (!ok && i < 20000) begin
+				@(posedge clk); i = i + 1;
+				if ((ph ? dut.arvalid : dut.awvalid) === 1'b1) ok = 1;
+			end
+			check($sformatf("P1-5 %s: it waits with no part taken", ph ? "read" : "write"),
+			      ok && (ph ? dut.axi.ar_pend : (dut.axi.aw_pend && dut.axi.w_pend)), 1);
+			// its response, if the slave takes it, comes 64 cycles later: after hrst_fall, as an orphan would
+			if (ph) begin stall_ra = araddr[15:0]; stall_n = 64; stall_r_en = 1; end
+			else begin stall_wd = wdata; stall_n = 64; stall_w_en = 1; end
+			h0 = hs_rst; d0 = drops;
+			@(negedge clk); hps_rst_n = 0;
+			wait (dut.hrst_q === 1'b1);
+			repeat (8) @(negedge clk);
+			hps_rst_n = 1; hold_w = 0; hold_r = 0;      // the slave leaves its reset, ready, while hrst_q is high
+			wait (dut.hrst_q === 1'b0);
+			repeat (200) @(negedge clk);
+			check("P1-5: no AW, W or AR handshake while the master sees the HPS reset", hs_rst - h0, 0);
+			check("P1-5: the waiting transaction is dropped at hrst_fall", drops - d0, 1);
+			check("P1-5: the engine is idle after it", dut.axi.est, 0);
+			check("P1-5: no B or R is owed to the master (the slave holds none)",
+			      {bvalid, rvalid, wst != WS_IDLE, rst != RS_IDLE}, 4'b0000);
+			stall_w_en = 0; stall_r_en = 0; stall_n = 3000;
+			zero_page;
+			poke(H_LINE, 32'd0); poke(H_IDX3, 32'd0);
+			run_edge(0, 0); wait_armed(1000, ok);
+			check("P1-5: the next transactions complete: a new RUN edge arms", ok, 1);
+		end
 	end
 endtask
 
@@ -5131,6 +5196,9 @@ initial begin
 	case13;
 `endif
 	case14;
+`ifndef OCRAM_TB_TWIN
+	case30;
+`endif
 	case15;
 	case16;
 	case17;
@@ -5344,6 +5412,11 @@ task tw_report(input string n, input [63:0] l, input [63:0] g);
 	end
 endtask
 `define OCRAM_TB_TW(N, L, G) if ((L) !== (G)) tw_report(N, L, G);
+// P1-5 (after the freeze): while the HPS reset is seen (the live engine's hold: hrst_q, or hrst_fall's cycle) the
+// live engine holds a transaction no part of which was taken off the bus, and the frozen one does not, so the two
+// may differ there in the valids and in which response state they wait; both drop it at hrst_fall. The handshake
+// nets are compared outside that window (tw_hs), every other output on every edge.
+wire tw_hs = !dut.axi.hold;
 // The pair's boundary, {name, live, gold}: the AXI master's outputs, present, the EVT line and the mark line; the OSD
 // writer; the SECTOR feeder's and the mount slots' nets; the download player's link nets; the events port's take.
 `define OCRAM_TB_TWIN_OUTS \
@@ -5353,16 +5426,16 @@ endtask
 	`OCRAM_TB_TW("awlen", awlen, tw_awlen) `OCRAM_TB_TW("awsize", awsize, tw_awsize) \
 	`OCRAM_TB_TW("awburst", awburst, tw_awburst) `OCRAM_TB_TW("awlock", awlock, tw_awlock) \
 	`OCRAM_TB_TW("awcache", awcache, tw_awcache) `OCRAM_TB_TW("awprot", awprot, tw_awprot) \
-	`OCRAM_TB_TW("awuser", awuser, tw_awuser) `OCRAM_TB_TW("awvalid", awvalid, tw_awvalid) \
+	`OCRAM_TB_TW("awuser", awuser, tw_awuser) `OCRAM_TB_TW("awvalid", awvalid & tw_hs, tw_awvalid & tw_hs) \
 	`OCRAM_TB_TW("wid", wid, tw_wid) `OCRAM_TB_TW("wdata", wdata, tw_wdata) `OCRAM_TB_TW("wstrb", wstrb, tw_wstrb) \
-	`OCRAM_TB_TW("wlast", wlast, tw_wlast) `OCRAM_TB_TW("wvalid", wvalid, tw_wvalid) \
-	`OCRAM_TB_TW("bready", bready, tw_bready) \
+	`OCRAM_TB_TW("wlast", wlast, tw_wlast) `OCRAM_TB_TW("wvalid", wvalid & tw_hs, tw_wvalid & tw_hs) \
+	`OCRAM_TB_TW("bready", bready & tw_hs, tw_bready & tw_hs) \
 	`OCRAM_TB_TW("arid", arid, tw_arid) `OCRAM_TB_TW("araddr", araddr, tw_araddr) \
 	`OCRAM_TB_TW("arlen", arlen, tw_arlen) `OCRAM_TB_TW("arsize", arsize, tw_arsize) \
 	`OCRAM_TB_TW("arburst", arburst, tw_arburst) `OCRAM_TB_TW("arlock", arlock, tw_arlock) \
 	`OCRAM_TB_TW("arcache", arcache, tw_arcache) `OCRAM_TB_TW("arprot", arprot, tw_arprot) \
-	`OCRAM_TB_TW("aruser", aruser, tw_aruser) `OCRAM_TB_TW("arvalid", arvalid, tw_arvalid) \
-	`OCRAM_TB_TW("rready", rready, tw_rready) \
+	`OCRAM_TB_TW("aruser", aruser, tw_aruser) `OCRAM_TB_TW("arvalid", arvalid & tw_hs, tw_arvalid & tw_hs) \
+	`OCRAM_TB_TW("rready", rready & tw_hs, tw_rready & tw_hs) \
 	`OCRAM_TB_TW("the OSD writer's we", ocram_we, tw_we) `OCRAM_TB_TW("the OSD writer's addr", ocram_addr, tw_addr) \
 	`OCRAM_TB_TW("the OSD writer's dbyte", ocram_byte, tw_dbyte) \
 	`OCRAM_TB_TW("x_en", x_en, tw_x_en) `OCRAM_TB_TW("x_ack", x_ack, tw_x_ack) `OCRAM_TB_TW("x_wr", x_wr, tw_x_wr) \

@@ -161,9 +161,11 @@
 #      MISTER_LW, the OSD, SECTOR (slot 1, 588 words, gap 2) and download tiers, BLKSZ 3, the mount slots 2 and 3 (256
 #      words), MISTER_DISABLE_SPI_OSD and MISTER_DISABLE_SPI_BLK with slot 0 named unused, compiled with OCRAM_TB_TWIN:
 #      the gold master, rx (and hps_ocram_evt) on the live pair's bench inputs, every output of the pair compared
-#      x-aware after every edge of clk and clk_sys, the nets between master and rx not compared; plain only, under every
-#      seed. Passes when every run passes and prints "TWIN: N edges compared, 0 mismatches" with N above 0. The live
-#      files are sys/hps_ocram_*.sv and sys/ocram_*.sv
+#      x-aware after every edge of clk and clk_sys (the AXI valids and readies outside the HPS reset's window, where
+#      P1-5 holds an unstarted transaction off the bus; the cases of fixes the pair predates skipped), the nets
+#      between master and rx not compared; plain only, under every seed. Passes when every run passes and prints
+#      "TWIN: N edges compared, 0 mismatches" with N above 0. The live files are sys/hps_ocram_*.sv and
+#      sys/ocram_*.sv
 # LW_TB_ARMS selects arms (default: all); LW_TB_QUICK=1 runs S, N, E, F, 0 and O. LW_TB_JOBS (8) runs at a time
 # in arms E, T and B. Needs Icarus Verilog >= 12
 # (11 cannot parse hps_io's default-less CONF_STR). Without a local one, set LW_TB_IMAGE to a container image
