@@ -30,6 +30,10 @@
 //  * drop abandons the record open: its head is not stored. A head store already in flight still lands and
 //    publishes; kill (an HPS reset's rise, a run's start) and ended (a run ends this cycle) make a done
 //    publish nothing.
+//  * A header or payload store answered non-OKAY (ok low with its done) is made again before any other store of
+//    the record: rec_k steps back to it and its data (rt_wd, as granted) goes out once more, so the head is never
+//    stored over a word that did not land. A failed head store publishes as before: the next head store writes
+//    the absolute head again.
 //  * The store's data and the room are registers or a mux of them: the head store's value (head_nx_q), whether
 //    the next store is the head (last_q) and the free words (free_q) are computed when rec_k steps or the head or
 //    the tail moves, ahead of their first read. The offset is one 16-bit add of registers (head_q + rec_k), and the
@@ -54,7 +58,7 @@ module ocram_evt_wr #(parameter integer N = 7)
 	output wire [10:0]     k,            // its next store: 0 header, 1..len payload, len + 1 head
 	output wire            first,        // k is 1
 	output wire  [2:0]     src,          // its source
-	output wire            wfly,         // a header or payload store of it is in flight
+	output wire            wfly,         // a header or payload store of it is in flight, or owed again
 	output wire            hfly,         // its head store is in flight
 
 	// the record sources
@@ -72,7 +76,8 @@ module ocram_evt_wr #(parameter integer N = 7)
 	output wire [31:0]     wdata,
 	output wire            counted,      // the head store (the DIAG counters time it)
 	input  wire            grant,
-	input  wire            done          // the engine's done
+	input  wire            done,         // the engine's done
+	input  wire            ok            // its response is OKAY
 );
 
 localparam [15:0] C_IDX3    = 16'h009C;    // fabric: the EVT ring's head
@@ -105,6 +110,8 @@ reg  [15:0] head_nx_q = 16'd0;         // head_q + rec_len_q + 1
 reg  [15:0] free_q = EVT_WORDS;        // EVT_WORDS - (head_q - tail_q)
 reg         room_q = 1'b1;             // head_q - tail_q <= EVT_WORDS
 reg   [1:0] fly = FL_NONE;
+reg         rt_q = 1'b0;               // the header or payload store at rec_k failed: it goes again
+reg  [31:0] rt_wd = 32'd0;             // the data of the store last granted
 
 wire [15:0] evt_index = head_q + {5'd0, rec_k};
 wire [15:0] evt_off = EVT_BASE + ((evt_index & (EVT_WORDS - 1)) << 2);
@@ -130,14 +137,15 @@ end
 
 wire rec_go   = rec_act && (last_q || wv_s);
 wire new_go   = live && !rec_act && nsel != {N{1'b0}};
-wire take_rec = grant && rec_go;
-wire take_new = grant && !rec_go;
+wire take_rt  = grant && rt_q;
+wire take_rec = grant && rec_go && !rt_q;
+wire take_new = grant && !rec_go && !rt_q;
 wire pub_w    = done && !ended && fly == FL_HEAD;
 wire [N-1:0] own = {{(N-1){1'b0}}, 1'b1} << src_q;
 
-assign req     = rec_go || new_go;
+assign req     = rt_q || rec_go || new_go;
 assign off     = (rec_go && last_q) ? C_IDX3 : evt_off;
-assign wdata   = rec_go ? (last_q ? {16'd0, head_nx_q} : wd_s) : nhdr;
+assign wdata   = rt_q ? rt_wd : rec_go ? (last_q ? {16'd0, head_nx_q} : wd_s) : nhdr;
 assign counted = rec_go && last_q;
 assign start   = take_new ? nsel : {N{1'b0}};
 assign wtake   = (take_rec && !last_q) ? own : {N{1'b0}};
@@ -150,7 +158,7 @@ assign act     = rec_act;
 assign k       = rec_k;
 assign first   = first_q;
 assign src     = src_q;
-assign wfly    = fly == FL_WORD;
+assign wfly    = fly == FL_WORD || rt_q;
 assign hfly    = fly == FL_HEAD;
 
 // the head and tail as they are after this edge: the room is ready the cycle either moves
@@ -165,7 +173,7 @@ always @(posedge clk) begin
 	room_q <= wait_n <= EVT_WORDS;
 
 	if (done || kill) fly <= FL_NONE;
-	if (grant) fly <= (rec_go && last_q) ? FL_HEAD : FL_WORD;
+	if (grant) begin fly <= (rec_go && last_q) ? FL_HEAD : FL_WORD; rt_wd <= wdata; end
 
 	if (take_new) begin
 		rec_act   <= 1'b1;
@@ -176,16 +184,27 @@ always @(posedge clk) begin
 		last_q    <= nhdr[10:0] == 11'd0;
 		head_nx_q <= head_q + {5'd0, nhdr[10:0]} + 16'd1;
 	end
-	else if (take_rec) begin
+	else if (take_rec || take_rt) begin
 		rec_k   <= rec_k + 11'd1;
-		first_q <= 1'b0;
+		first_q <= rec_k == 11'd0;          // a header made again
 		last_q  <= rec_k == rec_len_q;
+		rt_q    <= 1'b0;
+	end
+	else if (done && fly == FL_WORD && rec_act && !kill) begin
+		if (!ok) begin
+			// the header or payload store failed: back to it
+			rt_q    <= 1'b1;
+			rec_k   <= rec_k - 11'd1;
+			first_q <= rec_k == 11'd2;
+			last_q  <= 1'b0;
+		end
 	end
 	if (pub_w || drop || clr) begin
 		rec_act <= 1'b0;
 		rec_k   <= 11'd0;
 		first_q <= 1'b0;
 		last_q  <= 1'b0;
+		rt_q    <= 1'b0;
 	end
 end
 

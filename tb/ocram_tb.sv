@@ -57,8 +57,8 @@
 // ring (and the SECTOR ring, with its tier) served meanwhile.
 // With OCRAM_TB_TWIN (arm J, plain only) the frozen pair of tb/golden/ runs beside the live one on the same bench
 // inputs, and every output of the pair (OCRAM_TB_TWIN_OUTS, near the end) is compared with the gold one on every edge
-// (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); case 30 (P1-5, which
-// the frozen pair predates) does not run there.
+// (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); cases 30 and 31 (P1-5
+// and 3.1.1, which the frozen pair predates) do not run there.
 
 `timescale 1ns/1ps
 `default_nettype none
@@ -978,6 +978,11 @@ integer m_deepest = 0;
 integer rq_published = 0;    // REQUEST records whose head store was seen
 integer bind_published = 0, mrq_published = 0, wr_published = 0;   // BIND, mount REQUEST and WRITE records
 reg     bind_owed = 0;        // a C_BIND store outside a hello whose BIND record has not begun
+integer cbind_st = 0;         // C_BIND stores started (3.1.1: a failed one is made again)
+// 3.1.1: an EVT header or payload store answered non-OKAY did not land; the next EVT store is that store again
+reg        ev_rt = 0;
+reg [15:0] ev_rt_off = 0;
+reg [31:0] ev_rt_dat = 0;
 reg [7:0] bind_val = 0;       // that store's C_BIND[7:0]
 reg     wr_ack_at_pub = 0;    // a mount slot's ack was up at the last WRITE's head store
 integer wtakes = 0;           // WRITE words the master has taken
@@ -1076,10 +1081,12 @@ endtask
 
 always @(posedge clk) begin
 	integer lat, b, gap, hi;
+	reg rt_now;
 	cyc = cyc + 1;
 	if (!hps_rst_n) begin
 		rst_grace = 5'd16;
 		w_out = 0; r_out = 0;
+		ev_rt = 0;
 	end
 	else if (rst_grace != 0) rst_grace = rst_grace - 1;
 
@@ -1173,6 +1180,13 @@ always @(posedge clk) begin
 			m_wr_hist[bin_of(lat)] = m_wr_hist[bin_of(lat)] + 1;
 		end
 		if (w_off_q == C_HELLO && w_data_q == C_HELLO_STOP) m_term = m_term + 1;
+		// a store answered non-OKAY did not land (3.1.1): a failed C_BIND store owes no BIND record, and a failed
+		// EVT header or payload store leaves its record, to be made again as the next EVT store
+		if (bresp != 2'b00 && w_off_q == C_BIND) bind_owed = 0;
+		if (bresp != 2'b00 && in_evt(w_off_q)) begin
+			ev_rt = 1; ev_rt_off = w_off_q; ev_rt_dat = w_data_q;
+			if (rec_writes > 0) rec_writes = rec_writes - 1;
+		end
 		if (w_off_q == C_HELLO && w_data_q[31:16] == 16'h4F43 && w_data_q[15:0] != 16'd0)
 			m_hello = m_hello + 1;
 	end
@@ -1218,7 +1232,7 @@ always @(posedge clk) begin
 		m_rd_err = 0; m_wr_err = 0;
 		for (b = 0; b < 16; b = b + 1) begin m_rd_hist[b] = 0; m_wr_hist[b] = 0; end
 		m_deepest = 0; tail_seen = 0;
-		pub_words = 0; pub_head = 0; rec_writes = 0;
+		pub_words = 0; pub_head = 0; rec_writes = 0; ev_rt = 0;
 		mark_started = 0; mark_published = 0; verdict_started = 0; verdict_published = 0;
 		mark_consumed = 0;
 		bind_owed = 0;
@@ -1226,6 +1240,7 @@ always @(posedge clk) begin
 	if (dut.stopped_q) bind_owed = 0;            // a stopped EVT ring owes no record
 	if (dut.m_wtake) wtakes = wtakes + 1;
 
+	if (awvalid && !awv_d && awaddr[15:0] == C_BIND) cbind_st = cbind_st + 1;
 	// every C_BIND store outside a hello is followed by its BIND record before any other record
 	if (SEC_B && awvalid && !awv_d && awaddr[15:0] == C_BIND && !in_hello) begin
 		// (a record the EVT ring's fault abandoned stays half-written in the monitor's count)
@@ -1242,10 +1257,15 @@ always @(posedge clk) begin
 	// the event-ring accounting from the stores the master makes
 	if (awvalid && !awv_d) begin
 		if (in_evt(awaddr[15:0])) begin
+			// a store made again after a non-OKAY answer is that store: same place, same word, no new header
+			rt_now = ev_rt;
+			if (ev_rt && (awaddr[15:0] !== ev_rt_off || wdata !== ev_rt_dat))
+				merr("the EVT store after a failed one is not that store again");
+			ev_rt = 0;
 			// this record's next 16-bit index; every EVT write is in the record being written, in its place,
 			// and never over a word the host has not consumed
 			b = (pub_words + rec_writes) & 16'hFFFF;
-			if (rec_writes == 0) begin
+			if (rec_writes == 0 && !rt_now) begin
 				rec_len_m = wdata[15:0];
 				rec_kind_m = wdata[31:24];
 				rec_arg_m = wdata[23:16];
@@ -1312,6 +1332,7 @@ always @(posedge clk) begin
 			rec_writes = rec_writes + 1;
 		end
 		if (awaddr[15:0] == C_IDX3) begin
+			if (ev_rt) merr("the head stored while a failed EVT store is owed again");
 			if (rec_writes > 0) begin
 				if (rec_writes !== 1 + rec_len_m) merr("the head stored before the record's last word");
 				if (wdata[15:0] !== ((pub_words + rec_writes) & 16'hFFFF)) merr("the published head");
@@ -2281,6 +2302,58 @@ task case28;
 		osd_compare(bad);
 		check("osd B's buffer equals osd A's, byte for byte", bad, 0);
 		peek(C_STATE, v); check("an error response is not a fault", {v[10], v[18]}, 2'b00);
+	end
+endtask
+
+// 31. 3.1.1: a store answered SLVERR is made again, not committed. A C_BIND store is owed again and lands (with
+// the SECTOR tier, its one BIND record follows the store that lands); a REQUEST's header store (SECTOR) is made again
+// before the record's other stores, the record is published once, and the head never points at a header that did
+// not land (the header's place holds a word of no known kind until the store lands). Before the fix the failed
+// C_BIND store was not made again, and the REQUEST was published over its unwritten header.
+task case31;
+	integer s0, b0, p0, n0, a0, k;
+	reg [15:0] ha;
+	begin
+		$display("-- 3.1.1: a C_BIND store answered SLVERR is made again and lands");
+		reset_floor;
+		start_session(0, 0, 0, 16'h0A31, ok);
+		s0 = cbind_st; b0 = bind_published;
+		inj_wr_addr = C_BIND; inj_wr_en = 1;
+		poke(H_BIND, 32'h0000_0800);
+		wait_word(C_BIND, 32'h0000_0800, 2000, ok);
+		check("3.1.1: C_BIND bit 11 is stored past the SLVERR", ok, 1);
+		check("3.1.1: the injected SLVERR was answered", inj_wr_en, 0);
+		check("3.1.1: the failed C_BIND store is made again", cbind_st - s0 >= 2, 1);
+		if (SEC_B) begin
+			repeat (8 << POLLC) @(posedge clk);
+			check("3.1.1: one BIND record, after the store that landed", bind_published - b0, 1);
+		end
+`ifdef MISTER_OCRAM_SECTOR_SLOT
+		$display("-- 3.1.1: a REQUEST's header store answered SLVERR: made again, published once, never unwritten");
+		sec_session(16'h0A32, 0);
+		ok = 0; i = 0;
+		while (!ok && i < 200000) begin                 // the bind's BIND record written and taken
+			rq_drain; @(posedge clk); i = i + 1;
+			if (!dut.w_act && !dut.brec_pend && !dut.bind_pend) ok = 1;
+		end
+		check("3.1.1: the EVT ring is idle before the request", ok, 1);
+		ha = EVT_BASE + ((dut.w_head & (EVT_WORDS - 1)) << 2);
+		poke(ha, 32'hDEAD_BEEF);                        // the next header's place: no known kind until it lands
+		p0 = rq_published; n0 = rq_n;
+		tl_n = 0; tl_on = 1;
+		inj_wr_addr = ha; inj_wr_en = 1;
+		core_ask(32'd3111);
+		rq_wait(n0, 2000, ok);
+		tl_on = 0;
+		check("3.1.1: the REQUEST is taken, its header as written", ok, 1);
+		check("3.1.1: its LBA", rq_lba_log[n0], 32'd3111);
+		check("3.1.1: the injected SLVERR was answered", inj_wr_en, 0);
+		check("3.1.1: the REQUEST is published once", rq_published - p0, 1);
+		a0 = 0;
+		for (k = 0; k < tl_n; k = k + 1) if (tl_we[k] && tl_off[k] == ha) a0 = a0 + 1;
+		check("3.1.1: its header is stored twice, the failed store and the one made again", a0, 2);
+		core_drop;
+`endif
 	end
 endtask
 
@@ -5204,6 +5277,9 @@ initial begin
 	case17;
 	case28;
 	case29;
+`ifndef OCRAM_TB_TWIN
+	case31;
+`endif
 	case18;
 	case19;
 	case20;

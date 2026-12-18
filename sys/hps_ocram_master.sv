@@ -512,7 +512,7 @@ wire        w_act;                     // a record is open: it is part-written u
 wire [10:0] rec_k;                     // its next store: 0 header, 1..len payload, len + 1 head
 wire        w_first;                   // rec_k is 1
 wire  [2:0] w_src;
-wire        w_wfly;                    // a header or payload store of it is in flight
+wire        w_wfly;                    // a header or payload store of it is in flight, or owed again
 /* verilator lint_on UNUSEDSIGNAL */
 wire        w_hfly;                    // its head store is in flight
 
@@ -1015,7 +1015,7 @@ ocram_evt_wr #(.N(NS)) evt_wr
 	.wv({1'b1, k_wv, e_wv, r_wv, n_wv, 1'b1, 1'b1}),
 	.wd({vd_word, mark_word, e_wd, r_wd, n_wd, d_wd, 32'd0}),
 	.start(w_start), .wtake(w_wtake), .pub(w_pub),
-	.req(w_req), .off(w_off), .wdata(w_wdata), .counted(w_counted), .grant(gnt[6]), .done(t_done)
+	.req(w_req), .off(w_off), .wdata(w_wdata), .counted(w_counted), .grant(gnt[6]), .done(t_done), .ok(t_ok)
 );
 
 `ifdef MISTER_OCRAM_EVT
@@ -1270,7 +1270,9 @@ always @(posedge clk) begin
 `endif
 	end
 
-	// a write's completion advances its job; BRESP non-OKAY is counted by the diag and otherwise ignored
+	// a write's completion advances its job. BRESP non-OKAY is counted by the diag; a failed C_BIND store is owed
+	// again (and its BIND record waits for the store that lands), a failed EVT header or payload store is made
+	// again by the writer (ocram_evt_wr); any other failed store is otherwise ignored
 	if (t_done && !run_ended) begin
 		if (wr_act == W_HELLO) begin
 			wr_act <= W_NONE;
@@ -1290,6 +1292,12 @@ always @(posedge clk) begin
 			end
 		end
 		else if (wr_act != W_NONE) wr_act <= W_NONE;
+		if (wr_act == W_BIND && !t_ok) begin
+			bind_pend <= 1'b1;
+`ifdef MISTER_OCRAM_SECTOR_SLOT
+			brec_pend <= 1'b0;
+`endif
+		end
 		// a record published: the DIAG deepest fill, the events tier's last STATUS stflg and RUMBLE level
 `ifdef MISTER_OCRAM_DIAG
 		if ((w_pub != {NS{1'b0}}) && ((w_head_nx - w_tail) > deepest_q)) deepest_q <= w_head_nx - w_tail;
