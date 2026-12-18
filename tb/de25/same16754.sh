@@ -8,8 +8,8 @@
 # declarations keep their widths, values and bindings; it cannot show what Quartus Prime Pro does with either form.
 # usage: tb/de25/same16754.sh [ROOT]   (ROOT: the tree to test, default this one; logs in $DE25_TB_OUT/same16754,
 #                                       or ROOT/out/same16754 for another tree)
-# env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog.
-#        Exit 1: a check failed; 3: a build does not compile (tb/de25/top.sh F: not a kill)
+# env:   DE25_TB_OUT (default tb/out/de25, relative or absolute); DE25_TB_IMAGE as tb/de25/top.sh, when the host has
+#        no iverilog. Exit 1: a check failed; 3: a build does not compile (tb/de25/top.sh F: not a kill)
 set -eu
 cd "$(dirname "$0")/../.."
 R=${1:-.}
@@ -17,7 +17,11 @@ O=${DE25_TB_OUT:-tb/out/de25}
 mkdir -p "$O"
 if [ -z "${DE25_TB_INNER:-}" ] && ! command -v iverilog >/dev/null; then
 	[ -n "${DE25_TB_IMAGE:-}" ] || { echo "tb/de25/same16754.sh: needs iverilog, or DE25_TB_IMAGE" >&2; exit 2; }
-	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -v "$PWD:/w" -w /w \
+	# under the repository the directory is already in the /w mount: name it there; elsewhere mount it as itself
+	OA=$(cd "$O" && pwd)
+	case $OA in "$PWD") V=""; OI=/w;; "$PWD"/*) V=""; OI=/w/${OA#"$PWD"/};; *) V="-v $OA:$OA"; OI=$OA;; esac
+	# shellcheck disable=SC2086
+	exec docker run --rm -u "$(id -u):$(id -g)" $V -e DE25_TB_INNER=1 -e DE25_TB_OUT="$OI" -v "$PWD:/w" -w /w \
 		"$DE25_TB_IMAGE" sh tb/de25/same16754.sh "$R"
 fi
 if [ "$R" = . ]; then o=$(cd "$O" && pwd)/same16754; else o=$(cd "$R" && pwd)/out/same16754; fi

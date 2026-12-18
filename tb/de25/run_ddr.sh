@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ddr_axi4 bench (tb/de25/ddr_axi4_tb.sv), one PASS/FAIL line per arm and seed. Run from the repository root.
 #   tb/de25/run_ddr.sh [ARMS]     ARMS: A H1 H4 D1 D4 D8 R1 R4 L1 L4 E EW ER J N X Y Z F W K O Q S OS KS OF KF T (default: all but T)
-#   DDR_TB_OUT   output directory (default build/ddr_tb)
+#   DDR_TB_OUT   output directory (default tb/out/ddr_tb; one outside the repository is mounted into the container as itself)
 #   DDR_TB_SEEDS seeds (default 1 2 3); DDR_TB_NB bursts per client and phase (default 3500); DDR_TB_JOBS (8)
 #   DDR_TB_RTL   the RTL file to test (default sys/de25/ddr_axi4.sv; the fault runs point it at a copy)
 # Arms: A the address map by value (directed bursts at and past each end of the window, each port width); D1 run high, RD_OUT = WR_OUT = 1, MAXB 16; D4 the same with 4 in flight each, MAXB 32 (= the FIFO depth);
@@ -18,11 +18,15 @@
 # Icarus 12 or later; without it here, the run moves into the r513-vl:local container.
 set -u
 ulimit -c 0 2>/dev/null
+O=${DDR_TB_OUT:-tb/out/ddr_tb}
 if [ -z "${DDR_TB_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]'; then
-	exec docker run --rm -u "$(id -u):$(id -g)" -e DDR_TB_OUT -e DDR_TB_SEEDS -e DDR_TB_NB -e DDR_TB_JOBS \
+	# under the repository the directory is already in the /w mount: name it there; elsewhere mount it as itself
+	mkdir -p "$O"; OA=$(cd "$O" && pwd)
+	case $OA in "$PWD") V=""; OI=/w;; "$PWD"/*) V=""; OI=/w/${OA#"$PWD"/};; *) V="-v $OA:$OA"; OI=$OA;; esac
+	# shellcheck disable=SC2086
+	exec docker run --rm -u "$(id -u):$(id -g)" $V -e DDR_TB_OUT="$OI" -e DDR_TB_SEEDS -e DDR_TB_NB -e DDR_TB_JOBS \
 		-e DDR_TB_RTL -e DDR_TB_INNER=1 -v "$PWD:/w" -w /w r513-vl:local sh tb/de25/run_ddr.sh "$@"
 fi
-O=${DDR_TB_OUT:-build/ddr_tb}
 SEEDS=${DDR_TB_SEEDS:-1 2 3}
 NB=${DDR_TB_NB:-3500}
 JOBS=${DDR_TB_JOBS:-8}

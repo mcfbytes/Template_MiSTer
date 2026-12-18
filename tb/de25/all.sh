@@ -1,0 +1,71 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Every DE25 bench, one after another, with one PASS/FAIL line per script and one overall; each script's own output
+# is in $DE25_TB_OUT/all/<name>.log. A script that is missing, exits non-zero, or (run_ddr.sh, which has no exit
+# status of its own) prints a FAIL verdict or no PASS one, is a FAIL; exit 2 (a tool or input is missing) shows as
+# DID NOT RUN and fails the whole.
+#   quick  tb/de25/top.sh (its default top_tb runs, hdmi, same16754, lint, legacy), run.sh, lp4b.sh, pclk.sh's
+#          shorter benches (pll_seq, pclk_A, pclk_TOGGLE, pclk_ABSENT, pclk_OFF), si5332.sh, hdmi.sh, same16754.sh,
+#          f2h_ocram.sh, manifest.sh, powerup.sh, de10_same.sh, parity.sh, static.sh
+#   full   quick, then run_ddr.sh, pclk.sh vadj (about 40 minutes), ascal_ddr.sh (GHDL on the host), and the
+#          fault-injection arms: top.sh F, run.sh F, lp4b.sh F, f2h_ocram.sh F
+# usage: tb/de25/all.sh [quick|full]   (default quick)
+# env:   each script's own (DE25_TB_IMAGE, DE25_TB_OUT, ...); DE25_TB_OUT also names this runner's log directory
+set -u
+cd "$(dirname "$0")/../.." || exit 2
+MODE=${1:-quick}
+case $MODE in quick|full) ;; *) echo "usage: tb/de25/all.sh [quick|full]" >&2; exit 2;; esac
+L=${DE25_TB_OUT:-tb/out/de25}/all
+mkdir -p "$L"
+n=0 bad=0 R=""
+one() {   # label script [args]: the script's verdict line
+	lb=$1 sc=$2; shift 2
+	n=$((n + 1))
+	if [ ! -f "$sc" ]; then
+		v="FAIL $lb: $sc is missing"
+	else
+		echo "== $lb: sh $sc $*"
+		rc=0; sh "$sc" "$@" > "$L/$lb.log" 2>&1 || rc=$?
+		if [ $rc -eq 0 ] && [ "$sc" = tb/de25/run_ddr.sh ]; then
+			{ grep -q ': FAIL' "$L/$lb.log" || ! grep -q ': PASS' "$L/$lb.log"; } && rc=1
+		fi
+		case $rc in
+			0) v="PASS $lb";;
+			2) v="FAIL $lb: DID NOT RUN (exit 2, $L/$lb.log)";;
+			*) v="FAIL $lb (exit $rc, $L/$lb.log)";;
+		esac
+		[ $rc -eq 0 ] || grep -E '^FAIL|: FAIL|FAILED' "$L/$lb.log" | head -5 | sed 's/^/  /'
+	fi
+	echo "$v"
+	case $v in FAIL*) bad=$((bad + 1));; esac
+	R="$R$v
+"
+}
+
+one top tb/de25/top.sh
+one run tb/de25/run.sh
+one lp4b tb/de25/lp4b.sh
+one pclk tb/de25/pclk.sh pll_seq pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF
+one si5332 tb/de25/si5332.sh
+one hdmi tb/de25/hdmi.sh
+one same16754 tb/de25/same16754.sh
+one f2h_ocram tb/de25/f2h_ocram.sh
+one manifest tb/de25/manifest.sh
+one powerup tb/de25/powerup.sh
+one de10_same tb/de25/de10_same.sh
+one parity tb/de25/parity.sh
+one static tb/de25/static.sh
+if [ "$MODE" = full ]; then
+	one run_ddr tb/de25/run_ddr.sh
+	one pclk_vadj tb/de25/pclk.sh vadj
+	one ascal_ddr tb/de25/ascal_ddr.sh
+	one top_F tb/de25/top.sh F
+	one run_F tb/de25/run.sh F
+	one lp4b_F tb/de25/lp4b.sh F
+	one f2h_ocram_F tb/de25/f2h_ocram.sh F
+fi
+
+echo "== tb/de25/all.sh $MODE"
+printf '%s' "$R"
+if [ $bad -eq 0 ]; then echo "PASS tb/de25/all.sh $MODE: $n scripts"; exit 0; fi
+echo "FAIL tb/de25/all.sh $MODE: $bad of $n scripts"; exit 1

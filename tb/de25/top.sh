@@ -40,8 +40,11 @@
 #         mutant and a mutation that does not change its file; DE25_TB_JOBS (default 4, at most 8) run at a time
 # rtl/cos.sv is replaced by de25_stubs.sv's constant (Icarus cannot read its table), as arm E of tb/run.sh does.
 # usage: tb/de25/top.sh [F]
-# env:   DE25_TB_OUT    logs and build products (default tb/out/de25)
-#        DE25_TB_RUNS   the top_tb runs (default: x50 x100 z50 i50 v50 v100 o50 o100)
+# env:   DE25_TB_OUT    logs and build products (default tb/out/de25), relative to the repository or absolute; a
+#                       directory outside the repository is mounted into the container as itself
+#        DE25_TB_RUNS   which top_tb runs (default: x50 x100 z50 i50 v50 v100 o50 o100). It selects top_tb runs
+#                       only: the hdmi, same16754, lint and legacy steps still run, and need iverilog and verilator
+#        DE25_TB_SEED   the seed of the bench HPS's random waits (+bfm_seed, default 1)
 #        DE25_TB_IMAGE  an image with Icarus Verilog >= 12 and verilator, when the host has none (docker run)
 # The video arms need sys/ascal.vhd as Verilog: GHDL (>= 4, on the host, outside the image) synthesises it to
 # $O/ascal_nl.v with the build's generics; without GHDL and without that file the arms are DID NOT RUN (exit 2).
@@ -59,8 +62,12 @@ fi
 
 if [ -z "${DE25_TB_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]'; then
 	[ -n "${DE25_TB_IMAGE:-}" ] || { echo "tb/de25/top.sh: needs Icarus Verilog >= 12, or DE25_TB_IMAGE" >&2; exit 2; }
-	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -e DE25_TB_JOBS="${DE25_TB_JOBS:-4}" -e DE25_TB_RUNS="${DE25_TB_RUNS:-}" \
-		-v "$PWD:/w" -w /w "$DE25_TB_IMAGE" sh tb/de25/top.sh $ARM
+	# under the repository the directory is already in the /w mount: name it there; elsewhere mount it as itself
+	OA=$(cd "$O" && pwd)
+	case $OA in "$PWD") V=""; OI=/w;; "$PWD"/*) V=""; OI=/w/${OA#"$PWD"/};; *) V="-v $OA:$OA"; OI=$OA;; esac
+	# shellcheck disable=SC2086
+	exec docker run --rm -u "$(id -u):$(id -g)" $V -e DE25_TB_INNER=1 -e DE25_TB_OUT="$OI" -e DE25_TB_JOBS="${DE25_TB_JOBS:-4}" \
+		-e DE25_TB_RUNS="${DE25_TB_RUNS:-}" -e DE25_TB_SEED="${DE25_TB_SEED:-}" -v "$PWD:/w" -w /w "$DE25_TB_IMAGE" sh tb/de25/top.sh $ARM
 fi
 
 for f in hps_lw_bridge_a5.sv axi4_answer_all.sv lw_gp.sv de25_map.vh de25_rst_sync.sv de25_fb_regs.sv; do
@@ -70,6 +77,8 @@ done
 # take it too
 O=$(cd "$O" && pwd)
 export DE25_TB_OUT="$O"
+SEED=${DE25_TB_SEED:-1}
+case $SEED in ''|*[!0-9]*) echo "tb/de25/top.sh: DE25_TB_SEED must be a number" >&2; exit 2;; esac
 printf '`define BUILD_DATE "000000"' > "$O/build_id.v"
 
 # xcheck.vh: every register the shell's own files declare with `DE25_I, by clock domain (the always block that
@@ -280,12 +289,12 @@ run() {   # root name half_ps extra-defines [quiet]: 0 when the run passes, 1 wh
 		[ -n "${5:-}" ] || { echo "FAIL top $n: an implicit net:"; grep 'implicit definition' "$o/top_$n.err" | sort -u | sed 's/^/  /'; }
 		return 3
 	fi
-	(cd "$r" && vvp -n "$o/top_$n.vvp") > "$o/top_$n.log" 2>&1 || true
+	(cd "$r" && vvp -n "$o/top_$n.vvp" +bfm_seed="$SEED") > "$o/top_$n.log" 2>&1 || true
 	if grep -q '^PASS top_tb' "$o/top_$n.log" && ! grep -q '^FAIL' "$o/top_$n.log"; then
-		[ -n "${5:-}" ] || echo "PASS top $n: $(grep '^PASS top_tb' "$o/top_$n.log")"
+		[ -n "${5:-}" ] || echo "PASS top $n (seed $SEED): $(grep '^PASS top_tb' "$o/top_$n.log")"
 		return 0
 	fi
-	[ -n "${5:-}" ] || { echo "FAIL top $n ($o/top_$n.log)"; grep -E '^FAIL' "$o/top_$n.log" | head -20; }
+	[ -n "${5:-}" ] || { echo "FAIL top $n (seed $SEED; $o/top_$n.log)"; grep -E '^FAIL' "$o/top_$n.log" | head -20; }
 	return 1
 }
 arg() {   # the run of a name: half_ps defines

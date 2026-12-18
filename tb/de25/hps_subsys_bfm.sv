@@ -480,6 +480,10 @@ reg         o_bv = 1'b0, o_rv = 1'b0, o_aw = 1'b0, o_ar = 1'b0;
 reg  [37:0] o_ra = 38'd0;
 reg [255:0] o_rd = 256'd0;
 integer     o_bw = 0, o_rw = 0, oi;
+// the response waits' random source: +bfm_seed=N (tb/de25/top.sh passes DE25_TB_SEED, default 1) seeds it, so each
+// seed is one reproducible run and another seed another interleaving
+integer     bfm_sd = 1;
+initial if (!$value$plusargs("bfm_seed=%d", bfm_sd)) bfm_sd = 1;
 initial for (oi = 0; oi < 2048; oi = oi + 1) ocm[oi] = 256'd0;
 task automatic ocram_peek(input [15:0] off, output [31:0] v);
 	v = ocm[off[15:5]][{off[4:2], 5'd0} +: 32];
@@ -508,7 +512,7 @@ always @(posedge fpga2hps_clk_clk) begin
 				$display("FAIL bfm fpga2hps: a bad write at 0x%010h (strobes %08h) at %0t", fpga2hps_awaddr, fpga2hps_wstrb, $time);
 			end
 			else ocm[fpga2hps_awaddr[15:5]][{fpga2hps_awaddr[4:2], 5'd0} +: 32] = fpga2hps_wdata[{fpga2hps_awaddr[4:2], 5'd0} +: 32];
-			o_bw <= 1 + ($urandom % 4);
+			o_bw <= 1 + ($unsigned($random(bfm_sd)) % 4);
 		end
 		else if (o_aw && !o_bv) begin
 			if (o_bw <= 1) o_bv <= 1'b1; else o_bw <= o_bw - 1;
@@ -524,7 +528,7 @@ always @(posedge fpga2hps_clk_clk) begin
 				$display("FAIL bfm fpga2hps: a bad read at 0x%010h at %0t", fpga2hps_araddr, $time);
 			end
 			o_ra <= fpga2hps_araddr;
-			o_rw <= 1 + ($urandom % 4);
+			o_rw <= 1 + ($unsigned($random(bfm_sd)) % 4);
 		end
 		else if (o_ar && !o_rv) begin
 			if (o_rw <= 1) begin o_rv <= 1'b1; o_rd <= ocm[o_ra[15:5]]; end else o_rw <= o_rw - 1;

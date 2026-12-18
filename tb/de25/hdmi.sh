@@ -10,8 +10,8 @@
 #        tb/de25/hdmi.sh --golden REV  rewrite the two golden files from REV's de25_hdmi_out.sv (git; HDMI_BASE): the
 #                                      capture goes to $DE25_TB_OUT/hdmi-golden, and only a run with no FAIL line
 #                                      and both files written is copied into tb/de25/golden
-# env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog.
-#        Exit 1: a check failed; 3: the bench does not compile (tb/de25/top.sh F: not a kill)
+# env:   DE25_TB_OUT (default tb/out/de25, relative or absolute); DE25_TB_IMAGE as tb/de25/top.sh, when the host has
+#        no iverilog. Exit 1: a check failed; 3: the bench does not compile (tb/de25/top.sh F: not a kill)
 set -eu
 cd "$(dirname "$0")/../.."
 O=${DE25_TB_OUT:-tb/out/de25}
@@ -25,7 +25,11 @@ if [ "${1:-}" = --golden ]; then
 fi
 if [ -z "${DE25_TB_INNER:-}" ] && ! command -v iverilog >/dev/null; then
 	[ -n "${DE25_TB_IMAGE:-}" ] || { echo "tb/de25/hdmi.sh: needs iverilog, or DE25_TB_IMAGE" >&2; exit 2; }
-	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -v "$PWD:/w" -w /w \
+	# under the repository the directory is already in the /w mount: name it there; elsewhere mount it as itself
+	OA=$(cd "$O" && pwd)
+	case $OA in "$PWD") V=""; OI=/w;; "$PWD"/*) V=""; OI=/w/${OA#"$PWD"/};; *) V="-v $OA:$OA"; OI=$OA;; esac
+	# shellcheck disable=SC2086
+	exec docker run --rm -u "$(id -u):$(id -g)" $V -e DE25_TB_INNER=1 -e DE25_TB_OUT="$OI" -v "$PWD:/w" -w /w \
 		"$DE25_TB_IMAGE" sh tb/de25/hdmi.sh "$@"
 fi
 O=$(cd "$O" && pwd)
