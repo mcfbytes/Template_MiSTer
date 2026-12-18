@@ -568,17 +568,19 @@ de25_rst_sync rstram_sync(.clk(ram_clk), .src(fab_src), .q(rst_ram));
 wire rst_pllddr;
 de25_rst_sync rstpllddr_sync(.clk(clk_br), .src(ninit_done), .q(rst_pllddr));
 `ifdef MISTER_DE25_VIDEO
-// pll_pix and pll_audio take clk50 as their reference (stage 2's gated V16), so it starts at the release: their reset
-// (rst_pllref) is pll_rst, the stage-2 gate's own enable, released on the third edge of that reference, so each IOPLL
-// leaves reset with its reference already running, as the core's pll does by its por count. pll_ddr runs from user
-// mode (the F2SDRAM port needs its clock for the boot firmware's handshake after every load): the port's reset ends
-// at user mode and lock, ddr_axi4's and our blocks' beside it (rst_ddr, on the same free clock) only at the release.
-// pll_ddr's reference is clk_br (stage 1's gated V16, open from user mode and through every warm reboot), and its
-// reset (rst_pllddr) is ninit_done through a de25_rst_sync on clk_br: the same rule as rst_pllref, and never
-// h2f_reset, so the port's clock runs through a warm reboot. A warm reboot resets every domain with its clock
-// running, and each domain's reset also holds until its PLL has locked.
-wire rst_port, rst_pllref;
+// Each IOPLL's reset is synchronized on its own reference (a de25_rst_sync clocked by it) and released on that
+// reference's third edge, so it leaves reset with its reference running, as the core's pll does by its por count.
+// pll_up and pll_audio take clk50 (stage 2's gated BF23, from the release): rst_pllref, pll_rst (the stage-2 gate's
+// own enable) on clk50 (pll_audio with DE25_LP4B_PINS: clk_br, rst_pllaud). pll_pix takes clk_pixref (V16, ungated):
+// rst_pllpix, the same pll_rst on clk_pixref, so it too leaves reset at the release. pll_ddr runs from user mode (the F2SDRAM port needs its clock for the boot
+// firmware's handshake after every load): its reference is clk_br (stage 1's gated BF23, open from user mode and
+// through every warm reboot), its reset (rst_pllddr) ninit_done on clk_br, never h2f_reset, so the port's clock runs
+// through a warm reboot. The port's reset ends at user mode and lock, ddr_axi4's and our blocks' beside it (rst_ddr,
+// on the same free clock) only at the release. A warm reboot resets every domain with its clock running, and each
+// domain's reset also holds until its PLL has locked.
+wire rst_port, rst_pllref, rst_pllpix;
 de25_rst_sync rstpll_sync(.clk(clk50), .src(pll_rst), .q(rst_pllref));
+de25_rst_sync rstpix_sync(.clk(clk_pixref), .src(pll_rst), .q(rst_pllpix));
 de25_rst_sync rstport_sync(.clk(clk_ddr_f), .src(ninit_done | ~hps_rst_n | ~ddr_locked), .q(rst_port));
 // rst_ddr also holds while rst_lw does: the clients' reset requests (reset_req, on clk_lw) are established, so
 // ddr_axi4 never leaves reset reading reset_req's power-up value through rrv_sync
@@ -2192,7 +2194,7 @@ de25_pll_up    pll_up   (.refclk(clk50), .rst(rst_pllref), .outclk_0(clk_up), .l
 wire [8:0] pix_avl_address;
 wire       pix_avl_read, pix_avl_write;
 wire [7:0] pix_avl_writedata, pix_avl_readdata;
-de25_pll_pix   pll_pix  (.refclk(clk_pixref), .rst(rst_pllref), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
+de25_pll_pix   pll_pix  (.refclk(clk_pixref), .rst(rst_pllpix), .outclk_0(clk_hdmi), .outclk_1(clk_hdmi_tx),
                          .locked(pix_locked), .core_avl_clk(clk_lw), .core_avl_address(pix_avl_address),
                          .core_avl_read(pix_avl_read), .core_avl_write(pix_avl_write),
                          .core_avl_writedata(pix_avl_writedata), .core_avl_readdata(pix_avl_readdata));
@@ -2228,8 +2230,8 @@ lw_sync lowlat_sync(.clk(clk_sys), .d(lowlat_lw), .q(lowlat));
 `ifdef DE25_LP4B_PINS
 // The memory's controller takes pll_pix's IOPLL, pll_pix takes pll_audio's, and pll_audio goes to an HVIO IOPLL. An
 // IOPLL there locks only on a reference that runs from user mode (de25/CLAUDE.md, Clocks and resets): clk_br. Its
-// reset holds it until the release, the rule of pll_pix's rst_pllref on that reference; a clock gate after it would
-// take the one a core's PLL in bank 6F can reach (the PSX core's gate_vid then has no site).
+// reset holds it until the release, pll_rst synchronized on that reference (every IOPLL's rule); a clock gate after
+// it would take the one a core's PLL in bank 6F can reach (the PSX core's gate_vid then has no site).
 wire rst_pllaud;
 de25_rst_sync rstpllaud_sync(.clk(clk_br), .src(pll_rst), .q(rst_pllaud));
 de25_pll_audio pll_audio(.refclk(clk_br), .rst(rst_pllaud), .outclk_0(clk_audio), .locked(aud_locked));
