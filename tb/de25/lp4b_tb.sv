@@ -29,7 +29,10 @@
 //      traffic again. 5b: the memory port stops answering and the bridge's watchdog answers in its place
 //   6  the EMIF reports a failure: fail, not ready, nothing hangs
 //   F  (TMO below 20: the calibration never comes) fail rises at the timeout and every master is still answered
-// +var=N moves the seeds and the first reboot's instant. The verdict is the last line: PASS or FAIL.
+// +var=N (0..3) moves the seeds and the first reboot's instant. Variants 4 and up are cases of their own:
+//   4  de25_vbuf_route alone (a second instance, simple A and B models): 64 words owed to B, b_ok low 17 cycles,
+//      then high: the 64 words are zeros, a read held through it is A's, owed returns to 0, then B serves again
+// The verdict is the last line: PASS or FAIL.
 `timescale 1ns/1ps
 module lp4b_tb;
 parameter TMO = 28;
@@ -115,6 +118,84 @@ assign en = ready;
 reg [7:0] model [0:131071];
 reg chk_on = 1; reg stop = 0;             // a reset is under way: the masters let go
 integer i, k, n, t0, var_ns = 0, sd = 1;
+
+// ---- variant 4: a second router, driven directly. B holds its answers (u_hold) and loses its queue while u_bok
+// is low, as ddr_axi4 in reset does; u_gen marks B's words by the b_ok episode that answered them.
+reg u_rst = 1, u_bok = 0, u_rd = 0, u_hold = 1; reg [27:0] u_a = 0; reg [7:0] u_bc = 16; integer u_gen = 0;
+wire u_wait, u_rdv, u_ard, u_awr, u_brd; wire [127:0] u_rdata;
+reg u_ardv = 0, u_brdv = 0; reg [127:0] u_ardata = 0, u_brdata = 0;
+function [127:0] bpat(input [27:0] a, input integer g); bpat = {32'hB0B0_0000 + g, 4'hB, a, 64'd0}; endfunction
+de25_vbuf_route route4
+(
+	.clk(clk_axi), .rst(u_rst), .core_fb(1'b1),
+	.s_address(u_a), .s_burstcount(u_bc), .s_waitrequest(u_wait), .s_readdata(u_rdata), .s_readdatavalid(u_rdv),
+	.s_read(u_rd), .s_write(1'b0),
+	.a_waitrequest(1'b0), .a_readdata(u_ardata), .a_readdatavalid(u_ardv), .a_read(u_ard), .a_write(u_awr),
+	.b_ok(u_bok), .b_waitrequest(1'b0), .b_readdata(u_brdata), .b_readdatavalid(u_brdv), .b_read(u_brd)
+);
+reg [27:0] uq_a [0:1][0:7]; reg [7:0] uq_n [0:1][0:7]; integer uq_w [0:1], uq_r [0:1], uq_i [0:1];
+initial begin uq_w[0] = 0; uq_r[0] = 0; uq_i[0] = 0; uq_w[1] = 0; uq_r[1] = 0; uq_i[1] = 0; end
+always @(posedge clk_axi) begin
+	u_ardv <= 0; u_brdv <= 0;
+	if (u_ard) begin uq_a[0][uq_w[0] & 7] <= u_a; uq_n[0][uq_w[0] & 7] <= u_bc; uq_w[0] <= uq_w[0] + 1; end
+	if (uq_r[0] != uq_w[0]) begin
+		u_ardv <= 1; u_ardata <= apat(uq_a[0][uq_r[0] & 7] + uq_i[0]);
+		if (uq_i[0] + 1 == uq_n[0][uq_r[0] & 7]) begin uq_i[0] <= 0; uq_r[0] <= uq_r[0] + 1; end else uq_i[0] <= uq_i[0] + 1;
+	end
+	if (!u_bok) begin uq_w[1] <= 0; uq_r[1] <= 0; uq_i[1] <= 0; end
+	else begin
+		if (u_brd) begin uq_a[1][uq_w[1] & 7] <= u_a; uq_n[1][uq_w[1] & 7] <= u_bc; uq_w[1] <= uq_w[1] + 1; end
+		if (!u_hold && uq_r[1] != uq_w[1]) begin
+			u_brdv <= 1; u_brdata <= bpat(uq_a[1][uq_r[1] & 7] + uq_i[1], u_gen);
+			if (uq_i[1] + 1 == uq_n[1][uq_r[1] & 7]) begin uq_i[1] <= 0; uq_r[1] <= uq_r[1] + 1; end else uq_i[1] <= uq_i[1] + 1;
+		end
+	end
+end
+reg [127:0] u_got [0:255]; integer u_n = 0;
+always @(posedge clk_axi) if (u_rdv && u_n < 256) begin u_got[u_n] <= u_rdata; u_n <= u_n + 1; end
+task u_read(input [27:0] a, input [7:0] n);
+	begin
+		@(posedge clk_axi); #1 u_a = a; u_bc = n; u_rd = 1;
+		@(posedge clk_axi); while (u_wait) @(posedge clk_axi);
+		#1 u_rd = 0;
+	end
+endtask
+task u_words(input integer upto);
+	integer w;
+	begin
+		w = 0;
+		while (u_n < upto && w < 4000) begin @(posedge clk_axi); w = w + 1; end
+		if (u_n < upto) begin errors = errors + 1; $display("4 the scaler waits: %0d of %0d words, owed %0d", u_n, upto, route4.owed); end
+	end
+endtask
+task route_unit;
+	begin
+		repeat (3) @(posedge clk_axi); #1 u_rst = 0; u_bok = 1;
+		repeat (4) @(posedge clk_axi);
+		for (k = 0; k < 4; k = k + 1) u_read(28'h100 + k * 16, 16);
+		@(posedge clk_axi);
+		if (route4.owed != 64 || !route4.side || u_n != 0) begin errors = errors + 1; $display("4 setup: owed %0d side %b words %0d", route4.owed, route4.side, u_n); end
+		// B's reset: its 64 answers are lost; b_ok is back after 17 cycles, B answering what it is asked from now on
+		#1 u_bok = 0; repeat (17) @(posedge clk_axi); #1 u_bok = 1; u_gen = 1; u_hold = 0;
+		u_read(28'h200, 16);      // presented at once: held until nothing is owed, then A's (B not re-armed)
+		u_words(80);
+		for (k = 0; k < 64 && k < u_n; k = k + 1)
+			if (u_got[k] !== 128'd0) begin errors = errors + 1; if (errors < 12) $display("4 owed word %0d: %h, expected 0", k, u_got[k]); end
+		for (k = 64; k < 80 && k < u_n; k = k + 1)
+			if (u_got[k] !== apat(28'h200 + k - 64)) begin errors = errors + 1; if (errors < 12) $display("4 held read word %0d: %h, expected A's", k - 64, u_got[k]); end
+		repeat (8) @(posedge clk_axi);
+		if (route4.owed != 0 || u_n != 80) begin errors = errors + 1; $display("4 after the drop: owed %0d, words %0d (80)", route4.owed, u_n); end
+		// a fresh read, from a cycle with no read held: B's again, this episode's data
+		u_read(28'h300, 16); u_words(96);
+		for (k = 80; k < 96 && k < u_n; k = k + 1)
+			if (u_got[k] !== bpat(28'h300 + k - 80, 1)) begin errors = errors + 1; if (errors < 12) $display("4 fresh B word %0d: %h", k - 80, u_got[k]); end
+		repeat (8) @(posedge clk_axi);
+		$display("4 router alone: words %0d, owed %0d, errors %0d", u_n, route4.owed, errors);
+		if (route4.owed != 0 || u_n != 96) errors = errors + 1;
+		if (errors == 0) $display("PASS"); else $display("FAIL");
+		$finish;
+	end
+endtask
 
 task axi_wr(input [29:0] a, input [7:0] len, input [2:0] size, input integer seed, input upd);
 	reg [29:0] ba; integer b, j, lane;
@@ -254,6 +335,7 @@ endtask
 initial begin
 	if ($value$plusargs("var=%d", var_ns)) $display("variant %0d", var_ns);
 	sd = var_ns + 1; i = $urandom(sd); i = $random(sd);
+	if (var_ns == 4) route_unit;
 	for (i = 0; i < 131072; i = i + 1) model[i] = 0;
 	for (i = 0; i < 4096; i = i + 1) dut.emif_b.mem[i] = 256'd0;
 	#95 ninit_done = 0; #200 locked = 1; #100 rst_br = 0;
