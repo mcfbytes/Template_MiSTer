@@ -5188,6 +5188,83 @@ task sv1_serve(input string what, input [31:0] l);
 	end
 endtask
 
+// P1-4: ocram_tb's mount case M6 on the LW route. A save slot's core resets mid-block and asks again (a read of
+// LBA 0, then a WRITE of LBA 7) while its old frame's ack is still up. Behind lw_save_mux it sees neither that ack
+// nor its strobes; the new request crosses once the ack falls and is served by its own LBA (a WRITE by a WACK_S:
+// on this route the HPS takes its bytes from DDR). k is the slot index: 1 (sv1) or 2 (sv2, with TB_W1).
+function sx_ack(input integer k); sx_ack = (k == 1) ? hps_bus[129] : hps_bus[131]; endfunction   // the feeder's
+function sc_ack(input integer k); sc_ack = (k == 1) ? sv1_ack : sv2_ack; endfunction              // the core's
+function integer s_acks(input integer k); s_acks = (k == 1) ? sv1.acks : sv2.acks; endfunction
+function integer s_strobes(input integer k); s_strobes = (k == 1) ? sv1.strobes : sv2.strobes; endfunction
+function integer s_bad(input integer k, input [31:0] l, input integer n);
+	integer m;
+	reg [31:0] v;
+	begin
+		s_bad = 0;
+		for (m = 0; m < n; m = m + 1) begin
+			v = (k == 1) ? {sv1.ram[2*m+1], sv1.ram[2*m]} : {sv2.ram[2*m+1], sv2.ram[2*m]};
+			if (v !== pat(l, m)) s_bad = s_bad + 1;
+		end
+	end
+endfunction
+task save_restart(input integer k);
+	reg [31:0] l;
+	reg [20:0] o;                      // the slot's word block, 0x100 + 0x20k
+	integer    ph, a0, s0, t, ok, nw;
+	string     w;
+	begin
+		nw = (k == 1) ? TB_XFRAME0 : TB_XFRAME1;
+		o  = 21'h100 + 21'h20 * k;
+		for (ph = 0; ph < 2; ph = ph + 1) begin
+			w = $sformatf("P1-4 slot %0d, %s", k, ph ? "a WRITE of LBA 7" : "a read of LBA 0");
+			$display("-- %s raised again under a stale ack waits for the ack's fall", w);
+			ena_up;
+			sec_wr(S_CTRL, (k == 1) ? C_EN1 : C_EN2); settle;
+			check({w, ": bound"}, (k == 1) ? save_dn[9] : save_dn[11], 1);
+			for (t = 0; t < 512; t = t + 1) if (k == 1) sv1.ram[t] = 16'hBEEF; else sv2.ram[t] = 16'hBEEF;
+			if (k == 1) sv1.hold = 0; else sv2.hold = 0;
+			a0 = s_acks(k);
+			l = 32'h5A + ph;
+			if (k == 1) sv1.go(0, l); else sv2.go(0, l);
+			settle; cause_drain(SEC);
+			rd({w, ": the old block's request crossed"}, SEC + o + 21'h4, l);
+			sec_wr(o + 21'h8, l);                                // BEGIN_S[k], then the frame, committed whole
+			frame_data(l, 0, nw);
+			t = 0; while (!sx_ack(k) && t < slow(20000)) begin @(posedge clk_sys); t = t + 1; end
+			check({w, ": the old block's ack rose"}, sx_ack(k), 1);
+			// the core's reset: its request is low across a clk_sys edge, then the restart raises another
+			@(negedge clk_sys); if (k == 1) begin sv1.rd = 0; sv1.wr = 0; end else begin sv2.rd = 0; sv2.wr = 0; end
+			if (k == 1) sv1.go(ph, ph ? 7 : 0); else sv2.go(ph, ph ? 7 : 0);
+			s0 = s_strobes(k); ok = 1;
+			while (sx_ack(k)) begin @(posedge clk_sys); if (sc_ack(k)) ok = 0; end
+			check({w, ": the core sees no ack while the old block plays"}, ok, 1);
+			check({w, ": and no strobe"}, s_strobes(k) - s0, 0);
+			check({w, ": the old block is the one ack the core took before its reset"}, s_acks(k) - a0, 1);
+			t = 0; while (!doorbell && t < slow(5000)) begin @(negedge clk); t = t + 1; end
+			check({w, ": after the fall the new request crosses: a cause"}, doorbell, 1);
+			cause_drain(SEC);
+			rdm({w, ": RSTAT_S: offered, not answered, its direction"}, SEC + o, 32'hC0000003,
+			    ph ? 32'h80000002 : 32'h80000001);
+			rd({w, ": LBA_S: its own LBA"}, SEC + o + 21'h4, ph ? 32'd7 : 32'd0);
+			if (!ph) begin
+				sec_wr(o + 21'h8, 32'd0);
+				frame_data(32'd0, 0, nw);
+			end
+			else sec_wr(o + 21'hC, 32'd7);                     // WACK_S[k]
+			t = 0; while (s_acks(k) - a0 < 2 && t < slow(20000)) begin @(negedge clk_sys); t = t + 1; end
+			if (!ph) begin
+				check({w, ": block 0 plays, two strobes a word"}, s_strobes(k) - s0, 2 * nw);
+				check({w, ": the core holds block 0, not the old block"}, s_bad(k, 32'd0, nw), 0);
+			end
+			else check({w, ": the WACK answers it: no strobe"}, s_strobes(k) - s0, 0);
+			check({w, ": two frames in all"}, s_acks(k) - a0, 2);
+			rd({w, ": REQ idle"}, SEC + S_REQ, 32'd0);
+			sec_wr(S_CTRL, 32'h0); settle;
+			if (doorbell) cause_drain(SEC);
+		end
+	end
+endtask
+
 // T-SEC5: clk_sys edges from slot 1's ack fall to its request's next offer.
 integer rof_n = 0, rof_gap = -1;
 reg     rof_off = 0;
@@ -7149,6 +7226,7 @@ initial begin
 	sec_rec_cases;
 	sec8_cases;
 	sec10_cases;
+	if (TB_SEC) begin save_restart(1); if (TB_W1) save_restart(2); end
 
 	$display("-- save slot EN off: back to hps_io, no doorbell");
 	sec_wr(S_CTRL, C_EN0); settle;
