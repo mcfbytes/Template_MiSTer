@@ -1080,6 +1080,51 @@ check(re.search(r"localparam \[ 15 : 0 \] FIO_BASE = \( FIO_RING = = 32'd13 \) \
       re.search(r"FIO_RING > = 2 & & FIO_RING < = 10 \) \| \| FIO_RING = = 13 \) \) \) begin : g_fio_geometry",
                 ODTXT),
       'hps_ocram_rx: FIO_BASE/FIO_WORDS are not 0x1000 or 0x7000 and 2^FIO_RING under the 2-10-or-13 guard')
+# 3.1.15: a mount block's words, (cnt + 1) << (BLKSZ + 5) at 19 bits, written once in each of ring_rd (mwn), rx
+# (mwn) and blk_req (mwords) with a 6-bit count, and MW_0 the same shift of 1
+print('-- hps_ocram_rx: the block-word formulas, W_TAB and AV_MASK by ring id, the master\'s ring descriptors')
+BW_ = r"\( \{ 13'd0 , CNT \} \+ 19'd1 \) < < \( \{ 1'b0 , BLKSZ \} \+ 4'd5 \) ;"
+for f_, lhs_, cnt_ in (('sys/ocram_ring_rd.sv', r"w =", 'cnt'),
+                       ('sys/hps_ocram_rx.sv', r"wire \[ 18 : 0 \] mwn =", 'k2 ? m_cnt [ 11 : 6 ] : m_cnt [ 5 : 0 ]'),
+                       ('sys/ocram_blk_req.sv', r"mwords =", 'cnt')):
+    t_ = ' '.join(tokens(pp(f_, OCMACS_SEC)))
+    ops_ = re.findall(r"\{ 13'd0 , ([^{}]*?) \}", t_)
+    n_ = re.sub(r"\{ 13'd0 , [^{}]*? \}", "{ 13'd0 , CNT }", t_)
+    check(ops_ == [cnt_] and len(re.findall(r"(?:^| )%s %s" % (lhs_, BW_), n_)) == 1 and
+          len(re.findall(BW_[:-2], n_)) == 1,
+          '%s: the block words are not one %s (cnt + 1) << (BLKSZ + 5) of the 6-bit count %s' % (f_, lhs_, cnt_))
+check(re.search(r"function automatic \[ 10 : 0 \] mwn \( input \[ 5 : 0 \] cnt \) ; reg \[ 18 : 0 \] w ;", ODTXT) and
+      re.search(r"function automatic \[ 18 : 0 \] mwords \( input \[ 5 : 0 \] cnt \) ;", ODTXT),
+      'ocram_ring_rd / ocram_blk_req: the block-word functions are not a 6-bit count into 19 bits')
+check(len(re.findall(r"localparam \[ 18 : 0 \] MW_0 = 19'd1 < < \( \{ 1'b0 , BLKSZ \} \+ 4'd5 \) ;", ODTXT)) == 1,
+      'ocram_ring_rd: MW_0 is not 19\'d1 << (BLKSZ + 5)')
+# the ring ids, the size table and the avail masks, by ring id {3 mount, 2 download, 1 SECTOR, 0 OSD}
+RGID = {'OSD': 0, 'SEC': 1, 'FIO': 2, 'MNT': 3}
+rg_ = re.findall(r"\bRG_(\w+) = 2'd(\d)", ODTXT)
+check(rg_ and all(RGID.get(a_) == int(b_) for a_, b_ in rg_) and {a_ for a_, _ in rg_} == set(RGID),
+      'hps_ocram_rx: the ring ids are not OSD 0, SEC 1, FIO 2, MNT 3 in every declaration: %s' % rg_)
+ORD_ = sorted(RGID, key=RGID.get, reverse=True)
+WT_ = ' , '.join(x + '_WORDS' for x in ORD_)
+check(len(re.findall(r"localparam \[ 63 : 0 \] W_TAB = \{ %s \} ;" % WT_, ODTXT)) == 1 and
+      len(re.findall(r"\bW_TAB = ", ODTXT)) == 1,
+      'ocram_ring_rd: W_TAB is not {MNT_WORDS, FIO_WORDS, SEC_WORDS, OSD_WORDS}')
+# each avail width holds head - tail up to twice the ring's largest size: 2 * words - 1 (the download ring's largest
+# is 8,192, FIO_RING 13)
+WMAX = {'OSD': 2048, 'SEC': 8192, 'FIO': 8192, 'MNT': 1024}
+avm_ = re.findall(r"localparam \[ 63 : 0 \] AV_MASK = \{ 16'h(\w+) , 16'h(\w+) , 16'h(\w+) , 16'h(\w+) \} ;", ODTXT)
+check(len(avm_) == 1 and [int(x, 16) for x in avm_[0]] == [2 * WMAX[x] - 1 for x in ORD_] and
+      len(re.findall(r"\bAV_MASK = ", ODTXT)) == 1,
+      'ocram_ring_rd: AV_MASK is not {16\'h%s} (2 * words - 1, by ring id)'
+      % ', 16\'h'.join('%04X' % (2 * WMAX[x] - 1) for x in ORD_))
+# the master's descriptors {.., log2 words, 0, base / 4} agree with the consumer's bases and sizes
+for d_, w_, b_ in (('C_RING2_OSD', 2048, 0x2000), ('C_RING4_SEC', 8192, 0x7000), ('C_RING0_MNT', 1024, 0x6000)):
+    m_ = re.findall(r"localparam \[ 31 : 0 \] %s = \{ 5'd\d+ , 5'd\d+ , 4'd(\d+) , 4'd0 , 14'h(\w+) \} ;" % d_, OSTXT)
+    check(len(m_) == 1 and 1 << int(m_[0][0]) == w_ and int(m_[0][1], 16) * 4 == b_,
+          'hps_ocram_master: %s is not %d words at 0x%04X' % (d_, w_, b_))
+check(re.search(r"localparam \[ 13 : 0 \] FIO_OFF = \( FIO_RING = = 32'd13 \) \? 14'h1C00 : 14'h0400 ;", OSTXT) and
+      re.search(r"localparam \[ 31 : 0 \] C_RING1_FIO = \{ 5'd5 , 5'd5 , FIO_RING \[ 3 : 0 \] , 4'd0 , FIO_OFF \} ;",
+                OSTXT),
+      'hps_ocram_master: FIO_OFF is not FIO_BASE / 4 (0x7000 or 0x1000), or C_RING1_FIO not 2^FIO_RING words there')
 # the DE25 build (MISTER_DE25): the same files, the mailbox's base 0x0 behind sys/de25/de25_f2h_ocram.sv
 O25TXT = ' '.join(' '.join(tokens(pp(f_, OCMACS + ['MISTER_DE25']))) for f_ in OCFILES)
 O25STXT = ' '.join(' '.join(tokens(pp(f_, OCMACS_SEC + ['MISTER_DE25']))) for f_ in OCFILES)
