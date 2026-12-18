@@ -49,11 +49,11 @@
 #      MISTER_DISABLE_SPI_BLK with no mailbox block tier, with a slot below VDNUM neither on a tier nor named in
 #      MISTER_DISABLE_SPI_BLK_UNUSED, or with a tier slot named in it (spi_blk_off_needs_a_block_tier,
 #      spi_blk_off_slot_without_a_tier, spi_blk_off_unused_slot_on_a_tier), or with a tier slot at or above VDNUM
-#      (spi_blk_off_tier_slot_outside_vdnum); and the OCRAM mount slots with MISTER_OCRAM_BLKSZ (default 2) not
-#      hps_io's BLKSZ, 10 among them (ocram_blksz_differs_from_hps_io), each with its legal neighbours; an OCRAM
-#      SECTOR or mount slot above 9, or VDNUM above 10, with the floor (ocram_slot_outside_0_to_9), each with its
-#      legal neighbour (slot 9, VDNUM 10); and the key tier's: MISTER_LW_KBM without MISTER_LW_PAD
-#      (lw_kbm_needs_MISTER_LW_PAD) or on a core with PS2DIV
+#      (spi_blk_off_tier_slot_outside_vdnum); and the OCRAM block tiers (the SECTOR tier alone, or with the mount
+#      slots) with MISTER_OCRAM_BLKSZ (default 2) not hps_io's BLKSZ, 10 among them (ocram_blksz_differs_from_hps_io),
+#      each with its legal neighbours; an OCRAM SECTOR or mount slot above 9, or VDNUM above 10, with the floor
+#      (ocram_slot_outside_0_to_9), each with its legal neighbour (slot 9, VDNUM 10); and the key tier's:
+#      MISTER_LW_KBM without MISTER_LW_PAD (lw_kbm_needs_MISTER_LW_PAD) or on a core with PS2DIV
 #      (lw_kbm_on_a_PS2DIV_core), MISTER_DISABLE_SPI_KBM without MISTER_LW_KBM (spi_kbm_off_needs_MISTER_LW_KBM);
 #      and tier 3's: MISTER_OCRAM_EVT without MISTER_LW, beside MISTER_LW_EVT or without the floor
 #      (ocram_evt_needs_MISTER_LW, evt_on_two_tiers, ocram_evt_needs_MISTER_OCRAM), MISTER_OCRAM_LANE without the
@@ -990,7 +990,8 @@ ok|-|the mount slots with MISTER_OCRAM_BLKSZ 3 and hps_io's BLKSZ 3|-DMISTER_LW 
 bad|ocram_blksz_differs_from_hps_io|the mount slots with MISTER_OCRAM_BLKSZ 10 (2 in its low three bits) and hps_io's BLKSZ 2|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT0_SLOT=2 -DMISTER_OCRAM_MOUNT1_SLOT=3 -DMISTER_OCRAM_BLKSZ=10
 ok|-|the mount slots with MISTER_OCRAM_BLKSZ 2 named and hps_io's BLKSZ 2|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT0_SLOT=2 -DMISTER_OCRAM_MOUNT1_SLOT=3 -DMISTER_OCRAM_BLKSZ=2
 ok|-|the mount slots with MISTER_DISABLE_SPI_BLK at BLKSZ 3, VDNUM 4, slot 0 named unused|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT0_SLOT=2 -DMISTER_OCRAM_MOUNT1_SLOT=3 -DMISTER_OCRAM_BLKSZ=3 -DXO_BLKSZ=3 -DXO_VD=4 -DMISTER_DISABLE_SPI_BLK -DMISTER_DISABLE_SPI_BLK_UNUSED=1
-ok|-|MISTER_OCRAM_BLKSZ 3 and hps_io's BLKSZ 2 with the SECTOR tier alone (no mount slot)|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_BLKSZ=3
+bad|ocram_blksz_differs_from_hps_io|MISTER_OCRAM_BLKSZ 3 and hps_io's BLKSZ 2 with the SECTOR tier alone (no mount slot)|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_BLKSZ=3
+ok|-|MISTER_OCRAM_BLKSZ 3 and hps_io's BLKSZ 3 with the SECTOR tier alone|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_BLKSZ=3 -DXO_BLKSZ=3
 bad|ocram_slot_outside_0_to_9|a SECTOR slot of 10|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=10
 ok|-|a SECTOR slot of 9|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=9
 bad|ocram_slot_outside_0_to_9|a mount slot of 12|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT1_SLOT=12

@@ -407,8 +407,7 @@ ocram_mount_needs_MISTER_OCRAM_SECTOR_SLOT ocram_mount0_guard();
 ocram_mount_needs_MISTER_OCRAM_SECTOR_SLOT ocram_mount1_guard();
 `endif
 `endif
-// LW_OCRAM_MNT_HPS: the OCRAM mount slots are built (either mount macro, with MISTER_OCRAM). Their block length is
-// MISTER_OCRAM_BLKSZ's (ocram_cfg.vh, default 2), so it must be this instance's BLKSZ, or the build stops here.
+// LW_OCRAM_MNT_HPS: the OCRAM mount slots are built (either mount macro, with MISTER_OCRAM).
 `ifdef MISTER_OCRAM
 `ifdef MISTER_OCRAM_MOUNT0_SLOT
 `define LW_OCRAM_MNT_HPS
@@ -419,7 +418,25 @@ ocram_mount_needs_MISTER_OCRAM_SECTOR_SLOT ocram_mount1_guard();
 `endif
 `endif
 `endif
-`ifdef LW_OCRAM_MNT_HPS
+// LW_OCRAM_BLK_HPS: an OCRAM block tier is built (the SECTOR tier or a mount slot, with MISTER_OCRAM). Its block
+// length is MISTER_OCRAM_BLKSZ's (ocram_cfg.vh, default 2; the SECTOR tier declares it in C_K[1]), so it must be this
+// instance's BLKSZ, or the build stops here.
+`ifdef MISTER_OCRAM
+`ifdef MISTER_OCRAM_SECTOR_SLOT
+`define LW_OCRAM_BLK_HPS
+`endif
+`ifdef MISTER_OCRAM_MOUNT0_SLOT
+`ifndef LW_OCRAM_BLK_HPS
+`define LW_OCRAM_BLK_HPS
+`endif
+`endif
+`ifdef MISTER_OCRAM_MOUNT1_SLOT
+`ifndef LW_OCRAM_BLK_HPS
+`define LW_OCRAM_BLK_HPS
+`endif
+`endif
+`endif
+`ifdef LW_OCRAM_BLK_HPS
 generate
 	if (OCRAM_BLKSZ_DECL != BLKSZ) begin : ocram_blksz
 		ocram_blksz_differs_from_hps_io guard();
@@ -1341,6 +1358,9 @@ endmodule
 `endif
 `ifdef LW_UIO_FLAGS_X
 `undef LW_UIO_FLAGS_X
+`endif
+`ifdef LW_OCRAM_BLK_HPS
+`undef LW_OCRAM_BLK_HPS
 `endif
 
 //////////////////////////////////////////////////////////////////////////////////
