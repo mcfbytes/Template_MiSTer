@@ -20,18 +20,20 @@
 
 // The reference domain toggles a flag every 2^lg of its cycles; clk counts its own cycles between the toggles.
 // ppb = (n - 2^lg) x 1e9 / 2^lg, floored; each gate is exact to +-1 clk cycle (the synchroniser's).
+// hold (the reference reconfigured or unlocked) clears valid and the run of good gates, as an lg change does.
 module de25_fcount
 (
 	input  wire        clk,
 	input  wire        rst,
 	input  wire        ref_clk,      // free-running, no reset
 	input  wire  [4:0] lg,           // gate log2, 10-28, in clk's domain; quasi-static
+	input  wire        hold,         // clk's domain: the reference is being reconfigured or is unlocked
 	output reg  [15:0] seq   = 16'd0,   // gates ended since reset; counts once the rest is updated
 	output reg  [31:0] n_clk = 32'd0,   // clk cycles in the last gate
 	output reg  [31:0] diff  = 32'd0,   // n_clk - 2^lg, signed
 	output reg  [31:0] ppb   = 32'd0,   // signed
 	output reg  [4:0]  lg_m  = 5'd0,    // lg of the last gate
-	output reg         valid = 1'b0,    // the last gate was whole and at lg_m
+	output reg         valid = 1'b0,    // the last gate was whole, at lg_m and clear of hold
 	output reg         alive = 1'b0     // a gate ended within 2^(lg+1) + 2^lg clk cycles
 );
 
@@ -75,12 +77,13 @@ always @(posedge clk) begin
 			if (lg == lg_p && good != 2'd3) good <= good + 2'd1;
 			n_clk <= nc; lg_m <= lg_p;
 			d0 <= $signed(nc - (32'd1 << lg_p));
-			valid <= lg == lg_p && good >= 2'd2;   // the first gate after a change, and the one before, are partial
+			valid <= lg == lg_p && good >= 2'd2;   // the two gates after an lg change or a hold are partial
 			pv[0] <= 1'b1;
 		end
 		else begin
 			if ({1'b0, idle} >= lim) alive <= 1'b0; else idle <= idle + 32'd1;
 		end
+		if (hold) begin good <= 0; valid <= 1'b0; end   // no gate ending during a hold, or spanning one, is valid
 		if (pv[0]) begin diff <= d0; pr <= d0 * 64'sd1000000000; end
 		if (pv[1]) begin ppb <= pr >>> lg_m; seq <= seq + 16'd1; end
 	end

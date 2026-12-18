@@ -111,8 +111,8 @@ generate if (SI != 0) begin : g_si
 	(
 		.clk(clk), .rst(rst), .scl_pin(scl_pin), .sda_pin(sda_pin), .scl_oe(scl_oe), .sda_oe(sda_oe),
 		.rword(rword[5:0]), .rdata(h_rdata), .wr(wr && wword[9:6] == 4'd1), .wword(wword[5:0]), .wdata(wdata),
-		.be(be), .ref_clk(clk_pix), .locks(locks), .goal_v(run), .goal_i(g_i), .goal_r(g_r), .present(si_present),
-		.usable(si_usable), .at_goal(si_at), .is_off(si_off)
+		.be(be), .ref_clk(clk_pix), .ref_hold(seq_busy | ~pix_s), .locks(locks), .goal_v(run), .goal_i(g_i),
+		.goal_r(g_r), .present(si_present), .usable(si_usable), .at_goal(si_at), .is_off(si_off)
 	);
 end else begin : g_nosi
 	assign {v_locked, g_i, g_r, si_present, si_usable, si_at, si_off, scl_oe, sda_oe} = 0;

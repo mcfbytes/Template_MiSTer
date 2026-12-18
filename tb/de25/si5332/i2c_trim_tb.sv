@@ -28,8 +28,8 @@ wire [31:0] rdata;
 de25_i2c_host #(.CLK_HZ(CLK_HZ), .ID_CY(CLK_HZ / 1000), .TRIM(1), .FLIP_CY(FLIP_CY)) dut
 (
 	.clk(clk), .rst(rst), .scl_pin(scl), .sda_pin(sda), .scl_oe(scl_oe), .sda_oe(sda_oe),
-	.rword(rword), .rdata(rdata), .wr(wr), .wword(wword), .wdata(wdata), .be(be), .ref_clk(ref_clk), .locks(locks),
-	.goal_v(1'b0), .goal_i(15'd0), .goal_r(15'd0), .present(), .usable(), .at_goal(), .is_off()
+	.rword(rword), .rdata(rdata), .wr(wr), .wword(wword), .wdata(wdata), .be(be), .ref_clk(ref_clk), .ref_hold(1'b0),
+	.locks(locks), .goal_v(1'b0), .goal_i(15'd0), .goal_r(15'd0), .present(), .usable(), .at_goal(), .is_off()
 );
 assign scl = scl_oe ? 1'b0 : 1'bz;
 assign sda = sda_oe ? 1'b0 : 1'bz;

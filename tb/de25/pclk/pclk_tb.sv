@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // de25_pclk: 0x20 frames into pll_pix (iopll_avl_model) and vsync_adjust=2 through the Si5332 model, frames scaled
-// to 3.4 ms and the bus 5x faster. Scenarios (tb/de25/pclk.sh): A, TOGGLE, ABSENT (no chip on the bus), OFF.
+// to 3.4 ms and the bus 5x faster. Scenarios (tb/de25/pclk.sh): A, TOGGLE, ABSENT (no chip on the bus), OFF, and HOLD
+// (de25_fcount across a pll_pix mode change and a pix_locked drop; its monitor below runs in every scenario). HOLD and
+// the fcount monitor are written, not yet run.
 `timescale 1ns/1ps
 module pclk_tb;
 localparam integer HZ = 10_000_000;          // de25_i2c_host's CLK_HZ: its bus 5x faster on the 50 MHz clk
@@ -31,6 +33,8 @@ reg [31:0] wdata = 0;
 reg        wr = 0;
 wire [31:0] rdata;
 wire [8:0] aa; wire ar, aw; wire [7:0] awd, ard; wire lk;
+reg        drop = 1'b0;                      // HOLD: pix_locked forced low, the model's own lock untouched
+wire       lk_pin = lk & ~drop;
 wire       lowlat, rewalk, led;
 reg        i_clk = 0, clk_pix = 0;
 reg  [15:0] lltune = 0;
@@ -40,12 +44,16 @@ de25_pclk #(.CLK_HZ(HZ), .ID_CY(HZ / 1000), .FLIP_CY(HZ / 1000), .LOCK_WAIT(500)
 	.clk(clk), .rst(rst), .f_v(f_v), .f_m(f_m), .f_n(f_n), .f_c(f_c), .f_adj(f_adj),
 	.rword(rword), .rdata(rdata), .wr(wr), .wword(wword), .wdata(wdata), .be(4'hF),
 	.core_avl_address(aa), .core_avl_read(ar), .core_avl_write(aw), .core_avl_writedata(awd), .core_avl_readdata(ard),
-	.pix_locked(lk), .clk_pix(clk_pix), .locks({3{lk}}), .i_clk(i_clk), .lltune(lltune),
+	.pix_locked(lk_pin), .clk_pix(clk_pix), .locks({3{lk_pin}}), .i_clk(i_clk), .lltune(lltune),
 	.scl_pin(scl), .sda_pin(sda), .scl_oe(scl_oe), .sda_oe(sda_oe), .lowlat(lowlat), .rewalk(rewalk), .led_locked(led)
 );
 iopll_avl_model pll(.clk(clk), .address(aa), .read(ar), .write(aw), .writedata(awd), .readdata(ard), .locked(lk),
                     .no_lock(1'b0), .rd_fault(1'b0));
+`ifdef SC_HOLD
+always #100 if (lk_pin) clk_pix = ~clk_pix;   // pll_pix's outclk stops while it is unlocked
+`else
 always #100 clk_pix = ~clk_pix;
+`endif
 
 // the core's video: i_clk at 2 MHz x (1 + PPM_IN), 100 x 68 = 6800 clocks a frame; ascal's i_vss is the active
 // window's level (lines 4-63), as its o_vss is the output's (88 % of the frame)
@@ -94,6 +102,27 @@ begin
 end
 endtask
 task frames(input integer k); integer n0; begin n0 = n_ofr; wait (n_ofr >= n0 + k); end endtask
+
+// de25_fcount, de25_i2c_host's MSTAT: a gate is dirty if a hold (seq_busy or pix_s low, its ref_hold) or an lg change
+// touches its window, toggle to toggle inclusive; valid must be exactly "this gate and the one before are clean"
+`define FC dut.g_si.i2c_host.g_v3.fcount
+wire       f_hold = dut.seq_busy | ~dut.pix_s;
+wire       f_tog  = `FC.tg_s != `FC.tg_d;
+reg        f_dirty = 1'b1, f_gd = 1'b0, f_chk = 1'b0;   // from reset the first gate has no clean start
+integer    f_clean = 0, n_fgate = 0, n_fdirty = 0, n_fbad = 0;
+always @(posedge clk) if (rst) begin f_dirty <= 1'b1; f_chk <= 1'b0; f_clean = 0; end else begin
+	f_chk <= f_tog;
+	if (f_tog) begin f_gd <= f_dirty | f_hold | `FC.lg != `FC.lg_p; f_dirty <= f_hold; end
+	else if (f_hold || `FC.lg != `FC.lg_p) f_dirty <= 1'b1;
+	if (f_chk) begin   // the gate that ended last cycle: valid is out, seq follows next cycle
+		f_clean = f_gd ? 0 : f_clean + 1; n_fgate = n_fgate + 1; if (f_gd) n_fdirty = n_fdirty + 1;
+		if (`FC.valid != (f_clean >= 2)) begin
+			n_fbad = n_fbad + 1;
+			$display("  FAIL fcount: gate %0d valid %0d, %0s, %0d clean in a row (at %0t)", n_fgate, `FC.valid,
+			         f_gd ? "its window touches a hold" : "clean", f_clean, $time);
+		end
+	end
+end
 
 // STARTs on the bus
 integer n_start = 0;
@@ -145,6 +174,19 @@ endtask
 
 integer took, took2;
 real per;
+// HOLD: the hold is over, then two clean gates and MSTAT is valid again, the count whole (10240 +- 2 clk)
+task settled(input string what);
+	integer t, c0;
+begin
+	t = 0; while (f_hold && t < 200000) begin @(posedge clk); t = t + 1; end
+	check(!f_hold, $sformatf("%0s: the hold ends", what));
+	c0 = n_fgate; t = 0;
+	while (!(f_clean >= 2 && n_fgate >= c0 + 3) && t < 100000) begin @(posedge clk); t = t + 1; end
+	repeat (4) @(posedge clk); rd(10'd64 + 10'd33, v); rd(10'd64 + 10'd34, x);
+	check(v[22] && v[20:16] == 10 && v[15:0] == `FC.seq && x >= 10238 && x <= 10242,
+	      $sformatf("%0s: valid again after the gate across it and two clean ones: MSTAT 0x%h, MCOUNT %0d", what, v, x));
+end
+endtask
 initial begin
 	repeat (20) @(posedge clk); rst = 0;
 	#(25_000_000);   // the identity and plan latches (5x the bus), the shadow copy
@@ -209,6 +251,19 @@ initial begin
 	check(st[5] && !st[3] && st[18:16] == 1, $sformatf("after OFF a vsync_adjust=2 frame falls back: STATUS 0x%h", st));
 	took = n_start; #(20_000_000); check(n_start == took, "no START after OFF");
 	model_clean;
+ `elsif SC_HOLD
+	frame(297, 5, 20, 0); seq_idle;
+	wr32(10'd64 + 10'd32, 32'd10);   // MLG 10: 1024 clk_pix cycles (204.8 us) a gate, 10240 clk
+	settled("lg 10");
+	frame(297, 5, 40, 0); repeat (8) @(posedge clk); rd(10'd64 + 10'd33, v);
+	check(f_hold && !v[22], $sformatf("mode change: MSTAT not valid while pll_pix is reconfigured: 0x%h", v));
+	seq_idle; settled("after the mode change");
+	drop = 1'b1; #(30_000); rd(10'd64 + 10'd33, v);
+	check(f_hold && !v[22], $sformatf("pix_locked low: MSTAT not valid: 0x%h", v));
+	drop = 1'b0; settled("after the pix_locked drop");
+	frame(297, 5, 20, 0); seq_idle; settled("back at 148.5");
+	check(n_fdirty >= 3 && n_fbad == 0, $sformatf("fcount: %0d gates, %0d touching a hold or lg change, %0d wrong", n_fgate,
+	      n_fdirty, n_fbad));
  `endif
 `endif
 	if (fails == 0) $display("PASS pclk_tb: %0d checks", checks);

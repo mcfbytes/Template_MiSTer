@@ -12,7 +12,7 @@ if [ -z "${DE25_TB_INNER:-}" ] && ! command -v iverilog >/dev/null; then
 fi
 mkdir -p "$O"
 fail=0
-for b in ${*:-pll_seq vadj vadj_SLOW pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF}; do
+for b in ${*:-pll_seq vadj vadj_SLOW pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF pclk_HOLD}; do
 	tb=${b%%_*}_tb; sc=${b#*_}; [ "$sc" = "$b" ] && sc=NONE
 	case $tb in
 		vadj_tb) src="tb/de25/pclk/vadj_tb.sv sys/de25/de25_vadj.sv";;

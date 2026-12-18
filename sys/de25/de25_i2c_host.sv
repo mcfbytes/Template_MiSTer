@@ -50,6 +50,7 @@ module de25_i2c_host #(
 	input  wire [31:0] wdata,
 	input  wire  [3:0] be,
 	input  wire        ref_clk,          // de25_fcount's reference: BF23 in the probe, clk_hdmi in the framework
+	input  wire        ref_hold,         // clk's domain: ref_clk is being reconfigured or is unlocked (fcount's hold)
 	input  wire  [2:0] locks,            // v3: pll_pix, pll_audio, pll_ddr locked; asynchronous
 	input  wire        goal_v,           // HOST = 0: step toward goal_i/goal_r, else toward nominal
 	input  wire [14:0] goal_i,
@@ -522,8 +523,8 @@ wire        m_valid, m_alive;
 wire  [2:0] lk_s;
 reg   [2:0] lk_seen = 3'd0, lk_lost = 3'd0;
 generate if (TRIM != 0) begin : g_v3
-	de25_fcount fcount(.clk(clk), .rst(rst), .ref_clk(ref_clk), .lg(m_lg), .seq(m_seq), .n_clk(m_n), .diff(m_diff),
-	                   .ppb(m_ppb), .lg_m(m_lgm), .valid(m_valid), .alive(m_alive));
+	de25_fcount fcount(.clk(clk), .rst(rst), .ref_clk(ref_clk), .lg(m_lg), .hold(ref_hold), .seq(m_seq), .n_clk(m_n),
+	                   .diff(m_diff), .ppb(m_ppb), .lg_m(m_lgm), .valid(m_valid), .alive(m_alive));
 	lw_sync #(.W(3)) lk_sync(.clk(clk), .d(locks), .q(lk_s));
 	always @(posedge clk) begin   // lost: low after it was seen high, until cleared (TGO bit 8) or reset
 		if (rst) begin lk_seen <= 3'd0; lk_lost <= 3'd0; end
