@@ -12,6 +12,8 @@
 // 100 kHz / I2C_HZ (the master's nominal rate; at 100 kHz they are the table's own): tHD;STA 4.0 us, tSU;STA 4.7,
 // tSU;STO 4.0, tLOW 4.7, tHIGH 4.0, tBUF 4.7 and an SCL period of 10 us. It prints the first violation of each as
 // "FAIL i2c timing: <param> <measured>" and counts all of them in terr. The benches run 2 MHz (hdmi_tb, top_tb).
+// A bench sets tmon_off while the master is in reset: a transaction its reset cuts is no timing, and no interval
+// spans the reset (every time is forgotten when tmon_off falls).
 `timescale 1ns/1ps
 module adv7513_model #(parameter [6:0] ADDR = 7'h39, parameter integer I2C_HZ = 2_000_000)
 (
@@ -112,6 +114,7 @@ localparam real TS = 100_000.0 / I2C_HZ;   // ns of this bus per ns of a 100 kHz
 integer    terr = 0;
 reg  [6:0] tseen = 7'd0;   // a violation of that parameter has been printed
 realtime   t_sclr = -1, t_sclf = -1, t_sta = -1, t_sto = -1, t_per = -1;
+reg        tmon_off = 1'b0;
 task automatic tmin(input integer k, input string what, input realtime got, input realtime min_ns); begin
 	if (got < min_ns * TS) begin
 		if (!tseen[k]) $display("FAIL i2c timing: %0s %0.3f ns, below %0.3f ns (%0.1f us at 100 kHz) at %0t", what, got,
@@ -121,21 +124,22 @@ task automatic tmin(input integer k, input string what, input realtime got, inpu
 	end
 end endtask
 generate if (ADDR == 7'h39) begin : tmon
-always @(negedge sda) if (scl === 1'b1) begin   // START or repeated START
+always @(negedge tmon_off) begin t_sclr = -1; t_sclf = -1; t_sta = -1; t_sto = -1; t_per = -1; end
+always @(negedge sda) if (scl === 1'b1 && !tmon_off) begin   // START or repeated START
 	if (t_sclr >= 0) tmin(1, "tSU;STA", $realtime - t_sclr, 4700.0);
 	if (t_sto >= 0 && t_sto > t_sclr) tmin(5, "tBUF", $realtime - t_sto, 4700.0);
 	t_sta = $realtime;
 end
-always @(posedge sda) if (scl === 1'b1) begin   // STOP
+always @(posedge sda) if (scl === 1'b1 && !tmon_off) begin   // STOP
 	if (t_sclr >= 0) tmin(2, "tSU;STO", $realtime - t_sclr, 4000.0);
 	t_sto = $realtime;
 end
-always @(posedge scl) if ($time > 0) begin
+always @(posedge scl) if ($time > 0 && !tmon_off) begin
 	if (t_sclf >= 0) tmin(3, "tLOW", $realtime - t_sclf, 4700.0);
 	if (t_per >= 0) tmin(6, "SCL period", $realtime - t_per, 10000.0);
 	t_sclr = $realtime; t_per = $realtime;
 end
-always @(negedge scl) if ($time > 0) begin
+always @(negedge scl) if ($time > 0 && !tmon_off) begin
 	if (t_sclr >= 0) tmin(4, "tHIGH", $realtime - t_sclr, 4000.0);
 	if (t_sta >= 0) tmin(0, "tHD;STA", $realtime - t_sta, 4000.0);
 	t_sclf = $realtime; t_sta = -1;

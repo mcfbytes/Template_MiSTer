@@ -181,6 +181,8 @@ wire adv_int_n;
 pullup(adv_int_n);
 adv7513_model #(.I2C_HZ(2_000_000)) adv(.scl(hdmi_scl), .sda(hdmi_sda), .int_n(adv_int_n));   // hdmi_out's rate below
 initial begin adv.regs[8'h42] = 8'h60; adv.regs[8'h3E] = 8'h40; adv.regs[8'h9E] = 8'h10; end
+// hdmi_out's reset (rst_aud) cuts a walk at the warm reboots: the model's timing monitor skips the cut
+always @* adv.tmon_off = dut.sys_top.rst_aud !== 1'b0;
 `endif
 `endif
 
