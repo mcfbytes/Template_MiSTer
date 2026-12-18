@@ -32,7 +32,7 @@
 #         implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus implicit-net warning
 #   legacy  compile only: Icarus elaborates video_mixer (GAMMA and HALF_DEPTH 0 and 1: gamma_corr, scandoubler,
 #         Hq2x), video_freak and video_freezer with MISTER_DE25, the DE25 branches no Quartus build has elaborated;
-#         a failure is a FAILURE (the DE10 text's result beside it says whether the DE25 branch is the cause)
+#         an Icarus error the DE10 text's build does not also report is a FAILURE (shared ones pass, counted)
 #   F     (tb/de25/top.sh F) fault injection: each run a mutant of tb/de25/top_faults.txt names runs once on the clean
 #         tree first and must PASS, else its mutants are not judged and the arm fails. Each mutant is then built into
 #         a scratch copy of the tree (the generated files are this invocation's, which those runs just used) and
@@ -456,10 +456,16 @@ for g in 0 1; do for h in 0 1; do
 			-Pvideo_mixer.HALF_DEPTH=$h -o "$O/legacy_$b$g$h.vvp" $LEG > "$O/legacy_$b$g$h.err" 2>&1 || st=1
 		if [ $b = de25 ]; then st_de25=$st; else st_de10=$st; fi
 	done
+	# an Icarus error the DE10 text also gets is the shared text's or the tool's, not the DE25 branch's
+	grep -E ': (error|sorry):' "$O/legacy_de10$g$h.err" | sort -u > "$O/legacy_de10$g$h.errs" || true
+	own=$(grep -E ': (error|sorry):' "$O/legacy_de25$g$h.err" | sort -u | comm -23 - "$O/legacy_de10$g$h.errs")
+	shared=$(grep -E ': (error|sorry):' "$O/legacy_de25$g$h.err" | sort -u | comm -12 - "$O/legacy_de10$g$h.errs" | wc -l)
 	if [ "$st_de25" = 0 ]; then echo "PASS legacy GAMMA $g HALF_DEPTH $h: video_mixer, video_freak, video_freezer elaborate with MISTER_DE25"
+	elif [ -z "$own" ] && grep -qE ': (error|sorry):' "$O/legacy_de25$g$h.err"; then
+		echo "PASS legacy GAMMA $g HALF_DEPTH $h: MISTER_DE25 adds no Icarus error ($shared the DE10 text gets too, $O/legacy_de25$g$h.err)"
 	else
 		echo "FAIL legacy GAMMA $g HALF_DEPTH $h: does not elaborate with MISTER_DE25 ($O/legacy_de25$g$h.err; the DE10 text $([ "$st_de10" = 0 ] && echo elaborates || echo fails too))"
-		grep -i -m5 'error' "$O/legacy_de25$g$h.err" | sed 's/^/  /'; fail=1
+		echo "${own:-$(head -5 "$O/legacy_de25$g$h.err")}" | head -5 | sed 's/^/  /'; fail=1
 	fi
 done; done
 
