@@ -94,11 +94,11 @@ always @(posedge clk) begin
 		M_ANS: if (done_v) begin
 			// accepted: the ack is up and the words follow; else it is over for this record
 			if (done_c == A_ACCEPT) ms <= M_TOK;
-			else begin w_done_q[slot == 2'd2] <= 1'b1; ms <= M_IDLE; end
+			else begin w_done_q[slot == 2'd2] <= ~land[slot == 2'd2]; ms <= M_IDLE; end
 		end
 		M_TOK: if (!fwd_busy) ms <= M_WD;         // x_go launches the token
 		M_WD: if (done_v) begin
-			if (m_end) begin w_done_q[slot == 2'd2] <= 1'b1; ms <= M_IDLE; end   // ack down
+			if (m_end) begin w_done_q[slot == 2'd2] <= ~land[slot == 2'd2]; ms <= M_IDLE; end   // ack down
 			else if (evt_stop) begin m_end <= 1'b1; ms <= M_TOK; end
 			else ms <= M_WH;
 		end
