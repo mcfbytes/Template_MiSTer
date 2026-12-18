@@ -418,7 +418,7 @@ ocram() {
         [ $t = hps_ocram_fplay ] && { case $vn in fio|fioall) fl=hps_ocram_rx;; *) continue;; esac; }
         [ $t = hps_ocram_rx ] && case $vn in sec) G="-GOSD_EN=0 -GSEC_EN=1";; both) G="-GSEC_EN=1";;
           fio) G="-GOSD_EN=0 -GFIO_EN=1";; fioall) G="-GSEC_EN=1 -GFIO_EN=1";; mnt) G="-GOSD_EN=0 -GSEC_EN=1 -GMNT_EN=2'b11";; esac
-        if ! verilator --lint-only -Wall $VF $G --top-module $t -Isys "sys/$fl.sv" $OCMF $OCRF sys/lw_cdc.sv \
+        if ! verilator --lint-only --quiet-stats -Wall $VF $G --top-module $t -Isys "sys/$fl.sv" $OCMF $OCRF sys/lw_cdc.sv \
              sys/lw_lane.sv > "$O/ocramV_${t}_$vn.log" 2>&1 || [ -s "$O/ocramV_${t}_$vn.log" ]; then
           vok=0; echo "FAIL verilator: $t ($vn)" >> "$1"; head -20 "$O/ocramV_${t}_$vn.log" | sed 's/^/   /' >> "$1"
         fi
@@ -449,7 +449,7 @@ kbmk() {
   fi
   echo "-- verilator --lint-only -Wall on lw_pad.sv with MISTER_LW_KBM, which must be silent" >> "$1"
   if command -v verilator >/dev/null 2>&1; then
-    if ! verilator --lint-only -Wall -DMISTER_LW -DMISTER_LW_PAD -DMISTER_LW_KBM --top-module lw_pad -Isys \
+    if ! verilator --lint-only --quiet-stats -Wall -DMISTER_LW -DMISTER_LW_PAD -DMISTER_LW_KBM --top-module lw_pad -Isys \
          sys/lw_pad.sv sys/lw_cdc.sv > "$O/kbmV.log" 2>&1 || [ -s "$O/kbmV.log" ]; then
       f=$((f + 1)); echo "FAIL verilator: lw_pad (MISTER_LW_KBM)" >> "$1"; head -20 "$O/kbmV.log" | sed 's/^/   /' >> "$1"
     else echo "pass verilator: no warning" >> "$1"; n=$((n + 1)); fi
@@ -603,7 +603,7 @@ uarm() {
         G=""; fl=$t
         [ $t = hps_ocram_fplay ] && fl=hps_ocram_rx
         [ $t = hps_ocram_rx ] && case $vn in uioall) G="-GSEC_EN=1 -GFIO_EN=1";; *) G="-GOSD_EN=0 -GFIO_EN=1";; esac
-        if ! verilator --lint-only -Wall $VF $G --top-module $t -Isys "sys/$fl.sv" $OCMF $OCRF sys/lw_cdc.sv \
+        if ! verilator --lint-only --quiet-stats -Wall $VF $G --top-module $t -Isys "sys/$fl.sv" $OCMF $OCRF sys/lw_cdc.sv \
              sys/lw_lane.sv > "$O/uioV_${t}_$vn.log" 2>&1 || [ -s "$O/uioV_${t}_$vn.log" ]; then
           vok=0; echo "FAIL verilator: $t ($vn)" >> "$1"; head -20 "$O/uioV_${t}_$vn.log" | sed 's/^/   /' >> "$1"
         fi
@@ -660,7 +660,7 @@ aarm() {
         [ $t = hps_ocram_fplay ] && fl=hps_ocram_rx
         [ $t = hps_ocram_rx ] && case $vn in laneall) G="-GSEC_EN=1 -GFIO_EN=1 -GMNT_EN=2'b01";;
           lanens) G="-GFIO_EN=1";; *) G="-GOSD_EN=0 -GSEC_EN=1 -GFIO_EN=1";; esac
-        if ! verilator --lint-only -Wall $VF $G --top-module $t -Isys "sys/$fl.sv" $OCMF $OCRF sys/lw_cdc.sv \
+        if ! verilator --lint-only --quiet-stats -Wall $VF $G --top-module $t -Isys "sys/$fl.sv" $OCMF $OCRF sys/lw_cdc.sv \
              sys/lw_lane.sv > "$O/laneV_${t}_$vn.log" 2>&1 || [ -s "$O/laneV_${t}_$vn.log" ]; then
           vok=0; echo "FAIL verilator: $t ($vn)" >> "$1"; head -20 "$O/laneV_${t}_$vn.log" | sed 's/^/   /' >> "$1"
         fi
@@ -713,7 +713,7 @@ iarm() {
               "evtoff:-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=2 -DMISTER_OCRAM_EVT -DMISTER_DISABLE_SPI_EVT"; do
       vn=${VS%%:*}; VF=${VS#*:}
       for t in hps_ocram_master hps_ocram_evt; do
-        if ! verilator --lint-only -Wall $VF --top-module $t -Isys sys/hps_ocram_master.sv $OCMF sys/lw_cdc.sv \
+        if ! verilator --lint-only --quiet-stats -Wall $VF --top-module $t -Isys sys/hps_ocram_master.sv $OCMF sys/lw_cdc.sv \
              > "$O/evtV_${t}_$vn.log" 2>&1 || [ -s "$O/evtV_${t}_$vn.log" ]; then
           vok=0; echo "FAIL verilator: $t ($vn)" >> "$1"; head -20 "$O/evtV_${t}_$vn.log" | sed 's/^/   /' >> "$1"
         fi
