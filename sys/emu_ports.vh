@@ -19,8 +19,8 @@ input         CLK_50M,
 input         PLL_REFCLK,
 input         PLL_REFRST,
 `ifdef MISTER_DE25_CASC
-// A core whose pll takes its reference from pll_pix (de25/core_casc): that clock, and pll_pix's locked for the
-// core IOPLL's permit_cal. The core's PLL sits at an IO96 site (de25/README.md, "A closer core clock").
+// A core pll referenced from pll_pix (de25/core_casc): refused on route A, sys_top_de25 stops elaboration (a core
+// clock may not follow V16's trims); a cascaded core clock comes from pll_up on BF23 (MISTER_DE25_UP, de25/core_up).
 input         PLL_CASCCLK,
 input         PLL_CASCLOCKED,
 `endif
