@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# tb/de25/parity.sh's allowlist: the intended differences between sys/sys_top.v's and sys/de25/sys_top_de25.sv's
+# command decode. One line each: cmd|word|kind|reason. Any difference not listed here fails the script.
+#   cmd   the command byte as 0xNN, or - for a macro line
+#   word  the case(cnt) index, * for any word of the arm, - for kinds that have no word, or the macro's name
+#   kind  arm-absent  the arm (if(cmd == N)) is on one top only
+#         word        the word is on both tops with different text
+#         word-absent the word is on one top only
+#         body        the arm's statements outside its case(cnt) differ
+#         ref         a cmd == N test outside the arm form (e.g. in the ~io_uio branch) differs or is on one top only
+#         reply       the strobe reply (if(io_din[7:0] == N)) differs or is on one top only
+#         macro       the MISTER_* macro is tested by one top only
+#         same        not a difference: the arm must be on both tops and identical (the difference is downstream)
+
+# no YC/composite output on the DE25: no PhaseInc, subcarrier or ColorBurst target
+0x41|*|arm-absent|no YC/composite output on the DE25 (MISTER_DISABLE_YC's target is absent)
+# the 0x20 PLL words (cnt >= 8) go to de25_pclk's pf_m/pf_n/pf_c/pf_adj, applied when the command ends
+0x20|-|body|the PLL words (cnt >= 8) are parsed for de25_pclk (pw_a/pf_*), not the Cyclone V reconfig (cfg_custom_*)
+0x20|-|ref|the end of a 0x20 command (io_uio low) hands the parsed PLL words to de25_pclk (pf_go)
+# the scan-out block is the framebuffer's one writer: 0x2F's LFB_* are decoded and stored, and never reach ascal
+0x2F|*|same|accepted and ignored on the DE25: decoded as on the DE10; its LFB_* never reach ascal
+# 0x40's word 2 reports the scan-out block's enable where the DE10 reports LFB_EN, as fb_crc does on each top
+0x40|2|word|{scan_en, FB_EN, FB_FMT}: the scan-out block's enable in LFB_EN's place, matching the DE25's fb_crc
+# macros one top tests and the other does not
+-|MISTER_DEBUG_NOHDMI|macro|no analog output on the DE25; leaving out MISTER_DE25_VIDEO is the nearest (not equal) shape
+-|MISTER_DISABLE_YC|macro|no YC output on the DE25 (0x41 above)
+-|MISTER_DISABLE_ALSA|macro|no ALSA path on the DE25 (docs/DE25.md), so nothing to disable
+-|MISTER_SMALL_VBUF|macro|the DE25's ascal buffer is fixed at 8 MiB (ASCAL_RAMSIZE, the DE10's default)
+-|MISTER_DE25_VIDEO|macro|DE25 only: video, audio and DDR
+-|MISTER_DE25_SI5332|macro|DE25 only: the Si5332 V16 trim
+-|MISTER_DE25_FULL_HRES|macro|DE25 only: ascal's OHRES 2304
+-|MISTER_DE25_CASC|macro|DE25 only: a core pll cascaded from pll_pix
+-|MISTER_DE25_UP|macro|DE25 only: a core pll cascaded from pll_up
+-|MISTER_DE25_DDRAM2|macro|DE25 only: the core's port on the fabric LPDDR4B
+-|MISTER_DE25_DDRAM2_CPU|macro|DE25 only: the HPS-to-FPGA window on the LPDDR4B
+-|MISTER_DE25_DDRAM2_FB|macro|DE25 only: the core's framebuffer on the LPDDR4B
+-|MISTER_DE25_LP4B_PROBE|macro|DE25 only: the LPDDR4B probe
