@@ -35,10 +35,10 @@ if {[get_collection_size [get_registers -nowarn {*sys_top|hdmi_out|*}]] > 0} {
 }
 
 # The scan-out block's crossings (sys_top_de25's de25_fb_scan, the video macro): its read-error event, an lw_xfer
-# (ev_xfer: clk_ddr to clk_lw, bounded by lw_bridge.sdc's *|lwsrc_* to *|lwq_* net delay and false path), found or
-# said; its vsync sample is bounded below with de25_vadj's two.
+# (ev_xfer: clk_ddr to clk_lw) whose data is a constant 1 with d_q unused, so only its toggle crosses (lwtg_r,
+# lw_bridge.sdc's *|lwtg_*), found or said; its vsync sample is bounded below with de25_vadj's two.
 if {[get_collection_size [get_registers -nowarn {*sys_top|fb_scan|*}]] > 0} {
-	foreach k {*sys_top|fb_scan|ev_xfer|lwsrc_d*} {
+	foreach k {*sys_top|fb_scan|ev_xfer|lwtg_r*} {
 		if {[get_collection_size [get_registers -nowarn $k]] == 0} {
 			post_message -type critical_warning "de25_lw.sdc: the scan-out block's crossing source $k not found"
 		}
@@ -204,12 +204,14 @@ if {[llength $de25_groups] > 2} {
 	set_clock_groups -asynchronous {*}$de25_groups
 }
 # A clock in no group (virtual clocks aside: they have no target) is timed against every other as synchronous: a
-# clock this file does not know (an IP's, a core's outside emu), listed in one critical warning.
+# clock this file does not know (a core's outside emu), listed in one critical warning. The HPS EMIF's own clocks
+# (hps|u_emif_hps|*, timed by Altera's IP SDC) and the device's internal_clk are the baseline's, not listed.
 set de25_ungrouped {}
 foreach_in_collection de25_c [all_clocks] {
 	if {![is_clock_defined $de25_c]} { continue }
 	if {[get_collection_size [get_clock_info -targets $de25_c]] == 0} { continue }
 	set de25_n [get_clock_info -name $de25_c]
+	if {[string match {hps|u_emif_hps|*} $de25_n] || $de25_n eq "internal_clk"} { continue }
 	if {[lsearch -exact $de25_grouped $de25_n] < 0} { lappend de25_ungrouped $de25_n }
 }
 if {[llength $de25_ungrouped] > 0} {
