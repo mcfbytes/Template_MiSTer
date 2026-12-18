@@ -217,10 +217,10 @@ always @(posedge clk_c) if (v_cnt && c_rdv) begin
 	end
 	v_rdv = v_rdv + 1;
 end
-// B_DRAIN is 2, B_RUN 1: drn_seen once the drain saw drained; each rise of the master's reset after the drop counts
+// B_DRAIN is 2, B_RUN 1: drn_seen once a drain after the drop saw drained; each rise of rst_b after the drop counts
 always @(posedge clk_axi) begin
 	rstb_d <= dut.rst_b; bs_d <= dut.bs;
-	if (dut.bs == 2'd2 && dut.b_drained) drn_seen <= 1;
+	if (v_drop && dut.bs == 2'd2 && dut.b_drained) drn_seen <= 1;
 	if (v_drop && dut.rst_b && !rstb_d) begin v_rise = v_rise + 1; if (drn_seen) v_rise_ok = v_rise_ok + 1; end
 	if (v_drop && dut.bs == 2'd1 && bs_d != 2'd1) v_runs = v_runs + 1;
 	if (dut.bs == 2'd1 && bs_d != 2'd1) n_brun = n_brun + 1;

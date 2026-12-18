@@ -86,7 +86,7 @@ EOF
 		while IFS='|' read -r name mod par want; do
 			case $name in ''|'#'*) continue;; esac
 			n=$((n + 1))
-			printf 'module g_top;\n%s #(%s) u ();\nendmodule\n' "$mod" "$par" > "$O/g_$name.sv"
+			printf '`timescale 1ns/1ps\nmodule g_top;\n%s #(%s) u ();\nendmodule\n' "$mod" "$par" > "$O/g_$name.sv"
 			if iverilog -g2012 -DDE25_TB_RS0 -DMISTER_LW -s g_top -o "$O/g_$name.vvp" "$O/g_$name.sv" \
 				tb/de25/lp4b_emif_stub.sv sys/de25/de25_lp4b.sv sys/de25/ddr_axi4.sv sys/de25/de25_rst_sync.sv \
 				sys/lw_cdc.sv > "$O/g_$name.err" 2>&1; then got=ok; else got=bad; fi
