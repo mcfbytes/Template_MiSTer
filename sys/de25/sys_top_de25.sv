@@ -714,10 +714,10 @@ wire  [7:0] core_type  = 'hA4; // generic core.
 // HPS will not communicate to core if magic is different
 wire [31:0] core_magic = {24'h5CA623, core_type};
 
-////////////////////  The command arms (sys_top.v's, without video)  ////////////////////
-// The DE10's MISTER_DEBUG_NOHDMI shape: every command a stock Main sends is decoded and its registers kept for the
-// video and audio paths a later revision adds; the replies are the ones a build without the scaler gives. The
-// YC/composite command (0x41) has no target on this board.
+////////////////////  The command arms (sys_top.v's)  ////////////////////
+// Every command a stock Main sends is decoded. Without MISTER_DE25_VIDEO the replies are the DE10's MISTER_DEBUG_NOHDMI
+// ones; with it 0x40 answers words 0-7 as the DE10 does, word 2's top bit scan_en for LFB_EN (the scan-out block is
+// the framebuffer's one writer). Words not answered read 0. The YC/composite command (0x41) has no target here.
 
 reg [15:0] cfg     `DE25_I(16'd0);
 reg        cfg_set `DE25_I(1'b0);
@@ -1046,6 +1046,12 @@ always@(posedge clk_sys) begin
 					case(cnt[3:0])
 						0: io_dout_sys <= {arxy, arx};
 						1: io_dout_sys <= {arxy, ary};
+						2: io_dout_sys <= {scan_en, FB_EN, FB_FMT};  // the DE10's LFB_EN: scan_en, as fb_crc has it
+						3: io_dout_sys <= FB_WIDTH;
+						4: io_dout_sys <= FB_HEIGHT;
+						5: io_dout_sys <= FB_BASE[15:0];
+						6: io_dout_sys <= FB_BASE[31:16];
+						7: io_dout_sys <= FB_STRIDE;
 					endcase
 				end
 `endif

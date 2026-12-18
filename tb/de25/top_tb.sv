@@ -534,6 +534,7 @@ task automatic video_path;
 		expect1("FB STATUS not idle after the boundary", d[2], 1'b0);
 		expect32("FB STATUS scale", {29'd0, d[6:4]}, 32'd0);
 		frames(4);
+		cmd40("0x40, the scan-out block's framebuffer", 1'b1);
 		hd_clear; frames(2);
 		if (dut.hps.n_ar_fb > 0 && dut.hps.ar_fb_min == 40'h00_A000_1000)
 			$display("  ok the framebuffer stream reaches F2SDRAM at the CPU address BASE names (%0d reads, first 0x%010h)",
@@ -593,6 +594,12 @@ task automatic video_path;
 			$display("FAIL idle %b after %0d frames with the core's framebuffer read (%0d reads)", d[2], w, n_vfb - a0);
 			fails = fails + 1;
 		end
+		// 0x40 with the core's framebuffer in FB_* (scan_en 0): words 2-7 non-zero, so a reply of 0 fails
+		expect32("FB_* from emu's fb_* (FB_EN, FB_FMT, FB_WIDTH, FB_HEIGHT)",
+		         {dut.sys_top.FB_EN, dut.sys_top.FB_FMT, dut.sys_top.FB_WIDTH, dut.sys_top.FB_HEIGHT},
+		         {1'b1, 6'b010110, 12'd16, 12'd8});
+		expect32("FB_BASE from emu's fb_base", dut.sys_top.FB_BASE, 32'h2000_2000);
+		cmd40("0x40, the core's own framebuffer", 1'b0);
 		release dut.sys_top.fb_en; release dut.sys_top.fb_fmt; release dut.sys_top.fb_base;
 		release dut.sys_top.fb_width; release dut.sys_top.fb_height; release dut.sys_top.fb_stride;
 		frames(3); dut.hps.fb_alt = 40'd0;
@@ -1057,6 +1064,39 @@ task automatic fb_words(input string pass);
 		wr(FB + 'h0C, 32'hA000_1000);
 		wr(FB + 'h1C, 32'd2560);
 		wr(FB + 'h08, 32'd0);
+	end
+endtask
+
+// command 0x40 (Main's framebuffer query): the command word answers fb_crc, words 0-7 the DE10's (sys_top.v), word 2
+// {scan_en, FB_EN, FB_FMT}; the words are compared with sys_top's registers as they stand (none moves meanwhile)
+task automatic cmd40(input string what, input want_scan);
+	reg  [7:0] crc;
+	reg [127:0] got, want;
+	integer k;
+	begin
+		crc = {dut.sys_top.scan_en, dut.sys_top.FB_EN, dut.sys_top.FB_FMT}
+		      ^ dut.sys_top.FB_WIDTH[7:0]  ^ dut.sys_top.FB_WIDTH[11:8]
+		      ^ dut.sys_top.FB_HEIGHT[7:0] ^ dut.sys_top.FB_HEIGHT[11:8]
+		      ^ dut.sys_top.arx[7:0] ^ dut.sys_top.arx[11:8] ^ dut.sys_top.arxy
+		      ^ dut.sys_top.ary[7:0] ^ dut.sys_top.ary[11:8];
+		want = {{3'd0, dut.sys_top.arxy, dut.sys_top.arx}, {3'd0, dut.sys_top.arxy, dut.sys_top.ary},
+		        {8'd0, dut.sys_top.scan_en, dut.sys_top.FB_EN, dut.sys_top.FB_FMT},
+		        {4'd0, dut.sys_top.FB_WIDTH}, {4'd0, dut.sys_top.FB_HEIGHT},
+		        dut.sys_top.FB_BASE[15:0], dut.sys_top.FB_BASE[31:16], {2'd0, dut.sys_top.FB_STRIDE}};
+		spi_w(IOVIEW | UIO, 16'h0040, r);
+		expect32({what, ": 0x40's command word answers fb_crc"}, {16'd0, r}, {24'd0, crc});
+		for (k = 0; k < 8; k = k + 1) begin spi_w(IOVIEW | UIO, 16'h0000, r); got[16*(7-k) +: 16] = r; end
+		wr(GPO, IOVIEW);
+		bad = 0;
+		for (k = 0; k < 8; k = k + 1)
+			if (got[16*(7-k) +: 16] !== want[16*(7-k) +: 16]) begin
+				$display("FAIL %s: 0x40 word %0d 0x%04h, expected 0x%04h", what, k, got[16*(7-k) +: 16],
+				         want[16*(7-k) +: 16]);
+				bad = bad + 1;
+			end
+		expect1({what, ": 0x40 word 2 bit 7 (scan_en)"}, got[16*5 + 7], want_scan);
+		if (bad) fails = fails + 1;
+		else $display("  ok %s: 0x40 answers fb_crc and words 0-7 (word 2 0x%04h)", what, got[16*5 +: 16]);
 	end
 endtask
 `endif
