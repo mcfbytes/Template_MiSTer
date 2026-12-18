@@ -2758,7 +2758,8 @@ task lane_cause_cases;
 		ln_trial(1, 400, same, lat, eff);
 		ctr = lat - eff;
 		hits = 0;
-		for (k = 0; k < 4 && hits < 2; k = k + 1)
+		// up to 12 sweeps: at some clk_sys rates and seeds the edge is met once in 4 or not at all
+		for (k = 0; k < 12 && hits < 2; k = k + 1)
 			for (m = -8; m <= 8; m = m + 1) begin
 				ln_trial(1, (ctr + m > 0) ? ctr + m : 0, same, lat, eff);
 				hits = hits + same;
