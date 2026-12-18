@@ -410,6 +410,16 @@ generate
 	end
 endgenerate
 `endif
+// The OCRAM block tiers' slots are 0-9 and VDNUM at most 10 (1..10 above), so no tier slot is shifted out of the
+// 16-bit slot masks below; an enabled slot above 9, or VDNUM above 10, stops the build here.
+`ifdef MISTER_OCRAM
+generate
+	if (VDNUM > 10 || (OCRAM_SEC_EN && OCRAM_SEC_SLOT > 9) || (OCRAM_MNT0_EN && OCRAM_MNT0_SLOT > 9) ||
+	    (OCRAM_MNT1_EN && OCRAM_MNT1_SLOT > 9)) begin : ocram_slot_range
+		ocram_slot_outside_0_to_9 guard();
+	end
+endgenerate
+`endif
 // MISTER_DISABLE_SPI_PAD compiles out the link's pad arms; without the LW pad tier a core would have no pad path.
 `ifdef MISTER_DISABLE_SPI_PAD
 `ifndef MISTER_LW_PAD
