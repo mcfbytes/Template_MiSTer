@@ -9,7 +9,7 @@
 # built from the names either revision tests (less the LW_ names the file defines, its locals): none, each alone,
 # all, and all but each. "no macro" must give the base's stream (no entry admits it); another set that differs
 # passes as a delta only if an entry for the file lists a macro the set defines. An entry no differing set uses, or
-# whose file is not in the diff, is stale and fails. The control: a file with MISTER_DE25 text preprocesses to a
+# whose file is not in the diff, is stale and fails. The control: a file with MISTER_DE25 code preprocesses to a
 # different stream with MISTER_DE25 than without (the DE25 edits are live), unless its edits are comments alone.
 # usage: tb/de25/de10_same.sh [BASE]   (default fcdd6ff, the revision the DE25 work was cut from)
 # env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog
@@ -105,7 +105,7 @@ for f in files:
           ('ok  ' if not bad else 'FAIL', f, len(sets) - bad - nd, len(sets), ' '.join(names), nd))
     # the control: the file against itself, with MISTER_DE25 and without (a Rule B delta cannot make it pass)
     comments = not bad and tokens(cur) == tokens(base) and cur != base
-    if 'MISTER_DE25' not in cur:
+    if 'MISTER_DE25' not in tokens(cur):   # a comment naming it is not DE25 text
         print('ok   %s: %s' % (f, 'comments only' if comments else 'no MISTER_DE25 text (a Rule B delta only)'))
         continue
     a, e1 = pp(os.path.abspath(f), names + ['MISTER_DE25'], '.')
