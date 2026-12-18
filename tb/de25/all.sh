@@ -4,10 +4,10 @@
 # is in $DE25_TB_OUT/all/<name>.log. A script that is missing, exits non-zero, or (run_ddr.sh, which has no exit
 # status of its own) prints a FAIL verdict or no PASS one, is a FAIL; exit 2 (a tool or input is missing) shows as
 # DID NOT RUN and fails the whole.
-#   quick  tb/de25/top.sh (its default top_tb runs, hdmi, same16754, lint, legacy), run.sh, lp4b.sh, pclk.sh's
-#          shorter benches (pll_seq, pclk_A, pclk_TOGGLE, pclk_ABSENT, pclk_OFF), si5332.sh, hdmi.sh, same16754.sh,
-#          f2h_ocram.sh, manifest.sh, powerup.sh, de10_same.sh, parity.sh, static.sh
-#   full   quick, then run_ddr.sh, pclk.sh vadj (about 40 minutes), ascal_ddr.sh (GHDL on the host), and the
+#   quick  tb/de25/top.sh (its default top_tb runs, hdmi, same16754, lint, legacy), run.sh, lp4b.sh S D G, pclk.sh's
+#          shorter benches (pll_seq, pclk_A, pclk_TOGGLE, pclk_ABSENT, pclk_OFF, pclk_HOLD), si5332.sh, hdmi.sh,
+#          same16754.sh, f2h_ocram.sh, manifest.sh, powerup.sh, de10_same.sh, parity.sh, static.sh
+#   full   quick, then run_ddr.sh, pclk.sh vadj vadj_SLOW (about 45 minutes each), ascal_ddr.sh (GHDL), and the
 #          fault-injection arms: top.sh F, run.sh F, lp4b.sh F, f2h_ocram.sh F
 # usage: tb/de25/all.sh [quick|full]   (default quick)
 # env:   each script's own (DE25_TB_IMAGE, DE25_TB_OUT, ...); DE25_TB_OUT also names this runner's log directory
@@ -44,8 +44,8 @@ one() {   # label script [args]: the script's verdict line
 
 one top tb/de25/top.sh
 one run tb/de25/run.sh
-one lp4b tb/de25/lp4b.sh
-one pclk tb/de25/pclk.sh pll_seq pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF
+one lp4b tb/de25/lp4b.sh S D G
+one pclk tb/de25/pclk.sh pll_seq pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF pclk_HOLD
 one si5332 tb/de25/si5332.sh
 one hdmi tb/de25/hdmi.sh
 one same16754 tb/de25/same16754.sh
@@ -57,7 +57,7 @@ one parity tb/de25/parity.sh
 one static tb/de25/static.sh
 if [ "$MODE" = full ]; then
 	one run_ddr tb/de25/run_ddr.sh
-	one pclk_vadj tb/de25/pclk.sh vadj
+	one pclk_vadj tb/de25/pclk.sh vadj vadj_SLOW
 	one ascal_ddr tb/de25/ascal_ddr.sh
 	one top_F tb/de25/top.sh F
 	one run_F tb/de25/run.sh F
