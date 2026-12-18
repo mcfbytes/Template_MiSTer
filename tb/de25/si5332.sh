@@ -18,7 +18,7 @@ fail=0
 tb=i2c_trim_tb
 for sc in $SCS; do
 	if ! iverilog -g2012 -Wimplicit -DMISTER_LW=1 -DMISTER_DE25=1 -D"$sc"=1 -DBOARD_MEMH="\"$O/board.memh\"" \
-		-o "$O/$sc.vvp" -s $tb \
+		-I sys/de25 -o "$O/$sc.vvp" -s $tb \
 		tb/de25/si5332/$tb.sv tb/de25/si5332/si5332_model.sv tb/de25/si5332/i2c_slave_model.sv sys/de25/de25_i2c_host.sv \
 		sys/de25/de25_i2c_guard.sv sys/de25/de25_i2c_tguard.sv sys/de25/de25_fcount.sv sys/lw_cdc.sv > "$O/$sc.err" 2>&1; then
 		echo "FAIL $sc: compile ($O/$sc.err)"; tail -10 "$O/$sc.err"; fail=1; continue

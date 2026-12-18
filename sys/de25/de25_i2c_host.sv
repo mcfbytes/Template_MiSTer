@@ -17,6 +17,7 @@
 //============================================================================
 
 `default_nettype none
+`include "de25_si5332.vh"
 
 // Probe v2/v3's master (HOST = 1); the framework's (HOST = 0, TRIM = 1) takes no host transaction and steps ID1
 // toward goal_i/goal_r (nominal while !goal_v or OFF) through de25_i2c_tguard alone.
@@ -110,7 +111,7 @@ wire       id_hit = ok_p && rbuf[0] == ID_VAL[8 * id_i +: 8];
 // v3: the plan latch and the trim sequencer (docs/DE25-SI5332.md 13.5-13.6); each step is one transaction of ours
 localparam [4:0] S_IDLE = 0, S_BOOT = 1, S_PL = 2, S_T0 = 3, S_T1 = 4, S_T2 = 5, S_T3 = 6, S_W = 7, S_RB = 8,
                  S_FW = 9, S_FL = 10, S_F35 = 11, S_F07 = 12;
-localparam [14:0] NOM_I = 15'd6400, TDEN = 15'h7FFF;
+localparam [14:0] NOM_I = `DE25_SI_INOM, TDEN = `DE25_SI_DEN;
 localparam integer PL_N = 38;
 reg  [4:0] sq      = S_BOOT;
 reg        sq_run  = 1'b0, sq_wt = 1'b0, sq_rst = 1'b0, init_done = 1'b0;
@@ -159,12 +160,12 @@ wire [29:0] live  = {l_i, 15'd0} - {15'd0, l_i} + (l_d == 15'd1 ? 30'd0 : {15'd0
 wire        l_ok  = (l_d == 15'd1 && l_r == 15'd0) || (l_d == TDEN && l_r < TDEN);
 wire [14:0] rb_i  = {rbuf[0][6:0], rbuf[1]}, rb_r = {rbuf[2][6:0], rbuf[3]}, rb_d = {rbuf[4][6:0], rbuf[5]};
 wire        rb_hi = !rbuf[0][7] && !rbuf[2][7] && !rbuf[4][7];
-wire        rq_win = trim[30:16] >= 15'd6387 && trim[30:16] <= 15'd6412 && trim[14:0] < TDEN;
+wire        rq_win = trim[30:16] >= `DE25_SI_IMIN && trim[30:16] <= `DE25_SI_IMAX && trim[14:0] < TDEN;
 wire        tg_ok, tg_win, tg_step;
 wire [14:0] gl_i  = (HOST == 0 && goal_v && !off) ? goal_i : NOM_I;
 wire [14:0] gl_r  = (HOST == 0 && goal_v && !off) ? goal_r : 15'd0;
 wire [29:0] gx    = {gl_i, 15'd0} - {15'd0, gl_i} + {15'd0, gl_r};
-wire        gl_ok = gl_i >= 15'd6387 && gl_i <= 15'd6412 && gl_r < TDEN;
+wire        gl_ok = gl_i >= `DE25_SI_IMIN && gl_i <= `DE25_SI_IMAX && gl_r < TDEN;
 wire        l_at  = l_i == gl_i && (l_d == 15'd1 ? 15'd0 : l_r) == gl_r;
 wire        host_w = HOST != 0;
 assign present = id_ok && pl_ok && !off;
@@ -312,8 +313,8 @@ always @(posedge clk) begin
 					else if (sq_rst && (r_steps == 8'd40 || !gl_ok)) begin live_v <= 1'b1; sq_end(1'b1); end   // run again
 					else if (sq_rst) begin   // one step toward the goal (nominal at load), at most one INTG count
 						r_steps <= r_steps + 8'd1; live_v <= 1'b1; sq <= S_T3;
-						if (gx > live + 30'd32767) begin t_i <= l_i + 15'd1; t_r <= l_d == 15'd1 ? 15'd0 : l_r; end
-						else if (live > gx + 30'd32767) begin t_i <= l_i - 15'd1; t_r <= l_d == 15'd1 ? 15'd0 : l_r; end
+						if (gx > live + {15'd0, TDEN}) begin t_i <= l_i + 15'd1; t_r <= l_d == 15'd1 ? 15'd0 : l_r; end
+						else if (live > gx + {15'd0, TDEN}) begin t_i <= l_i - 15'd1; t_r <= l_d == 15'd1 ? 15'd0 : l_r; end
 						else begin t_i <= gl_i; t_r <= gl_r; end
 					end
 					else if (t_i == l_i && t_r == (l_d == 15'd1 ? 15'd0 : l_r)) begin live_v <= 1'b1; sq_end(1'b1); end   // there

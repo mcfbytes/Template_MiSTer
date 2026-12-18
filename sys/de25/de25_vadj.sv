@@ -7,11 +7,12 @@
 //============================================================================
 
 `default_nettype none
+`include "de25_si5332.vh"
 
 module de25_vadj #(
-	parameter [29:0] X_NOM = 30'd209708800,               // 6400 x 32767: V16 at 50 MHz
-	parameter [29:0] X_LO  = 30'd209282829,               // 6387 x 32767: the guard's window
-	parameter [29:0] X_HI  = 30'd210136568                // 6412 x 32767 + 32766
+	parameter [29:0] X_NOM = 30'(`DE25_SI_INOM * `DE25_SI_DEN),                       // 209708800: V16 at 50 MHz
+	parameter [29:0] X_LO  = 30'(`DE25_SI_IMIN * `DE25_SI_DEN),                       // 209282829: the guard's window
+	parameter [29:0] X_HI  = 30'(`DE25_SI_IMAX * `DE25_SI_DEN + (`DE25_SI_DEN - 1))   // 210134770: INTG 6412, RES 32766
 )
 (
 	input  wire        clk,          // clk_lw (BF23): measures both frame periods

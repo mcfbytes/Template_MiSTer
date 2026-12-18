@@ -12,7 +12,7 @@ if [ -z "${DE25_TB_INNER:-}" ] && ! command -v iverilog >/dev/null; then
 fi
 mkdir -p "$O"
 fail=0
-for b in ${*:-pll_seq vadj pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF}; do
+for b in ${*:-pll_seq vadj vadj_SLOW pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF}; do
 	tb=${b%%_*}_tb; sc=${b#*_}; [ "$sc" = "$b" ] && sc=NONE
 	case $tb in
 		vadj_tb) src="tb/de25/pclk/vadj_tb.sv sys/de25/de25_vadj.sv";;
@@ -24,7 +24,7 @@ for b in ${*:-pll_seq vadj pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF}; do
 	if [ "$tb" = pclk_tb ]; then
 		sed -n 's/^[0-9A-F][0-9A-F]: //p' tb/de25/si5332/board-dump-100k.txt | tr ' ' '\n' | grep -v '^$' > "$O/board.memh"
 	fi
-	if ! iverilog -g2012 -Wimplicit -DMISTER_DE25=1 -DMISTER_LW=1 -DSC_$sc=1 -DBOARD_MEMH="\"$O/board.memh\"" -o "$O/$b.vvp" -s $tb \
+	if ! iverilog -g2012 -Wimplicit -DMISTER_DE25=1 -DMISTER_LW=1 -DSC_$sc=1 -DBOARD_MEMH="\"$O/board.memh\"" -I sys/de25 -o "$O/$b.vvp" -s $tb \
 		$src sys/lw_cdc.sv > "$O/$b.err" 2>&1; then
 		echo "FAIL $b: compile ($O/$b.err)"; tail -10 "$O/$b.err"; fail=1; continue
 	fi
