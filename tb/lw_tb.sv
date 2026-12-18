@@ -4516,6 +4516,8 @@ task lane_view_cases;
 		@(negedge clk_sys); ioctl_wait = 0;
 		lane_wait(p + 1);
 		repeat (slow(400)) @(negedge clk);
+		// the discard pops one entry a clk_sys cycle once the level falls: 603 here
+		k = 0; while (win.lane.lane.rptr != win.lane.lane.wcom && k < slow(4000)) begin @(negedge clk); k = k + 1; end
 		check("closing (b): the frame in flight completed its strobes", bus_n - b0, 4);
 		check("closing: the idle player met frame 2's BEGIN with the level still up", ln_win - lw0 > 0, 1);
 		check("closing (c): the queued frames were popped, none strobed",
