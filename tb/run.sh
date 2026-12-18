@@ -55,6 +55,7 @@
 #      (ocram_slot_outside_0_to_9), each with its legal neighbour (slot 9, VDNUM 10); and the key tier's:
 #      MISTER_LW_KBM without MISTER_LW_PAD (lw_kbm_needs_MISTER_LW_PAD) or on a core with PS2DIV
 #      (lw_kbm_on_a_PS2DIV_core), MISTER_DISABLE_SPI_KBM without MISTER_LW_KBM (spi_kbm_off_needs_MISTER_LW_KBM);
+#      MISTER_DE25 without MISTER_LW (de25_needs_MISTER_LW), with its legal neighbour;
 #      and tier 3's: MISTER_OCRAM_EVT without MISTER_LW, beside MISTER_LW_EVT or without the floor
 #      (ocram_evt_needs_MISTER_LW, evt_on_two_tiers, ocram_evt_needs_MISTER_OCRAM), MISTER_OCRAM_LANE without the
 #      download tier (ocram_lane_needs_MISTER_OCRAM_FIO), MISTER_DISABLE_SPI_EVT without MISTER_OCRAM_EVT, each with
@@ -371,7 +372,7 @@ ocram() {
       d=""; [ "$m" = cdc ] && d=-DLW_TB_CDC
       D="$D ${LW_TB_OCRAM_DEFS:-}"
       F=$OCB; case $c in fio*) F="$OCB sys/lw_lane.sv sys/hps_io.sv";; mntlw*) F="$OCB sys/lw_blk_mux.sv";; esac
-      # the DE25 build always defines MISTER_LW, and hps_io declares its flag registers under it there
+      # the DE25 build always defines MISTER_LW, and hps_io refuses MISTER_DE25 without it (de25_needs_MISTER_LW)
       case "$c ${LW_TB_OCRAM_DEFS:-}" in fio*MISTER_DE25*) D="$D -DMISTER_LW";; esac
       echo "-- the bench compiles ($c, $m)" >> "$1"
       if iverilog -g2012 $D $d -I sys -s ocram_tb -o "$O/ocramO_${c}_$m.vvp" $F > "$O/ocramO_${c}_$m.err" 2>&1; then
@@ -1044,6 +1045,8 @@ bad|lw_kbm_on_a_PS2DIV_core|MISTER_LW_KBM on a core with PS2DIV|-DMISTER_LW -DMI
 bad|spi_kbm_off_needs_MISTER_LW_KBM|MISTER_DISABLE_SPI_KBM alone|-DMISTER_DISABLE_SPI_KBM
 bad|spi_kbm_off_needs_MISTER_LW_KBM|MISTER_DISABLE_SPI_KBM with MISTER_LW_PAD, no MISTER_LW_KBM|-DMISTER_LW -DMISTER_LW_PAD -DMISTER_DISABLE_SPI_KBM
 ok|-|MISTER_DISABLE_SPI_KBM with MISTER_LW_KBM|-DMISTER_LW -DMISTER_LW_PAD -DMISTER_LW_KBM -DMISTER_DISABLE_SPI_KBM
+bad|de25_needs_MISTER_LW|MISTER_DE25 without MISTER_LW|-DMISTER_DE25
+ok|-|MISTER_DE25 with MISTER_LW|-DMISTER_DE25 -DMISTER_LW
 ok|-|both pad removals with both pad tiers|-DMISTER_LW -DMISTER_LW_PAD -DMISTER_LW_KBM -DMISTER_DISABLE_SPI_PAD -DMISTER_DISABLE_SPI_KBM
 bad|lw_kbm_on_a_PS2DIV_core|MISTER_DISABLE_SPI_KBM on a core with PS2DIV|-DMISTER_LW -DMISTER_LW_PAD -DMISTER_LW_KBM -DMISTER_DISABLE_SPI_KBM -DXK_PS2DIV=2000
 EOG

@@ -396,6 +396,13 @@ endgenerate
 `include "sys/ocram_cfg.vh"
 `undef LW_OCRAM_CFG_HPS
 `endif
+// The DE25 build always defines MISTER_LW (Template_DE25.qsf), and hps_io's DE25 text reads registers declared
+// under it, so MISTER_DE25 without MISTER_LW stops the build here.
+`ifdef MISTER_DE25
+`ifndef MISTER_LW
+de25_needs_MISTER_LW de25_lw_guard();
+`endif
+`endif
 // The OCRAM mount slots share the SECTOR tier's feeder and EVT writer, and take the LW save-slot bits.
 `ifdef MISTER_OCRAM_MOUNT0_SLOT
 `ifndef MISTER_OCRAM_SECTOR_SLOT
