@@ -25,7 +25,7 @@
 #   DE25_BUILD_SLOTS how many builds may run at once on this machine (default 2, 0 = no limit); a build waits for
 #                    a free slot, an flock on a file in DE25_BUILD_SLOT_DIR (default $XDG_RUNTIME_DIR/de25-build-slots)
 #
-# Steps. Before the container steps, on the host with python3: de25/tools/port-check.py --pre (a failure stops the
+# Steps. Before the container steps, on the host: de25/tools/port-check.py --pre (a failure, or no python3, stops the
 # build). check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
 # build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ, then quartus_ipgenerate. compile: de25/ip must
 # carry make-ip.sh's stamp of the inputs as they are now (de25/ip/inputs.sha256, de25/ip/inputs-stamp.sh), then
@@ -104,8 +104,10 @@ export QUARTUS_IMAGE
 : "${QUARTUS_RUN:=$root/de25/tools/quartus-run.sh}"
 PINNED_BUILD="Version 26.3.0 Build 114"
 
-# porting checks before the container steps, on the host (the image may have no python3): a failure stops the build
-if [ "${DE25_IN_CONTAINER:-0}" != 1 ] && [ "$nf" -le "$(idx info)" ] && command -v python3 >/dev/null; then
+# porting checks before the container steps, on the host (the image may have no python3): a failure stops the build,
+# and so does a host without python3, which would skip them unseen (the host steps need it too)
+if [ "${DE25_IN_CONTAINER:-0}" != 1 ] && [ "$nf" -le "$(idx info)" ]; then
+	command -v python3 >/dev/null || die "no python3 on the host: de25/tools/port-check.py --pre cannot run"
 	python3 -I de25/tools/port-check.py --pre "$rev" >&2 || die "de25/tools/port-check.py --pre $rev fails (above)"
 fi
 

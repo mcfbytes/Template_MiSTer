@@ -153,8 +153,9 @@ de25/tools/build.sh --detached        # prints the `docker run -d` form (check..
 100 MHz image. The detached form passes it into the container only when the caller set it; the compile step refuses
 one that differs from `de25/ip/refclk_mhz`. `--detached` checks the baseline on the host (`fetch-baseline.sh
 --check`) and that the libudev stub is built, and refuses `--to`, `--ipgen-only`, `--no-asm` and a `--from` past
-`info`. Before the container steps `port-check.py --pre` runs on the host, and a finding stops the build. The
-compile step refuses IP whose input stamp (`de25/ip/inputs.sha256`, `inputs-stamp.sh`) is missing or not the
+`info`. Before the container steps `port-check.py --pre` runs on the host, and a finding, or a host without
+python3, stops the build. The compile step refuses IP whose input stamp (`de25/ip/inputs.sha256`,
+`inputs-stamp.sh`) is missing or not the
 inputs' as they are now: run from `ipgen`. The project is the one `*_DE25.qpf` in the root; the revision argument
 defaults to it. Steps `reports`, `hash` and `manifest` are Python on the host (the image may have no python3).
 Timing not met: the build carries on and exits 3 at the end. One build at a time: about 10 minutes and 7 GB. The
