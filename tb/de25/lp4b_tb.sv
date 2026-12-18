@@ -22,7 +22,8 @@
 // (every size, bursts to 8 beats), the core's DDRAM2 port (bursts of 8-byte words) and the scaler (16-word reads).
 //   1  before "calibrated": the bridge answers by itself (zeros, the write dropped, one event each); the scaler is
 //      served by memory A whatever core_fb says
-//   2  ready follows the calibration            3  each path alone, then each reads what another wrote
+//   2  ready follows the calibration            3  each path alone, then each reads what another wrote; a bridge
+//      access at bit 30 or 37 reads zeros, writes nothing, and counts one event
 //   4  all three together, every word checked
 //   5  a warm reboot in the middle of traffic (the shell's resets rise together, the EMIF keeps running): the master
 //      drains before its reset, the stub sees no protocol violation; forty more at random instants; then checked
@@ -57,7 +58,7 @@ integer errors = 0;
 wire en, nr_ev, dead; wire [26:0] m_a; wire [7:0] m_bc, m_be; wire m_wait, m_rdv, m_rd, m_wr; wire [63:0] m_rdata, m_wdata;
 reg [3:0] awid = 0, arid = 0; reg [37:0] awaddr = 0, araddr = 0; reg [7:0] awlen = 0, arlen = 0; reg [2:0] awsize = 4, arsize = 4;
 reg [1:0] awburst = 1, arburst = 1; reg awvalid = 0, wvalid = 0, wlast = 0, bready = 0, arvalid = 0, rready = 0;
-reg [127:0] wd = 0; reg [15:0] ws = 0;
+reg [127:0] wd = 0; reg [15:0] ws = 0; reg [7:0] h2f_hi = 0;   // the bridge address's bits 37:30
 wire awready, wready, bvalid, arready, rvalid, rlast; wire [127:0] rd; wire [3:0] bid, rid; wire [1:0] bresp, rresp;
 de25_h2f_ram #(.WD(10)) bridge
 (
@@ -298,7 +299,7 @@ endtask
 task axi_wr(input [29:0] a, input [7:0] len, input [2:0] size, input integer seed, input upd);
 	reg [29:0] ba; integer b, j, lane;
 	begin
-		@(posedge clk_br); #1 awaddr = {8'h01, a}; awlen = len; awsize = size; awid = seed; awvalid = 1;
+		@(posedge clk_br); #1 awaddr = {h2f_hi, a}; awlen = len; awsize = size; awid = seed; awvalid = 1;
 		@(posedge clk_br); while (!awready && !stop) @(posedge clk_br);
 		#1 awvalid = 0;
 		ba = a;
@@ -321,7 +322,7 @@ endtask
 task axi_rd(input [29:0] a, input [7:0] len, input [2:0] size, input integer seed, input zeros);
 	reg [29:0] ba; integer b, j, lane; reg [7:0] exp;
 	begin
-		@(posedge clk_br); #1 araddr = {8'h01, a}; arlen = len; arsize = size; arid = seed; arvalid = 1;
+		@(posedge clk_br); #1 araddr = {h2f_hi, a}; arlen = len; arsize = size; arid = seed; arvalid = 1;
 		@(posedge clk_br); while (!arready && !stop) @(posedge clk_br);
 		#1 arvalid = 0; rready = 1;
 		ba = a;
@@ -465,6 +466,12 @@ initial begin
 	// 3: each master alone, then each reads what another wrote
 	core_wr(4096, 8); core_rd(4096, 8);
 	axi_wr(30'h200, 3, 4, 3, 1); axi_rd(30'h200, 3, 4, 4, 0);
+	// beyond the first GiB: zeros, the writes dropped, one event each, the memory unchanged
+	n = nr_n;
+	h2f_hi = 8'h01; axi_wr(30'h200, 1, 4, 11, 0); axi_rd(30'h200, 1, 4, 12, 1);
+	h2f_hi = 8'h80; axi_wr(30'h200, 0, 4, 13, 0); axi_rd(30'h200, 0, 4, 14, 1);
+	h2f_hi = 8'h00; axi_rd(30'h200, 3, 4, 15, 0);
+	if (nr_n != n + 4) begin errors = errors + 1; $display("3 beyond 1 GiB: %0d events, expected 4", nr_n - n); end
 	axi_rd(30'd32768, 3, 4, 5, 0);                      // the core's words through the bridge
 	scal_rd(2048, 4, 1, 1);                             // and through the scaler (core_fb 1)
 	core_fb = 0; repeat (8) @(posedge clk_axi); scal_rd(2048, 4, 0, 1);    // Main's surface: A

@@ -5,13 +5,17 @@
 //    a write is dropped and a read returns zeros, and the memory port is not used (axi4_answer_all's answer).
 //  * With `en` high, each 16-byte beat is one two-word command on the memory port (64-bit words, the shape of
 //    sysmem_lite's ram ports): a write with the beat's strobes as byte enables, a read of both words. A narrow
-//    beat reads its whole 16-byte lane. The memory address is the bridge address's low 30 bits.
+//    beat reads its whole 16-byte lane. The memory address is the bridge address's low 30 bits, and only the
+//    first GiB is the memory: a transaction whose address has a bit at 30 or above (the bridge's larger windows)
+//    is answered as with `en` low and never reaches the port. An INCR burst cannot leave the GiB (AXI4 keeps a
+//    burst inside 4 KiB), so its first address decides.
 //  * One transaction at a time, reads and writes in the order they are taken; when both wait, they alternate.
 //    INCR and FIXED bursts; a WRAP burst is answered as INCR (the bridge issues none).
 //  * `en` should hold while a transaction it enabled is in flight. A memory port that does not answer within
 //    2^WD cycles (a held command, or read data owed) is given up for good: `dead` rises, the transaction is
 //    answered as if `en` were low, and until rst the memory port is not used again. So the CPU never hangs here.
-//  * `nr_ev` is high for one cycle for each transaction answered without the memory (for a sticky status bit).
+//  * `nr_ev` is high for one cycle for each transaction answered without the memory, one beyond the first GiB
+//    included (for a sticky status bit).
 // rst: synchronous, every register; the valids and readys are low while it is high.
 
 `default_nettype none
@@ -88,6 +92,8 @@ wire pick_r = arvalid & ~pick_w;
 wire [29:0] step   = 30'd1 << size;
 wire [29:0] addr_n = fixed ? addr : ((addr & ~(step - 1'd1)) + step);
 wire        use_m  = en & ~dead;
+wire        aw_in  = (awaddr >> 30) == {AW{1'b0}};   // the first GiB (any AW, 30 and up)
+wire        ar_in  = (araddr >> 30) == {AW{1'b0}};
 wire        waits  = (st == S_WB0) | (st == S_WB1) | ((st == S_RCMD) & en_t) | (st == S_RD0) | (st == S_RD1);
 wire        late   = wd[WD];
 
@@ -131,11 +137,11 @@ always @(posedge clk) begin
 	else case (st)
 		S_IDLE: begin
 			if (pick_w) begin
-				st <= S_WDATA; prio_r <= 1'b1; en_t <= use_m; nr_ev <= ~use_m;
+				st <= S_WDATA; prio_r <= 1'b1; en_t <= use_m & aw_in; nr_ev <= ~(use_m & aw_in);
 				id_q <= awid; addr <= awaddr[29:0]; size <= awsize; fixed <= (awburst == 2'b00);
 			end
 			else if (pick_r) begin
-				st <= S_RCMD; prio_r <= 1'b0; en_t <= use_m; nr_ev <= ~use_m;
+				st <= S_RCMD; prio_r <= 1'b0; en_t <= use_m & ar_in; nr_ev <= ~(use_m & ar_in);
 				id_q <= arid; addr <= araddr[29:0]; size <= arsize; fixed <= (arburst == 2'b00); left <= arlen;
 				data <= 128'd0;
 			end
