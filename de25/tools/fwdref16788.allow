@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The Warning 16788s (a net without a driver) a DE25 build may carry: de25/tools/build.sh's reports step fails on any
+# other one in <rev>.fwdref.txt. One per line, FILE SIGNAL: the file's basename and the net's name exactly as the
+# synthesis report prints them ('Net "SIGNAL" does not have a driver at FILE(LINE)'), never the line, so an edit
+# elsewhere in the file does not move them. Seeded from output_files/Template_DE25.fwdref.txt (Template_DE25).
+#
+# audio_out.sv: bit 0 of the de25_flt counter is constant (CLK_RATE is even), the same as on the DE10
+audio_out.sv de25_flt.cnt[0]
+# ascal.vhd: o_ler0's bit 7 is unused at the OHRES this build sets (2048)
+ascal.vhd o_ler0.r[7]

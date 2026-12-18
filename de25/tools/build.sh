@@ -287,6 +287,16 @@ if want reports; then
 	bind "$out/$rev.fwdref.txt"
 	say "$out/$rev.fwdref.txt: $(($(wc -l < "$out/$rev.fwdref.txt") - 1)) lines (Warnings 16746, 16749, 16788)"
 	sed '1d; s/^/  /' "$out/$rev.fwdref.txt"
+	# every 16788 must be one de25/tools/fwdref16788.allow lists (FILE SIGNAL: the file's basename, the net's name); a
+	# new one, or one this cannot read, fails the build
+	allow=de25/tools/fwdref16788.allow
+	[ -f "$allow" ] || die "no $allow"
+	new16788=$(awk 'FNR == NR { sub(/#.*/, ""); if (NF == 2) ok[$1 " " $2] = 1; next }
+		/\(16788\)/ { k = ""
+			if (match($0, /Net "[^"]*"/)) { s = substr($0, RSTART + 5, RLENGTH - 6); r = substr($0, RSTART + RLENGTH)
+				if (match(r, /^ does not have a driver at [^ ()]+\(/)) k = substr(r, 28, RLENGTH - 28) " " s }
+			if (k == "" || !(k in ok)) print }' "$allow" "$out/$rev.fwdref.txt")
+	[ -z "$new16788" ] || { printf '%s\n' "$new16788" >&2; die "a Warning 16788 that $allow does not list (above)"; }
 	python3 -I de25/tools/powerup.py "$out/$rev.powerup.txt" "$out/$rev.syn.rpt" "$out/$rev.flow.rpt"
 	bind "$out/$rev.powerup.txt"
 	python3 -I de25/tools/clock-ip.py "$out/$rev.clocks.txt" "$out/$rev.fit.rpt" "$rev.qsf"
