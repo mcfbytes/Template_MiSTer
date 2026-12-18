@@ -39,7 +39,8 @@
 #   4. The cell registers (lws0_, lws1_, lwa0_, lwa1_, lwq_, lwsrc_, lwtg_) are named only in sys/lw_cdc.sv, and
 #      the synchroniser attribute is on its two-flop stages alone (SYNC_ALLOW lists no exception).
 #      lw_qstat is built only inside lw_xfer, whose capture enable comes from no lwsrc_ register and whose D is
-#      its hold register; an lw_arst input is hps_rst_n or a gp_out bit (31, 28, 27 or 26).
+#      its hold register; an lw_arst input is hps_rst_n, a gp_out bit (31, 28, 27 or 26) or, in ocram_xing alone,
+#      ~gp_out25, whose lw_arst alone drives the DIAG freeze (frz) there.
 #   5. The D of every lw_sync is a plain reference (names, selects, a concatenation of them) to registers of the
 #      same module, clocked there and not on the destination clock, named *_lwx (GRAY 0) or *_lwgray (GRAY 1),
 #      each declared with a preserve attribute (in lw_cdc.sv, also a cell's own toggles, and lw_arst's chain,
@@ -840,9 +841,10 @@ for n, M in sorted(mods.items()):
         if mod == 'lw_qstat':
             check(n == 'lw_xfer', '%s: lw_qstat outside lw_xfer' % where)
         if mod == 'lw_arst':
-            check(re.fullmatch(r'(?:hps_rst_n|gp_out \[ (?:31|28|27|26) \])', ' '.join(con.get('rst_n', []))) is not None,
-                  '%s: rst_n is %s, not hps_rst_n or gp_out[31], [28], [27] or [26]'
-                  % (where, ' '.join(con.get('rst_n', []))))
+            rx_ = r'(?:hps_rst_n|gp_out \[ (?:31|28|27|26) \]%s)' % ('|~ gp_out25' if n == 'ocram_xing' else '')
+            check(re.fullmatch(rx_, ' '.join(con.get('rst_n', []))) is not None,
+                  '%s: rst_n is %s, not hps_rst_n, gp_out[31], [28], [27] or [26]%s'
+                  % (where, ' '.join(con.get('rst_n', [])), ', or ~gp_out25' if n == 'ocram_xing' else ''))
         if mod == 'lw_xfer':
             c = ''.join(con.get('s_clk', []))
             src = {s for x in ('s_go', 's_d') for m in idents(con.get(x, [])) for s in sources(M, reg, cell, port, m)}
@@ -945,6 +947,15 @@ for n in RXMODS:
               'ocram_xing: its blocks are on %s, not clk and clk_sys' % ' '.join(sorted(cs)))
         check(sorted(m_ for m_, _, _, _ in M['insts'] if m_ in XCELL).count('lw_fence') == 1,
               'ocram_xing: not one lw_fence')
+        # 3.1.17: the DIAG freeze is the q of the one lw_arst on ~gp_out25, on clk_sys; nothing else drives frz
+        fa = [(i_, con) for m_, i_, _, con in M['insts'] if m_ == 'lw_arst']
+        check(len(fa) == 1 and ' '.join(fa[0][1].get('rst_n', [])) == '~ gp_out25' and
+              fa[0][1].get('q') == ['frz'] and fa[0][1].get('clk') == ['clk_sys'],
+              'ocram_xing: the DIAG freeze is not one lw_arst on ~gp_out25, clk_sys, q frz')
+        xt = ' '.join(toks2(pp('sys/ocram_xing.sv', LWALL)))
+        check(not re.search(r'\bfrz\b(?: \[[^]]*\])? (?:<=|=)', xt) and 'frz_lwx' not in xt and
+              'gp_out25' in xt and len(re.findall(r'\bgp_out25\b', xt)) == 2,
+              'ocram_xing: frz assigned, a frz_lwx register, or gp_out25 read beside its lw_arst')
         continue
     check(not cells, '%s: crossing cells outside ocram_xing: %s' % (n, ' '.join(cells)))
     if n == 'hps_ocram_rx':

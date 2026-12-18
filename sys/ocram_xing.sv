@@ -28,15 +28,15 @@
 `ifdef LW_OCRAM_XING_BUILT
 `default_nettype none
 
-// hps_ocram_rx's crossing, the one module of the consumer on two clocks: every lw_xfer, lw_sync and lw_fence, and
-// every register a crossing reads. Forward, one held-data word at a time {tag, wr, k, d}: 0 OSD_HEAD, 1 SEC_HEAD, 2
-// DATA (of the last head's ring), 3 FIO_HEAD; on clk_sys it is a record sink entry for the OSD writer, the
-// SECTOR feeder or the download player, held in the capture register (w_d) until answered. Back, the answer {d,
-// code} (0 took, 1 accept, 2 mismatch, 3 no request), one a cycle in a fixed order (feeder, player, OSD writer: a
-// word is outstanding alone, so they never meet). Without MNT_EN and the capture lane only {tag, d} and the code
-// cross. Beside them: the bind levels (clk) and en_sys and io_wide (clk_sys) through lw_sync; the request records
-// from clk_sys; the DIAG freeze knob (GPO 25); and the enable link: hen = s_live, take while idle, drain while no
-// word waits for its done, rest = the clk_sys half at rest (the sinks idle, nothing held, arriving or owed).
+// hps_ocram_rx's crossing, the one module of the consumer on two clocks: every lw_xfer, lw_sync, lw_fence and lw_arst,
+// and every register a crossing reads. Forward, one held-data word at a time {tag, wr, k, d}: 0 OSD_HEAD, 1 SEC_HEAD, 2
+// DATA (of the last head's ring), 3 FIO_HEAD; on clk_sys it is a record sink entry for the OSD writer, the SECTOR
+// feeder or the download player, held in the capture register (w_d) until answered. Back, the answer {d, code} (0 took,
+// 1 accept, 2 mismatch, 3 no request), one a cycle in a fixed order (feeder, player, OSD writer: a word is outstanding
+// alone, so they never meet). Without MNT_EN and the capture lane only {tag, d} and the code cross. Beside them: the
+// bind levels (clk) and en_sys and io_wide (clk_sys) through lw_sync; the request records from clk_sys; the DIAG freeze
+// knob (GPO 25, through an lw_arst); and the enable link: hen = s_live, take while idle, drain while no word waits for
+// its done, rest = the clk_sys half at rest (the sinks idle, nothing held, arriving or owed).
 
 module ocram_xing #(parameter OSD_EN = 1, parameter SEC_EN = 0, parameter FIO_EN = 0, parameter [1:0] MNT_EN = 2'd0)
 (
@@ -116,9 +116,9 @@ localparam [1:0] RG_OSD = 2'd0, RG_SEC = 2'd1, RG_FIO = 2'd2;   // the ring of t
 localparam [1:0] A_TOOK = 2'd0;
 
 `ifdef MISTER_OCRAM_DIAG
-(* preserve *) reg frz_lwx = 1'b0;
-always @(posedge clk) frz_lwx <= gp_out25;
-lw_sync #(.W(1)) frz_sync(.clk(clk_sys), .d(frz_lwx), .q(frz));
+// the freeze enters as every GPO bit does, through an lw_arst on clk_sys: up two edges after GPO 25 rises, down
+// four after it falls, and up for the first four from configuration
+lw_arst frz_c(.clk(clk_sys), .rst_n(~gp_out25), .q(frz));
 `else
 assign frz = 1'b0;
 `endif
