@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The fabric-side LPDDR4's shell path and the DDRAM/DDRAM2 splitter (docs/DE25.md, "A second DDR port").
 #   S     tb/de25/lp4b_tb.sv: de25_lp4b on a stand-in EMIF with de25_h2f_ram and de25_vbuf_route, three masters and
-#         one model; variants LP4B_TB_VARS (default 0 1 2 3 4 5), then the run whose calibration never comes
+#         one model; variants LP4B_TB_VARS (default 0 1 2 3 4 5 6), then the run whose calibration never comes
 #   D     tb/de25/ddram_split_tb.sv: de25_ddram_split, seeds LP4B_TB_SEEDS (default 1 2 3)
 #   F     each mutant below, built into a scratch copy of the one file it changes, must not stay green
 # usage: tb/de25/lp4b.sh [S|D|F ...]   (default: S D)
@@ -41,7 +41,7 @@ for arm in $ARMS; do
 	case $arm in
 	S)
 		shell s sys/de25/de25_lp4b.sv || { echo "FAIL S: compile ($O/s.err)"; cat "$O/s.err"; exit 1; }
-		for v in ${LP4B_TB_VARS:-0 1 2 3 4 5}; do
+		for v in ${LP4B_TB_VARS:-0 1 2 3 4 5 6}; do
 			vvp -n "$O/s.vvp" +var="$v" > "$O/s.$v.log" 2>&1 < /dev/null || true
 			if green "$O/s.$v.log"; then echo "ok   S variant $v"; else echo "FAIL S variant $v ($O/s.$v.log)"; bad=$((bad + 1)); fi
 		done

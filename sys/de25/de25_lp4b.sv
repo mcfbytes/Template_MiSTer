@@ -9,8 +9,11 @@
 //    calibrated, the fabric is released, the master runs and (CPU = 1) the bridge's port is open. Until then every
 //    port holds waitrequest.
 //  - `fail` (clk_br) is sticky to the next configuration: a status word says failed, the EMIF's port is not
-//    usable and calibrated 2^TMO clk_br cycles after user mode, the port stops being usable later, or the EMIF
-//    keeps a burst (below). ready is 0 while fail is 1.
+//    usable and calibrated 2^TMO clk_br cycles after user mode, the port stops being usable later or the PLL
+//    loses lock after it was, the master ran and was then stopped by a fault or a lock loss (dead_lwx), or the
+//    EMIF keeps a burst (below). ready is 0 while fail is 1, and the master never runs again in that
+//    configuration. ready, core_open and rerr are also 0 while the PLL is unlocked (lock_s): clk_axi may then
+//    stop, and their clk_axi sources with it.
 //  - The EMIF outlives a reset of the shell (a warm reboot), so its port is never left mid-burst: when rst_ddr
 //    rises the master is stopped (run 0), drained (ddr_axi4's `drained`: idle, and every word its ports owe
 //    handed over), and only then reset, to start again after rst_ddr. A drain that has not ended after 2^DRN
@@ -35,7 +38,7 @@ module de25_lp4b
 
 	output wire        ready,        // clk_br
 	output reg         fail = 1'b0,  // clk_br
-	output wire        rerr,         // clk_br: a bus error of the master since user mode (sticky)
+	output wire        rerr,         // clk_br: a bus error of the master since user mode or the EMIF's last reset
 	output wire [15:0] t_cal,        // clk_br
 	output wire        core_open,    // clk_br: ram1's port is open
 
@@ -193,10 +196,17 @@ reg         ready_lwx = 1'b0;      // clk_axi: ctrl_ready, registered for its cr
 always @(posedge clk_axi) ready_lwx <= ctrl_ready & ~rst_emif;
 wire        port_s;                // clk_br: the EMIF's port is usable
 lw_sync #(.W(1)) port_sync(.clk(clk_br), .d(ready_lwx), .q(port_s));
+// clk_br: the PLL is locked. Its loss is seen at once (the cell's asynchronous assertion), even with clk_axi stopped
+wire        unlock_br;
+de25_rst_sync lock_rst(.clk(clk_br), .src(~axi_locked), .q(unlock_br));
+wire        lock_s = ~unlock_br;
 
 reg         stuck_lwx = 1'b0;      // clk_axi: a drain did not end
 wire        stuck_s;
 lw_sync #(.W(1)) stuck_sync(.clk(clk_br), .d(stuck_lwx), .q(stuck_s));
+reg         dead_lwx = 1'b0;       // clk_axi: the master ran, then a fault or a lock loss stopped it (below)
+wire        dead_s;
+lw_sync #(.W(1)) dead_sync(.clk(clk_br), .d(dead_lwx), .q(dead_s));
 
 reg [TMO:0] tm = {(TMO+1){1'b0}};  // clk_br cycles since user mode, stopping at 2^TMO
 reg  [15:0] tcal_q = 16'd0;
@@ -229,8 +239,9 @@ always @(posedge clk_br) begin
 		endcase
 		if (port_s & cal_lwx) was_ok <= 1'b1;
 		if (was_ok & ~port_s) fail <= 1'b1;
+		if (was_ok & ~lock_s) fail <= 1'b1;
 		if (tm[TMO] & ~was_ok) fail <= 1'b1;
-		if (stuck_s) fail <= 1'b1;
+		if (stuck_s | dead_s) fail <= 1'b1;
 		fail_lwx <= fail;
 	end
 end
@@ -254,11 +265,11 @@ always @(posedge clk_axi) begin
 		bs <= B_HOLD; rst_b <= 1'b1; run_b <= 1'b0; bn <= {(DRN+1){1'b0}}; stuck_lwx <= 1'b0;
 	end
 	else case (bs)
-		// in reset at least 16 cycles, then until the memory serves and the fabric is released
+		// in reset at least 16 cycles, then until the memory serves and the fabric is released; never after dead
 		B_HOLD: begin
 			rst_b <= 1'b1; run_b <= 1'b0;
 			if (~bn[4]) bn <= bn + 1'd1;
-			else if (ok_a & ~rst_ddr) begin bs <= B_RUN; rst_b <= 1'b0; bn <= {(DRN+1){1'b0}}; end
+			else if (ok_a & ~rst_ddr & ~dead_lwx) begin bs <= B_RUN; rst_b <= 1'b0; bn <= {(DRN+1){1'b0}}; end
 		end
 		B_RUN: begin
 			run_b <= 1'b1;
@@ -274,6 +285,22 @@ always @(posedge clk_axi) begin
 	endcase
 end
 
+// A fault (ok_a low with the master out of B_HOLD) or a lock loss (rst_emif, which resets bs without a drain)
+// after the master ran is terminal: dead_lwx holds B_HOLD until the next configuration, so B never restarts on
+// a timing race. A warm reboot's drain (rst_ddr, ok_a high) is neither, and B starts again after it.
+wire        rst_init_a;            // clk_axi, from ninit_done alone: rst_emif never clears ran or dead_lwx
+de25_rst_sync init_rst(.clk(clk_axi), .src(ninit_done), .q(rst_init_a));
+reg         ran = 1'b0;            // the master has run in this configuration
+always @(posedge clk_axi) begin
+	if (rst_init_a) begin
+		ran <= 1'b0; dead_lwx <= 1'b0;
+	end
+	else begin
+		if (bs == B_RUN) ran <= 1'b1;
+		dead_lwx <= dead_lwx | ((ran | (bs == B_RUN)) & (rst_emif | ((bs != B_HOLD) & ~ok_a)));
+	end
+end
+
 assign vbuf_ok = ~rst_b;
 
 reg         serve_lwx = 1'b0;      // clk_axi: running, and the bridge's port (if there is one) open
@@ -284,9 +311,12 @@ always @(posedge clk_axi) begin
 	rerr_lwx  <= ~rst_emif & (rerr_lwx | (b_rerr & ~rst_b));
 	copen_lwx <= b_open[0] & ~rst_b;
 end
-wire        serve_s;
-lw_sync #(.W(3)) serve_sync(.clk(clk_br), .d({copen_lwx, serve_lwx, rerr_lwx}), .q({core_open, serve_s, rerr}));
-assign ready = serve_s & ~fail;
+wire        serve_s, copen_s, rerr_s;
+lw_sync #(.W(3)) serve_sync(.clk(clk_br), .d({copen_lwx, serve_lwx, rerr_lwx}), .q({copen_s, serve_s, rerr_s}));
+// these copies freeze if clk_axi stops: each is 0 while the PLL is unlocked
+assign ready     = serve_s & ~fail & lock_s;
+assign core_open = copen_s & lock_s;
+assign rerr      = rerr_s & lock_s;
 
 /* verilator lint_off PINCONNECTEMPTY */
 ddr_axi4 #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_0000), .RD_OUT(4), .WR_OUT(4),

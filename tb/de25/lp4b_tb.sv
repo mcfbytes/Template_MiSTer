@@ -35,14 +35,17 @@
 //   5  after 2: the EMIF's port drops (rdy_drop) at the first R beat of ram1's 128-word read, for 40 clk_axi
 //      cycles: ram1 gets all 128 words (each its own or a zero), the master's reset follows `drained`, not the
 //      drain's timeout; then fail 1, ready 0, and B never runs again once the port is back
+//   6  after 2: a warm reboot without a lock loss starts B again; then the PLL loses lock and clk_axi stops: ready
+//      and core_open fall while unlocked, fail rises; after clk_axi and the lock return (and the stub has
+//      calibrated again) B never runs and fail stays
 // The verdict is the last line: PASS or FAIL.
 `timescale 1ns/1ps
 module lp4b_tb;
 parameter TMO = 28;
 parameter CAL = 3000;
-reg clk_br = 0, clk_axi = 0, clk_c = 0, ninit_done = 1, locked = 0, rst_br = 1, rst_ddr = 1, rst_c = 1;
+reg clk_br = 0, clk_axi = 0, clk_c = 0, ninit_done = 1, locked = 0, rst_br = 1, rst_ddr = 1, rst_c = 1, axi_stop = 0;
 always #10 clk_br = ~clk_br;
-always #5 clk_axi = ~clk_axi;
+always #5 if (!axi_stop) clk_axi = ~clk_axi;     // variant 6 stops it with the lock
 always #7.385 clk_c = ~clk_c;
 wire [3:0] dm, dqs, dqsn; wire [31:0] dq;
 integer errors = 0;
@@ -201,7 +204,7 @@ task route_unit;
 endtask
 
 // ---- variant 5: the EMIF's port drops in the middle of a 128-word ram1 read
-integer v_rdv = 0, v_rise = 0, v_rise_ok = 0, v_runs = 0, vi;
+integer v_rdv = 0, v_rise = 0, v_rise_ok = 0, v_runs = 0, vi, n_brun = 0;
 reg v_cnt = 0, v_drop = 0, rstb_d = 1, drn_seen = 0; reg [1:0] bs_d = 0; reg [63:0] v_e;
 always @(posedge clk_c) if (v_cnt && c_rdv) begin
 	for (vi = 0; vi < 8; vi = vi + 1) v_e[vi*8 +: 8] = model[((4096 + v_rdv) * 8 + vi) & 131071];
@@ -216,6 +219,7 @@ always @(posedge clk_axi) begin
 	if (dut.bs == 2'd2 && dut.b_drained) drn_seen <= 1;
 	if (v_drop && dut.rst_b && !rstb_d) begin v_rise = v_rise + 1; if (drn_seen) v_rise_ok = v_rise_ok + 1; end
 	if (v_drop && dut.bs == 2'd1 && bs_d != 2'd1) v_runs = v_runs + 1;
+	if (dut.bs == 2'd1 && bs_d != 2'd1) n_brun = n_brun + 1;
 end
 task drop_case;
 	begin
@@ -233,6 +237,33 @@ task drop_case;
 		         v_rdv, v_rise, v_rise_ok, dut.stuck_lwx, fail, ready, v_runs, dut.emif_b.viol, errors);
 		if (v_rdv != 128 || v_rise != 1 || v_rise_ok != 1 || dut.stuck_lwx || !fail || ready || v_runs != 0 ||
 		    dut.emif_b.viol != 0) errors = errors + 1;
+		if (errors == 0) $display("PASS"); else $display("FAIL");
+		$finish;
+	end
+endtask
+
+// ---- variant 6: the PLL's lock
+task lock_case;
+	integer r0;
+	begin
+		r0 = n_brun;
+		rst_br = 1; rst_ddr = 1; rst_c = 1; #5000; rst_br = 0;
+		@(posedge clk_axi); #1 rst_ddr = 0; @(posedge clk_c); #1 rst_c = 0;
+		t0 = $time; while (!ready && $time - t0 < 400000) @(posedge clk_br);
+		$display("6 warm reboot: ready %b fail %b, B runs +%0d", ready, fail, n_brun - r0);
+		if (!ready || fail || n_brun != r0 + 1) errors = errors + 1;
+		#1 locked = 0; axi_stop = 1;
+		repeat (4) @(posedge clk_br);
+		$display("6 unlocked: ready %b core_open %b fail %b", ready, core_open, fail);
+		if (ready || core_open || !fail) errors = errors + 1;
+		repeat (200) @(posedge clk_br);
+		if (ready || core_open || !fail) begin errors = errors + 1; $display("  ready %b core_open %b fail %b later", ready, core_open, fail); end
+		#1 axi_stop = 0; repeat (100) @(posedge clk_axi); #1 locked = 1;
+		r0 = n_brun;
+		repeat (3 * CAL + 2000) @(posedge clk_axi);
+		$display("6 relocked: port %b, ready %b fail %b, B runs +%0d, viol %0d, errors %0d", dut.emif_b.s0_axi4_reset_n,
+		         ready, fail, n_brun - r0, dut.emif_b.viol, errors);
+		if (dut.emif_b.s0_axi4_reset_n !== 1'b1 || ready || !fail || n_brun != r0 || dut.emif_b.viol != 0) errors = errors + 1;
 		if (errors == 0) $display("PASS"); else $display("FAIL");
 		$finish;
 	end
@@ -402,6 +433,7 @@ initial begin
 	while (!ready) @(posedge clk_br);
 	$display("2 ready at %0t, t_cal %0d, core port open %b", $time, t_cal, core_open);
 	if (var_ns == 5) drop_case;
+	if (var_ns == 6) lock_case;
 	// 3: each master alone, then each reads what another wrote
 	core_wr(4096, 8); core_rd(4096, 8);
 	axi_wr(30'h200, 3, 4, 3, 1); axi_rd(30'h200, 3, 4, 4, 0);
