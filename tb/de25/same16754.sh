@@ -73,7 +73,8 @@ one() {   # name dut-define extra-defines files: the two builds, run side by sid
 	fi
 }
 # Icarus's own warning for the construct ("Static variable initialization requires explicit lifetime"), on the files
-# themselves: none in the DE25 build's text, and in the DE10's exactly the seven declarations (the control)
+# themselves: none in the DE25 build's text, and in the DE10's the seven declarations (the control), counted by file
+# (sys/osd.v 2, sys/audio_out.sv 5) so a merge that moves upstream's lines keeps the check
 for b in de10 de25; do
 	m=; [ $b = de25 ] && m=-DMISTER_DE25=1
 	# shellcheck disable=SC2086
@@ -82,14 +83,14 @@ for b in de10 de25; do
 		> "$o/lifetime.$b.err" 2>&1 || true
 	grep 'Static variable initialization' "$o/lifetime.$b.err" | sed "s|^$R/||; s|^\./||" | cut -d: -f1,2 > "$o/lifetime.$b.txt" || true
 done
-want="sys/osd.v:93 sys/osd.v:173 sys/audio_out.sv:152 sys/audio_out.sv:153 sys/audio_out.sv:176 sys/audio_out.sv:211 sys/audio_out.sv:212"
-got10=$(tr '\n' ' ' < "$o/lifetime.de10.txt" | sed 's/ $//')
+want="sys/audio_out.sv 5, sys/osd.v 2"
+got10=$(cut -d: -f1 "$o/lifetime.de10.txt" | sort | uniq -c | awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $2, $1 }')
 if [ -s "$o/lifetime.de25.txt" ]; then
 	echo "FAIL same16754 lifetime: Icarus warns of an always-local initial value in the DE25 build: $(tr '\n' ' ' < "$o/lifetime.de25.txt")"; fail=1
 elif [ "$got10" != "$want" ]; then
-	echo "FAIL same16754 lifetime: the DE10 build's warnings are not the seven sites: $got10"; fail=1
+	echo "FAIL same16754 lifetime: the DE10 build's warnings by file are not the seven sites' ($want): $got10"; fail=1
 else
-	echo "PASS same16754 lifetime: Icarus warns of no always-local initial value in osd.v or audio_out.sv as the DE25 build reads them; the DE10's text gives the seven: $got10"
+	echo "PASS same16754 lifetime: Icarus warns of no always-local initial value in osd.v or audio_out.sv as the DE25 build reads them; the DE10's text gives the seven: $got10 ($(tr '\n' ' ' < "$o/lifetime.de10.txt" | sed 's/ $//'))"
 fi
 one osd DUT_OSD "" "$o/osd.v"
 one osd_lw DUT_OSD "-DMISTER_LW_OSD=1 -DLW_OSD_TB=1" "$o/osd.v"

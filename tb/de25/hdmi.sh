@@ -4,8 +4,12 @@
 # The first walk must be the revision before the ADV7513 words, byte for byte (tb/de25/golden/adv7513_walk.txt) and
 # edge for edge (adv7513_walk_edges.txt: each SCL/SDA change in ps from the first, to the walk's last STOP); then the
 # bench's rows (HDMI_ST, sweeps, requests during a walk, re-plug, INT glitch and stuck, periodic readback, NACK).
+# Owed: the edges golden must be regenerated after the I2C timing change (QDIV 62, START, repeated START and STOP two
+# quarters each), which moves every edge; --golden captures from a revision's module, so from one that carries it.
 # usage: tb/de25/hdmi.sh [ROOT]        the arm on ROOT (default this tree; logs in $DE25_TB_OUT/hdmi, or ROOT/out/hdmi)
-#        tb/de25/hdmi.sh --golden REV  rewrite the two golden files from REV's de25_hdmi_out.sv (git; HDMI_BASE)
+#        tb/de25/hdmi.sh --golden REV  rewrite the two golden files from REV's de25_hdmi_out.sv (git; HDMI_BASE): the
+#                                      capture goes to $DE25_TB_OUT/hdmi-golden, and only a run with no FAIL line
+#                                      and both files written is copied into tb/de25/golden
 # env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog.
 #        Exit 1: a check failed; 3: the bench does not compile (tb/de25/top.sh F: not a kill)
 set -eu
@@ -27,11 +31,18 @@ fi
 O=$(cd "$O" && pwd)
 D="-DMISTER_LW=1 -DMISTER_DE25=1"
 if [ "${1:-}" = --golden ]; then
+	# the capture into a scratch directory; tb/de25/golden changes only when it is clean
 	g=$O/hdmi-golden
+	rm -f "$g/adv7513_walk.txt" "$g/adv7513_walk_edges.txt"
 	iverilog -g2012 -Wimplicit $D -DHDMI_BASE -o "$g/base.vvp" -s hdmi_tb tb/de25/hdmi_tb.sv tb/de25/adv7513_model.sv \
 		"$g/de25_hdmi_out.sv" sys/lw_cdc.sv > "$g/base.err" 2>&1 || { cat "$g/base.err"; exit 3; }
-	vvp -n "$g/base.vvp" +wlog=tb/de25/golden/adv7513_walk.txt +edges=tb/de25/golden/adv7513_walk_edges.txt | tee "$g/base.log"
-	grep -q '^FAIL' "$g/base.log" && exit 1
+	vvp -n "$g/base.vvp" +wlog="$g/adv7513_walk.txt" +edges="$g/adv7513_walk_edges.txt" > "$g/base.log" 2>&1 || true
+	cat "$g/base.log"
+	if grep -q '^FAIL' "$g/base.log" || ! grep -q '^hdmi_tb base:' "$g/base.log" || [ ! -s "$g/adv7513_walk.txt" ] ||
+			[ ! -s "$g/adv7513_walk_edges.txt" ]; then
+		echo "FAIL hdmi --golden: the capture from $2 is not clean ($g/base.log); tb/de25/golden unchanged"; exit 1
+	fi
+	cp "$g/adv7513_walk.txt" "$g/adv7513_walk_edges.txt" tb/de25/golden/
 	echo "tb/de25/hdmi.sh: golden files written from $2: $(wc -l < tb/de25/golden/adv7513_walk.txt) writes, $(wc -l < tb/de25/golden/adv7513_walk_edges.txt) edges"
 	exit 0
 fi
