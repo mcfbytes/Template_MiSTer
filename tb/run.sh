@@ -50,8 +50,10 @@
 #      MISTER_DISABLE_SPI_BLK_UNUSED, or with a tier slot named in it (spi_blk_off_needs_a_block_tier,
 #      spi_blk_off_slot_without_a_tier, spi_blk_off_unused_slot_on_a_tier), or with a tier slot at or above VDNUM
 #      (spi_blk_off_tier_slot_outside_vdnum); and the OCRAM mount slots with MISTER_OCRAM_BLKSZ (default 2) not
-#      hps_io's BLKSZ, 10 among them (ocram_blksz_differs_from_hps_io), each with its legal neighbours; and the
-#      key tier's: MISTER_LW_KBM without MISTER_LW_PAD (lw_kbm_needs_MISTER_LW_PAD) or on a core with PS2DIV
+#      hps_io's BLKSZ, 10 among them (ocram_blksz_differs_from_hps_io), each with its legal neighbours; an OCRAM
+#      SECTOR or mount slot above 9, or VDNUM above 10, with the floor (ocram_slot_outside_0_to_9), each with its
+#      legal neighbour (slot 9, VDNUM 10); and the key tier's: MISTER_LW_KBM without MISTER_LW_PAD
+#      (lw_kbm_needs_MISTER_LW_PAD) or on a core with PS2DIV
 #      (lw_kbm_on_a_PS2DIV_core), MISTER_DISABLE_SPI_KBM without MISTER_LW_KBM (spi_kbm_off_needs_MISTER_LW_KBM);
 #      and tier 3's: MISTER_OCRAM_EVT without MISTER_LW, beside MISTER_LW_EVT or without the floor
 #      (ocram_evt_needs_MISTER_LW, evt_on_two_tiers, ocram_evt_needs_MISTER_OCRAM), MISTER_OCRAM_LANE without the
@@ -958,11 +960,11 @@ bad|ocram_mount_needs_MISTER_OCRAM_SECTOR_SLOT|the walker with a mount slot and 
 ok|-|two mount slots beside the SECTOR tier|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT0_SLOT=2 -DMISTER_OCRAM_MOUNT1_SLOT=3 -DXO_MMASTER -DXO_M0=2 -DXO_M1=3 -DXO_MF=256
 bad|ocram_mount_unservable_geometry|a mount slot on the disc slot|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT0_SLOT=1 -DXO_MMASTER -DXO_M0=1 -DXO_M1=3 -DXO_MF=256
 bad|ocram_mount_unservable_geometry|two mount slots on one hps_io slot|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT0_SLOT=2 -DMISTER_OCRAM_MOUNT1_SLOT=2 -DXO_MMASTER -DXO_M0=2 -DXO_M1=2 -DXO_MF=256
-bad|ocram_mount_unservable_geometry|a mount slot of 16|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT1_SLOT=16 -DXO_MMASTER -DXO_M0=2 -DXO_M1=16 -DXO_MF=256
+bad|ocram_mount_unservable_geometry|the master with a mount slot of 16 (hps_io's macro at 9)|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT1_SLOT=9 -DXO_MMASTER -DXO_M0=2 -DXO_M1=16 -DXO_MF=256
 bad|ocram_mount_unservable_geometry|a mount frame of 0 words|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT0_SLOT=2 -DXO_MMASTER -DXO_M0=2 -DXO_M1=3 -DXO_MF=0
 bad|ocram_mount_unservable_geometry|a mount frame of 1021 words|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT0_SLOT=2 -DXO_MMASTER -DXO_M0=2 -DXO_M1=3 -DXO_MF=1021
 ok|-|the mount edges: 1,020 words|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT0_SLOT=2 -DXO_MMASTER -DXO_M0=2 -DXO_M1=3 -DXO_MF=1020
-ok|-|the mount edges: one block (128 words at BLKSZ 2), slot 15|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT1_SLOT=15 -DXO_MMASTER -DXO_M0=2 -DXO_M1=15 -DXO_MF=128
+ok|-|the mount edges: one block (128 words at BLKSZ 2), the master's slot 15 (hps_io's macro at 9)|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT1_SLOT=9 -DXO_MMASTER -DXO_M0=2 -DXO_M1=15 -DXO_MF=128
 bad|spi_osd_off_needs_an_osd_tier|MISTER_DISABLE_SPI_OSD alone|-DMISTER_DISABLE_SPI_OSD -DXO_OSD
 bad|spi_osd_off_needs_an_osd_tier|MISTER_DISABLE_SPI_OSD with MISTER_OCRAM_OSD and no MISTER_OCRAM|-DMISTER_OCRAM_OSD -DMISTER_DISABLE_SPI_OSD -DXO_OSD
 bad|spi_osd_off_needs_an_osd_tier|MISTER_DISABLE_SPI_OSD with MISTER_LW_OSD and no MISTER_LW|-DMISTER_LW_OSD -DMISTER_DISABLE_SPI_OSD -DXO_OSD
@@ -989,6 +991,12 @@ bad|ocram_blksz_differs_from_hps_io|the mount slots with MISTER_OCRAM_BLKSZ 10 (
 ok|-|the mount slots with MISTER_OCRAM_BLKSZ 2 named and hps_io's BLKSZ 2|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT0_SLOT=2 -DMISTER_OCRAM_MOUNT1_SLOT=3 -DMISTER_OCRAM_BLKSZ=2
 ok|-|the mount slots with MISTER_DISABLE_SPI_BLK at BLKSZ 3, VDNUM 4, slot 0 named unused|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT0_SLOT=2 -DMISTER_OCRAM_MOUNT1_SLOT=3 -DMISTER_OCRAM_BLKSZ=3 -DXO_BLKSZ=3 -DXO_VD=4 -DMISTER_DISABLE_SPI_BLK -DMISTER_DISABLE_SPI_BLK_UNUSED=1
 ok|-|MISTER_OCRAM_BLKSZ 3 and hps_io's BLKSZ 2 with the SECTOR tier alone (no mount slot)|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_BLKSZ=3
+bad|ocram_slot_outside_0_to_9|a SECTOR slot of 10|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=10
+ok|-|a SECTOR slot of 9|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=9
+bad|ocram_slot_outside_0_to_9|a mount slot of 12|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT1_SLOT=12
+ok|-|a mount slot of 9|-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT1_SLOT=9
+bad|ocram_slot_outside_0_to_9|VDNUM 11 with the floor|-DMISTER_OCRAM -DXO_VD=11
+ok|-|VDNUM 10 with the floor|-DMISTER_OCRAM -DXO_VD=10
 bad|ocram_tier_needs_MISTER_OCRAM|the mount macros and MISTER_OCRAM_BLKSZ 3 without MISTER_OCRAM, hps_io's BLKSZ 2|-DMISTER_LW -DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_MOUNT0_SLOT=2 -DMISTER_OCRAM_BLKSZ=3
 bad|ocram_tier_needs_MISTER_OCRAM|MISTER_OCRAM_OSD without the floor|-DMISTER_OCRAM_OSD
 bad|ocram_tier_needs_MISTER_OCRAM|MISTER_OCRAM_SECTOR_SLOT without the floor|-DMISTER_LW -DMISTER_OCRAM_SECTOR_SLOT=1
