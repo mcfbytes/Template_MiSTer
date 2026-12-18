@@ -10,8 +10,8 @@
 # de25/core_mhz, core_up, vid_mhz, vid_alt_mhz and core_casc, and whether the qsf lists the fabric EMIF.
 set -eu
 prog=${0##*/}
-# the qsf's IP_FILE line for the fabric EMIF, as Quartus reads it: leading blanks, a quoted path and ./ allowed
-EMIF_ERE='^[[:space:]]*set_global_assignment[[:space:]]+-name[[:space:]]+IP_FILE[[:space:]]+"?(\./)?de25/ip/de25_emif_b\.ip"?[[:space:]]*$'
+# the qsf's IP_FILE line for the fabric EMIF as Quartus reads it: leading blanks, a "quoted" or {braced} path, ./
+EMIF_ERE='^[[:space:]]*set_global_assignment[[:space:]]+-name[[:space:]]+IP_FILE[[:space:]]+["{]?(\./)?de25/ip/de25_emif_b\.ip["}]?[[:space:]]*$'
 emif() { grep -Eqs "$EMIF_ERE" ./*_DE25.qsf; }
 if [ "${1:-}" = --emif ]; then if emif; then exit 0; fi; exit 1; fi
 

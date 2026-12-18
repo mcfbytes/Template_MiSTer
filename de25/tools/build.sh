@@ -208,9 +208,11 @@ fi
 if want ipgen; then
 	step ipgen "the shell's IP variants, then quartus_ipgenerate"
 	q sh de25/ip/make-ip.sh "$DE25_REFCLK_MHZ" ${core_mhz:+"$core_mhz"}
-	# the RTL of the IP make-ip.sh stamped: no stamp stands for IP whose generation failed
+	# the stamp stands only once quartus_ipgenerate has made the IP's RTL: a failed or interrupted run leaves none
+	mv de25/ip/inputs.sha256 de25/ip/inputs.sha256.pending
 	q quartus_ipgenerate "$proj" -c "$rev" --synthesis=verilog --clear_ip_generation_dirs ||
-		{ rm -f de25/ip/inputs.sha256; die "quartus_ipgenerate failed"; }
+		{ rm -f de25/ip/inputs.sha256.pending; die "quartus_ipgenerate failed"; }
+	mv de25/ip/inputs.sha256.pending de25/ip/inputs.sha256
 fi
 
 if want compile; then
@@ -291,7 +293,7 @@ if want reports; then
 	# new one, or one this cannot read, fails the build
 	allow=de25/tools/fwdref16788.allow
 	[ -f "$allow" ] || die "no $allow"
-	new16788=$(awk 'FNR == NR { sub(/#.*/, ""); if (NF == 2) ok[$1 " " $2] = 1; next }
+	new16788=$(awk 'FILENAME == ARGV[1] { sub(/#.*/, ""); if (NF == 2) ok[$1 " " $2] = 1; next }
 		/\(16788\)/ { k = ""
 			if (match($0, /Net "[^"]*"/)) { s = substr($0, RSTART + 5, RLENGTH - 6); r = substr($0, RSTART + RLENGTH)
 				if (match(r, /^ does not have a driver at [^ ()]+\(/)) k = substr(r, 28, RLENGTH - 28) " " s }
