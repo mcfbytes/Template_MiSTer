@@ -3,9 +3,9 @@
 # The DE25 top level's static checks (no simulator; DE10's checker is tb/static.sh): read from the sources under each
 # macro set the benches build (plain, video, OCRAM, DDRAM2, DDRAM2 with _CPU and _FB, LP4B_PROBE, UP).
 #   1  pins: every bit of every de25_top fabric port has one set_location_assignment in de25/de25_pins.tcl (and
-#      de25/de25_lp4b_pins.tcl where DE25_LP4B_PINS is defined), every assignment there names a port bit, and no pin
-#      takes two; the EMIF ports (emif_hps_*) against de25/baseline_hps.tcl when fetch-baseline.sh has written it
-#      (the HPS's own I/O, hps_*, is placed by the HPS IP and in no assignment)
+#      de25/de25_lp4b_pins.tcl where de25_top has the LPDDR4B ports, DE25_LP4B_PINS), every assignment there names
+#      a port bit, and no pin takes two; the EMIF ports (emif_hps_*) against de25/baseline_hps.tcl when
+#      fetch-baseline.sh has written it (the HPS's own I/O, hps_*, is placed by the HPS IP and in no assignment)
 #   2  connections: the sys_top_de25 instance in de25_top connects every port of sys_top_de25 once, each to an
 #      expression of the port's width (de25_top's declarations; sized literals, selects, concatenations, ~ | & ^)
 #   3  mutants: each line of tb/de25/top_faults.txt and tb/de25/faults.txt changes its file (arm F's first check,
@@ -191,12 +191,14 @@ if not os.path.exists(HPS):
     print('note: no %s (de25/tools/fetch-baseline.sh writes it): the emif_hps_* pins are not checked' % HPS)
 
 for cfg, defs in CFGS:
-    t, tdefs = pre(top_src, defs)
+    t, _ = pre(top_src, defs)
     s, _ = pre(sys_src, defs)
     # 1. the pins
     tp, end = ports(t, 'de25_top')
     want = {}   # a port bit -> its port, for every pin-assigned port
-    files = [FAB] + ([LP4B] if 'DE25_LP4B_PINS' in tdefs else []) + ([HPS] if os.path.exists(HPS) else [])
+    # de25_top `undef's DE25_LP4B_PINS at its end, so the LPDDR4B ports themselves say whether that file applies
+    lp4b = any(n.startswith('LPDDR4B_') for n, w, b in tp)
+    files = [FAB] + ([LP4B] if lp4b else []) + ([HPS] if os.path.exists(HPS) else [])
     for name, w, b in tp:
         if name.startswith('hps_'): continue                                  # the HPS IP places these
         if name.startswith('emif_hps_') and not os.path.exists(HPS): continue

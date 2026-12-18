@@ -37,6 +37,7 @@ D="-DMISTER_LW=1 -DMISTER_DE25=1"
 if [ "${1:-}" = --golden ]; then
 	# the capture into a scratch directory; tb/de25/golden changes only when it is clean
 	g=$O/hdmi-golden
+	[ -s "$g/de25_hdmi_out.sv" ] || { echo "tb/de25/hdmi.sh: no $g/de25_hdmi_out.sv (git show of $2)" >&2; exit 2; }
 	rm -f "$g/adv7513_walk.txt" "$g/adv7513_walk_edges.txt"
 	iverilog -g2012 -Wimplicit $D -DHDMI_BASE -o "$g/base.vvp" -s hdmi_tb tb/de25/hdmi_tb.sv tb/de25/adv7513_model.sv \
 		"$g/de25_hdmi_out.sv" sys/lw_cdc.sv > "$g/base.err" 2>&1 || { cat "$g/base.err"; exit 3; }
