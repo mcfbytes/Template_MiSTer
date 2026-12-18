@@ -24,8 +24,9 @@
 #                    a free slot, an flock on a file in DE25_BUILD_SLOT_DIR (default $XDG_RUNTIME_DIR/de25-build-slots)
 #
 # Steps. check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
-# build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ, then quartus_ipgenerate. compile: quartus_sh
-# --flow compile (the qsf disables the assembler). asm: quartus_asm. pfg: the HPS-first core image; the file
+# build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ, then quartus_ipgenerate. compile: de25/ip must
+# carry make-ip.sh's stamp of the inputs as they are now (de25/ip/inputs.sha256, de25/ip/inputs-stamp.sh), then
+# quartus_sh --flow compile (the qsf disables the assembler). asm: quartus_asm. pfg: the HPS-first core image; the file
 # quartus_pfg actually wrote (x.core.rbf, or x.core.core.rbf where the token doubles) is the one the loader is given,
 # and output_files/<rev>.rbf-name records it. info: quartus_pfg -i on it. The last three steps are Python and run on
 # the host (the image may have no python3; a --detached run stops after info). reports: <rev>.fwdref.txt (Warnings
@@ -186,7 +187,9 @@ fi
 if want ipgen; then
 	step ipgen "the shell's IP variants, then quartus_ipgenerate"
 	q sh de25/ip/make-ip.sh "$DE25_REFCLK_MHZ" ${core_mhz:+"$core_mhz"}
-	q quartus_ipgenerate "$proj" -c "$rev" --synthesis=verilog --clear_ip_generation_dirs
+	# the RTL of the IP make-ip.sh stamped: no stamp stands for IP whose generation failed
+	q quartus_ipgenerate "$proj" -c "$rev" --synthesis=verilog --clear_ip_generation_dirs ||
+		{ rm -f de25/ip/inputs.sha256; die "quartus_ipgenerate failed"; }
 fi
 
 if want compile; then
@@ -196,7 +199,14 @@ if want compile; then
 	[ -s de25/ip/refclk_mhz ] || die "no de25/ip/refclk_mhz: run the ipgen step first"
 	[ -z "$ref_set" ] || [ "$(cat de25/ip/refclk_mhz)" = "$DE25_REFCLK_MHZ" ] ||
 		die "DE25_REFCLK_MHZ is $DE25_REFCLK_MHZ but de25/ip was generated for $(cat de25/ip/refclk_mhz) MHz: run ipgen"
-	# de25/ip is gitignored: an IP generated before make-ip.sh's PIX_TX_PS last changed is caught here, not after the fit
+	# de25/ip is gitignored: IP made from other inputs than these (make-ip.sh, its arguments, de25/core_mhz, core_up,
+	# vid_mhz, vid_alt_mhz, core_casc, the qsf's de25_emif_b line) is caught here by make-ip.sh's stamp, not after the fit
+	[ -s de25/ip/inputs.sha256 ] ||
+		die "no de25/ip/inputs.sha256 (make-ip.sh writes it last; a failed or older ipgen leaves none): run ipgen (--from ipgen)"
+	stamp=$(sh de25/ip/inputs-stamp.sh "$(cat de25/ip/refclk_mhz)" ${core_mhz:+"$core_mhz"}) ||
+		die "de25/ip/inputs-stamp.sh failed"
+	[ "$(cat de25/ip/inputs.sha256)" = "$stamp" ] ||
+		die "de25/ip was made from other inputs than the tree's (de25/ip/inputs.sha256 is not $stamp): run ipgen (--from ipgen)"
 	pix_ip_phase de25/ip/de25_pll_pix.ip de25/ip/make-ip.sh >&2 ||
 		die "de25/ip/de25_pll_pix.ip is not what de25/ip/make-ip.sh makes now (a stale IP): run from ipgen (--from ipgen)"
 	q quartus_sh --flow compile "$proj" -c "$rev"
