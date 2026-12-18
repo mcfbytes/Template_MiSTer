@@ -14,7 +14,10 @@
 #   --fit-report F    this build's fit report (default output_files/Template_DE25.fit.rpt if present): every PLL and
 #                     clock-control cell is printed with its site, its bank (the nearest placed pin's: a hint) and its
 #                     output frequencies; a PLL of ours without a location assignment in the qsf, or fitted elsewhere,
-#                     is an error; a design with no PLL passes
+#                     is an error; a design with no PLL passes. A report without the three lines every 26.3 fit report
+#                     carries (its first line "Fitter report for ...", the "; Fitter Messages ;" header and "Info:
+#                     Quartus Prime Fitter was successful."), or whose Total PLLs is not its PLL Usage Summary's row
+#                     count, is an error
 #   --syn-report F    this build's synthesis report (default: beside --fit-report as <rev>.syn.rpt, else
 #                     output_files/Template_DE25.syn.rpt): its Warning 16754 lines are rule (1) after synthesis. A
 #                     post-compile run (--syn-report or --fit-report given, or output_files/Template_DE25.fit.rpt
@@ -38,19 +41,20 @@
 # altddio_*, cyclonev_*, altpll, altera_pll ...); (H) a project without HPS_INITIALIZATION "HPS FIRST" (the
 # baseline's line, unchanged, through de25/baseline_hps.tcl) or with another HPS_INITIALIZATION anywhere; (D) the pin
 # delta: de25/baseline_hps.tcl's pin lines not exactly the fetched baseline .qsf's HPS and EMIF lines, or (with a
-# baseline .pin) not its pins and signals, or (with this build's .pin) an HPS or EMIF row that differs from the
-# baseline's; (B) a pin WE add (de25/de25_pins.tcl) in an HPS or EMIF bank, with an unknown bank, or one the baseline
-# uses for a signal other than the one de25/de25_banks.txt declares our port takes over; (S) de25/de25.sdc not listed
-# once in the qsf before its first IP_FILE line, or listed by a qip too (clk_bf23 and clk_v16 must be on their pads
-# before any IOPLL's SDC is read); (T) route A (docs/DE25-VIDEO-INTERFACE.md): de25/ip/make-ip.sh's PIX_TX_PS
+# baseline .pin) not its pins and signals (each a port de25_top declares), or (with this build's .pin) an HPS or EMIF
+# row that differs from the baseline's; (B) a pin WE add (de25/de25_pins.tcl) in an HPS or EMIF bank, with an unknown
+# bank, or one the baseline uses for a signal other than the one de25/de25_banks.txt declares our port takes over, or
+# a .pin whose HPS and EMIF banks lack one de25_banks.txt records (hps-emif-banks: the floor); (S) de25/de25.sdc not
+# listed once in the qsf before its first IP_FILE line, or listed by a qip too (clk_bf23 and clk_v16 must be on their
+# pads before any IOPLL's SDC is read); (T) route A (docs/DE25-VIDEO-INTERFACE.md): de25/ip/make-ip.sh's PIX_TX_PS
 # (HDMI_TX_CLK's phase) not one whole number of ps in 5400..6000 (V16's site IOPLL_X106_Y53_N346), not
 # de25_map.vh's DE25_PIX_TX_PS (de25_pll_seq keeps it in every mode), or not what de25_pll_pix (M 297 N 5 C 20, the
 # HVIO reconfiguration port) is made with, or (after a fit) that output not 148.5 MHz, its phase outside the window
-# or more than half a VCO phase step (1/16 VCO period) from PIX_TX_PS, or (when the qsf lists
-# de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report; (P) after a fit, pll_pix anywhere but
-# IOPLL_X106_Y53_N346, pll_audio at an HVIO site on clk50 (it starts at the release), or a count of de25_clkgate
-# instances placed at CLKGATE_ sites that is not the count the sources instantiate (as the build reads them); (U)
-# de25/core_up, the macro
+# or more than half a VCO phase step (1/16 VCO period) from PIX_TX_PS, or (with MISTER_DE25_VIDEO, or when the qsf
+# lists de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report, or (with MISTER_DE25_VIDEO) no
+# pll_pix outclk1 in it; (P) after a fit, pll_pix anywhere but IOPLL_X106_Y53_N346, pll_audio at an HVIO site on
+# clk50 (it starts at the release), or a count of de25_clkgate instances placed at CLKGATE_ sites that is not the
+# count the sources instantiate (as the build reads them); (U) de25/core_up, the macro
 # MISTER_DE25_UP and the qsf's de25_pll_up.ip line not all three or none, de25/core_casc or MISTER_DE25_CASC (a core
 # clock from pll_pix), or (after a fit) pll_up not at an IO96B site.
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
@@ -363,6 +367,21 @@ if base is not None and tsha:
     if bsha != tsha[0]:
         err('(D) --baseline-pin %s has SHA-256 %s, not the %s de25/de25_banks.txt was transcribed from' %
             (base_pin, bsha, tsha[0]))
+def top_ports():
+    # the names de25_top's port list declares (each ANSI declaration's last identifier), whatever `ifdef holds them;
+    # a mention elsewhere (a comment, a connection) is not a port
+    t = open(os.path.join(root, 'de25/de25_top.sv'), errors='replace').read()
+    t = re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', ' ', t, flags=re.S))
+    t = re.sub(r'^[ \t]*`[^\n]*', '', t, flags=re.M)
+    m = re.search(r'\bmodule\s+de25_top\b\s*(?:#\s*\((?:[^()]|\([^()]*\))*\)\s*)?\((.*?)\)\s*;', t, re.S)
+    if not m:
+        err('(D) de25/de25_top.sv: no ANSI port list for module de25_top'); return set()
+    ports = set()
+    for item in m.group(1).split(','):
+        d = re.fullmatch(r'\s*(?:(?:input|output|inout)\b[^,]*?)?\b(\w+)\s*(?:\[[^\]]*\]\s*)*', item, re.S)
+        if d: ports.add(d.group(1))
+        elif item.strip(): err('(D) de25/de25_top.sv: a port declaration lint-a5 cannot read: %s' % ' '.join(item.split()))
+    return ports
 proved = []
 if tcl is not None:
     mine = [l.strip() for l in tcl if re.match(r'\s*set_(location|instance)_assignment\b', l)]
@@ -387,9 +406,9 @@ if tcl is not None:
             if m: locs[m.group(1)] = m.group(2)
         bad = [(p, s_, base.get(p, {}).get('sig')) for p, s_ in locs.items() if base.get(p, {}).get('sig') != s_]
         for b_ in bad: err('(D) PIN_%s: baseline_hps.tcl assigns %s, the baseline .pin has %s' % b_)
-        top = open(os.path.join(root, 'de25/de25_top.sv')).read()
         sigs = sorted(set(re.sub(r'(\[\d+\]|\(n\))$', '', r['sig']) for r in base.values() if is_hps(r['sig'])))
-        miss = [x for x in sigs if not re.search(r'\b%s\b' % re.escape(x), top)]
+        tports = top_ports()
+        miss = [x for x in sigs if x not in tports]
         for x in miss: err('(D) the baseline\'s %s is not a port of de25_top' % x)
         if not bad and not miss:
             proved.append('PROOF against the baseline .pin: every location carries its signal there (%d), and its %d '
@@ -419,21 +438,26 @@ for l in open(os.path.join(root, 'de25/de25_pins.tcl')):
     if m: stds[m.group(2)] = m.group(1)
 def std_of(port):
     return stds.get(port, stds.get(re.sub(r'\[\d+\]$', '[*]', port), '?'))
-table, forbidden = {}, set()
+table, recorded = {}, set()
 for l in open(os.path.join(root, 'de25/de25_banks.txt')):
     f = l.split('#')[0].split()
     if not f: continue
     if f[0] == 'baseline-pin-sha256': continue
-    if f[0] == 'hps-emif-banks': forbidden.update(f[1:])
+    if f[0] == 'hps-emif-banks': recorded.update(f[1:])
     else: table[f[0]] = {'bank': f[1], 'vcc': f[2], 'sig': f[3], 'ours': f[4]}
 # a .pin written before the pin script's last change cannot name a port added since; it still gives each pin's bank
 stale_pin = ours_rows is not None and os.path.getmtime(own) < os.path.getmtime(os.path.join(root, 'de25/de25_pins.tcl'))
-if ours_rows is not None:
-    forbidden = set(r['bank'] for r in ours_rows.values() if is_hps(r['sig']))
-    src = 'PROOF from this build\'s .pin, %s' % rel(own)
-elif base is not None:
-    forbidden = set(r['bank'] for r in base.values() if is_hps(r['sig']))
-    src = 'PROOF against the baseline .pin, %s' % rel(base_pin)
+# the HPS and EMIF banks from a .pin (this build's, else the baseline's) are a floor of the recorded ones: a .pin that
+# lacks a recorded bank (a stale or partial one) fails, and the set used is both
+forbidden = set(recorded)
+if ours_rows is not None or base is not None:
+    rows_, src = ((ours_rows, 'PROOF from this build\'s .pin, %s' % rel(own)) if ours_rows is not None else
+                  (base, 'PROOF against the baseline .pin, %s' % rel(base_pin)))
+    derived = set(r['bank'] for r in rows_.values() if is_hps(r['sig']))
+    lost = sorted(recorded - derived)
+    if lost: err('(B) %s has no HPS or EMIF pin in bank(s) %s, which de25/de25_banks.txt records (hps-emif-banks)' %
+                 (src.split(', ', 1)[1], ' '.join(lost)))
+    forbidden |= derived
 else:
     src = 'TRANSCRIPTION, de25/de25_banks.txt (from a .pin of SHA-256 %s...)' % (tsha[0][:12] if tsha else '?')
 if not forbidden: err('(B) %s names no HPS or EMIF bank' % src)
@@ -506,8 +530,15 @@ if os.path.exists(os.path.join(root, 'de25/core_casc')) or 'MISTER_DE25_CASC' in
 # ---- (P) after a fit: every PLL and clock-control cell, its site and bank; BR's hash-preservation rule
 fit = fit_report or os.path.join(root, 'output_files', PROJ + '.fit.rpt')
 if fit_report and not os.path.exists(fit_report): err('(P) no fit report at %s' % fit_report)
+# the lines every Quartus Prime Pro 26.3 fit report carries: its first line, the messages' header and the verdict
+FIT_ANCHORS = ('Fitter report for ', '; Fitter Messages ;', 'Info: Quartus Prime Fitter was successful.')
 if os.path.exists(fit):
     ft = open(fit, errors='replace').read().split('\n')
+    missing = [a for k_, a in enumerate(FIT_ANCHORS)
+               if not (ft and ft[0].startswith(a) if k_ == 0 else any(l.startswith(a) for l in ft))]
+    if missing:
+        err('(P) %s (%d bytes) is not a whole Quartus Prime Pro fit report: no line %s' % (
+            rel(fit), os.path.getsize(fit), ', no line '.join(repr(a) for a in missing)))
     def table(title):
         # the data rows of the report table whose title row is `; <title> ;`, as lists of cells
         rows, i = [], next((k for k, l in enumerate(ft) if re.fullmatch(r';\s*%s\s*;' % re.escape(title), l.strip())), None)
@@ -601,11 +632,23 @@ if os.path.exists(fit):
         if mine and not la:
             err('(P) PLL %s (fitted at %s) has no location assignment in the qsf (DESIGN.md 2.2: every PLL of ours is '
                 'placed outside the HPS I/O banks)' % (q['name'], q.get('site', '?')))
-    pix_in_qsf = 'de25/ip/de25_pll_pix.ip' in IPS
+    # the Fitter Summary's PLL count against the PLL Usage Summary's rows: a renamed or partial table never passes
+    tp = [re.fullmatch(r';\s*Total PLLs\s*;\s*(\d+)\s*/[^;]*;', l.strip()) for l in ft if l.startswith('; Total PLLs')]
+    if len(tp) < 1 or not tp[0]:
+        err('(P) %s has no readable "; Total PLLs ; N / M" line in its Fitter Summary' % rel(fit))
+    elif int(tp[0].group(1)) != len(plls):
+        err('(P) %s: Total PLLs %s, but its PLL Usage Summary gives %d PLL row(s) (%s)' % (
+            rel(fit), tp[0].group(1), len(plls), ', '.join(q['name'] for q in plls) or 'none'))
+    # pll_pix: exactly one with the video macro (the qsf's macros, however its lines are written) or its IP listed;
+    # and its outclk1, HDMI_TX_CLK, placed (de25_lw.sdc times the pixel bus against it)
+    pix_wanted = 'MISTER_DE25_VIDEO' in QMACROS or 'de25/ip/de25_pll_pix.ip' in IPS
     pix_plls = [q['name'] for q in plls if re.search(r'(^|\|)de25_pll_pix\|', q['name'])]
-    if pix_in_qsf and len(pix_plls) != 1:
-        err('(T) the qsf lists de25/ip/de25_pll_pix.ip but the fit report\'s PLL Usage Summary has %d de25_pll_pix '
-            'PLLs (%s), not one: HDMI_TX_CLK\'s phase is not shown' % (len(pix_plls), ', '.join(pix_plls) or 'none'))
+    if pix_wanted and len(pix_plls) != 1:
+        err('(T) MISTER_DE25_VIDEO or the qsf\'s de25/ip/de25_pll_pix.ip, but the fit report\'s PLL Usage Summary has %d '
+            'de25_pll_pix PLLs (%s), not one: HDMI_TX_CLK\'s phase is not shown' % (len(pix_plls), ', '.join(pix_plls) or 'none'))
+    if 'MISTER_DE25_VIDEO' in QMACROS and not any(re.search(r'\bpll_pix\|[^\s;]*(~O_OUT_CLK1|pll_pix_outclk1)\b', l) for l in ft):
+        err('(T) MISTER_DE25_VIDEO, but %s shows no pll_pix outclk1 (~O_OUT_CLK1 or _outclk1): HDMI_TX_CLK is not driven by '
+            'pll_pix, and the pixel bus has no output delays' % rel(fit))
     gl = [r for r in table('Global & Other Fast Signals Summary') if len(r) > 1 and r[0] != 'Name']
     for r in gl:
         if re.search(r'(clk_gate|clkctrl|clkena|de25_clkgate|CLKGATE_|IOPLL|PLL)', r[0] + r[1], re.I):
