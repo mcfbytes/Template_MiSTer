@@ -24,7 +24,7 @@
 module ocram_axi
 (
 	input  wire        clk,          // clk_100m
-	input  wire        hrst_q,       // the HPS reset is seen: start nothing
+	input  wire        hrst_q,       // the HPS reset is seen: start nothing, an unstarted transaction held off the bus
 	input  wire        hrst_fall,    // one cycle: its level falls; an unanswered transaction is dropped
 	input  wire        ns,           // AxPROT's non-secure bit
 
@@ -90,6 +90,8 @@ assign t_drop = drop_q;
 assign engine_idle = (est == E_IDLE);
 wire b_fire = bvalid & bready;
 wire r_fire = rvalid & rready;
+wire hold   = hrst_q | hrst_fall;      // the reset is seen, or this cycle drops what is unanswered
+wire w_none = aw_pend & w_pend;        // neither AW nor W of the write has been taken
 assign t_done = (est == E_BRSP) ? b_fire : (est == E_RRSP) ? r_fire : 1'b0;
 assign t_ok   = (est == E_BRSP) ? (bresp == 2'b00) : (rresp == 2'b00);
 
@@ -113,12 +115,12 @@ always @(posedge clk) begin
 		end
 	end
 	E_WR: begin
-		aw_pend <= aw_pend & ~awready;
-		w_pend  <= w_pend  & ~wready;
-		if ((!aw_pend || awready) && (!w_pend || wready)) est <= E_BRSP;
+		aw_pend <= aw_pend & ~(awready & awvalid);
+		w_pend  <= w_pend  & ~(wready & wvalid);
+		if ((!aw_pend || (awready && awvalid)) && (!w_pend || (wready && wvalid))) est <= E_BRSP;
 	end
 	E_BRSP: if (b_fire) est <= E_IDLE;
-	E_AR: if (ar_pend && arready) begin ar_pend <= 1'b0; est <= E_RRSP; end
+	E_AR: if (ar_pend && arready && arvalid) begin ar_pend <= 1'b0; est <= E_RRSP; end
 	E_RRSP: if (r_fire) est <= E_IDLE;
 	default: est <= E_IDLE;
 	endcase
@@ -146,10 +148,10 @@ assign arprot  = {1'b0, ns, 1'b0};
 assign wdata   = wdata_q;
 assign wstrb   = 4'hF;
 assign wlast   = 1'b1;
-assign awvalid = (est == E_WR) && aw_pend;
-assign wvalid  = (est == E_WR) && w_pend;
+assign awvalid = (est == E_WR) && aw_pend && !(hold && w_none);
+assign wvalid  = (est == E_WR) && w_pend && !(hold && w_none);
 assign bready  = (est == E_BRSP);
-assign arvalid = (est == E_AR) && ar_pend;
+assign arvalid = (est == E_AR) && ar_pend && !hold;
 assign rready  = (est == E_RRSP);
 
 endmodule
