@@ -34,6 +34,36 @@ if {[get_collection_size [get_registers -nowarn {*sys_top|hdmi_out|*}]] > 0} {
 	}
 }
 
+# The scan-out block's crossings (sys_top_de25's de25_fb_scan, the video macro): its read-error event, an lw_xfer
+# (ev_xfer: clk_ddr to clk_lw, bounded by lw_bridge.sdc's *|lwsrc_* to *|lwq_* net delay and false path), found or
+# said; its vsync sample is bounded below with de25_vadj's two.
+if {[get_collection_size [get_registers -nowarn {*sys_top|fb_scan|*}]] > 0} {
+	foreach k {*sys_top|fb_scan|ev_xfer|lwsrc_d*} {
+		if {[get_collection_size [get_registers -nowarn $k]] == 0} {
+			post_message -type critical_warning "de25_lw.sdc: the scan-out block's crossing source $k not found"
+		}
+	}
+}
+
+# Three single-bit lw_syncs whose source has no *_lwx name, so lw_bridge.sdc cuts the path to their first stage
+# (*|lws0_*) but sets no net delay: fb_scan's vs_sync (the top's HDMI vsync, de25_hdmi_out's HDMI_TX_VS register),
+# and de25_vadj's ivs_sync (its i_clk register i_vss_delay) and ovs_sync (lltune[4], ascal's o_vss). Each first stage
+# gets lw_bridge.sdc's 8 ns net delay from its named source; a block that is built with either end missing is said.
+foreach {de25_b de25_s de25_d} {
+	*sys_top|fb_scan|*    {*sys_top|hdmi_out|HDMI_TX_VS *sys_top|hdmi_out|HDMI_TX_VS~*}  *sys_top|fb_scan|vs_sync|lws0_q*
+	*sys_top|pclk|*vadj|* {*sys_top|pclk|*vadj|i_vss_delay *sys_top|pclk|*vadj|i_vss_delay~*} *sys_top|pclk|*vadj|ivs_sync|lws0_q*
+	*sys_top|pclk|*vadj|* {*sys_top|ascal|o_vss *sys_top|ascal|o_vss~*}                    *sys_top|pclk|*vadj|ovs_sync|lws0_q*
+} {
+	if {[get_collection_size [get_registers -nowarn $de25_b]] == 0} { continue }
+	set src [get_registers -nowarn $de25_s]
+	set dst [get_keepers -nowarn $de25_d]
+	if {[get_collection_size $src] > 0 && [get_collection_size $dst] > 0} {
+		set_net_delay -max 8.0 -from $src -to $dst
+	} else {
+		post_message -type critical_warning "de25_lw.sdc: the vsync crossing to $de25_d is unbounded: [get_collection_size $src] source(s) for {$de25_s}, [get_collection_size $dst] first stage(s)"
+	}
+}
+
 # ddr_axi4's twelve Gray pointer buses (its header): each bus its own set_max_skew of 5 ns, one group per bus, from
 # the pointer register to its first synchroniser stage; lw_bridge.sdc's *_lwgray* net delay (8 ns) and the false
 # path to *|lws0_* already cover them, and the handshake codes (*_lwx: net delay and false path only, no skew group).
@@ -101,14 +131,15 @@ foreach {de25_n de25_i} {ddr_axi4 *sys_top|ddr_axi4 lp4b|b_axi *sys_top|lp4b|b_a
 # edge: setup 1.8 ns and hold 1.3 ns (tVSU, tVHLD) as output delays against the forwarded clock. The figures are
 # another project's reading of the ADV7513 datasheet, paired there with a board sweep of 0xBA (de25-nano-debian,
 # MIT: fpga/constraints/hdmi_io.sdc:4-6,13-14; packages/fpga-tools/de25-hdmi-init:58-60); we do not hold the sheet.
-# The I2C, the interrupt and the audio pins are slow or asynchronous to it.
+# The I2C, the interrupt and the audio pins are slow or asynchronous to it. A missing outclk1 is a critical warning: a
+# plain SDC cannot see MISTER_DE25_VIDEO, under which lint-a5.sh makes it an error.
 set de25_txclk [get_clocks -nowarn {*pll_pix*outclk1*}]
 if {[get_collection_size $de25_txclk] > 0 && [get_collection_size [get_ports -nowarn {HDMI_TX_CLK}]] > 0} {
 	create_generated_clock -name hdmi_tx_clk -source [get_clock_info -targets $de25_txclk] [get_ports {HDMI_TX_CLK}]
 	set_output_delay -clock hdmi_tx_clk -max  1.8 [get_ports {HDMI_TX_D[*] HDMI_TX_DE HDMI_TX_HS HDMI_TX_VS}]
 	set_output_delay -clock hdmi_tx_clk -min -1.3 [get_ports {HDMI_TX_D[*] HDMI_TX_DE HDMI_TX_HS HDMI_TX_VS}]
 } else {
-	post_message -type warning "de25_lw.sdc: no pll_pix outclk1 clock; the HDMI pixel bus has no output delays"
+	post_message -type critical_warning "de25_lw.sdc: no pll_pix outclk1 clock; the HDMI pixel bus has no output delays (with the video macro, a fault)"
 }
 set_false_path -to   [get_ports -nowarn {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_MCLK HDMI_SCLK HDMI_LRCLK HDMI_I2S}]
 set_false_path -from [get_ports -nowarn {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_TX_INT}]
@@ -145,6 +176,7 @@ foreach_in_collection de25_c [get_clocks -nowarn] {
 	}
 }
 set de25_groups {}
+set de25_grouped $de25_pad
 if {[llength $de25_pad] > 0} {
 	lappend de25_groups -group [get_clocks $de25_pad]
 } else {
@@ -156,16 +188,32 @@ foreach de25_pats [list {*emu|* *pll_up*} {*pll_ddr*} {*pll_pix* hdmi_tx_clk clk
 		set de25_n [get_clock_info -name $de25_c]
 		if {[lsearch -exact $de25_pad $de25_n] < 0} { lappend de25_names $de25_n }
 	}
-	if {[llength $de25_names] > 0} { lappend de25_groups -group [get_clocks $de25_names] }
+	if {[llength $de25_names] > 0} {
+		lappend de25_groups -group [get_clocks $de25_names]
+		lappend de25_grouped {*}$de25_names
+	}
 }
 set de25_osc [get_clocks -nowarn {hps_internal_osc}]
 if {[get_collection_size $de25_osc] > 0} {
 	lappend de25_groups -group $de25_osc
+	foreach_in_collection de25_c $de25_osc { lappend de25_grouped [get_clock_info -name $de25_c] }
 } else {
 	post_message -type warning "de25_lw.sdc: no hps_internal_osc clock"
 }
 if {[llength $de25_groups] > 2} {
 	set_clock_groups -asynchronous {*}$de25_groups
+}
+# A clock in no group (virtual clocks aside: they have no target) is timed against every other as synchronous: a
+# clock this file does not know (an IP's, a core's outside emu), listed in one critical warning.
+set de25_ungrouped {}
+foreach_in_collection de25_c [all_clocks] {
+	if {![is_clock_defined $de25_c]} { continue }
+	if {[get_collection_size [get_clock_info -targets $de25_c]] == 0} { continue }
+	set de25_n [get_clock_info -name $de25_c]
+	if {[lsearch -exact $de25_grouped $de25_n] < 0} { lappend de25_ungrouped $de25_n }
+}
+if {[llength $de25_ungrouped] > 0} {
+	post_message -type critical_warning "de25_lw.sdc: clocks in no clock group (timed as synchronous to every other): [join $de25_ungrouped {, }]"
 }
 
 # An upstream IOPLL's locked to the downstream's permit_cal (a core with de25/core_up) only orders their
