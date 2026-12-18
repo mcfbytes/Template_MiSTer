@@ -14,7 +14,7 @@
 input         CLK_50M,
 
 `ifdef MISTER_DE25
-// V16 running from user mode (CLK_50M starts at the release) and the reset of an IOPLL that takes it.
+// BF23 running from user mode (CLK_50M starts at the release) and the reset of an IOPLL that takes it.
 // An IOPLL at an HVIO site takes this pair, its outputs gated until CLK_50M runs (de25/CLAUDE.md).
 input         PLL_REFCLK,
 input         PLL_REFRST,

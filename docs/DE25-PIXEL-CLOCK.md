@@ -1,5 +1,11 @@
 # The HDMI pixel clock on the DE25-Nano
 
+> **Historical.** This is the design history of the DE25's pixel clock, written before route A was built, and kept
+> as written. It is not the current design: route A is built, `pll_pix` is reconfigured per video mode, V16 feeds
+> `pll_pix` alone, and `vsync_adjust=2` trims V16 through the Si5332. The current, authoritative description is
+> [DE25-VIDEO-INTERFACE.md](DE25-VIDEO-INTERFACE.md). Where this document gives a figure that has since changed (the
+> `PIX_TX_PS` phase, the `pll_pix` site, the shell's clock pin, the guard window), that document holds.
+
 This document explains how the clock that drives the HDMI picture is made on the DE10-Nano and on the DE25-Nano, why
 the two boards cannot do it the same way, and how the DE25 framework plans to change that clock while a core runs.
 The first three sections assume no knowledge of FPGAs. Later sections go deeper; readers who know the fabric can
@@ -809,7 +815,8 @@ that the clock edge lands near the middle of the data's steady window at the pin
 
 The PLL makes the delay in steps of one eighth of a VCO period: 42.09 ps at 2970 MHz.
 
-- At the current IO96B sites (`IOPLL_X63_Y0_N84`, and `N0` in a project with `DDRAM2`), `PIX_TX_PS = 5008` ps: half
+- At the IO96B sites of the time (`IOPLL_X63_Y0_N84`, and `N0` in a project with `DDRAM2`), `PIX_TX_PS` was 5008 ps
+  (route A: 5555 ps at `IOPLL_X106_Y53_N346`, DE25-VIDEO-INTERFACE.md section 4): half
   a period (3367 ps) + 1641 ps, 119 steps, 267.75° (`de25/ip/make-ip.sh`, header comment). The plain inverted clock
   (180°) was 0.53 ns short on setup in the worst corner of an earlier compile, and 4840 ps, the figure until
   2026-12-06, missed setup by 0.018 ns at `N0` (same comment).
@@ -1034,7 +1041,8 @@ counters (below) take its phase detector off the floor.
 
 - **A1**: `pll_pix` fixed at M 60, N 1, C 20, with V16 resting at 49.5 MHz; the counters compile. The video mode is
   then chosen by moving V16 itself by tens of percent (12.6 to 52.3 MHz). Unproven: the board has shown ±0.1 %, the
-  write guard holds V16 inside ±2000 ppm, and a core loaded after an un-restored move would run up to 75 % off.
+  write guard holds V16 inside +2035.4 / −2027.1 ppm, and a core loaded after an un-restored move would run up to 75 %
+  off.
 - **Per-mode `pll_pix` counters plus small trims**: `pll_pix` reconfigured at each mode change as in 5.2-5.5, the
   trim doing the rest. V16 stays within 637 ppm of 50 MHz for every standard mode up to 165 MHz (COMPUTED). Counter
   sets with N ≤ 4 keep the phase detector off its floor near 50 MHz (for example M 98, N 3, C 11 at +102 ppm;

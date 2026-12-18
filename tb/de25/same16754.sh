@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Warning 16754's sites in shared files (sys/osd.v highres and cnt; sys/audio_out.sv div, add, cnt, dly1, dly2): the
 # DE25 build declares them at module or named-block scope under MISTER_DE25. tb/de25/same16754_tb.sv runs each file
-# with MISTER_DE25 and without it (the DE10's text, which tb/de25/de10_same.sh ties to the base revision) under the
-# same stimulus; every output on every clock must match, under the DE25 build's macros and, for osd.v, with the LW
+# with MISTER_DE25 and without it (the DE10's text: Rule A's stock stream is tb/offstate.sh's, the LW/OCRAM stream
+# tb/de25/de10_same.sh's, base text but for its allowlist, neither file listed) under the same stimulus; every output on every clock must match, under the DE25 build's macros and, for osd.v, with the LW
 # OSD tier's too. Icarus applies an initial value once, at time 0, wherever it is declared, so this shows the moved
 # declarations keep their widths, values and bindings; it cannot show what Quartus Prime Pro does with either form.
 # usage: tb/de25/same16754.sh [ROOT]   (ROOT: the tree to test, default this one; logs in $DE25_TB_OUT/same16754,

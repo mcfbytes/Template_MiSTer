@@ -27,9 +27,10 @@
 // GPO[31:30], the command arms, HPS_BUS, the LW window and its lines on f2h_irq). What differs is where the nets
 // come from: GPO and GPI are lw_gp's register pair behind the LW bridge (this device has no hard GPO/GPI), the LW
 // AXI4 port is answered at every address by hps_lw_bridge_a5, clk_br is a board clock pin with no PLL, and the
-// core's reset is held after the fabric's release for INIT_HOLD clk_lw cycles (at least 20 ms whether V16 runs at
-// 50 or 100 MHz: the count only lengthens a hold that has no upper bound), as sysmem holds it on the DE10.
-// Video, audio and DDR are built under MISTER_DE25_VIDEO (SHELL_CAPS bits 1-4 with it): ascal on ddr_axi4's vbuf,
+// core's reset is held after the fabric's release for INIT_HOLD clk_lw cycles (at least 20 ms with BF23 at 50 MHz,
+// longer on a faster one: the count only lengthens a hold that has no upper bound), as sysmem holds it on the DE10.
+// Video, audio and DDR are built under MISTER_DE25_VIDEO (SHELL_CAPS bits 1-4 and 7 with it; 5-6 with DDRAM2, 8
+// with MISTER_DE25_SI5332): ascal on ddr_axi4's vbuf,
 // the scan-out block as its framebuffer source, de25_hdmi_out, audio_out's I2S, ddr_axi4 onto F2SDRAM, and the
 // three PLLs of ours. Without it (compile 1's shape) the HDMI vsync the link's 0x30 command waits for is the core's
 // own vsync, the core's DDRAM port answers every read with zeros, the F2SDRAM master is idle, the HDMI pins idle.
@@ -42,7 +43,7 @@
 // resets come from ninit_done | h2f_reset | ~RELEASE, so a warm reboot of the HPS resets ALL of stage 2 with its
 // clocks running, and the core is HELD IN RESET (the latch below starts over) until a host releases it again.
 // While not released every LW address outside the shell page reads 0xDEADBEEF and drops its store: the window is
-// never consulted. clk_br, clk_lw and clk50 come from the one pin V16; no logic here assumes their frequency.
+// never consulted. clk_br, clk_lw and clk50 come from the one pin BF23; no logic here assumes their frequency.
 // Resets: one per domain, each a de25_rst_sync cell asserted asynchronously by its sources (its clock may be
 // stopped) and released synchronously; every register in this file is reset by its domain's, and its
 // declaration initialiser (the same value) only makes simulation agree with the board. Crossings: those inside
@@ -378,7 +379,7 @@ wire        reset;
 wire        ram_clk;
 // HPS_BUS's clk_100 slot (HPS_BUS[43]): hps_io counts its video timing (vid_htime, vid_vtime, vid_pix,
 // vid_vtime_hdmi) in this clock's cycles and the host divides them as 100 MHz ticks. It is clk_ddr, pll_ddr's
-// 100 MHz through gate_ddr. V16 is not known to be 100 MHz, so it never goes here: a build without the video macro
+// 100 MHz through gate_ddr. No board clock is 100 MHz, so none goes here: a build without the video macro
 // (no pll_ddr) ties the slot to 0, the counts stay 0, and the host reads "no video" from a build that has none.
 `ifdef MISTER_DE25_VIDEO
 wire        clk_ddr_f;           // pll_ddr, running from user mode: the F2SDRAM port, ddr_axi4, our blocks beside it
@@ -725,7 +726,7 @@ reg [15:0] cfg     `DE25_I(16'd0);
 reg        cfg_set `DE25_I(1'b0);
 wire       vga_fb       = 0;     // no analog output on this board
 `ifdef MISTER_DE25_VIDEO
-wire       direct_video = 0;     // the pixel clock is pll_pix's fixed 148.5 MHz: the HDMI picture is always the scaler's
+wire       direct_video = 0;     // the pixel clock is pll_pix's, set per 0x20 frame: the HDMI picture is always the scaler's
 `else
 wire       direct_video = 1;     // no scaler
 `endif
@@ -2144,8 +2145,8 @@ end
 
 ///////////////////////////  VIDEO, AUDIO, DDR (MISTER_DE25_VIDEO)  ///////////////////////////
 // sys_top.v's HDMI path with the DE10's command arms: the core's picture through scanlines into ascal, ascal's
-// output through the shadow mask and the osd to de25_hdmi_out, on pll_pix's fixed 148.5 MHz (no PLL
-// reconfiguration: the PLL words are ignored; no direct video). ascal's Avalon side is ddr_axi4's vbuf; the core's
+// output through the shadow mask and the osd to de25_hdmi_out, on pll_pix, which de25_pclk reconfigures from each
+// 0x20 frame's M/N/C (docs/DE25-VIDEO-INTERFACE.md; no direct video). ascal's Avalon side is ddr_axi4's vbuf; the core's
 // DDRAM is ram1, ddr_svc (the framebuffer palette) is ram2 on clk_audio. No ALSA (the DE10's ALSA rides the HPS's
 // SPI master, which this HPS subsystem does not export), no analog or S/PDIF output, no YC.
 
@@ -2228,7 +2229,7 @@ assign CAM_I2C_SCL = cam_scl_oe ? 1'b0 : 1'bz;
 assign CAM_I2C_SDA = cam_sda_oe ? 1'b0 : 1'bz;
 lw_sync lowlat_sync(.clk(clk_sys), .d(lowlat_lw), .q(lowlat));
 `ifdef DE25_LP4B_PINS
-// The memory's controller takes pll_pix's IOPLL, pll_pix takes pll_audio's, and pll_audio goes to an HVIO IOPLL. An
+// The memory's controller takes IOPLL_X63_Y0_N84 (it fits nowhere else), and pll_audio goes to an HVIO IOPLL. An
 // IOPLL there locks only on a reference that runs from user mode (de25/CLAUDE.md, Clocks and resets): clk_br. Its
 // reset holds it until the release, pll_rst synchronized on that reference (every IOPLL's rule); a clock gate after
 // it would take the one a core's PLL in bank 6F can reach (the PSX core's gate_vid then has no site).
@@ -2654,7 +2655,7 @@ osd hdmi_osd
 `endif
 );
 
-// the transmitter: initialised from its table on clk_audio (a known 24.576 MHz, so the I2C rate does not rest on V16);
+// the transmitter: initialised from its table on clk_audio (a known 24.576 MHz, so the I2C rate does not rest on a trim);
 // the scan-out block's HDMI_CTL and HDMI_ST words cross to and from it inside, through two lw_xfer cells
 de25_hdmi_out #(.CLK_HZ(24_576_000)) hdmi_out
 (

@@ -24,7 +24,7 @@
 // of them must have left X (the reset, not the initial value, sets them). Then the bench host does what a host
 // does, in the two-stage order of CORRECTIONS-r2 C9 and C10:
 //   1  probe: SHELL_MAGIC, SHELL_GEN and PAIR_MAGIC; GPI in the ID view (GPO[31] = 0) reads the core magic
-//   2  measure: TICKS read twice a known time apart counts one per bridge cycle (the bench's V16 frequency)
+//   2  measure: TICKS read twice a known time apart counts one per bridge cycle (the bench's BF23 frequency)
 //   3  before the release: clk_sys, CLK_50M and the window's clock have had no edge; a window read is 0xDEADBEEF
 //      and a window store is dropped; FABRIC_CTRL and SHELL_STAT.released read 0; GPI's runtime view already shows
 //      bits 25 and 24 (the firewall is in the bitstream), 22 and 31 clear; the directory reads 0xDEADBEEF and a pad
@@ -1302,7 +1302,7 @@ initial begin
 	expect32("the video path's resets asserted (rst_ddr rst_hdmi rst_aud)",
 	         {29'd0, dut.sys_top.rst_ddr, dut.sys_top.rst_hdmi, dut.sys_top.rst_aud}, 32'h7);
 	expect1("rst_f2s asserted with the warm reboot", dut.rst_f2s, 1'b1);
-	// the port's VALIDs sampled on the bench's free-running V16, and the port's clock running under its reset
+	// the port's VALIDs sampled on the bench's free-running BF23, and the port's clock running under its reset
 	n0 = dut.hps.n_ar; n1 = dut.hps.n_aw; n2 = e_ddrf; k = e_ddrref; bad = 0;
 	repeat (200) begin
 		@(posedge CLOCK2_50);

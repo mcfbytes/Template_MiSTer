@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // tb/de25/hdmi.sh's bench: sys/de25/de25_hdmi_out.sv with the scan-out block's register file (de25_fb_regs) on its
 // LW side and tb/de25/adv7513_model.sv on its pins, at the clocks sys_top_de25 gives it (clk_audio 24.576 MHz, clk_lw
-// 50 MHz) and a fast I2C (2 MHz, as top_tb's) so a walk takes about 0.8 ms.
+// 50 MHz) and a fast I2C (2 MHz asked; QDIV 4, 1.536 MHz, as top_tb's) so a walk takes about 1.1 ms, the first,
+// with the fan entries, about 1.33 ms (COMPUTED from the Standard-mode walk's 17.4 and 20.7 ms).
 //   default  the first walk's register writes are tb/de25/golden/adv7513_walk.txt, and its SCL/SDA edges, timed from the
 //            first, are adv7513_walk_edges.txt: both captured from the revision before the ADV7513 words (HDMI_BASE)
 //   ...      HDMI_ST after the walk, a host sweep, BA alone, back-to-back requests during a walk, a re-plug, an INT

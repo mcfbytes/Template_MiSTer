@@ -15,7 +15,7 @@ porting a core and for writing HPS-side software against it; [de25/README.md](de
 (files, benches, clocks, video path, build). It has run on one DE25-Nano since 2026-12-04: the Menu core's picture
 from U-Boot, HDMI 1080p60 with sound, and ports of NES, PSX and MemTest; docs/DE25.md, "Shown on one board", has the
 list and "Not yet shown on a board" what is still unmeasured.
-The board's Si5332 clock chip turned out to be reachable from the FPGA (`CAM_I2C`), and the 50 MHz clock on V16 was trimmed live by up to ±1000 ppm on that board (2026-12-09). That gives `vsync_adjust=2` a route on the DE25; this framework does not use it yet. See [docs/DE25-PIXEL-CLOCK.md](docs/DE25-PIXEL-CLOCK.md) 5.12 and the [plain-words overview](https://github.com/mcfbytes/Template_MiSTer/blob/de25-i2c-probe/docs/DE25-SI5332-OVERVIEW.md) on branch `de25-i2c-probe`.
+The board's Si5332 clock chip turned out to be reachable from the FPGA (`CAM_I2C`), and the 50 MHz clock on V16 was trimmed live by up to ±1000 ppm on that board (2026-12-09). Route A builds on it: the shell's clocks come from BF23, V16 feeds the HDMI pixel PLL alone, the pixel PLL is reconfigured per video mode, and `vsync_adjust=2` trims V16 (`MISTER_DE25_SI5332`). That path has not yet run on a board. [docs/DE25-VIDEO-INTERFACE.md](docs/DE25-VIDEO-INTERFACE.md) is the authority; [docs/DE25-PIXEL-CLOCK.md](docs/DE25-PIXEL-CLOCK.md) is its design history.
 On the DE25-Nano `ascal` is built with `OHRES` 2048 (the output is 1920 wide, 4 M10K saved); `MISTER_DE25_FULL_HRES` keeps upstream's 2304.
 
 ## Source structure
@@ -41,6 +41,8 @@ On the DE25-Nano `ascal` is built with `OHRES` 2048 (the output is 1920 wide, 4 
 
 ### PLL:
 Framework implies use of at least one PLL in the core. Framework doesn't contain this PLL but requires it to be placed in `rtl` folder, so `pll` folder and `pll.v`, `pll.qip` files must be present, however PLL settings are up to the core.
+
+On the DE25-Nano the core's Cyclone V PLL is replaced by a module of the same name around an Agilex 5 IOPLL (`de25/rtl/pll.sv`, frequencies in `de25/core_mhz`); see [de25/README.md](de25/README.md), "Porting a core".
 
 ### Verilog Macros
 
@@ -86,9 +88,9 @@ An LW or OCRAM tier macro without its floor stops the build, naming a guard modu
 `lw_blksz_differs_from_hps_io`, ...). Geometry, defaults and every guard: the macro tables in docs/LW_BRIDGE.md and
 docs/OCRAM_MAILBOX.md.
 
-Debug and test macros, carried only by this branch (`lw-ocram-framework-debug`): MISTER_LW_DIAG, MISTER_OCRAM_DIAG
+Debug and test macros, carried by this branch: MISTER_LW_DIAG, MISTER_OCRAM_DIAG
 (with its MISTER_OCRAM_MARK period) and the bench hooks LW_TB_CDC and LW_TB_PROBES. The review branch
-`lw-ocram-framework` is generated from this one with all of them stripped; with every macro off, both build as upstream.
+`lw-ocram-framework` carries none of them; with every macro off, both build as upstream.
 
 
 #### Optional scaler features
@@ -110,4 +112,6 @@ MISTER_DISABLE_VGA_SCALER | 3              | about 1,000 ALMs, 0 M10K (one fit)|
 
 # Quartus version
 Cores must be developed in **Quartus v17.0.x**. It's recommended to have updates, so it will be **v17.0.2**. Newer versions won't give any benefits to FPGA used in MiSTer, however they will introduce incompatibilities in project settings and it will make harder to maintain the core and collaborate with others. **So please stick to good old 17.0.x version.** You may use either Lite or Standard license.
+
+The DE25-Nano build is the exception: it uses Quartus Prime Pro 26.3 in a pinned container, see [de25/README.md](de25/README.md).
 

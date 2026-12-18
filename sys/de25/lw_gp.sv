@@ -27,9 +27,10 @@
 //  CONTRACT.  lw_gp's bridge side is part of the SHELL (stage 1: alive once rst falls); the window and the core
 //  are stage 2, clocked once RELEASE is first set and held in reset while it is clear.
 //   * The page (byte offsets; names in sys/de25/de25_map.vh): 0x000 SHELL_MAGIC "A5SH", 0x004 SHELL_GEN
-//     {LwMapGeneration, version}, 0x008 SHELL_CAPS (CAPS), 0x00C SHELL_STAT {29'd0, released, ddr_idle, 1'b0},
-//     0x010 DDR_CTRL {31'd0, RUN}, 0x014 FABRIC_CTRL {31'd0, RELEASE}, 0x018 TICKS, 0x01C DDR_STAT (ddr_stat, read
-//     only, from shell version 2; it read 0 in version 1); the pair, F's words where F
+//     {LwMapGeneration, version}, 0x008 SHELL_CAPS (CAPS), 0x00C SHELL_STAT {27'd0, CRAM_FAIL, CRAM_READY,
+//     released, ddr_idle, 1'b0}, 0x010 DDR_CTRL {31'd0, RUN}, 0x014 FABRIC_CTRL {31'd0, RELEASE}, 0x018 TICKS,
+//     0x01C DDR_STAT (ddr_stat, read only, from shell version 2; it read 0 in version 1), 0x020 CRAM_STAT
+//     (cram_stat; a store of 1 to bit 0 clears it, cram_clr); the pair, F's words where F
 //     defines one: 0x100 GPO, 0x104 GPI, 0x108 STATUS {30'd0, ~gp_in[31], gp_in[17]}, 0x114 PAIR_STAT
 //     {ovf_count[31:16], 3'd0, level[12:8], 7'd0, ovf}, 0x11C PAIR_MAGIC (the core magic).  Every other offset,
 //     0x10C and 0x110 among them, reads 0 and ignores stores.
@@ -67,9 +68,10 @@
 //     queue is replaced by the one word 0, GPO stores while it is high are dropped uncounted, RUN clears.  A
 //     PAIR_STAT write-1-to-clear is taken in every cycle, the one lw_hrst rises in included.
 //   * GPI reads gp_out[31] ? {1'b0, gp_in[30:0] | gp_in_lw[30:0]} : core_magic, as the Cyclone V atom is wired in
-//     sys_top.v.  gp_in (clk_sys registers) crosses as one held-data snapshot relaunched whenever the last one has
-//     landed: a GPI read shows gp_in exactly as it stood at one clk_sys edge, so a sample whose ack bit shows a
-//     transition carries the reply word of that transition, never a torn one.  gp_in_lw carries the bits that are
+//     sys_top.v.  gp_in (clk_sys registers, plus asynchronous status bits: clk50's keys, SW[3], the raw HDMI
+//     interrupt) crosses as one held-data snapshot relaunched whenever the last one has landed: a GPI read shows
+//     gp_in as it stood at one clk_sys edge, so a sample whose ack bit shows a transition carries the reply word of
+//     that transition, never a torn one; each asynchronous bit is an independent level, sampled as on the DE10.  gp_in_lw carries the bits that are
 //     clk registers already (the firewall's present and idle_w, the host enable); its other bits must be 0, as must
 //     gp_in's at those positions.  A sample is at most one handshake round trip old.
 //   * rst (clk, synchronous; the top's ninit_done | h2f_reset, so it comes again at every warm reboot, RELEASE

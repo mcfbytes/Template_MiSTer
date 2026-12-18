@@ -46,7 +46,8 @@
 //     more, so the HPS reset's chain (lw_arst, no reset by design) has flushed
 //     whatever it woke with before the machines may be marked.
 //   * An HPS reset (hps_rst_n) frees only an orphaned transaction, as hps_lw_bridge.sv does: one whose master made
-//     no handshake on its channel from the reset's rise (as lw_hrst) to its fall.
+//     no handshake on its channel from the reset's rise (as lw_hrst) to its fall.  On the DE25 rst (h2f_reset)
+//     reaches the machines first (hrst_q <= rst | hrst), so none is marked and RESETS.freed never counts here.
 //   * No constant here depends on the frequency of clk.  Clock: the board oscillator through a buffer, no PLL.
 //============================================================================
 

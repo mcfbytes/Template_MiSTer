@@ -111,7 +111,7 @@ manifest = {
         'hps_io_hash_count': int(count),
         'hps_io_hash_source': [x for x in src.split(',') if x],
     },
-    # the V16 frequency the PLLs were generated for: the host measures V16 by TICKS and refuses a mismatch
+    # the BF23 frequency the PLLs were generated for (50): the host measures BF23 by TICKS and refuses a mismatch
     'refclk_hz': int(round(float(mhz) * 1e6)),
     # LwMapGeneration: the LW register map this shell implements (SHELL_GEN's generation field)
     'lw_map_generation': define('DE25_LW_MAP_GENERATION'),

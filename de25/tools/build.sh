@@ -19,8 +19,8 @@
 #   QUARTUS_RUN      the container runner, default de25/tools/quartus-run.sh (used by the container steps)
 #   DE25_EXPECT_HPS_IO_HASH  if set, the build FAILS when the measured HPS IO hash differs (no default: the
 #                    hash is a measurement until the base generation's value is confirmed)
-#   DE25_REFCLK_MHZ  the frequency of V16 the PLLs are generated for, make-ip.sh's one parameter (default 50);
-#                    recorded as the manifest's refclk_hz (the host measures V16 with TICKS and refuses a mismatch)
+#   DE25_REFCLK_MHZ  BF23's frequency, make-ip.sh's one parameter: 50, the only value it accepts (default 50);
+#                    recorded as the manifest's refclk_hz (the host measures BF23 with TICKS and refuses a mismatch)
 #   DE25_IN_CONTAINER=1      run the Quartus commands directly (set by the detached form, inside the image)
 #   DE25_BUILD_SLOTS how many builds may run at once on this machine (default 2, 0 = no limit); a build waits for
 #                    a free slot, an flock on a file in DE25_BUILD_SLOT_DIR (default $XDG_RUNTIME_DIR/de25-build-slots)
@@ -315,7 +315,7 @@ if want reports; then
 	# the porting checks after the fit (de25/tools/port-check.py): a failure stops the build
 	python3 -I de25/tools/port-check.py --post "$rev" "$out/$rev.fit.rpt" "$out/$rev.sta.rpt" ||
 		die "de25/tools/port-check.py --post $rev fails (above)"
-	# stage 1 (clk_br) at 10 ns whatever the generation's V16: PASS or NOT SHOWN, never a stop; stage1.py failing to
+	# stage 1 (clk_br) at 10 ns whatever the board's BF23: PASS or NOT SHOWN, never a stop; stage1.py failing to
 	# give either (no report, its own error) is one (de25/tools/stage1.py)
 	python3 -I de25/tools/stage1.py "$out/$rev.stage1.txt" "$out/$rev.sta.rpt" "$out/$rev.sta.summary" ||
 		die "de25/tools/stage1.py gave no stage-1 line"
@@ -389,7 +389,7 @@ if want manifest; then
 fi
 
 if grep -qs 'NOT SHOWN' "$out/$rev.stage1.txt"; then
-	say "NOTE: $(grep -v '^sof sha256 ' "$out/$rev.stage1.txt") (do not run this image on a board whose V16 is unmeasured)"
+	say "NOTE: $(grep -v '^sof sha256 ' "$out/$rev.stage1.txt") (do not run this image on a board whose BF23 is unmeasured)"
 fi
 if [ "$timing_failed" = 1 ]; then
 	say "DONE with TIMING NOT MET (see $out/$rev.sta.rpt)"; exit 3

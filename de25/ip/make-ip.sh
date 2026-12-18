@@ -10,7 +10,7 @@
 # pll_pix alone, route A). The board manual says 50 for both; pll_pix's counters (M 297, N 5) need 50.
 # CORE_MHZ (default "20", the Template's rtl/pll.v): the core's `pll` outputs, one frequency per outclk, in order. An
 # entry may carry a phase, `F@Pps` (the clock at F MHz, P ps after the others' rising edge, whole ps; the IP takes
-# the nearest step of its VCO): a core's SDRAM_CLK, e.g. "85.909091 85.909091@2909ps" (de25_sdram_clk.sv).
+# the nearest step of its VCO): a core's SDRAM_CLK, e.g. "85.909091 85.909091@6747ps", 208 degrees (de25_sdram_clk.sv).
 #
 # The IOPLLs (altera_iopll, "IOPLL Altera IP"), each Integer-N, direct compensation, with a locked output and no
 # reconfiguration port (the parameters are the baseline's sys_pll.ip's, its src/ip/), ports refclk, rst, outclk_N,
@@ -127,7 +127,7 @@ fi
 emif=0; if sh de25/ip/inputs-stamp.sh --emif; then emif=1; fi
 command -v ip-deploy >/dev/null || PATH=/opt/altera/qsys/bin:$PATH
 command -v ip-deploy >/dev/null || die "no ip-deploy (run inside the Quartus container)"
-echo "$prog: PLL reference (V16) $REF_MHZ MHz"
+echo "$prog: PLL reference (BF23, and V16 for pll_pix) $REF_MHZ MHz"
 
 # ---- the IP. An optional IP whose input is absent is removed, its .ip and its generated RTL, so none from an earlier
 # run reaches the compile; de25_pll_core is removed in either form before it is written, so a switch between its two
@@ -153,7 +153,7 @@ ip-deploy --component-name=intelclkctrl --output-name=de25_clkgate --output-dire
 	--component-parameter=ENABLE_REGISTER_TYPE=1
 [ -f de25/ip/de25_clkgate.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/de25_clkgate.ip" >&2; exit 1; }
 echo "$prog: de25/ip/de25_clkgate.ip written"
-# mkpll NAME "F0 [F1 ...]": one IOPLL on the V16 reference; F@Pps sets that output's phase to P ps
+# mkpll NAME "F0 [F1 ...]": one IOPLL on a REF_MHZ reference (BF23); F@Pps sets that output's phase to P ps
 mkpll() {
 	name=$1; n=0; set --
 	for f in $freqs; do

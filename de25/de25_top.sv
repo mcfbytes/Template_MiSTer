@@ -36,9 +36,8 @@
 //   handshake; ddr_axi4 beside it is held in reset until the release, the shared text on a gated copy.
 // - Route A (docs/DE25-VIDEO-INTERFACE.md): BF23 (CLOCK2_50) is the shell's and every core-facing clock's pin;
 //   V16 (CLOCK1_50), which the Si5332 trims, is pll_pix's reference alone, ungated, and nothing else's. No PLL here.
-//   Both pins are 50 MHz by the board manual; an image is built for one frequency (DE25_REFCLK_MHZ: the PLLs'
-//   generation, de25.sdc's constraint, the manifest's refclk_hz), and the host refuses it on a board whose BF23
-//   (TICKS) differs.
+//   Both pins are 50 MHz by the board manual, the only frequency an image is built for (make-ip.sh refuses another;
+//   de25.sdc, the manifest's refclk_hz), and the host refuses it on a board whose BF23 (TICKS) differs.
 // - Resets: every reset here and in sys_top_de25 is one de25_rst_sync cell: ASSERTED ASYNCHRONOUSLY by its sources
 //   (so while its clock is stopped, whatever its flops woke as) and released synchronously on the third edge of
 //   its clock. rst_br is rst_shell, from ninit_done | h2f_reset; sys_top_de25 makes each stage-2 domain's from
@@ -213,10 +212,10 @@ module de25_top
 /////////////////////////  Declarations  ////////////////////////////////
 
 wire        ninit_done;          // the reset-release IP: high until the whole fabric is in user mode
-wire        clk_br;              // stage 1: V16 through gate_br, from ~ninit_done; also pll_ddr's reference
-wire        clk_fab;             // stage 2: V16 through gate_fab, from fab_clk_en
+wire        clk_br;              // stage 1: BF23 through gate_br, from ~ninit_done; also pll_ddr's reference
+wire        clk_fab;             // stage 2: BF23 through gate_fab, from fab_clk_en
 wire        clk_lw = clk_fab;    // the LW window's bridge side
-wire        clk50  = clk_fab;    // the core's CLK_50M; the core's pll's, pll_pix's and pll_audio's reference
+wire        clk50  = clk_fab;    // the core's CLK_50M; the core pll's, pll_audio's and pll_up's reference (not pll_pix's)
 wire        fabric_release;      // sys_top_de25 (lw_gp): FABRIC_CTRL.RELEASE, a clk_br register
 reg         fab_clk_en `DE25_FAB_I;   // the stage-2 gate's enable: set by the first RELEASE, cleared by ninit_done
 wire        rst_br;              // rst_shell: clk_br, from ninit_done | h2f_reset (the shell, RELEASE included)

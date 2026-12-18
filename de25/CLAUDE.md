@@ -15,6 +15,9 @@ every access in fixed cycles. With `MISTER_DE25_VIDEO` (set in `Template_DE25.qs
 (`ascal` on `ddr_axi4`, the osd, the shadow mask, `de25_hdmi_out`), I2S audio and the core's DDRAM; without it, the
 compile-1 shape (no picture, no DDR master). The on-board SDRAM (128 MB) is the core's `SDRAM_*` ports, as MiSTer's
 128 MB module (docs/DE25.md, the **SDRAM** paragraph under "What stays the same"). No ALSA, no analog or S/PDIF output.
+Route A (docs/DE25-VIDEO-INTERFACE.md, authoritative for the clocks; docs/DE25-PIXEL-CLOCK.md is history): the shell
+runs on BF23, `pll_pix` alone on V16, reconfigured per `0x20` frame, and with `MISTER_DE25_SI5332` `vsync_adjust=2`
+trims V16 through the Si5332. Route A's framework path has not run on a board.
 The pair's GPI runtime view (GPO bit 31 = 1) shows bits 25 (present) and 24 (write-idle) from configuration, not
 from the release: they say the firewall is in the bitstream and answers every LW address, true before the release
 too (the directory then reads `0xDEADBEEF` and a store is answered and dropped); the release is `SHELL_STAT.released`.
@@ -31,13 +34,15 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `sys/de25/hps_lw_bridge_a5.sv`, `sys/de25/axi4_answer_all.sv` | the LW firewall (fixed-cycle answer to every LW access) and the `hps2fpga` answer-all |
 | `sys/de25/lw_gp.sv` | the register pair (GPO/GPI), the shell page, TICKS, the 16-deep GPO queue |
 | `sys/de25/de25_map.vh` | the LW map: shell page `0x1_0000`, pair `0x1_0100`, window `0x4_0000` + `0x8_0000`, magic, caps bits, map generation 1, shell version 2 |
+| `sys/de25/de25_si5332.vh` | the Si5332 trim window's constants (`DE25_SI_INOM` 6400, `_IMIN` 6387, `_IMAX` 6412, `_DEN` 32767: +2035.4 / −2027.1 ppm), shared by `de25_vadj`, `de25_i2c_tguard` and `de25_i2c_host` |
+| `sys/de25/de25_pclk.sv`, `de25_pll_seq.sv`, `de25_vadj.sv`, `de25_i2c_host.sv`, `de25_fcount.sv` | route A's pixel clock: `pll_pix` per `0x20` frame, `vsync_adjust=2` through the Si5332, the PCLK page at `0x1_3000` (docs/DE25-VIDEO-INTERFACE.md) |
 | `sys/de25/de25_rst_sync.sv` | the one reset cell (`de25rs_q`): asynchronous assert, release on the third clock edge |
 | `sys/de25/de25_fb_regs.sv` | the scan-out block's register file (LW `0x1_2000`, 16 words, `HDMI_CTL`/`HDMI_ST`) |
 | `sys/de25/de25_f2h_ocram.sv` | the OCRAM mailbox's AXI3 master onto the fpga2hps port (ACE5-Lite), `MISTER_OCRAM` only (docs/DE25.md) |
-| `de25/de25_pins.tcl` | the fabric pins: V16, keys, switches, LEDs, the ADV7513's (each checked against the manual and a .pin) |
+| `de25/de25_pins.tcl` | the fabric pins: BF23, V16, keys, switches, LEDs, the ADV7513's, `CAM_I2C` (each checked against the manual and a .pin) |
 | `de25/de25_banks.txt` | each of those pins' bank and VCCIO and the baseline's signal there (the baseline's .pin; HDMI: ours) |
 | `de25/de25.sdc`, `de25/de25_lw.sdc` | clocks and the shell's constraints; the crossings' bounds are `sys/lw_bridge.sdc`'s |
-| `de25/ip/make-ip.sh` | writes the shell's IP variants with `ip-deploy` (the clock gate, the four IOPLLs); the script is their source |
+| `de25/ip/make-ip.sh`, `de25/ip/inputs-stamp.sh` | writes the shell's IP variants with `ip-deploy` (the clock gate, the IOPLLs); the script is their source. It validates every input first (REF_MHZ 50 only; each frequency token `^[0-9]+(\.[0-9]+)?$` with an optional `@<digits>ps`; `core_up` one line, C 1..510; `core_casc`, `core_mhz` with `core_up`, and `vid_alt_mhz` without `vid_mhz` refused), removes optional IP whose input is absent, and writes `de25/ip/inputs.sha256` last, as `.pending` until `quartus_ipgenerate` succeeds; build.sh's compile refuses a missing or different stamp |
 | `sys/de25/de25_sdram_clk.sv` | the core's `SDRAM_CLK`: a PLL output (its phase from `de25/core_mhz`'s `F@Pps`) to the pin, in place of `altddio_out` |
 | `de25/rtl/ram_a5.{vhd,sv}` | Agilex 5 drop-ins for MiSTer's `spram`, `spram_sz`, `dpram`, `dpram_dif`, `dpram_difclk` (M20K, same names and ports) |
 | `de25/tools/{quartus-run.sh,udev-stub.c,quartus-image.sh,quartus-26.3.0.114.sha1}` | the pinned Quartus container's runner, its libudev stub, its image recipe and the installers' checksums |
@@ -55,18 +60,25 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/tools/lint-a5.sh` | the Agilex 5 traps over the build's file list, and the bank check of the pins |
 | `de25/tools/build.sh` | the build: ipgen, compile, asm, pfg, the HPS IO hash and its offset, the manifest |
 | `de25/tools/hps_io_hash.py` | the HPS IO hash parsed from the image's IO section, cross-checked by a search (build.sh's hash step) |
-| `de25/tools/{powerup,clock-ip,manifest,stage1}.py` | build.sh's power-up report, clock-IP list, manifest (schema 1) and stage-1-at-10-ns line |
+| `de25/tools/{powerup,clock-ip,manifest,stage1}.py` | build.sh's power-up report, clock-IP list (`clock-ip.py DST FIT_REPORT QSF`; it lists the placed clock gates), manifest (schema 1; it parses the hash from the image again) and stage-1-at-10-ns line |
+| `de25/tools/qfiles.py` | the one reader of a project's file list (`_FILE` and `VERILOG_MACRO` lines, `QIP_FILE` in place), for lint-a5.sh, clock-ip.py and port-check.py; a line it cannot read is an error |
+| `de25/tools/port-check.py` | a core's port against three silent mistakes: (a) a DE10 `SDC_FILE` left out without a `de25/sdc_disposition` line, (b) an emu port list copied instead of included, (c) a PLL location assignment naming nothing, or a placed PLL without one; `--pre` before the compile, `--post` after it (also each core SDC's `get_clocks` patterns against the STA's clocks) |
+| `de25/tools/fwdref16788.allow` | the Warnings 16788 a build may carry (`FILE SIGNAL`, two entries); the reports step fails on any other |
 | `de25/manifest.example.json` | the manifest fixture: manifest.py's output on the baseline's own reports |
 | `tb/de25/manifest.sh` | the fixture reproduced from the baseline's outputs, the schema check and its negatives |
 | `tb/de25/powerup.sh` | `powerup.py`'s stop on `pll.sv`'s `por`: each form that names it, and the near misses |
-| `tb/de25/top.sh` | the top-level bench: `de25_top` and the Template against a bench HPS. Runs (`DE25_TB_RUNS`, default `x50 x100 z50 i50 v50 v100 o50 o100`): `x` registers and reset cells at X, `z50` reset cells at 0, `i50` declaration initial values, `v` the video path (below), `o` the OCRAM mailbox; plus arms `h`, `e` (below) and `lint` (verilator `-Wall`, any `%Error` or implicit net fails); `top.sh F` runs `top_faults.txt`'s mutants (`DE25_TB_JOBS`, default 4, at most 8). The video arms need GHDL >= 4 on the host (exit 2, DID NOT RUN, without it) |
-| `tb/de25/hdmi.sh` | arm `h`: `de25_hdmi_out` with the scan-out register file and `tb/de25/adv7513_model.sv`; the first walk against `tb/de25/golden/` (the table, byte and edge), then the ADV7513 words |
-| `tb/de25/same16754.sh` | arm `e`: `sys/osd.v` and `sys/audio_out.sv` with and without `MISTER_DE25`, the same outputs on every clock (site K) |
-| `tb/de25/de10_same.sh` | the DE10 build of every shared file this branch edits is the base revision's token stream |
+| `tb/de25/top.sh` | the top-level bench: `de25_top` and the Template against a bench HPS. Runs (`DE25_TB_RUNS`, default `x50 x100 z50 i50 v50 v100 o50 o100`; it selects top_tb runs only): `x` registers and reset cells at X, `z50` reset cells at 0, `i50` declaration initial values, `v` the video path (below), `o` the OCRAM mailbox; plus arms `h`, `e` (below), `lint` (verilator `-Wall`, any `%Error` or implicit net fails; lint-only sets `ddram2`, `ddram2cpu`, `ddram2fb`, `lp4bprobe`, `fb`, `fullhres`: `MISTER_FB` and `MISTER_DE25_FULL_HRES` are lint-covered, not simulated) and `legacy` (compile only: `video_mixer` with GAMMA and HALF_DEPTH 0/1, `video_freak`, `video_freezer`). xcheck: a domain whose reset never ends fails unless it is `rst_ram` without `DE25_TB_RAMCLK`, and a run that checks no register (xn 0) fails. `top.sh F` runs `top_faults.txt`'s mutants (`DE25_TB_JOBS`, default 4, at most 8) only after each one's baseline run is green ("FAIL F: baseline <arm> not green; its mutants not judged"); a mutant is KILLED, COMPILE (fails the arm) or SURVIVED. `DE25_TB_OUT` may be relative or absolute; `DE25_TB_SEED` is the bench HPS's `+bfm_seed`. The video arms need GHDL >= 4 on the host (exit 2, DID NOT RUN, without it) |
+| `tb/de25/hdmi.sh` | arm `h`: `de25_hdmi_out` with the scan-out register file and `tb/de25/adv7513_model.sv` (with a Standard-mode timing monitor; `tmon_off` turns it off); the first walk against `tb/de25/golden/` (the table, byte and edge; the edges file is owed a regeneration after the I2C timing change), then the ADV7513 words. `--golden REV` captures into `$DE25_TB_OUT/hdmi-golden` (exit 2 when REV's source was not fetched); exit 3 when the bench does not compile |
+| `tb/de25/same16754.sh` | arm `e`: `sys/osd.v` and `sys/audio_out.sv` with and without `MISTER_DE25`, the same outputs on every clock (site K); Icarus's lifetime warning counts per file (`osd.v` 2, `audio_out.sv` 5); exit 3 when a build does not compile |
+| `tb/de25/de10_same.sh`, `tb/de25/de10_same.allow` | Rule B: the DE10+LW/OCRAM stream of every shared file this branch edits is the base revision's (fcdd6ff) token stream under every macro set (none, each, all, all but each; less the `LW_` locals a file defines), except a delta an allowlist entry admits. Entry: `file\|macros\|id\|commit\|signoff\|reason`, each a correctness fix or a guard with a bench case, the normal path unchanged and an owner signoff; the no-macro set is never admitted, a stale entry fails, a commit of `-` is only noted. The control: a file's `MISTER_DE25` code (not its comments) must change its stream, and a preprocessor error fails. The summary line counts the allowlisted deltas. Rule A (stock DE10, no `MISTER_LW*`/`MISTER_OCRAM*`, is upstream d6324f2's stream) is `tb/offstate.sh`'s |
+| `tb/de25/parity.sh`, `tb/de25/parity.allow` | the two tops' command decode side by side (`sys_top.v` and `sys_top_de25.sv`, per command byte), four pairs (DE10 stock, `MISTER_DISABLE_YC` and `MISTER_DISABLE_ALSA` against the DE25 with the video macro; `MISTER_DEBUG_NOHDMI` against the DE25 without it); a difference fails unless `parity.allow` (`cmd\|word\|kind\|reason`) lists it. Intended: no `0x41`, the `0x20` PLL words to `de25_pclk`, `0x2F` ignored, `0x40` word 2 `{scan_en, FB_EN, FB_FMT}` |
+| `tb/de25/static.sh` | the DE25 top's static checks, no simulator: (1) pins against `de25_pins.tcl` (and the LP4B pins), (2) the `sys_top_de25` instance's connections by width, (3) every mutant line changes its file |
+| `tb/de25/all.sh` | every DE25 bench in turn, one PASS/FAIL line each (`quick`, the default, or `full`: `run_ddr.sh`, `pclk.sh vadj`, `ascal_ddr.sh`, the F arms) |
+| `tb/de25/pclk.sh`, `tb/de25/si5332.sh` | route A: `de25_pll_seq`, `de25_pclk`, `de25_vadj`, the Si5332 master and guard (docs/DE25-VIDEO-INTERFACE.md); both pass `-I sys/de25` |
 | `tb/de25/run.sh` | `hps_lw_bridge_a5` and the shell under random AXI4 traffic (`lw_a5_tb.sv`, `axi4_m.sv`) |
-| `tb/de25/run_ddr.sh` | `ddr_axi4` alone (`ddr_axi4_tb.sv`), arms `A H1 H4 D1 ... T`, seeds `DDR_TB_SEEDS` |
+| `tb/de25/run_ddr.sh` | `ddr_axi4` alone (`ddr_axi4_tb.sv`), arms `A H1 H4 D1 ... T`, seeds `DDR_TB_SEEDS`; output in `tb/out/ddr_tb` |
 | `tb/de25/f2h_ocram.sh` | `sys/ocram_axi.sv` through `de25_f2h_ocram` onto an ACE5-Lite OCRAM model; `F` = mutants |
-| `tb/de25/lp4b.sh` | `de25_lp4b` on a stand-in EMIF with `de25_h2f_ram` and `de25_vbuf_route` (S), `de25_ddram_split` (D); `F` = mutants |
+| `tb/de25/lp4b.sh` | arms S (`de25_lp4b` on a stand-in EMIF with `de25_h2f_ram` and `de25_vbuf_route`; variants 0-7: 4 the router alone, 5 a port dropped mid-burst, 6 PLL lock loss, 7 SLVERR and the poll timeout), D (`de25_ddram_split`), F (mutants), G (the parameter guards, compile only) |
 | `tb/offstate.sh` | arm S of `tb/run.sh`: a build without `MISTER_LW` (and `MISTER_DE25`) reads upstream's text, sites J, K, L, N, O included |
 | `de25/tools/pixclk/{pll_cascade,pll_precision}.py` | the integer-N IOPLL precision study behind docs/DE25-PIXEL-CLOCK.md section 4 |
 | `de25/tools/pll-search.py` | the Integer-N counters nearest a core's clocks, their ppm, and the `core_mhz` or `core_up` line (`--up`); docs/DE25_PLL.md, "For a porter" |
@@ -94,35 +106,39 @@ shared `sys/` files. `--allow-missing` lists an absent file or baseline instead 
 ```sh
 de25/tools/fetch-baseline.sh          # clones github.com/altera-fpga/agilex5-ed-hps-baseline at QPDS26.3_REL_BASELINE_PR
 de25/tools/lint-a5.sh                 # --baseline-pin <baseline_a55.pin> proves the pin delta; --manual <manual.txt>
+DE25_TB_IMAGE=<an image with Icarus >= 12 and verilator> tb/de25/all.sh quick   # or full; each bench also alone
 DE25_TB_IMAGE=<an image with Icarus >= 12 and verilator> tb/de25/top.sh
 DE25_TB_IMAGE=<an image with Icarus >= 12> tb/de25/de10_same.sh
 ```
 
-`fetch-baseline.sh` refuses a clone that is not commit `8d88fc5aaa42…` or has local changes, and `--check` re-checks one
-in place. `lint-a5.sh` reads each file as the DE25 build does (the qsf's macros), fails on a trap in the shell's own
-files, on a project without the baseline's `HPS_INITIALIZATION "HPS FIRST"` or without `PROMOTE_WARNING_TO_ERROR 12677`,
-on a qsf that does not list `de25/de25.sdc` once ahead of its `IP_FILE` lines (or a qip that lists it too), on an HPS or
-EMIF assignment that is not the baseline's, and on a pin we add that sits in an HPS or EMIF bank or that the baseline
-uses for another signal. Rule (1) fails on a variable declared with an initial value inside an `always` block (or a
-static function or task) in the shell's own files AND in the shared `sys/` files, as the build reads them (a DE10
-declaration under `` `ifndef MISTER_DE25 `` does not count): Quartus Prime Pro applies such a value on every clock
-(Warning 16754). Compile 3's synthesis report shows it on our design: `sys_top|audio_out|a_en1` is "stuck at 0 due to
-stuck port d" with 2535 nodes swept, `audio_out` is left with 74 combinational ALUTs, and `hdmi_osd|pixsz[*]` and
-`audio_out|cnt[*]` are removed (site K below). After a compile it fails on a Warning 16754 in `<rev>.syn.rpt`
+`fetch-baseline.sh` refuses a clone that is not commit `8d88fc5aaa42…` or has local changes, and `--check` re-checks
+one in place. `lint-a5.sh` reads each file as the DE25 build does (the qsf's macros), fails on a trap in the shell's
+own files, on a project without the baseline's `HPS_INITIALIZATION "HPS FIRST"` or without `PROMOTE_WARNING_TO_ERROR
+12677`, on a qsf that does not list `de25/de25.sdc` once ahead of its `IP_FILE` lines (or a qip that lists it too), on
+an HPS or EMIF assignment that is not the baseline's, and on a pin we add that sits in an HPS or EMIF bank or that the
+baseline uses for another signal. Rule (1) fails on a variable declared with an initial value inside an `always` block
+(or a static function or task) in the shell's own files AND in the shared `sys/` files, as the build reads them (a
+DE10 declaration under `` `ifndef MISTER_DE25 `` does not count): Quartus Prime Pro applies such a value on every
+clock (Warning 16754). Compile 3's synthesis report shows it on our design: `sys_top|audio_out|a_en1` is "stuck at 0
+due to stuck port d" with 2535 nodes swept, `audio_out` is left with 74 combinational ALUTs, and `hdmi_osd|pixsz[*]`
+and `audio_out|cnt[*]` are removed (site K below). After a compile it fails on a Warning 16754 in `<rev>.syn.rpt`
 (`--syn-report`, default beside `--fit-report`) that names one of those files, and on a synthesis report that is
 missing, empty or not whole (it must carry `Synthesis report`, `; Synthesis Messages ;` and `Info: Quartus Prime
-Synthesis was successful.`). Both are only listed for the core's own files; the summary line counts the core's. It lists
-the rest of what it finds in the shared files. The evidence differs by mode. The HPS and EMIF lines are exact by
+Synthesis was successful.`). Both are only listed for the core's own files; the summary line counts the core's. It
+lists the rest of what it finds in the shared files. The evidence differs by mode. The HPS and EMIF lines are exact by
 construction (extracted unchanged). Before a compile, the banks of our pins come from `de25/de25_banks.txt`, a
 TRANSCRIPTION of the baseline's `.pin` (its SHA-256 is recorded there; the fetched tree has no `.pin`). It is a PROOF
-only when lint reads a `.pin` itself: `--baseline-pin` (the baseline's, checked against that SHA-256) or `--pin-report`
-/ `output_files/<rev>.pin` (ours, after a compile: every HPS and EMIF row compared with the baseline's, and every pin we
-add at its real bank). After a fit (`--fit-report`, default `output_files/<rev>.fit.rpt`) it prints every PLL and
-clock-control cell with its site and bank (the nearest placed I/O pin's: a hint, not the proof, which is the hash), and
-fails on a PLL that is not the HPS/EMIF IP's own and has no location assignment in the qsf; a design with no PLL of ours
-passes. The qsf carries no `CLOCK_SPINE` line (lint fails on one), and 12677 must be an error. The bench runs the bridge
-clock at 50 and 100 MHz with the shell's registers starting at X, and once with their initial values, in the host's
-order: probe, measure TICKS, release, the link; then a warm reboot and a second release.
+only when lint reads a `.pin` itself: `--baseline-pin` (the baseline's, checked against that SHA-256) or
+`--pin-report` / `output_files/<rev>.pin` (ours, after a compile: every HPS and EMIF row compared with the baseline's,
+and every pin we add at its real bank). After a fit (`--fit-report`, default `output_files/<rev>.fit.rpt`) it prints
+every PLL and clock-control cell with its site and bank (the nearest placed I/O pin's: a hint, not the proof, which is
+the hash), and fails on a PLL that is not the HPS/EMIF IP's own and has no location assignment in the qsf; a design
+with no PLL of ours passes. The qsf carries no `CLOCK_SPINE` line (lint fails on one), and 12677 must be an error.
+Lint errors added since: the clock-gate count after a fit (three in the Template), the fit anchors, the PLL count,
+exactly one `pll_pix` with an `outclk1`, the pin bank floor, and the baseline's ports against `de25_top`'s declared
+ports. The bench runs the bridge clock at 50 and 100 MHz (a bench rate only: images are 50 MHz) with the shell's
+registers starting at X, and once with their initial values, in the host's order: probe, measure TICKS, release, the
+link; then a warm reboot and a second release.
 
 ## Build (one at a time, and only when approved)
 
@@ -133,24 +149,31 @@ de25/tools/build.sh --ipgen-only      # or --no-asm, --from STEP, --to STEP
 de25/tools/build.sh --detached        # prints the `docker run -d` form (check..info); then --from reports on the host
 ```
 
-`DE25_REFCLK_MHZ` (default 50) picks the V16 frequency the image is built for (Clocks and resets, below). The
-detached form carries it into the container only when the caller set it: unset, an ipgen inside makes the default and
-a later step reads the frequency `de25/ip` was generated for, so a `--from compile` after a 100 MHz ipgen is neither
-refused nor rebuilt at 50. That pass-through and the compile step's mismatch check are verified by `sh -n` only;
-compile 3 (a 100 MHz variant through `--detached`) is their first proof. The project is the one `*_DE25.qpf` in the
-root; the revision argument defaults to it. Steps `reports`, `hash` and `manifest` are Python on the host (the image
-may have no python3). Timing not met: the build carries on and exits 3 at the end. One build at a time: about 10
-minutes and 7 GB. The reports step writes `<rev>.fwdref.txt` (Warnings 16746, 16749, 16788: use before declaration),
-`<rev>.powerup.txt`, `<rev>.clocks.txt`, `<rev>.lint.txt` (lint-a5.sh post-fit; a failure stops the build), and
-`<rev>.stage1.txt` (`de25/tools/stage1.py`): whether stage 1 (`clk_br`) meets 10 ns whatever the generation's BF23
-(its clock is the Clocks table's base clock on `CLOCK2_50`, named in the line if it is not `clk_bf23`), PASS or NOT
-SHOWN, repeated in the build's summary and never a stop; an image built for 50 MHz must still answer TICKS on a 100
-MHz board, so the host can refuse it. In a full device (PSX with the Si5332 block) the report's ten paths per panel
+`DE25_REFCLK_MHZ` names BF23's frequency, and 50 is the only value: make-ip.sh refuses another, and there is no
+100 MHz image. The detached form passes it into the container only when the caller set it; the compile step refuses
+one that differs from `de25/ip/refclk_mhz`. `--detached` checks the baseline on the host (`fetch-baseline.sh
+--check`) and that the libudev stub is built, and refuses `--to`, `--ipgen-only`, `--no-asm` and a `--from` past
+`info`. Before the container steps `port-check.py --pre` runs on the host, and a finding stops the build. The
+compile step refuses IP whose input stamp (`de25/ip/inputs.sha256`, `inputs-stamp.sh`) is missing or not the
+inputs' as they are now: run from `ipgen`. The project is the one `*_DE25.qpf` in the root; the revision argument
+defaults to it. Steps `reports`, `hash` and `manifest` are Python on the host (the image may have no python3).
+Timing not met: the build carries on and exits 3 at the end. One build at a time: about 10 minutes and 7 GB. The
+reports step runs only for this compile's image (the sof no older than the fit report, the fit report no older than
+the synthesis report; `stage1.txt` is removed at the compile's start), and each report's first line is its sof's
+sha256. It writes `<rev>.fwdref.txt` (Warnings 16746, 16749, 16788: use before declaration; a 16788 not in
+`de25/tools/fwdref16788.allow` fails), `<rev>.powerup.txt` (no synthesis or flow report is a failure),
+`<rev>.clocks.txt` (placed clock gates not the sources' count is a failure), `<rev>.lint.txt` (lint-a5.sh post-fit;
+a failure stops the build), `port-check.py --post` (likewise), and `<rev>.stage1.txt` (`de25/tools/stage1.py`):
+whether stage 1 (`clk_br`) meets 10 ns whatever the board's BF23 (its clock is the Clocks table's base clock on
+`CLOCK2_50`, named in the line if it is not `clk_bf23`), PASS or NOT SHOWN, repeated in the build's summary and
+never a stop (no line at all is one); an image built for 50 MHz must still answer TICKS on a board whose BF23 runs
+at 100 MHz, so the host can refuse it. In a full device (PSX with the Si5332 block) the report's ten paths per panel
 are all stage 2's (`pclk`), and the line reads NOT SHOWN, "not separable": build.sh then runs `de25/tools/stage1.tcl`
 (`quartus_sta`, about a minute), which lists the ten again without the registers `gate_fab` and `gate_ddr` clock
-(`get_fanouts -stop_at_clocks` of the gates' outputs), and the line says so. PASS covers `clk_br` only: on a board
-whose V16 is not the generation's frequency, the port's free domain also runs before the host refuses the image, with
-`pll_ddr` at twice its frequency (its reference is `clk_br`), and nothing times that.
+(`get_fanouts -stop_at_clocks` of the gates' outputs), and the line says so. PASS covers `clk_br` only: on such a
+board the port's free domain also runs before the host refuses the image, with `pll_ddr` at twice its frequency
+(its reference is `clk_br`), and nothing times that. These build-step changes are checked by `sh -n` and
+`py_compile` only; no compile has run them yet.
 
 It runs through `de25/tools/quartus-run.sh` (`QUARTUS_RUN`, this tree's own) with the pinned image (`QUARTUS_IMAGE`,
 default `de25/quartus-pro:26.3.0.114-agilex5`; the `check` step refuses another Quartus build). Products in
@@ -169,7 +192,7 @@ the offset and whether it is generation 1's `0x6A374`; the manifest takes the pa
 its own on any saved image (`python3 -I de25/tools/hps_io_hash.py IMAGE HASH`). The manifest is schema 1, exactly:
 `manifest` (1), `core`, `rbf`, `rbf_sha256`, `base_generation` (`quartus_build`, `baseline_commit`, `hps_io_hash`,
 `hps_io_hash_offset`, `hps_io_hash_count`, `hps_io_hash_source`, each source one of `asm`, `pfg`, `info`), `refclk_hz`
-(`DE25_REFCLK_MHZ`, default 50: make-ip.sh's one parameter, the V16 frequency the PLLs are made for),
+(50,000,000: make-ip.sh's one parameter, BF23's frequency, the only one it accepts),
 `lw_map_generation`, `shell_version` and `lw_map` (`shell`, `pair`, `window` {`base`, `size`}). Its fixture,
 `de25/manifest.example.json`, is manifest.py's output on the baseline's own reports; `tb/de25/manifest.sh` reproduces it
 and checks the schema, and lint checks it. After the fit, the `reports` step runs lint-a5.sh's post-fit mode
@@ -187,38 +210,39 @@ were issued for (`QUARTUS_MAC`); the licences are node-locked, so none is kept o
 
 ## Clocks and resets
 
-Route A (docs/DE25-VIDEO-INTERFACE.md): the shell's clock pin is CLOCK2_50 (BF23); CLOCK1_50 (V16), which the
-Si5332 trims, is pll_pix's reference alone, ungated, at V16's own HVIO site. No core clock may come from pll_pix, V16
-or anything a trim or a mode change moves: `de25/core_casc` and `MISTER_DE25_CASC` are refused, and a core that
-needs a cascade takes it from `pll_up` on BF23 (`de25/core_up`). Below, "V16" in the
-frequency rules means BF23. The manual says 50 MHz, Altera's baseline 100 MHz. An image is built for one
-value, `DE25_REFCLK_MHZ` (default 50; `DE25_REFCLK_MHZ=100 de25/tools/build.sh` builds the other): make-ip.sh generates
-every PLL for it and writes it to `de25/ip/refclk_mhz`, `de25.sdc` constrains V16 at it (every IOPLL output clock is
-derived from that constraint by the PLL's own ratios, so it must be the generation's, never a faster "safe" value), the
-manifest records it as `refclk_hz`, and the host measures V16 (the shell's TICKS) before it releases the fabric and
-refuses a mismatch. `de25.sdc` is read before the IP's SDC files (the qsf lists it ahead of its `IP_FILE` lines;
-lint-a5's (S) checks it): an IOPLL's own SDC traces its reference through the gate to the pad and derives its clocks
-from the clock it finds there, creating one of its own (`<instance>|de25_pll_<name>_refclk`, at the generation's period)
-only if there is none. Read after them, `de25.sdc`'s `create_clock` is refused (332049) and the pad's clock is an
-IOPLL's; `de25.sdc` then adopts it with a critical warning and checks its period, and `de25_lw.sdc` and `stage1.py` find
-the pad's clock by its target, never its name, and keep it out of every PLL's clock group (else stage 1 would be timed
-against that PLL's outputs as one clock). The compile step refuses a `DE25_REFCLK_MHZ` other than the one `de25/ip` was
-generated for, and the detached form passes it into the container. What still runs at V16's own rate: the shell, the
-window and the core's `CLK_50M` (a core that clocks logic from `CLK_50M` directly sees 100 MHz in the 100 variant; the
-Template uses it only as its PLL's reference), and the key debouncer (a sample every 100,002 cycles, `btn_div`
-0..100001: 8 samples, 16 ms at 50 MHz, 8 ms at 100, behind the board's own debounce). The fabric starts in two stages:
+Route A (docs/DE25-VIDEO-INTERFACE.md, the authority for the clocks, their references and sites): the shell's clock
+pin is CLOCK2_50 (BF23); CLOCK1_50 (V16), which the Si5332 trims, is pll_pix's reference alone, ungated, at V16's own
+HVIO site. No core clock may come from pll_pix, V16 or anything a trim or a mode change moves: `de25/core_casc` and
+`MISTER_DE25_CASC` are refused, and a core that needs a cascade takes it from `pll_up` on BF23 (`de25/core_up`). The
+manual says 50 MHz for both pins, and an image is built for 50 MHz only: make-ip.sh refuses any other `REF_MHZ` and
+writes 50 to `de25/ip/refclk_mhz`; `de25.sdc` constrains `clk_bf23` at 20 ns with no fallback (a missing
+`refclk_mhz` is a critical warning, any value but 50 an error), and `clk_v16` at 19.959375 ns, the top of the Si5332
+guard's window (+2035.4 ppm), so `pll_pix` is timed at its fastest (148.802 MHz for 148.5). Every IOPLL output clock
+is derived from its reference's constraint by the PLL's own ratios. The manifest records 50 MHz as `refclk_hz`, and
+the host measures BF23 (the shell's TICKS) before it releases the fabric and refuses a mismatch. `de25.sdc` is read
+before the IP's SDC files (the qsf lists it ahead of its `IP_FILE` lines; lint-a5's (S) checks it): an IOPLL's own SDC
+traces its reference through the gate to the pad and derives its clocks from the clock it finds there, creating one of
+its own (`<instance>|de25_pll_<name>_refclk`) only if there is none. Read after them, `de25.sdc`'s `create_clock` is
+refused (332049) and the pad's clock is an IOPLL's; `de25.sdc` then adopts it with a critical warning and checks its
+period, and `de25_lw.sdc` and `stage1.py` find the pad's clock by its target, never its name, and keep it out of every
+PLL's clock group (else stage 1 would be timed against that PLL's outputs as one clock). `de25_lw.sdc` lists every
+clock with a target that is in no asynchronous group (one critical warning), and a `pll_pix` without `outclk1` (a
+critical warning; `lint-a5.sh` makes it an error after a fit with the video macro). These SDC rules are COMPILE-
+unverified. What runs at BF23's own rate: the shell, the window and the core's `CLK_50M` (the Template uses it only as
+its PLL's reference), and the key debouncer (a sample every 100,002 cycles, `btn_div` 0..100001: 8 samples, 16 ms at
+50 MHz, behind the board's own debounce). The fabric starts in two stages:
 
 - Stage 1, the shell (the firewall, the hps2fpga answer-all, `lw_gp`'s bridge side) and `pll_ddr`'s reference: `clk_br`,
-  V16 through a clock gate whose enable is `~ninit_done` itself; reset `rst_shell` from `ninit_done | h2f_reset`. The
+  BF23 through a clock gate whose enable is `~ninit_done` itself; reset `rst_shell` from `ninit_done | h2f_reset`. The
   four bridge resets of `hps_subsys` take this synchronised reset, as Altera's baseline feeds them one, never the raw
   level.
 - Stage 2, everything else (the LW window, the scan-out block, `sys_top_de25`'s logic, the shared sys/ modules, the
-  core, every PLL but `pll_ddr`): V16 through a second gate, as `clk_lw` (the window's bridge side) and `clk50` (the
-  core's `CLK_50M`, and the reference of `pll_pix`, `pll_audio` and the core's `pll`). Its enable, `fab_clk_en &
-  ~ninit_done`, is set by the HPS's first store to `FABRIC_CTRL.RELEASE` and cleared only by `ninit_done`,
-  asynchronously. Its resets, one per domain, come from `ninit_done | h2f_reset |
-  ~RELEASE`. `SHELL_STAT.released` rises only once the window's domain is out of reset, so an access that follows
-  it is served. While not released, every LW address outside the shell page reads `0xDEADBEEF`.
+  core, every PLL but `pll_ddr` and `pll_pix`): BF23 through a second gate, as `clk_lw` (the window's bridge side) and
+  `clk50` (the core's `CLK_50M`, and the reference of `pll_audio`, `pll_up` and the core's `pll`). Its enable,
+  `fab_clk_en & ~ninit_done`, is set by the HPS's first store to `FABRIC_CTRL.RELEASE` and cleared only by
+  `ninit_done`, asynchronously. Its resets, one per domain, come from `ninit_done | h2f_reset | ~RELEASE`.
+  `SHELL_STAT.released` rises only once the window's domain is out of reset, so an access that follows it is served.
+  While not released, every LW address outside the shell page reads `0xDEADBEEF`.
 - **A warm reboot HOLDS the core in reset.** `h2f_reset` clears RELEASE and resets the shell and ALL of stage 2 with
   stage 2's clocks still running (they open once): the core, the shared text and the scan-out block sit in reset,
   clocked and dark, until a host releases the fabric again. This is not the DE10's behaviour, where the fabric
@@ -260,37 +284,40 @@ Template uses it only as its PLL's reference), and the key debouncer (a sample e
     it starts at its nominal frequency whatever its reference, and shows no lock time, no jitter and no stopped
     reference.
 - hps_io's `clk_100` slot (`HPS_BUS[43]`) is `clk_ddr` (pll_ddr's 100 MHz, gated). Without the video macro there is no
-  `pll_ddr` and the slot is tied to 0, never V16: the counts the host reads stay 0 ("no video").
-- The PLLs (`de25/ip/make-ip.sh`, all Integer-N from V16 at `refclk_hz`): `pll_ddr` 100 MHz (`clk_ddr_f`: the F2SDRAM
-  port, `ddr_axi4`; `clk_ddr`, its gated copy: `ascal`'s Avalon side), `pll_pix` 148.5 MHz and 148.5 at `PIX_TX_PS`
-  (`clk_hdmi`, and `HDMI_TX_CLK` forwarded from the PLL, below), `pll_audio` 24.576 MHz (`clk_audio`: `audio_out`,
-  `ddr_svc`, the ADV7513's MCLK and its I2C walk), and the core's `pll` (`de25/rtl/pll.sv` around `de25_pll_core`, the
-  core's frequencies, 20 MHz for the Template). Every one takes a gated global of V16, never the pin: the V16 pad routes
-  to two clock loads and not three (compile 3's first try failed with Error 24419 routing it at once to `pll_ddr`'s
-  IOPLL, `gate_fab` and `gate_br`; compile 1 routed it to the two gates). `pll_ddr` takes `clk_br` (`gate_br`, open from
-  user mode and through every warm reboot) at V16's own IOPLL (`IOPLL_X106_Y53_N346`, where the baseline's own PLL on
-  V16 sits): it must run from user mode, before stage 2's gate opens. Its reset, `rst_pllddr`, is `ninit_done` through a
-  `de25_rst_sync` on `clk_br`, released on the reference's third edge; never `h2f_reset`, so a warm reboot neither
-  resets it nor stops its reference. The fitter accepts that global-network reference at the HVIO IOPLL (IOPLL type
-  "HVIO Fabric-Feeding"). `pll_pix` and `pll_audio` take `clk50`, V16 through `gate_fab` on the global network, as the
-  core's `pll` does: their sites at the bottom edge are not IOPLLs that V16's dedicated pin path reaches (the fitter
-  refuses a pin reference there, "HVIO_IOPLL"), and gated, they see no reference edge before the release. Their reset,
-  `rst_pllref`, is the stage-2 gate's own enable (`~fab_clk_en | ninit_done`) through a `de25_rst_sync` on that
-  reference: it falls on the reference's third edge, so each leaves reset with its reference running (the bench checks
-  at least two edges while held), the core `pll`'s `por` rule without a power-up counter. None is reset by a warm
-  reboot: stage 2's resets (`rst_ddr`, `rst_hdmi`, `rst_aud`, and the port's, each also held until its PLL locks) take
-  effect with the clocks running, so the DDR master and the F2SDRAM port are reset with edges. The core's `pll` takes
-  `CLK_50M` (gated): it is held in reset from configuration until 15 reference cycles after the release by its own
+  `pll_ddr` and the slot is tied to 0, never a board clock: the counts the host reads stay 0 ("no video").
+- The PLLs (`de25/ip/make-ip.sh`, all Integer-N from a 50 MHz reference; sites in `Template_DE25.qsf`, which
+  docs/DE25-VIDEO-INTERFACE.md section 1 restates): `pll_ddr` 100 MHz at `IOPLL_X121_Y31_N846` (HVIO) on `clk_br`
+  (`clk_ddr_f`: the F2SDRAM port, `ddr_axi4`; `clk_ddr`, its gated copy: `ascal`'s Avalon side); `pll_pix` at
+  `IOPLL_X106_Y53_N346` (V16's own HVIO site) on `clk_pixref`, V16's pad ungated, compiled at 148.5 MHz and 148.5 at
+  `PIX_TX_PS` (`clk_hdmi`, and `HDMI_TX_CLK` forwarded from the PLL, below), generated with the HVIO reconfiguration
+  port and rewritten per `0x20` frame by `de25_pclk`; `pll_audio` 24.576 MHz at `IOPLL_X63_Y0_N0` (IO96B) on `clk50`
+  (`clk_audio`: `audio_out`, `ddr_svc`, the ADV7513's MCLK and its I2C walk); the core's `pll` at `IOPLL_X63_Y0_N91`
+  (IO96B) on `CLK_50M` (`de25/rtl/pll.sv` around `de25_pll_core`, the core's frequencies, 20 MHz for the Template);
+  with `de25/core_up`, `pll_up` on `clk50` at an IO96B site. BF23 reaches `pll_ddr`, `pll_audio`, `pll_up` and the
+  core's `pll` only through `gate_br` or `gate_fab`, never from the pin (a pad routes to two clock loads, not three:
+  Error 24419 in compile 3, when V16 fed `pll_ddr` and both gates). `pll_ddr` must run from user mode, before stage 2's
+  gate opens; its reset, `rst_pllddr`, is `ninit_done` through a `de25_rst_sync` on `clk_br`, released on the
+  reference's third edge; never `h2f_reset`, so a warm reboot neither resets it nor stops its reference. The fitter
+  accepts that global-network reference at the HVIO IOPLL (IOPLL type "HVIO Fabric-Feeding"). `pll_pix` takes V16's
+  pad at V16's own site, ungated: an HVIO IOPLL locks only on a reference that runs from user mode. `pll_audio`,
+  `pll_up` and the core's `pll` take `clk50`, gated, so they see no reference edge before the release. **Every IOPLL's
+  reset is synchronised on its own reference**: `rst_pllref`, the stage-2 gate's own enable (`~fab_clk_en |
+  ninit_done`) through a `de25_rst_sync` on `clk50`, for `pll_audio` and `pll_up`; `rst_pllpix`, the same enable
+  through a `de25_rst_sync` on `clk_pixref`, for `pll_pix`; `rst_pllaud` on `clk_br` for `pll_audio` under
+  `DE25_LP4B_PINS` (below). Each falls on its reference's third edge, so each PLL leaves reset with its reference
+  running (the bench checks at least two edges while held), the core `pll`'s `por` rule without a power-up counter.
+  None is reset by a warm reboot: stage 2's resets (`rst_ddr`, `rst_hdmi`, `rst_aud`, and the port's, each also held
+  until its PLL locks) take effect with the clocks running, so the DDR master and the F2SDRAM port are reset with
+  edges. The core's `pll` is held in reset from configuration until 15 reference cycles after the release by its own
   counter `por`, and keeps running through a warm reboot (emu has no stage-2 reset port; the Template ties its `rst` to
   0). `por` is the one reset in our files that rests on a power-up value (`4'hF`): its clock has no edge before the
   release, the shared text's own basis; the compile's `powerup.txt` must not list it (`powerup.py` stops the build if it
   does). Each has a location assignment in the qsf outside bank 3A; the qsf has no `CLOCK_SPINE` line. Integer-N cannot
-  make 24.576 MHz exactly from 50. ipgen's counters at a 50 MHz reference (VCO / C): `pll_ddr` 3200/32 = 100 MHz,
-  `pll_pix` 2970/20 = 148.5 MHz on both outputs, `pll_audio` 2900/118 = 24.5763 MHz (+11 ppm), the core's `pll` 3200/160
-  = 20 MHz. Each IOPLL cell is `<instance>|de25_pll_<name>| tennm_ph2_iopll`, the names the qsf's location assignments
-  use.
+  make 24.576 MHz exactly from 50. ipgen's counters (VCO / C): `pll_ddr` 3200/32 = 100 MHz, `pll_pix` 2970/20 = 148.5
+  MHz on both outputs (M 297, N 5), `pll_audio` 2900/118 = 24.5763 MHz (+11 ppm), the core's `pll` 3200/160 = 20 MHz.
+  Each IOPLL cell is `<instance>|de25_pll_<name>| tennm_ph2_iopll`, the names the qsf's location assignments use.
 - **A core's PLL at an HVIO site takes `PLL_REFCLK`, not `CLK_50M`.** emu has two DE25 ports for it: `PLL_REFCLK`
-  (`clk_br`: V16 from user mode and through every warm reboot) and `PLL_REFRST` (`rst_pllddr`), the pair `pll_ddr`
+  (`clk_br`: BF23 from user mode and through every warm reboot) and `PLL_REFRST` (`rst_pllddr`), the pair `pll_ddr`
   runs on. The PSX core's second PLL (its `de25/rtl/pll2.sv` around `de25_pll_vid`, `de25/vid_mhz`) sits at
   `IOPLL_X106_Y2_N346`, an HVIO fabric-feeding IOPLL in bank 6F, the type of `pll_ddr`'s site. On `CLK_50M` with the
   core `pll`'s `por` rule that IOPLL never locked on the board: its output ran free near 20 MHz and moved 0.16%
@@ -302,8 +329,9 @@ Template uses it only as its PLL's reference), and the key debouncer (a sample e
   the core passes such a PLL's outputs through a `de25_clkgate` whose enable is a register on `CLK_50M`, set on its
   second edge (the gate's negative latch takes the asynchronous enable, as `gate_ddr`'s does). A core PLL at one of
   the bottom-edge IO96B sites keeps the `CLK_50M` rule above.
-- **With the fabric-side LPDDR4 built, `pll_audio` is such a PLL.** The memory's controller takes `IOPLL_X63_Y0_N84`,
-  so the project's qsf has `pll_pix` at `IOPLL_X63_Y0_N0` and `pll_audio` at `IOPLL_X121_Y6_N846` (HVIO, bank 6F).
+- **With the fabric-side LPDDR4 built, `pll_audio` is such a PLL.** The memory's controller takes `IOPLL_X63_Y0_N84`
+  (it fits nowhere else), and the project's qsf has `pll_audio` at an HVIO site (the PSX route-A fit:
+  `IOPLL_X121_Y6_N846`, bank 6F; `pll_up` then holds `IOPLL_X63_Y0_N0`, and `pll_ddr` `IOPLL_X1_Y3_N346`).
   Under `DE25_LP4B_PINS` `sys_top_de25` gives it `clk_br`, and a reset of its own, `rst_pllaud`: `pll_rst` through a
   `de25_rst_sync` on `clk_br`, so the PLL is held until the release and `clk_audio` starts with the rest of stage 2
   (an IOPLL in reset is taken to drive no clock, as the rule for the PLLs on `CLK_50M` already assumes; not measured).
@@ -313,28 +341,25 @@ Template uses it only as its PLL's reference), and the key debouncer (a sample e
   `clk50`, and on the bench `rst_aud` never released (2026-12-06, every load): the scan-out block's STATUS bit 7 (the
   ADV7513's set-up done) stayed 0 and `ddr_svc`'s port never opened, so no I2S either; lock itself is not reported.
   The picture hid it: the frame count ran, and the transmitter keeps the set-up of the core loaded before.
-  `lint-a5.sh` (P) fails a fit with `pll_pix`, or `pll_audio` without the memory, at an HVIO IOPLL.
-- `HDMI_TX_CLK` is `pll_pix` outclk1, `make-ip.sh`'s `PIX_TX_PS` = 5008 ps after `clk_hdmi` (a time, the same for
-  both references; at a 2970 MHz VCO the IP's step is 42.09 ps and 5008 is 119 steps, 267.75 degrees): 180 degrees
-  (3367 ps) + 1641 ps. At 180 degrees compile 3 had the ADV7513's edge 1.78 ns before the middle of the pixel bus's
-  window at the pins (worst of all corners: setup -0.531 ns at Slow 100C, hold +3.038 ns at Slow 0C, against
-  1.0/0.7 ns output delays); the later edge is held to 180 degrees + 0.8..1.7 ns. Until 2026-12-06 the phase was
-  1473 ps (4840 ps), for `pll_pix` at `IOPLL_X63_Y0_N84`. A project with the fabric-side LPDDR4 gives that site to the
-  memory's controller and has `pll_pix` at `IOPLL_X63_Y0_N0`, where the forwarded clock arrives 0.16 ns earlier
-  against the data and 4840 ps missed setup by 0.018 ns; four steps later serves both sites (the PSX core's fits: at
-  N84 and 4840 ps setup +0.180 and hold +0.926 ns, at N0 and 5008 ps +0.160 and +0.882 ns);
-  compile 3 at 4840 ps met setup by +0.942 ns and hold by +1.565 ns in both reference variants against
-  1.0/0.7 ns. `de25_lw.sdc`'s output delays are the ADV7513's setup 1.8 ns and hold 1.3 ns, another project's
-  reading of the datasheet paired with its board sweep (de25-nano-debian, MIT: `fpga/constraints/hdmi_io.sdc:4-6,13-14`;
-  we do not hold the sheet): on compile 3's paths they give +0.142 ns setup and +0.965 ns hold, by arithmetic, until
-  compile 4 times them. `hdmi_tx_clk` takes outclk1's waveform (no phase in the SDC). `lint-a5.sh` (T) fails a
-  `PIX_TX_PS` outside the window and, after a fit, a report without exactly one `de25_pll_pix` PLL or an outclk1 phase
-  outside the window or more than half a step from `PIX_TX_PS` (an IP not regenerated). `build.sh`'s compile step
-  refuses a generated `de25_pll_pix.ip` whose outclk1 phase is not `PIX_TX_PS` ps (`de25/ip` is gitignored): run
-  from `ipgen`.
-- The scan-out block (`sys/de25/de25_fb_regs.sv`, LW `0x1_2000`) is built under
-  `MISTER_DE25_VIDEO` with `SHELL_CAPS` bits 1 (DDR), 2 (scan-out, HDMI), 3 (audio) and 4 (the ADV7513 words
-  `HDMI_CTL` and `HDMI_ST`, below).
+  `lint-a5.sh` (P) fails a fit with `pll_pix` anywhere but `IOPLL_X106_Y53_N346`, or `pll_audio` at an HVIO IOPLL
+  on `clk50`.
+- `HDMI_TX_CLK` is `pll_pix` outclk1, `make-ip.sh`'s `PIX_TX_PS` = 5555 ps after `clk_hdmi` (a time, kept in every
+  mode by `de25_pll_seq`; 16.5 VCO periods at 2970 MHz, register `0x0520880A`), equal to `de25_map.vh`'s
+  `DE25_PIX_TX_PS`. The window at route A's site, `IOPLL_X106_Y53_N346`, is 5400..6000 ps: setup needs about 5260 ps
+  (fit 10), hold at 148.5 MHz at most about 6138 ps (docs/DE25-VIDEO-INTERFACE.md section 4, which also has the
+  history of 4840 and 5008 ps at the earlier IO96B sites). `de25_lw.sdc`'s output delays are the ADV7513's setup
+  1.8 ns and hold 1.3 ns, another project's reading of the datasheet paired with its board sweep (de25-nano-debian,
+  MIT: `fpga/constraints/hdmi_io.sdc:4-6,13-14`; we do not hold the sheet). `hdmi_tx_clk` takes outclk1's waveform (no
+  phase in the SDC). `lint-a5.sh` (T) fails a `PIX_TX_PS` outside the window or not `DE25_PIX_TX_PS`, and, after a
+  fit, a report without exactly one `de25_pll_pix` PLL or an outclk1 phase outside the window or more than half a
+  step from `PIX_TX_PS` (an IP not regenerated). `build.sh`'s compile step refuses a generated `de25_pll_pix.ip` whose
+  outclk1 phase is not `PIX_TX_PS` ps (`de25/ip` is gitignored): run from `ipgen`.
+- The scan-out block (`sys/de25/de25_fb_regs.sv`, LW `0x1_2000`) is built under `MISTER_DE25_VIDEO` with `SHELL_CAPS`
+  bits 1 (DDR), 2 (scan-out, HDMI), 3 (audio) and 4 (the ADV7513 words `HDMI_CTL` and `HDMI_ST`, below). The other
+  bits: 0 the pair (always), 5 CORE_RAM and 6 CORE_RAM_CPU (the fabric-side LPDDR4, `MISTER_DE25_DDRAM2` and `_CPU`),
+  7 the PCLK page at `0x1_3000` (with the video macro) and 8 SI5332 (with `MISTER_DE25_SI5332`). `SHELL_STAT` is
+  `{27'd0, CRAM_FAIL (4), CRAM_READY (3), released (2), ddr_idle (1), 0}`, and `CRAM_STAT` at shell `0x020` the fabric
+  memory's status (docs/DE25.md, "A second DDR port").
 
 ## The video path (`MISTER_DE25_VIDEO`)
 
@@ -345,7 +370,8 @@ Template uses it only as its PLL's reference), and the key debouncer (a sample e
   `N_BURST` is `sys_top_de25`'s one parameter `ASCAL_BURST`, as upstream's text sets it: 2048 under `MENU_CORE`,
   256 otherwise (the measurement: `tb/de25/ascal_ddr.sh`).
 - The scan-out block is the framebuffer's only writer: command 0x2F is accepted and ignored (its `LFB_*` reach emu,
-  never `ascal`); the PLL words of 0x20 likewise (`pll_pix` is fixed), and there is no direct video. `CTRL`, `BASE` (CPU
+  never `ascal`); the PLL words of 0x20 go to `de25_pclk`, which reconfigures `pll_pix` (docs/DE25-VIDEO-INTERFACE.md),
+  and there is no direct video. `CTRL`, `BASE` (CPU
   address; `ascal` gets `BASE - 0x8000_0000`), `WIDTH`, `HEIGHT`, `STRIDE` are latched at a frame boundary (the HDMI
   vsync, taken two `clk_lw` cycles after the last store at the latest) by `de25_fb_scan` and cross to `ascal`'s
   framebuffer nets on `clk_sys` at the boundary only, format XRGB8888. Valid: BASE_HI 0, WIDTH 1-1920, HEIGHT 1-1080,
@@ -363,7 +389,8 @@ Template uses it only as its PLL's reference), and the key debouncer (a sample e
   interval between two frame boundaries in which `vbuf` took no read outside `ascal`'s scratch while the block owned
   `ascal`'s framebuffer mode, so the block's reads have stopped; a core's own `MISTER_FB` reads do not hold it), read
   error (1: `ddr_axi4`'s `rerr`, or its `oob` count moving, from any port), underrun (0: never set). The scan-out latch
-  is new logic on `clk_lw` (V16).
+  is new logic on `clk_lw` (BF23). A read error reaches STATUS bit 1 through `lw_xfer` (`ev_xfer`), coalescing, none
+  lost.
 - The ADV7513 is initialised after the audio domain's reset from `de25_hdmi_out`'s table (Buildroot's
   `de25_adv7513_init.v`, GPL, plus Main_MiSTer's I2S audio registers): RGB 4:4:4, HDMI mode, I2S 16-bit 48 kHz.
   Nothing else writes it. Register `0xBA` (table entry 38) is the input clock delay, the knob if the picture
@@ -414,7 +441,9 @@ rest of the block.
 | `0x1_2028` | 10 `HDMI_ST` | R | BUSY | 7:0 the chip's `0x42` (bit 6 HPD, bit 5 monitor sense), 15:8 `0x3E` (bits 7:2 the detected VIC), 23:16 `0x9E` (bit 4 PLL locked), as the last readback got them. 24 `VALID`: the last readback since the last walk started was ACKed throughout. 25 `READ_NACK`: the last readback was NACKed (no chip answering). 26 `WALK_NACK`: the last walk had a NACK. 27 `BUSY`: a walk or readback is running or due, or a `REWALK` has not reached the I2C engine yet (from the cycle after its store). 31:28 `WALKS`: walks completed, modulo 16 |
 
 - **A walk** is the whole table, `0x98` first and `0xAF` last, each register a START, `0x72`, register, value, STOP,
-  at about 100 kHz (54 registers, about 16 ms; the readback about 1.2 ms, 1.17 ms on a bench at the real rate). One
+  at Standard-mode timing (QDIV 62 at 24.576 MHz: 99.10 kHz, a quarter-bit 2.523 us; tHD;STA, tSU;STA, tSU;STO,
+  tLOW and tHIGH 5.05 us, SCL period 10.09 us, tBUF about 25 us; COMPUTED): 54 registers in about 17.4 ms, the first
+  walk with the fan entries about 20.7 ms; the readback about 1.2 ms. One
   runs `WAIT` (200 ms) after the audio domain's reset, then only on request: a `REWALK`, or `HDMI_TX_INT` low (a
   re-plug, below) unless `NO_INT` is set. A walk is never interrupted. `REWALK`s that arrive before a walk starts
   merge into it; one that arrives during a walk is held, and exactly one more walk runs after that walk's readback,
@@ -444,7 +473,7 @@ rest of the block.
   a fixed time whatever the chip does, and the LW read of either word is answered in the firewall's fixed cycles.
 - **The sweep:** read `HDMI_ST` (note `WALKS`); store `HDMI_CTL` = `0x0001_0000 | v` (`BA` and `REWALK` in one store,
   with bits 17 and 18 as wanted: the store writes them too); poll `HDMI_ST` until `WALKS` has moved and `BUSY` is 0
-  (about 17 ms); then `VALID` 1 and bit 20 (`0x9E` bit 4, PLL locked), bits 15:10 (the VIC; 16 for 1080p60) and bit 5
+  (about 17.4 ms); then `VALID` 1 and bit 20 (`0x9E` bit 4, PLL locked), bits 15:10 (the VIC; 16 for 1080p60) and bit 5
   (monitor sense) describe the chip with `0xBA` = v. `WALK_NACK` or `READ_NACK` set means the chip did not answer:
   nothing was changed. Step v through `0x20`, `0x40`, `0x60`, `0x80`, `0xA0` (bits 7:5 select the delay in 400 ps
   steps, `0x60` none) and keep `0x60` unless it sits at an edge of the clean span. The bit meanings in `HDMI_ST` are
@@ -462,13 +491,15 @@ rest of the block.
 | scan-out STRIDE | 16384 and above refused (black, not accepted); BR accepts it | `ascal`'s stride has 14 bits |
 | scan-out BASE | below `0x9F80_0000` refused; BR's window starts at `0x8000_0000` | `ddr_axi4`'s window and `ascal`'s scratch: such a frame could not be read whole |
 | scan-out top end | a frame whose (HEIGHT + 1) x STRIDE + line fetch passes `0xC000_0000` refused (about the last 15 KB at 1080p); BR's HEIGHT x STRIDE + 256 accepts it | `ascal` reads line HEIGHT + 1 at 3x and above, past the window |
-| direct video, ALSA, analog, S/PDIF | none | the pixel clock is fixed; the HPS SPI master is not exported; no such outputs |
+| direct video, ALSA, analog, S/PDIF | none | the HDMI picture is always the scaler's; the HPS SPI master is not exported; no such outputs |
+| command `0x40` word 2 | top bit is `scan_en` (the scan-out block owns the framebuffer), not `LFB_EN` | intended (parity.allow); the other 7 words answer as on the DE10 |
 
 ## Open items
 
-- The IOPLLs on `CLK_50M` (`pll_pix`, `pll_audio`, the core's `pll`) take a reference that starts at the release,
+- The IOPLLs on `CLK_50M` (`pll_audio`, `pll_up`, the core's `pll`) take a reference that starts at the release,
   outside Altera's rule that a reference runs when configuration starts. They locked in every load on record but
-  one: on 2026-12-05 one load showed all three unlocked (VCOs near 1.0 GHz, lock never seen), on a boot where the
+  one: on 2026-12-05 (before route A, when `pll_pix` was on `CLK_50M` too) one load showed `pll_pix`, `pll_audio`
+  and the core's `pll` unlocked (VCOs near 1.0 GHz, lock never seen), on a boot where the
   host had loaded twice 25 ms apart and which later panicked; twelve loads after a power cycle did not repeat it.
   Moving them to `PLL_REFCLK` with gated outputs would put every PLL inside the rule; a core's SDRAM clock phase
   against a gated clock must then be measured again. No PLL's lock is reported to the host.
@@ -476,13 +507,14 @@ rest of the block.
   check in the bench wrapper, `ascal_ddr`'s measurement, the top bench's scratch rule), not by construction;
   `ddr_axi4`'s window reaches only tiles reserved from Linux.
 - The PLL sites are device sites: `IOPLL_X106_Y53_N346` (bank 6D) is where the baseline's own fit places its
-  fabric-feeding `sys_pll` on V16 (from the pin); `pll_ddr` sits there on `clk_br`; `IOPLL_X63_Y0_N84/N0/N91`
-  (bottom edge, not bank 3A) are sites the public DE25 port's projects use, with a reference in their own bank.
-  `pll_pix`, `pll_audio` and the core's `pll` take V16 through the global clock network there, as `pll_ddr` does
-  at its site; the fit places each at its assignment in both reference variants, and `lint-a5.sh --fit-report`
-  checks that.
+  fabric-feeding `sys_pll` on V16 (from the pin), and route A puts `pll_pix` there, on V16's pad; `pll_ddr` sits at
+  `IOPLL_X121_Y31_N846` (HVIO, bank 6H) on `clk_br`; `IOPLL_X63_Y0_N0` (`pll_audio`) and `N91` (the core's `pll`)
+  are bottom-edge IO96B sites, not bank 3A, which the public DE25 port's projects use with a reference in their own
+  bank. `pll_audio` and the core's `pll` take BF23 through the global clock network there, as `pll_ddr` does at
+  its site; `lint-a5.sh --fit-report` checks each fit against its assignment. The route-A sites are COMPILE-shown
+  in the probe and PSX fits; the Template's own route-A fit is owed.
 
-## Shared-file sites (each under `MISTER_DE25`; `tb/de25/de10_same.sh` proves the DE10 text unchanged)
+## Shared-file sites (each under `MISTER_DE25`; Rules A and B check the DE10 text)
 
 - A: `sys/hps_io.sv` `byte_cnt` declared before the generate that reads it.
 - B: `ps2skip`, `old_status_set` at module scope. C: the `LW_UIO_FLAGS_X` registers at module scope.
@@ -522,25 +554,32 @@ rest of the block.
    `*_DE25.qpf` in the root); keep the `SOURCE_TCL_SCRIPT_FILE`, `SDC_FILE` (ahead of every `IP_FILE` line, the core's
    PLL's too), `IP_FILE`, `set_location_assignment` (the core `pll`'s path changed to its own instance path),
    `VERILOG_INPUT_VERSION SYSTEMVERILOG_2005` and `QIP_FILE` lines, and put the core's own macros (the LW tiers it
-   builds) beside the five the Template sets (`MISTER_DE25`, `MISTER_LW`, `MISTER_LW_PAD`, `MISTER_LW_EVT`,
-   `MISTER_DE25_VIDEO`).
-2. Write the core's `files_de25.qip` from its `files.qip`. A Cyclone V PLL (`altera_pll`) has no Agilex 5 model: replace
-   it with a module of the same name and ports around `de25_pll_core`, the IOPLL make-ip.sh generates (as
+   builds) beside the six the Template sets (`MISTER_DE25`, `MISTER_LW`, `MISTER_LW_PAD`, `MISTER_LW_EVT`,
+   `MISTER_DE25_VIDEO`, `MISTER_DE25_SI5332`; `MISTER_DE25_FULL_HRES` is there commented out). A core's DE25 files
+   are its `<core>_DE25.qpf`/`.qsf`, `de25/files_de25.qip`, `de25/rtl/pll.sv` (and any `pll2.sv`), `de25/core_mhz`
+   or `de25/core_up`, the `ram_a5` list, and `de25/sdc_disposition`; the framework's are `de25/de25.qip`,
+   `de25.sdc`, `de25_lw.sdc`, the pins, `de25/tools/` and the fetched baseline.
+2. Write the core's `files_de25.qip` from its `files.qip`. A Cyclone V PLL (`altera_pll`) has no Agilex 5 model:
+   replace it with a module of the same name and ports around `de25_pll_core`, the IOPLL make-ip.sh generates (as
    `de25/rtl/pll.sv` does for the Template's one 20 MHz output); its frequencies are `de25/core_mhz` (make-ip.sh's
-   `CORE_MHZ`, `F@Pps` for a phase). Its reference is `CLK_50M` (V16), gated until the release; build.sh generates it
-   for `DE25_REFCLK_MHZ`. Each extra PLL of the core needs a location assignment outside bank 3A; a second PLL
-   (`de25/vid_mhz`) at an HVIO site takes `PLL_REFCLK` and `PLL_REFRST` and gates its outputs (Clocks and resets).
-   MiSTer's
-   `rtl/dpram.vhd` wrappers: list `de25/rtl/ram_a5.{vhd,sv}` instead.
+   `CORE_MHZ`, `F@Pps` for a phase). Its reference is `CLK_50M` (BF23), gated until the release, never `pll_pix` or
+   V16; build.sh generates it at 50 MHz. Each extra PLL of the core needs a location assignment outside bank 3A; a
+   second PLL (`de25/vid_mhz`) at an HVIO site takes `PLL_REFCLK` and `PLL_REFRST` and gates its outputs (Clocks and
+   resets). MiSTer's `rtl/dpram.vhd` wrappers: list `de25/rtl/ram_a5.{vhd,sv}` instead.
 3. Run `de25/tools/lint-a5.sh`: no `altsyncram`, `altddio_*` or `cyclonev_*`; no register declared with an
    initial value inside an `always` block; no true-dual-port RAM on two clocks.
 4. Move every register declared with an initial value inside an `always` block to module scope, under
    `` `ifdef MISTER_DE25 `` with the original kept under `` `ifndef MISTER_DE25 `` (as `Template.sv` and
-   `sys/hps_io.sv` do), so the DE10 build reads the same text; `tb/de25/de10_same.sh` proves it.
+   `sys/hps_io.sv` do), so the DE10 build reads the same text (Rule A, `tb/offstate.sh`; for the LW/OCRAM stream,
+   Rule B, `tb/de25/de10_same.sh`).
 5. Declare every net before its first use, above all inside `generate` blocks (Quartus Prime Pro makes a 1-bit or an
    undriven net otherwise, Warnings 16746 and 16788; `tb/de25/top.sh` fails on an implicit net Icarus or verilator
    sees, and on any verilator error).
 6. Add `AXI:40000:80000:LW` to `CONF_STR` (with `` `SYS_LW_CAPS ``), as on the DE10 with the LW bridge.
+7. Account for every DE10 `SDC_FILE` the DE25 build does not list in `de25/sdc_disposition`, one line each:
+   `<path>|dropped|<reason>` or `<path>|ported as <de25 path>`. `port-check.py` (run by build.sh before and after
+   the compile) fails on one left out, on an emu port list copied instead of included, and on a PLL location
+   assignment whose instance path names nothing (or a placed PLL without one).
 
 ## Licence
 

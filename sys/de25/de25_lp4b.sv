@@ -30,7 +30,7 @@ module de25_lp4b
 	parameter CPU = 1              // 1: ram2 is the bridge's port; 0: no such port (its inputs tied low)
 )
 (
-	input  wire        clk_br,       // V16, running from user mode: the status side and the EMIF's AXI4-Lite port
+	input  wire        clk_br,       // BF23, running from user mode: the status side and the EMIF's AXI4-Lite port
 	input  wire        ninit_done,   // high until user mode
 	input  wire        rst_br,       // clk_br: the shell's reset, a register (the bridge port's side of ddr_axi4)
 	input  wire        clk_axi,      // the EMIF's user clock (clk_ddr_f), running from user mode

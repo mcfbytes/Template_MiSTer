@@ -1,13 +1,18 @@
 # DE25-Nano video clock interface (route A)
 
 This document is for developers of the host Main and for core porters. It describes how the DE25 framework sets the
-HDMI pixel clock per video mode, how `vsync_adjust=2` works on this board, and what the host can read back. For the
-background (what a pixel clock is, why the DE25 differs from the DE10, the measurements behind the plan) see
-[DE25-PIXEL-CLOCK.md](DE25-PIXEL-CLOCK.md).
+HDMI pixel clock per video mode, how `vsync_adjust=2` works on this board, and what the host can read back.
+
+**This document is authoritative** for the DE25's clocks, their references and sites, and the pixel-clock path. Where
+de25/README.md, de25/CLAUDE.md, docs/DE25.md or docs/DE25_PLL.md say otherwise about these, this document holds.
+[DE25-PIXEL-CLOCK.md](DE25-PIXEL-CLOCK.md) is the design history behind it (what a pixel clock is, why the DE25
+differs from the DE10, the measurements behind the plan). It was written before route A was built and is kept as
+written; read it as history, not as the current design.
 
 Sources: `sys/de25/de25_pclk.sv` (the block and its register page), `sys/de25/de25_pll_seq.sv` (the reconfiguration
 sequencer), `sys/de25/de25_vadj.sv` (the `vsync_adjust=2` loop), `sys/de25/de25_i2c_host.sv` (the Si5332's I2C
-master, `HOST = 0`), `sys/de25/sys_top_de25.sv` (the `0x20` decode), `de25/ip/make-ip.sh` (`de25_pll_pix`).
+master, `HOST = 0`), `sys/de25/de25_si5332.vh` (the trim window's constants), `sys/de25/de25_fcount.sv` (the pixel
+clock's counter), `sys/de25/sys_top_de25.sv` (the `0x20` decode), `de25/ip/make-ip.sh` (`de25_pll_pix`), `de25/de25.sdc`.
 Benches: `tb/de25/pclk.sh`, `tb/de25/si5332.sh`.
 
 ## Contents
@@ -29,18 +34,28 @@ The DE25-Nano has two 50 MHz fabric clock pins, both fed by the board's Si5332 c
 
 | pin | port | Si5332 output | used for |
 |---|---|---|---|
-| BF23 | `CLOCK2_50` | HSDIV1, never trimmed | the shell (`clk_br`, `clk_lw`), the core's `CLK_50M`, the core's `pll` reference (`PLL_REFCLK`), `pll_ddr`, `pll_audio` |
+| BF23 | `CLOCK2_50` | HSDIV1, never trimmed | the shell (`clk_br`), the LW window (`clk_lw`), the core's `CLK_50M` (`clk50`, the reference of the core's `pll`, `pll_audio` and `pll_up`), emu's `PLL_REFCLK` (`clk_br`, for a core PLL at an HVIO site), `pll_ddr` (`clk_br`) |
 | V16 | `CLOCK1_50` | ID1 (an integer divider with a fractional part), trimmed by the framework | `pll_pix` alone |
 
 `pll_pix` sits at V16's own HVIO IOPLL site, `IOPLL_X106_Y53_N346`, and takes V16 straight from the pad, with no
 clock gate: an HVIO IOPLL needs a reference that runs from user mode (de25/CLAUDE.md). Its reset is held until
-the fabric release, as before. The other sites: `pll_ddr` at `IOPLL_X121_Y31_N846` (an HVIO site, on `clk_br`,
-which runs from user mode), `pll_audio` at `IOPLL_X63_Y0_N0` (IO96B, on `clk50`), the core's `pll` at
-`IOPLL_X63_Y0_N91` (IO96B, on `clk_br`).
+the fabric release: `rst_pllpix` is the stage-2 gate's enable through a `de25_rst_sync` on V16 itself
+(`clk_pixref`), released on V16's third edge, as every IOPLL's reset is synchronised on its own reference
+(`pll_ddr`: `rst_pllddr` on `clk_br`; `pll_audio` and `pll_up`: `rst_pllref` on `clk50`; `pll_audio` with the
+fabric-side LPDDR4: `rst_pllaud` on `clk_br`). The other sites (`Template_DE25.qsf`): `pll_ddr` at
+`IOPLL_X121_Y31_N846` (an HVIO site, on `clk_br`, which runs from user mode), `pll_audio` at `IOPLL_X63_Y0_N0`
+(IO96B, on `clk50`), the core's `pll` at `IOPLL_X63_Y0_N91` (IO96B, on `clk50`: emu's `CLK_50M`, as
+`Template.sv` wires it).
 
-The constraints (`de25/de25.sdc`): `clk_bf23` on `CLOCK2_50` at the generation's frequency
-(`de25/ip/refclk_mhz`), and `clk_v16` on `CLOCK1_50` at the top of the trim window (19.960 ns at 50 MHz), so
-`clk_hdmi` is timed at 148.8 MHz. `clk_v16` belongs to `pll_pix`'s clock group (`de25/de25_lw.sdc`).
+The constraints (`de25/de25.sdc`): `clk_bf23` on `CLOCK2_50` at 20 ns, 50 MHz, the only generation `make-ip.sh`
+accepts. There is no other reference frequency and no fallback: `de25.sdc` reads `de25/ip/refclk_mhz` only as a
+check (missing is a critical warning; any value but 50 is an error naming `make-ip.sh`'s refusal). `clk_v16` on
+`CLOCK1_50` is 19.959375 ns = 20 × 6387/6400, the fast edge of the Si5332 guard's window (+2035.4 ppm, section 5),
+whatever `refclk_mhz` says, so `pll_pix`'s clocks are timed at their fastest: `clk_hdmi` at 148.802 MHz for 148.5
+(COMPUTED). `clk_v16` belongs to `pll_pix`'s clock group (`de25/de25_lw.sdc`). A `pll_pix` with no `outclk1` in the
+timing netlist is a critical warning there, and with `MISTER_DE25_VIDEO` `lint-a5.sh` makes it an error after a fit.
+`de25_lw.sdc` lists, in one critical warning, every clock with a target that is in no asynchronous group. These SDC
+rules are written and read by hand, not yet compiled.
 
 The host's TICKS measurement before the release now measures BF23. Both pins are 50 MHz, so `refclk_hz` is unchanged.
 
@@ -53,7 +68,7 @@ a clock from V16 to BF23 does not change its frequency. What changes is that a t
 | clock | DE10 rate | before (ce4e2f5: from V16) | after (route A: from BF23) |
 |---|---|---|---|
 | `CLK_50M`, `clk_lw` | 50 MHz | 50 MHz, 0 ppm (V16 nominal; nothing trimmed V16 at ce4e2f5) | 50 MHz, 0 ppm, and immune to any V16 trim |
-| core `pll` reference (`PLL_REFCLK`) | 50 MHz | 50 MHz, 0 ppm | the same, 0 ppm, immune |
+| core `pll` reference (`CLK_50M`) | 50 MHz | 50 MHz, 0 ppm | the same, 0 ppm, immune |
 | core `pll` outputs (Template: 20 MHz, M 64 N 1, VCO 3200) | 20 MHz | 0 ppm | 0 ppm (the same IP, same site `X63_Y0_N91`) |
 | `pll_ddr` (DDRAM, `clk_100`) | 100 MHz | 0 ppm | 0 ppm (the same IP, new site `X121_Y31_N846`) |
 | `pll_audio` | 24.576 MHz | +11 ppm (24.5763 MHz, Integer-N from 50 MHz) | +11 ppm (unchanged: the same IP, same site `X63_Y0_N0`) |
@@ -178,8 +193,13 @@ Differences from the DE10, all deliberate:
 
 - **Restore on stop.** When the loop stops (the flag goes away, a new frame, the chip unusable), X returns to
   nominal (6400/0) at once and the search state is cleared. The DE10 restores at its next frame pulse.
-- **Window.** X is clamped to the guard's window, INTG 6387..6412 (±2000 ppm). A core further off than that stays
-  out of lock, and VADJ_STAT bit 28 (saturated) says so.
+- **Window.** X is clamped to the guard's window, X = 6387 × 32767 (209,282,829) to 6412 × 32767 + 32766
+  (210,134,770): INTG 6387 to INTG 6412 with RES up to 32766, +2035.4 / −2027.1 ppm (the constants are
+  `sys/de25/de25_si5332.vh`'s, shared by `de25_vadj`, `de25_i2c_tguard` and `de25_i2c_host`). The slow edge is
+  6400 / (6412 + 32766/32767) − 1 = −2027.1 ppm, not INTG 6412 with RES 0 (−1871.5 ppm): the guard admits any RES
+  below DEN at INTG 6412. A core further off than that stays out of lock, and VADJ_STAT bit 28 (saturated) says so;
+  at the slow edge the trim holds at 6412/32766. (Before the shared header, X's top was 210,136,568, which encodes
+  as 6413/1797; the guard refused it, so the trim stopped short of the edge instead of holding there.)
 - **Rate.** The trim moves at most one INTG count (about 156 ppm) per bank flip, about 12 I2C transactions and 11 ms
   at 50 kHz. A large first correction therefore takes several flips. The loop's own update period is 4 frames
   (67 ms at 60 Hz), so it normally runs well behind it.
@@ -201,6 +221,12 @@ frames (4.9 s at 60 Hz). The bit then comes and goes for a while: the rate searc
 every 8 frames) while the phase rule wants 6 clocks, and the DE10's loop has the same steps, the same rule and the same
 50 MHz counter. How long the lock takes on the board, with the I2C transactions' latency inside the phase steps, is a
 board measurement (test plan item 5).
+
+**New bench cases, written, not yet run** (UNMEASURED, never BENCH, until the owner's end-of-fixes run): `vadj_tb`
+checks, in every scenario, that the goal stays in the window (`goal_i` in 6387..6412 and `goal_r` below 32767);
+`pclk.sh vadj_SLOW` runs a core frame 5000 ppm long, where X must clamp at 210,134,770 with the saturated bit set
+and the goal held at 6412/32766 for 8 pulses. `pclk.sh` and `si5332.sh` pass `-I sys/de25` for the header, and
+`pclk.sh`'s default list now includes `vadj_SLOW` and `pclk_HOLD` (section 7).
 
 ## 6. The Si5332
 
@@ -232,8 +258,10 @@ vsync_adjust=1 behaviour (three buffers, `pll_pix` at the frame's M/N/C, no loop
 it for as long as the request stands.
 
 **OFF** (`SI_CTL` bit 0, write 1; sticky until the next load): present and usable go to 0 and the goal becomes
-nominal. If V16 is trimmed, the master walks it back to 6400/0, then starts no more transactions. Use it to test
-the absent-chip path on a board that has the chip.
+nominal. If V16 is trimmed and no fault is latched, the master walks it back to 6400/0, then starts no more
+transactions. After a latched fault (a guard refusal, a bus error or a read-back mismatch) nothing walks it back:
+V16 stays where the last trim left it, inside the window, until the next load's restore. Use OFF to test the
+absent-chip path on a board that has the chip.
 
 ## 7. The register page `0x1_3000`
 
@@ -272,11 +300,20 @@ The Si5332 words (read-only except `SI_CTL`):
 | `0x170` | 28 LIVE | 30:16 INTG, 15 DEN is 1, 14:0 RES of the live bank |
 | `0x178` | 30 FLIPS | 15:0 bank flips, 31:16 trims completed, since the load |
 | `0x180` | 32 MCTL (rw) | 4:0 the counter's gate, log2, 10-28 |
-| `0x184` | 33 MSTAT | 15:0 gates, 20:16 lg, 21 alive, 22 valid |
+| `0x184` | 33 MSTAT | 15:0 gates, 20:16 lg, 21 alive, 22 valid (below) |
 | `0x188` | 34 MCOUNT | BF23 cycles in 2^lg `clk_hdmi` cycles: f_pix = 50 MHz × 2^lg / MCOUNT |
 | `0x198` | 38 LOCK | 2:0 locked now (pix, audio, ddr), 6:4 lost since the load, 10:8 seen locked |
 | `0x19C` | 39 GOAL | 30:16 INTG, 15 goal from the loop, 14:0 RES |
 | `0x1A0` | 40 SI_CTL | write bit 0 = 1: OFF. Reads 0 OFF, 2 present, 3 usable, 4 goal in the window, 5 at the goal |
+
+**MSTAT's VALID** (bit 22) is never set for a gate that spans a `pll_pix` reconfiguration or an unlock. `de25_pclk`
+drives `de25_fcount`'s `hold` (`de25_i2c_host`'s `ref_hold`) with the sequencer's busy level or `pll_pix` unlocked,
+and VALID reads 0 for as long as it lasts. After a hold, as after an MCTL `lg` change, the gate across it and the
+first clean gate are dropped, and the second clean gate is the first valid one: wait for VALID and a new gate count
+before trusting MCOUNT after a mode change. Bench cases, written, not yet run: `pclk_tb`'s always-on `de25_fcount`
+monitor (VALID exactly when this gate and the previous one are clear of a hold and an `lg` change), and
+`pclk.sh pclk_HOLD` (MLG 10; VALID 0 through a mode change and a 30 us `pix_locked` drop, then valid again with
+MCOUNT 10240 ±2 after the gate across the hold and two clean gates).
 
 ## 8. Live changes and what the host sees
 
@@ -285,7 +322,8 @@ The Si5332 words (read-only except `SI_CTL`):
 - **The same mode again** (for example only the vsync_adjust flag changed): RESULT 3, no blanking. The loop still restarts
   from nominal, as the DE10's restarts from the frame's M.
 - **vsync_adjust 2 → 0/1** (a frame with bit 15 clear): LOWLAT drops in that cycle, the goal is nominal at once,
-  and the Si5332 walks V16 back in ≤156 ppm steps. SI_AT_GOAL is 1 again when it is back.
+  and the Si5332 walks V16 back in ≤156 ppm steps. SI_AT_GOAL is 1 again when it is back. After a latched fault
+  (section 6) no walk runs, and SI_AT_GOAL stays 0 until the next load.
 - **vsync_adjust 0/1 → 2**: LOWLAT rises if SI_USABLE, else FALLBACK. The loop starts once `pll_pix` is idle and locked.
 - **The Menu**: the host clears bit 15 in the Menu (as on the DE10), so the Menu runs at nominal.
 - **A refused frame with vsync_adjust=2**: `pll_pix` keeps its setting and the loop restarts on it.
@@ -315,7 +353,7 @@ form, the sites and the closer counter sets are in [DE25_PLL.md](DE25_PLL.md) se
 
 ## 10. Timing across the mode range
 
-The timing analyser checks the compiled setting only (148.5 MHz at M 297 N 5 C 20, `clk_v16` at +2000 ppm). A
+The timing analyser checks the compiled setting only (148.5 MHz at M 297 N 5 C 20, `clk_v16` at +2035.4 ppm). A
 setting written at run time is not analysed, so the framework constrains run time to what the compiled analysis
 covers:
 

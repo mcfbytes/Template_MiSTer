@@ -21,7 +21,7 @@
 // CONTRACT. The module Template.sv instantiates as `pll` (rtl/pll.v on the DE10, a Cyclone V PLL), with its ports,
 // so Template.sv builds unchanged. On the DE25 it wraps de25_pll_core, an IOPLL made by de25/ip/make-ip.sh for the
 // core's own frequencies (Template: 20 MHz) from refclk_hz.
-// Its reset: refclk is CLK_50M, de25_top's stage-2 clock (V16 through the gate that fab_clk_en opens on the first
+// Its reset: refclk is CLK_50M, de25_top's stage-2 clock (BF23 through the gate that fab_clk_en opens on the first
 // FABRIC_CTRL.RELEASE), so it has no edge before the release. `por` starts at its configuration value (all ones)
 // and counts down on refclk, so the IOPLL is held in reset from configuration until 15 reference cycles after the
 // release, and locks to a running reference. Template.sv ties `rst` to 0 and emu has no stage-2 reset port, so a

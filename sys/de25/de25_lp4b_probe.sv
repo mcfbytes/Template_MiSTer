@@ -22,7 +22,7 @@ module de25_lp4b_probe
 	parameter RND_BITS  = 16       // and 2^RND_BITS operations in each random phase
 )
 (
-	input  wire        clk_br,       // V16, running from user mode: the timer and the EMIF's AXI4-Lite side
+	input  wire        clk_br,       // BF23, running from user mode: the timer and the EMIF's AXI4-Lite side
 	input  wire        ninit_done,   // high until user mode
 	input  wire        clk_axi,      // the EMIF's user clock, running from user mode
 	input  wire        axi_locked,   // its PLL's lock

@@ -228,7 +228,9 @@ of reset, must issue nothing until the fabric has seen the reset end (about four
 releases it, and never while software holds the fabric reset). A host that keeps rule 3 depends on neither: bit 24
 = 0 shows the transaction left behind. RESETS (below) counts the HPS resets the fabric saw and the state machines
 it freed, so a host can tell whether a reset it knows of reached the fabric at all. A stuck state machine is freed
-by an HPS reset or a core load, and by nothing a host can do through the window.
+by an HPS reset or a core load, and by nothing a host can do through the window. On the DE25 the HPS reset also
+resets the firewall's machines directly (`h2f_reset` is in the shell's reset, which reaches them first), so none is
+ever marked orphaned and RESETS.freed stays 0 there; RESETS.hrst still counts the HPS resets.
 
 Nothing back-pressures. A store is accepted in fixed cycles. Where a FIFO is full, the store is dropped and counted,
 and the protocol detects the loss (PAD spinner drops, OSDBUF drops, SECTOR `ACCEPT`, LANE DROPS).
@@ -295,7 +297,7 @@ AND-OR of the block words and the `0xDEADBEEF` default. A block added later keep
 | `0x28` | SCRATCH | read/write with `MISTER_LW_DIAG` (while enabled, like every store); 0 otherwise |
 | `0x2C` | OPEN | bit *i* = entry *i*'s block takes stores now: the enable for a block without an enable link, and for SECTOR, OSDBUF and LANE the enable and the block's core-clock half having answered its rise; a store to a linked block before its bit is set is dropped and sets `stale` |
 | `0x30` | LINE_EN | read/write while enabled: bit *i* = entry *i*'s cause may raise its line; reads 0 whenever the enable does, and after every ENABLE taken |
-| `0x34` | RESETS | `{freed[15:8], hrst[7:0]}`: the firewall's state machines freed at a reset's release, and the HPS resets the fabric saw; each counts from configuration and stops at 255 |
+| `0x34` | RESETS | `{freed[15:8], hrst[7:0]}`: the firewall's state machines freed at a reset's release, and the HPS resets the fabric saw; each counts from configuration and stops at 255. On the DE25 `freed` never counts (the HPS reset resets the machines; see above) |
 | `0x38`-`0x3C` | - | 0, reserved |
 
 **Entries.** Entry *i* is at `header_len + i x entry_stride`, `0x40 + 0x80 x i` in this revision: 8 common words,
@@ -392,15 +394,17 @@ A read returns `{en[31], quiet[30], stale[29], burst[28], 12'd0, hrst[15], 3'd0,
 | `idv` | GPO bit 31 reads 0 now (the ID view, or the core reset through GPO); no ENABLE is taken while it is 1 |
 
 **When the enable falls**, every line falls, LINE_EN reads 0, OSD image stores still queued are discarded unwritten,
-and the SECTOR block's EN bits clear. Only a frame already playing completes: the SECTOR frame the feeder has begun
+and the SECTOR block's EN bits clear. The SECTOR and LANE players start a frame only while their link is open to new
+starts (`hgo_s`, a level with its own synchroniser, low from the cycle the link leaves OPEN), so a frame queued behind
+the fall never starts: SECTOR pops a BEGIN or WACK it meets after the fall unserved, its request standing for SPI, and
+LANE holds its queue until the discard. Only a frame already playing completes: the SECTOR frame the feeder has begun
 (a primary frame zero-filled from the first word the host did not store; each slot returns to SPI once its frame is
-done) and the LANE frame being played. Every entry queued behind it is discarded unplayed, **committed or not**:
-a SECTOR BEGIN_S or WACK_S among them goes with its DATA and leaves its request standing for SPI, so the core gets
-none of that block over LW, and a stock Main serves it. A host or tool must not take a block as delivered because
-its frame was stored in full, or because ACCEPT read `ok`. A save-slot frame not stored in full never reached the
-core. The open LANE frame is abandoned, queued LANE frames are discarded unplayed, and reply words still to come
-are discarded. PAD levels already delivered stay in the core, as a stock program's would, until the next pad store
-over either path.
+done) and the LANE frame being played. Every entry queued behind it is discarded unplayed, **committed or not**: a
+SECTOR BEGIN_S or WACK_S among them goes with its DATA and leaves its request standing for SPI, so the core gets none
+of that block over LW, and a stock Main serves it. A host or tool must not take a block as delivered because its frame
+was stored in full, or because ACCEPT read `ok`. A save-slot frame not stored in full never reached the core. The open
+LANE frame is abandoned, queued LANE frames are discarded unplayed, and reply words still to come are discarded. PAD
+levels already delivered stay in the core, as a stock program's would, until the next pad store over either path.
 
 **The enable links.** SECTOR, OSDBUF and LANE each carry the enable to their core-clock half over a link with one
 level each way: the enable level, and the half's acknowledge that it is at rest (nothing queued, nothing in flight,
@@ -520,7 +524,9 @@ One store **is** one SPI set-command: a full 32-bit word (all four byte enables)
   keys and mouse included. A host trusts `level` only when K0 lists `0x04` and `0x05`. `PAD + 0x4` ID `0x31444150`
   ("PAD1"); every other word reads 0.
 - **Delivery:** a held-data handshake drains the slots to `clk_sys`, a scan visiting one slot or the FIFO per cycle.
-  `hps_io` then writes the same registers its SPI arms write. Without `MISTER_LW_KBM`, keys, mouse and analog
+  `hps_io` then writes the same registers its SPI arms write. Its LW write block follows the SPI arms, so when an LW
+  word and an SPI word write the same register in the same `clk_sys` cycle, the LW word wins (both are latest-wins
+  levels, so this only decides which of two simultaneous values stands). Without `MISTER_LW_KBM`, keys, mouse and analog
   triggers (`0x04`, `0x05`, `0x46`) stay on SPI; every other opcode does in every build.
 - **Guards:** `MISTER_LW_KBM` without `MISTER_LW_PAD` stops the build at `lw_kbm_needs_MISTER_LW_PAD`, and on a core
   whose `hps_io` has `PS2DIV` set at `lw_kbm_on_a_PS2DIV_core` (its keys are byte streams into its PS/2 devices);
@@ -622,7 +628,7 @@ An undeclared save slot's words are 0.
 | `0x004` | REQ | `{pending[31], 0, k[17:16], GET_SDSTAT word[15:0]}` of the highest-priority open request (*k* = 0, 1, 2); 0 when none |
 | `0x008` | CTRL | `[2:0]` EN by *k* (settable only for a wired slot), `[8]` ABORT (zero-fills the open primary frame, withdraws a save-slot frame not stored in full; one that finds the FIFO full is held and enters first, every store behind it refused until then; reads 0), `[9]` TEST, `[10]` CLR (TEST/CLR: `MISTER_LW_DIAG`) |
 | `0x00C` | STATUS | `[2:0]` `en_sys` by *k*, `[6:4]` the feeder's ack by *k*, `[8]` feeder busy, `[9]` ABORT held, `[10]` `hps_io`'s commit mark; with `MISTER_LW_DIAG` also `frames[31:16]`. Independent samples: no decision may rest on a combination of them |
-| `0x010` | ACCEPT | `{ok[31], closed[30], 0, drops[27:16], 0, next_index[12:0]}` for the frame being stored; `ok`: every word taken (the primary), the frame committed (a save slot); `closed`: no frame is open, because the last BEGIN_S or WACK_S was refused (a full FIFO or a held ABORT) or its frame was withdrawn, and DATA is ignored until the next one; `drops` counts stores refused by a full FIFO |
+| `0x010` | ACCEPT | `{ok[31], closed[30], 0, drops[27:16], 0, next_index[12:0]}` for the frame being stored; `ok`: every word taken (the primary), the frame committed (a save slot); `closed`: no frame is open, because the last BEGIN_S or WACK_S was refused (a full FIFO or a held ABORT) or its frame was withdrawn, or none has been taken since configuration or the enable's fall, and DATA is ignored until the next one; `drops` counts stores refused by a full FIFO. From configuration and after the enable's fall ACCEPT reads `ok` 0, `closed` 1, `next_index` 0 (`0x40000000`); `drops` keeps its value. After a WACK_S it reads `ok` (its frame has length 0) |
 | `0x014` | ID | `0x33434553` ("SEC3") |
 | `0x018`-`0x030` | DROPS `{0, high-water[23:16], drops[15:0]}`, COUNTS, RINGS, TSTAMP_REQ, TSTAMP_DONE, CYCLES, SUM | `MISTER_LW_DIAG` only; read 0 otherwise |
 | `0x100 + 0x20k` | RSTAT_S[k] | `{offered[31], answered[30], 0, GET_SDSTAT word[15:0]}` from slot *k*'s latest request record |
@@ -642,7 +648,8 @@ GET_SDSTAT word: `{1, 6'd0, BLKSZ[2:0], hps_io slot[3:0], wr, rd}`, with a zero 
    request is rejected, and the request re-opens with the LBA the core asks for now; so does a BEGIN_S met while
    another frame streams, which zero-fills that frame. A request still raised two `clk_sys` cycles after its
    frame's ack falls is offered again, as `hps_io` shows it to an SPI host.
-4. The host stores DATA[0 .. n-1] in order, then reads ACCEPT.
+4. The host stores DATA[0 .. n-1] in order, then reads ACCEPT. (Before its first BEGIN_S, and after the enable
+   fell, ACCEPT reads `closed`: DATA is ignored until the next BEGIN_S or WACK_S.)
 5. If ACCEPT's `ok` is clear and `closed` is clear, the host resends from `next_index`: a word is taken only there.
    If `closed` is set, no frame is open and DATA is ignored: the BEGIN_S (or WACK_S) was refused, by a FIFO still
    full of earlier frames or by a held ABORT, or its save-slot frame was withdrawn. Its request stands, REQ shows
@@ -732,7 +739,11 @@ Stores must be full words (all four byte enables). Every other offset reads 0.
 - The player starts a frame only after the link's own selects have been low, and the link in its I/O view, for two
   `clk_sys` cycles, so it never splits a link transaction.
 - After each strobe it waits `strobe_gap` cycles with `io_wait` and `vs_wait` low, the same terms that hold the
-  link's ack, so `ioctl_wait` and `0x30`'s vsync wait pace the lane as they pace the link.
+  link's ack, so `ioctl_wait` and `0x30`'s vsync wait pace the lane as they pace the link. The wait has no timeout:
+  a core that holds `ioctl_wait` high stops the frame in flight, and with it the lane (and the OCRAM download
+  player, which shares it), as it stops a stock SPI host. The enable's fall does not cut it, since a cut would leave
+  an `hps_io` word strobed and unacknowledged; the frame ends, and the lane returns to rest, once the core drops the
+  wait, or at a core reset or reload.
 - At END it drops the select for two cycles, so every falling-select arm fires (`hps_io`'s RTC and timestamp toggles,
   the `img_mounted` clear, the OSD enable). On the lane `img_mounted` is high for `strobe_gap + 1` `clk_sys` cycles.
 - **While a frame plays, the link waits.** `lw_link` freezes the link's strobe and ack for the frame plus one
@@ -775,6 +786,11 @@ lw_blk_mux blk_lw
 // sd_buff_addr/sd_buff_dout (with WIDE = 0 the data is blk_data[7:0], the address a byte index)
 ```
 
+- **A stale acknowledge is filtered.** On a save slot's LW route (`lw_save_mux`, with EN set) a core that raises a
+  request again while the previous request's acknowledge is still high (it reset and restarted mid-block) sees no
+  acknowledge and no strobe for it until that acknowledge has fallen, then gets it as a fresh request. The normal
+  path, a request raised after the acknowledge fell, has the same cycles. Bench cases `save_restart(1)` and
+  `save_restart(2)` (a read and a write raised under a stale acknowledge) are written, not yet run.
 - **The mux only switches between requests.** While the host's EN is off, everything passes through to `hps_io` and
   SPI serves the slot. Each slot's mux switches only while the slot is idle and its SPI ack is low, and moves to
   the LW side only while `hps_io`'s commit mark reads 0: from a GET_SDSTAT answer that shows the SPI host a request
@@ -978,6 +994,12 @@ slots 2 and 3 (1 KB and 768-byte frames). They cover:
 - the OSD image over LW in both `osd_buffer`s byte for byte as over SPI, drawn the same through both pixel paths
   (plain, rotated, the info box and the `MENU_CORE` header rows), the FIFO full with `clk_sys` stopped, and queued
   bytes discarded when the enable falls.
+
+Cases added by the latest correctness fixes, each written and **not yet run** (UNMEASURED; the owner runs every
+bench once all fixes are in): `save_restart(1)` and `save_restart(2)` (the stale-ack filter on the LW save route);
+`sec_view_close` and `lane_view_cases` (b) and (c) (a BEGIN, WACK or lane frame met after the enable's fall is not
+started); and `sec_accept_idle` and `sec_accept_fall` (ACCEPT's state from configuration and after the fall). The
+OCRAM-side cases are listed in docs/OCRAM_MAILBOX.md.
 
 **What the testbench cannot prove.** Crossing safety rests on structure and on timing reports, not on simulation:
 every crossing is built from the cells of `sys/lw_cdc.sv`, which the static check holds, and `sys/lw_bridge.sdc`
