@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# tb/de25/run.sh arm F: name|arm|file under sys/|sed script.  Each mutant is built into a scratch copy of sys/
-# and its arm must FAIL; a mutation that does not change its file fails arm F too.
+# tb/de25/run.sh arm F: name|arm|file under sys/|sed script.  Each arm named here first passes on sys/; each mutant is
+# built into a scratch copy of sys/ and its arm must compile and FAIL; a mutation that does not compile, or does not
+# change its file, fails arm F too.
 fw_orphan_kept|A100|de25/hps_lw_bridge_a5.sv|s@^wire w_free = hrst_fall & wmark & ~w_hs;@wire w_free = 1'b0;@
 fw_bid_zero|A100|de25/hps_lw_bridge_a5.sv|s@^assign bid       = bid_q;@assign bid       = {IW{1'b0}};@
 fw_rlast_early|D100|de25/hps_lw_bridge_a5.sv|s@^assign rlast    = (rbeat == rlen_q);@assign rlast    = (rbeat + 8'd1 == rlen_q);@
@@ -19,7 +20,7 @@ gp_ticks_by_two|C33_100|de25/lw_gp.sv|s@^\t\tticks <= ticks + 32'd1;@\t\tticks <
 gp_release_not_sticky|C33_100|de25/lw_gp.sv|s@if (st_fab && lw_wdata\[`DE25_FC_RELEASE\]) rel_q <= 1'b1;@if (st_fab) rel_q <= lw_wdata[0];@
 gp_window_store_unmasked|C33_100|de25/lw_gp.sv|s@^assign win_write  = lw_write && !wsel && released;@assign win_write  = lw_write \&\& !wsel;@
 gp_window_read_unmasked|C33_100|de25/lw_gp.sv|s@released ? win_rdata : `DE25_LW_DEFAULT;@win_rdata;@
-gp_stat_released_0|C33_100|de25/lw_gp.sv|s@word = {29'd0, released, ddr_idle, 1'b0};@word = {29'd0, 1'b0, ddr_idle, 1'b0};@
+gp_stat_released_0|C33_100|de25/lw_gp.sv|s@word = {27'd0, cram, released, ddr_idle, 1'b0};@word = {27'd0, cram, 1'b0, ddr_idle, 1'b0};@
 fp_idle_not_fixed|P50|de25/hps_lw_bridge_a5.sv|s@^\tidlew_q <= rst || !(w_hold && !w_free);@\tidlew_q <= rst || !idlew_q;@
 q_drop_still_writes|C33_100|de25/lw_gp.sv|s@^\t\t\t\tovf_q <= 1'b1;$@\t\t\t\tovf_q <= 1'b1; gpo_q <= lw_wdata; mem[wp[PW-1:0]] <= lw_wdata;@
 q_drop_still_writes_q|Q33_100|de25/lw_gp.sv|s@^\t\t\t\tovf_q <= 1'b1;$@\t\t\t\tovf_q <= 1'b1; gpo_q <= lw_wdata; mem[wp[PW-1:0]] <= lw_wdata;@

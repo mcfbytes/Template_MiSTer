@@ -4,12 +4,14 @@
 # The first walk must be the revision before the ADV7513 words, byte for byte (tb/de25/golden/adv7513_walk.txt) and
 # edge for edge (adv7513_walk_edges.txt: each SCL/SDA change in ps from the first, to the walk's last STOP); then the
 # bench's rows (HDMI_ST, sweeps, requests during a walk, re-plug, INT glitch and stuck, periodic readback, NACK).
-# usage: tb/de25/hdmi.sh [ROOT]        the arm on ROOT (default this tree; logs in ROOT/$DE25_TB_OUT/hdmi)
+# usage: tb/de25/hdmi.sh [ROOT]        the arm on ROOT (default this tree; logs in $DE25_TB_OUT/hdmi, or ROOT/out/hdmi)
 #        tb/de25/hdmi.sh --golden REV  rewrite the two golden files from REV's de25_hdmi_out.sv (git; HDMI_BASE)
-# env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog
+# env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog.
+#        Exit 1: a check failed; 3: the bench does not compile (tb/de25/top.sh F: not a kill)
 set -eu
 cd "$(dirname "$0")/../.."
 O=${DE25_TB_OUT:-tb/out/de25}
+mkdir -p "$O"
 if [ "${1:-}" = --golden ]; then
 	REV=${2:?tb/de25/hdmi.sh --golden REV}
 	if [ -z "${DE25_TB_INNER:-}" ]; then
@@ -22,25 +24,28 @@ if [ -z "${DE25_TB_INNER:-}" ] && ! command -v iverilog >/dev/null; then
 	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -v "$PWD:/w" -w /w \
 		"$DE25_TB_IMAGE" sh tb/de25/hdmi.sh "$@"
 fi
+O=$(cd "$O" && pwd)
 D="-DMISTER_LW=1 -DMISTER_DE25=1"
 if [ "${1:-}" = --golden ]; then
 	g=$O/hdmi-golden
 	iverilog -g2012 -Wimplicit $D -DHDMI_BASE -o "$g/base.vvp" -s hdmi_tb tb/de25/hdmi_tb.sv tb/de25/adv7513_model.sv \
-		"$g/de25_hdmi_out.sv" sys/lw_cdc.sv > "$g/base.err" 2>&1 || { cat "$g/base.err"; exit 1; }
+		"$g/de25_hdmi_out.sv" sys/lw_cdc.sv > "$g/base.err" 2>&1 || { cat "$g/base.err"; exit 3; }
 	vvp -n "$g/base.vvp" +wlog=tb/de25/golden/adv7513_walk.txt +edges=tb/de25/golden/adv7513_walk_edges.txt | tee "$g/base.log"
 	grep -q '^FAIL' "$g/base.log" && exit 1
 	echo "tb/de25/hdmi.sh: golden files written from $2: $(wc -l < tb/de25/golden/adv7513_walk.txt) writes, $(wc -l < tb/de25/golden/adv7513_walk_edges.txt) edges"
 	exit 0
 fi
 R=${1:-.}
-o=$R/$O/hdmi
+# this tree's run writes to $O/hdmi, a mutant tree's (tb/de25/top.sh F) to its own out/hdmi
+if [ "$R" = . ]; then o=$O/hdmi; else o=$(cd "$R" && pwd)/out/hdmi; fi
 mkdir -p "$o"
-if ! (cd "$R" && iverilog -g2012 -Wimplicit $D -I sys/de25 -o "$O/hdmi/hdmi.vvp" -s hdmi_tb tb/de25/hdmi_tb.sv tb/de25/adv7513_model.sv \
+if ! (cd "$R" && iverilog -g2012 -Wimplicit $D -I sys/de25 -o "$o/hdmi.vvp" -s hdmi_tb tb/de25/hdmi_tb.sv tb/de25/adv7513_model.sv \
 		sys/de25/de25_hdmi_out.sv sys/de25/de25_fb_regs.sv sys/lw_cdc.sv) > "$o/hdmi.err" 2>&1; then
-	echo "FAIL hdmi: compile ($o/hdmi.err)"; tail -10 "$o/hdmi.err"; exit 1
+	echo "FAIL hdmi: compile ($o/hdmi.err)"; tail -10 "$o/hdmi.err"; exit 3
 fi
-if grep -q 'implicit definition' "$o/hdmi.err"; then echo "FAIL hdmi: an implicit net"; grep 'implicit definition' "$o/hdmi.err"; exit 1; fi
-(cd "$R" && vvp -n "$O/hdmi/hdmi.vvp" +edges="$O/hdmi/edges.txt") > "$o/hdmi.log" 2>&1 || true
+if grep -q 'implicit definition' "$o/hdmi.err"; then echo "FAIL hdmi: an implicit net"; grep 'implicit definition' "$o/hdmi.err"; exit 3; fi
+# hdmi_tb reads tb/de25/golden/adv7513_walk.txt from the directory it runs in: the tree's own
+(cd "$R" && vvp -n "$o/hdmi.vvp" +edges="$o/edges.txt") > "$o/hdmi.log" 2>&1 || true
 fail=0
 grep -q '^PASS hdmi_tb' "$o/hdmi.log" && ! grep -q '^FAIL' "$o/hdmi.log" || fail=1
 # the first walk's edges: the golden file is a prefix of this run's (the readback follows it)

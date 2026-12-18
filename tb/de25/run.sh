@@ -32,7 +32,10 @@
 #        time in random order (or, clk_sys stopped, held X until it wakes), A5_ORDERS orders: no output ever leaves its idle value,
 #        and each of our registers' reset value is its initial value.  P50, P100
 #   V    verilator --lint-only -Wall on the three modules at their defaults and every lw_gp depth: silent
-#   F    fault injection: each mutant of tb/de25/faults.txt is built into a scratch copy and its arm must FAIL
+#   F    fault injection: each arm tb/de25/faults.txt names runs once on sys/ as its mutants run (A5_QUICK, seed 1)
+#        and must PASS, else its mutants are not judged and F fails; each mutant is then built into a scratch copy
+#        and is CAUGHT when it compiles and its arm fails (a FAIL line, FAILED: timeout, no result line); one that
+#        does not compile is COMPILE, reported and not caught, and fails F, as does a MISSED one
 # C220_100 stands where C200_100 would repeat C100_50's ratio.  A5_FAULTS names another mutant list for F.
 # Groups: A = A50 A100, C = every C arm, D = D50 D100, P = P50 P100, Q = every Q arm; default: V A B C D P Q.  A5_QUICK=1 shortens the runs.
 # Outside the container: LW_TB_IMAGE names the image (iverilog >= 12); A5_TB_OUT the output directory.
@@ -222,20 +225,43 @@ lint() {
 # faults: each line of tb/de25/faults.txt is "name|arm|file|perl substitution"; the mutant must make its arm FAIL
 faults() {
   : > "$O/F.log"; st=0; n=0
+  FL=${A5_FAULTS:-tb/de25/faults.txt}
+  [ -r "$FL" ] || { echo "arm F: FAILED (no mutant list $FL)"; return; }
+  # the baselines: each arm the list names, on sys/ with the mutants' settings, must PASS before its mutants count
+  BA=$(grep -v '^#' "$FL" | grep -v '^$' | cut -d'|' -f2 | grep -v '^[FV]\{0,1\}$' | sort -u | tr '\n' ' ')
+  rm -rf "$O/F_base"
+  # shellcheck disable=SC2086
+  A5_TB_ARMS="" A5_SRC=sys A5_TB_OUT="$O/F_base" A5_INNER=1 A5_QUICK=1 LW_TB_SEEDS=1 sh tb/de25/run.sh $BA \
+    > "$O/F_base.out" 2>&1
+  green=" "
+  for arm in $BA; do
+    if grep -q "^arm $arm: PASSED" "$O/F_base.out"; then green="$green$arm "
+    else echo "FAIL F: baseline $arm not green; its mutants not judged ($(grep "^arm $arm:" "$O/F_base.out"))" >> "$O/F.log"; st=1; fi
+  done
+  nk=0 nc=0
   while IFS='|' read -r nm arm f sub; do
     case $nm in ''|\#*) continue;; esac
-    n=$((n + 1)); M="$O/F_$nm/sys"; rm -rf "$O/F_$nm"; mkdir -p "$M/de25"
+    n=$((n + 1))
+    case $arm in F|V|"") echo "fault $nm: arm $arm cannot carry a mutant" >> "$O/F.log"; st=1; continue;; esac
+    case $green in *" $arm "*) ;; *) echo "fault $nm: NOT JUDGED (baseline $arm not green)" >> "$O/F.log"; st=1; continue;; esac
+    M="$O/F_$nm/sys"; rm -rf "$O/F_$nm"; mkdir -p "$M/de25"
     cp sys/lw_cdc.sv "$M/"; cp sys/de25/*.sv sys/de25/*.vh "$M/de25/"
     cp "$M/$f" "$M/$f.orig"; sed -e "$sub" "$M/$f.orig" > "$M/$f"
     if cmp -s "$M/$f" "$M/$f.orig"; then echo "fault $nm: MUTATION DID NOT APPLY" >> "$O/F.log"; st=1; continue; fi
-    case $arm in F|V|"") echo "fault $nm: arm $arm cannot carry a mutant" >> "$O/F.log"; st=1; continue;; esac
     r=$(A5_TB_ARMS="" A5_SRC="$M" A5_TB_OUT="$O/F_$nm" A5_INNER=1 A5_QUICK=1 LW_TB_SEEDS=1 sh tb/de25/run.sh "$arm" |
         grep '^arm')
-    case $r in *FAILED*) echo "fault $nm: CAUGHT by arm $arm: $(grep -h '^FAIL' "$O"/F_$nm/*/seed*.log | sort | uniq -c | sort -rn | head -3 | tr -s ' ' | tr '\n' ';')" >> "$O/F.log";;
-               *) echo "fault $nm: MISSED by arm $arm ($r)" >> "$O/F.log"; st=1;; esac
-  done < "${A5_FAULTS:-tb/de25/faults.txt}"
-  [ -r "${A5_FAULTS:-tb/de25/faults.txt}" ] && [ $n -gt 0 ] || { echo "arm F: FAILED (no mutant list, or it is empty)"; return; }
-  if [ $st = 0 ]; then echo "arm F: PASSED ($n mutants, each caught)"; else echo "arm F: FAILED"; fi
+    case $r in
+      *'does not compile'*|*'unknown arm'*)
+        echo "fault $nm: COMPILE, not caught, by arm $arm ($r)" >> "$O/F.log"; st=1; nc=$((nc + 1));;
+      *FAILED*)
+        echo "fault $nm: CAUGHT by arm $arm: $(grep -h '^FAIL\|^FAILED' "$O"/F_$nm/*/seed*.log | sort | uniq -c | sort -rn | head -3 | tr -s ' ' | tr '\n' ';')" >> "$O/F.log"
+        nk=$((nk + 1));;
+      *) echo "fault $nm: MISSED by arm $arm ($r)" >> "$O/F.log"; st=1;;
+    esac
+  done < "$FL"
+  [ $n -gt 0 ] || { echo "arm F: FAILED (the mutant list is empty)"; return; }
+  if [ $st = 0 ]; then echo "arm F: PASSED ($n mutants, each caught; baselines green: ${BA% })"
+  else echo "arm F: FAILED ($n mutants: $nk caught, $nc COMPILE, $((n - nk - nc)) missed, not applied or not judged)"; fi
 }
 
 L=""

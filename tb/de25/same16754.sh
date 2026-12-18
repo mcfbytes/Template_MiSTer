@@ -6,18 +6,21 @@
 # same stimulus; every output on every clock must match, under the DE25 build's macros and, for osd.v, with the LW
 # OSD tier's too. Icarus applies an initial value once, at time 0, wherever it is declared, so this shows the moved
 # declarations keep their widths, values and bindings; it cannot show what Quartus Prime Pro does with either form.
-# usage: tb/de25/same16754.sh [ROOT]   (ROOT: the tree to test, default this one; logs in ROOT/$DE25_TB_OUT)
-# env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog
+# usage: tb/de25/same16754.sh [ROOT]   (ROOT: the tree to test, default this one; logs in $DE25_TB_OUT/same16754,
+#                                       or ROOT/out/same16754 for another tree)
+# env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog.
+#        Exit 1: a check failed; 3: a build does not compile (tb/de25/top.sh F: not a kill)
 set -eu
 cd "$(dirname "$0")/../.."
 R=${1:-.}
 O=${DE25_TB_OUT:-tb/out/de25}
+mkdir -p "$O"
 if [ -z "${DE25_TB_INNER:-}" ] && ! command -v iverilog >/dev/null; then
 	[ -n "${DE25_TB_IMAGE:-}" ] || { echo "tb/de25/same16754.sh: needs iverilog, or DE25_TB_IMAGE" >&2; exit 2; }
 	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -v "$PWD:/w" -w /w \
 		"$DE25_TB_IMAGE" sh tb/de25/same16754.sh "$R"
 fi
-o=$R/$O/same16754
+if [ "$R" = . ]; then o=$(cd "$O" && pwd)/same16754; else o=$(cd "$R" && pwd)/out/same16754; fi
 mkdir -p "$o"
 # Each file as tb/de25/top.sh builds osd.v: every register declared without a value starts at 0 (the device's power-up
 # 0, which Icarus would hold at X); audio_out.sv without its aud_mix_top (the bench's stands in). The same edit in
@@ -43,7 +46,7 @@ open(dst, 'w').write(s)
 PYEOF
 done
 BASE="-DMISTER_LW=1 -DMISTER_LW_PAD=1 -DMISTER_LW_EVT=1 -DMISTER_DE25_VIDEO=1"
-fail=0
+fail=0 cfail=0
 one() {   # name dut-define extra-defines files: the two builds, run side by side, their traces compared
 	n=$1 d=$2 x=$3; shift 3
 	for b in de10 de25; do
@@ -51,7 +54,7 @@ one() {   # name dut-define extra-defines files: the two builds, run side by sid
 		# shellcheck disable=SC2086
 		if ! iverilog -g2012 -Wimplicit $BASE $x $m -D$d -o "$o/$n.$b.vvp" -s same16754_tb "$R/tb/de25/same16754_tb.sv" "$@" \
 				> "$o/$n.$b.err" 2>&1; then
-			echo "FAIL same16754 $n: $b does not compile ($o/$n.$b.err)"; tail -5 "$o/$n.$b.err"; fail=1; return
+			echo "FAIL same16754 $n: $b does not compile ($o/$n.$b.err)"; tail -5 "$o/$n.$b.err"; fail=1 cfail=1; return
 		fi
 	done
 	for b in de10 de25; do vvp -n "$o/$n.$b.vvp" +trace="$o/$n.$b.trace" > "$o/$n.$b.log" 2>&1 & done
@@ -91,4 +94,4 @@ fi
 one osd DUT_OSD "" "$o/osd.v"
 one osd_lw DUT_OSD "-DMISTER_LW_OSD=1 -DLW_OSD_TB=1" "$o/osd.v"
 one audio DUT_AUD "" "$o/audio_out.v" "$o/i2s.v" "$o/spdif.v" "$o/sigma_delta_dac.v" "$o/iir_filter.v"
-[ $fail -eq 0 ] && echo "PASS tb/de25/same16754.sh" || { echo "FAIL tb/de25/same16754.sh"; exit 1; }
+[ $fail -eq 0 ] && echo "PASS tb/de25/same16754.sh" || { echo "FAIL tb/de25/same16754.sh"; [ $cfail -eq 0 ] || exit 3; exit 1; }

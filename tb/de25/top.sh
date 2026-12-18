@@ -27,9 +27,12 @@
 #   lint  verilator --lint-only -Wall over the same design, without and with the video macro, with o100's OCRAM
 #         tiers, and with MISTER_DE25_UP (pll_up and emu's two ports): any %Error, and any implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus
 #         implicit-net warning
-#   F     (tb/de25/top.sh F) fault injection: each mutant of tb/de25/top_faults.txt is built into a scratch copy of
-#         the tree and its run must FAIL; a mutation that does not change its file fails the arm too; DE25_TB_JOBS
-#         (default 4, at most 8) mutants run at a time
+#   F     (tb/de25/top.sh F) fault injection: each run a mutant of tb/de25/top_faults.txt names runs once on the clean
+#         tree first and must PASS, else its mutants are not judged and the arm fails. Each mutant is then built into
+#         a scratch copy of the tree (the generated files are this invocation's, which those runs just used) and
+#         is KILLED when it compiles and its run fails (a ^FAIL line, FAILED: timeout, or no PASS verdict); one that
+#         does not compile or elaborate is COMPILE, reported and not a kill, and fails the arm, as do a SURVIVED
+#         mutant and a mutation that does not change its file; DE25_TB_JOBS (default 4, at most 8) run at a time
 # rtl/cos.sv is replaced by de25_stubs.sv's constant (Icarus cannot read its table), as arm E of tb/run.sh does.
 # usage: tb/de25/top.sh [F]
 # env:   DE25_TB_OUT    logs and build products (default tb/out/de25)
@@ -58,7 +61,10 @@ fi
 for f in hps_lw_bridge_a5.sv axi4_answer_all.sv lw_gp.sv de25_map.vh de25_rst_sync.sv de25_fb_regs.sv; do
 	[ -f "sys/de25/$f" ] || { echo "tb/de25/top.sh: no sys/de25/$f" >&2; exit 2; }
 done
-mkdir -p "$O"
+# $O absolute from here on, so a run in a mutant's tree (cd there) names the same files; hdmi.sh and same16754.sh
+# take it too
+O=$(cd "$O" && pwd)
+export DE25_TB_OUT="$O"
 printf '`define BUILD_DATE "000000"' > "$O/build_id.v"
 
 # xcheck.vh: every register the shell's own files declare with `DE25_I, by clock domain (the always block that
@@ -242,20 +248,22 @@ w.append('endmodule')
 open(wrap, 'w').write('\n'.join(w) + '\n')
 PYEOF
 
-run() {   # root name half_ps extra-defines [quiet]: 0 when the run passes
-	r=$1 n=$2 o=$1/$O
+run() {   # root name half_ps extra-defines [quiet]: 0 when the run passes, 1 when it ran and failed, 3 when it
+	# does not compile or elaborate (an implicit net included). Root "." writes to $O, a mutant's tree to its own out/
+	r=$1 n=$2
+	if [ "$r" = . ]; then o=$O; else o=$r/out; fi
 	mkdir -p "$o"
 	# shellcheck disable=SC2086
 	if ! (cd "$r" && iverilog -g2012 -Wimplicit $DEFS $4 -I . -I "$O" -I sys/de25 -I sys -s top_tb \
-			-Ptop_tb.BR_HALF_PS=$3 -o "$O/top_$n.vvp" $SRC ${XSRC:-}) > "$o/top_$n.err" 2>&1; then
+			-Ptop_tb.BR_HALF_PS=$3 -o "$o/top_$n.vvp" $SRC ${XSRC:-}) > "$o/top_$n.err" 2>&1; then
 		[ -n "${5:-}" ] || { echo "FAIL top $n: compile ($o/top_$n.err)"; tail -20 "$o/top_$n.err"; }
-		return 1
+		return 3
 	fi
 	if grep -q 'implicit definition' "$o/top_$n.err"; then
 		[ -n "${5:-}" ] || { echo "FAIL top $n: an implicit net:"; grep 'implicit definition' "$o/top_$n.err" | sort -u | sed 's/^/  /'; }
-		return 1
+		return 3
 	fi
-	(cd "$r" && vvp -n "$O/top_$n.vvp") > "$o/top_$n.log" 2>&1 || true
+	(cd "$r" && vvp -n "$o/top_$n.vvp") > "$o/top_$n.log" 2>&1 || true
 	if grep -q '^PASS top_tb' "$o/top_$n.log" && ! grep -q '^FAIL' "$o/top_$n.log"; then
 		[ -n "${5:-}" ] || echo "PASS top $n: $(grep '^PASS top_tb' "$o/top_$n.log")"
 		return 0
@@ -278,58 +286,89 @@ arg() {   # the run of a name: half_ps defines
 
 fail=0
 if [ "$ARM" = F ]; then
-	# arm F: every mutant must turn its run red; DE25_TB_JOBS (default 4, at most 8) mutants at a time
+	# arm F: each run a mutant names is first run clean and must PASS (else its mutants are not judged); then each
+	# mutant must be KILLED; DE25_TB_JOBS (default 4, at most 8) runs at a time
 	J=${DE25_TB_JOBS:-4}
 	[ "$J" -ge 1 ] && [ "$J" -le 8 ] || { echo "tb/de25/top.sh: DE25_TB_JOBS must be 1..8" >&2; exit 2; }
+	rm -rf "$O/mut" && mkdir -p "$O/mut"
+	one() {   # root run [quiet]: the run on a tree, as the default runs do; 0 PASS, 1 failed when run, 3 COMPILE
+		case $2 in
+			h|e)   # the unit arms: their scripts on the tree (exit 3: does not compile); output in <tree>/<run>.unit.out
+				sc=hdmi; [ "$2" = e ] && sc=same16754
+				uo=$1/$2.unit.out; [ "$1" = . ] && uo=$O/mut/$2.unit.out
+				rc=0; DE25_TB_INNER=1 sh tb/de25/$sc.sh "$1" > "$uo" 2>&1 || rc=$?
+				[ -n "${3:-}" ] || cat "$uo"
+				return $rc;;
+		esac
+		# shellcheck disable=SC2046
+		set -- "$1" "$2" "${3:-}" $(arg "$2")
+		[ $# -ge 4 ] || { echo "FAIL F: no run $2" >&2; return 3; }
+		r=$1 rn=$2 qt=$3 hp=$4; shift 4
+		XSRC=; case $rn in v*) XSRC=$VSRC;; o*) XSRC="$VSRC $OSRC";; esac
+		rc=0; run "$r" "$rn" "$hp" "$*" "$qt" || rc=$?
+		return $rc
+	}
+	# the baselines: every run the list names, once, on this tree; their exit codes in $O/mut/base.<run>
+	runs=$(grep -v '^#' tb/de25/top_faults.txt | grep -v '^$' | cut -d'|' -f2 | sort -u | tr '\n' ' ')
+	nj=0
+	for rn in $runs; do
+		{ rc=0; one . "$rn" > "$O/mut/base_$rn.out" 2>&1 || rc=$?; echo $rc > "$O/mut/base.$rn"; } &
+		nj=$((nj + 1))
+		[ $nj -lt "$J" ] || { wait; nj=0; }
+	done
+	wait
+	green=" "
+	for rn in $runs; do
+		cat "$O/mut/base_$rn.out"
+		if [ "$(cat "$O/mut/base.$rn" 2>/dev/null)" = 0 ]; then green="$green$rn "
+		else echo "FAIL F: baseline $rn not green; its mutants not judged"; fi
+	done
 	mut_one() {   # name run file sedscript: one mutant; its verdict line in $O/mut/<name>.res
 		name=$1 rn=$2 file=$3 sedscr=$4
 		m=$O/mut/$name
 		rm -rf "$m" && mkdir -p "$m/tb"
 		cp -R de25 sys rtl Template.sv "$m/" && cp -R tb/de25 "$m/tb/"
 		rm -rf "$m/de25/baseline"
-		mkdir -p "$m/$O" && cp "$O/xcheck.vh" "$O/build_id.v" "$O/ascal_nl.v" "$O/ascal_wrap.sv" "$O/ddr_svc_tb.sv" "$O/osd_tb.v" "$m/$O/"
+		# the generated files ($O/xcheck.vh, ascal_nl.v ...) are not copied: the run names this invocation's, the ones
+		# the baseline run above used
 		sed -e "$sedscr" "$file" > "$m/$file"
-		if cmp -s "$file" "$m/$file"; then echo "FAIL F $name: the mutation does not change $file" > "$m.res"; return; fi
-		case $rn in
-			h|e)   # the unit arms: their scripts on the mutant tree
-				sc=hdmi; [ "$rn" = e ] && sc=same16754
-				if DE25_TB_INNER=1 sh tb/de25/$sc.sh "$m" > "$m.out" 2>&1; then
-					echo "FAIL F $name: run $rn stays green with the mutant" > "$m.res"
-				else
-					echo "ok   F $name: run $rn red ($(grep -m1 '^FAIL' "$m.out"))" > "$m.res"
-				fi
-				rm -f "$m.out";;
-			*)
-		set -- $(arg "$rn")
-		hp=$1; shift
-		XSRC=; case $rn in v*) XSRC=$VSRC;; o*) XSRC="$VSRC $OSRC";; esac
-		if run "$m" "$rn" "$hp" "$*" quiet; then
-			echo "FAIL F $name: run $rn stays green with the mutant" > "$m.res"
-		else
-			why=$(grep -h -m1 '^FAIL' "$m/$O/top_$rn.log" 2>/dev/null | head -1)
-			[ -n "$why" ] || why=$(grep -h -m1 'implicit definition\|error' "$m/$O/top_$rn.err" 2>/dev/null | head -1)
-			echo "ok   F $name: run $rn red ($why)" > "$m.res"
-		fi;;
+		if cmp -s "$file" "$m/$file"; then echo "FAIL F $name: the mutation does not change $file" > "$m.res"; rm -rf "$m"; return; fi
+		rc=0; one "$m" "$rn" quiet || rc=$?
+		case $rc in
+			0) echo "FAIL F $name: run $rn SURVIVED (stays green with the mutant)" > "$m.res";;
+			3) why=$(grep -h -m1 -i 'error\|implicit definition\|does not compile' "$m/out/top_$rn.err" "$m/$rn.unit.out" 2>/dev/null | head -1)
+			   echo "FAIL F $name: run $rn COMPILE, not a kill (does not compile or elaborate: $why)" > "$m.res";;
+			*) why=$(grep -h -m1 '^FAIL\|FAILED' "$m/out/top_$rn.log" "$m/$rn.unit.out" 2>/dev/null | head -1)
+			   [ -n "$why" ] || why="no PASS verdict"
+			   echo "ok   F $name: run $rn KILLED ($why)" > "$m.res";;
 		esac
 		rm -rf "$m"
 	}
-	rm -rf "$O/mut" && mkdir -p "$O/mut"
 	nm=0 nj=0
 	while IFS='|' read -r name rn file sedscr; do
 		case $name in ''|'#'*) continue;; esac
 		nm=$((nm + 1))
+		case $green in *" $rn "*) ;; *) echo "FAIL F $name: not judged (baseline $rn not green)" > "$O/mut/$name.res"; continue;; esac
 		mut_one "$name" "$rn" "$file" "$sedscr" &
 		nj=$((nj + 1))
 		[ $nj -lt "$J" ] || { wait; nj=0; }
 	done < tb/de25/top_faults.txt
 	wait
-	bad=0
+	nk=0 nc=0 ns=0 nx=0
 	while IFS='|' read -r name rn file sedscr; do
 		case $name in ''|'#'*) continue;; esac
-		if [ -f "$O/mut/$name.res" ]; then cat "$O/mut/$name.res"; grep -q '^ok ' "$O/mut/$name.res" || bad=$((bad + 1))
-		else echo "FAIL F $name: no verdict"; bad=$((bad + 1)); fi
+		if [ -f "$O/mut/$name.res" ]; then
+			cat "$O/mut/$name.res"
+			case $(cat "$O/mut/$name.res") in
+				'ok '*) nk=$((nk + 1));;
+				*' COMPILE, '*) nc=$((nc + 1));;
+				*' SURVIVED '*) ns=$((ns + 1));;
+				*) nx=$((nx + 1));;
+			esac
+		else echo "FAIL F $name: no verdict"; nx=$((nx + 1)); fi
 	done < tb/de25/top_faults.txt
-	[ $bad -eq 0 ] && echo "PASS tb/de25/top.sh F: $nm mutants, every one red" || { echo "FAIL tb/de25/top.sh F: $bad of $nm"; exit 1; }
+	if [ $nk -eq "$nm" ] && [ "$nm" -gt 0 ]; then echo "PASS tb/de25/top.sh F: $nm mutants, every one KILLED (baselines green: ${runs% })"
+	else echo "FAIL tb/de25/top.sh F: of $nm mutants $nk KILLED, $nc COMPILE, $ns SURVIVED, $nx not applied or not judged"; exit 1; fi
 	exit 0
 fi
 
