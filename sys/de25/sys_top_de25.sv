@@ -575,9 +575,9 @@ de25_rst_sync rstpllddr_sync(.clk(clk_br), .src(ninit_done), .q(rst_pllddr));
 // rst_pllpix, the same pll_rst on clk_pixref, so it too leaves reset at the release. pll_ddr runs from user mode
 // (the F2SDRAM port needs its clock for the boot firmware's handshake after every load): its reference is clk_br
 // (stage 1's gated BF23, open from user mode and through every warm reboot), its reset (rst_pllddr) ninit_done on
-// clk_br, never h2f_reset, so the port's clock runs through a warm reboot. The port's reset ends at user mode and lock, ddr_axi4's and our blocks' beside it (rst_ddr,
-// on the same free clock) only at the release. A warm reboot resets every domain with its clock running, and each
-// domain's reset also holds until its PLL has locked.
+// clk_br, never h2f_reset, so the port's clock runs through a warm reboot. The port's reset ends at user mode and
+// lock, ddr_axi4's and our blocks' beside it (rst_ddr, on the same free clock) only at the release. A warm reboot
+// resets every domain with its clock running, and each domain's reset also holds until its PLL has locked.
 wire rst_port, rst_pllref, rst_pllpix;
 de25_rst_sync rstpll_sync(.clk(clk50), .src(pll_rst), .q(rst_pllref));
 de25_rst_sync rstpix_sync(.clk(clk_pixref), .src(pll_rst), .q(rst_pllpix));
