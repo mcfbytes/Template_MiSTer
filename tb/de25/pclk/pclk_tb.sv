@@ -104,7 +104,8 @@ endtask
 task frames(input integer k); integer n0; begin n0 = n_ofr; wait (n_ofr >= n0 + k); end endtask
 
 // de25_fcount, de25_i2c_host's MSTAT: a gate is dirty if a hold (seq_busy or pix_s low, its ref_hold) or an lg change
-// touches its window, toggle to toggle inclusive; valid must be exactly "this gate and the one before are clean"
+// touches its window, toggle to toggle inclusive (one on the toggle dirties both gates); valid must be exactly "this gate
+// and the one before are clean"
 `define FC dut.g_si.i2c_host.g_v3.fcount
 wire       f_hold = dut.seq_busy | ~dut.pix_s;
 wire       f_tog  = `FC.tg_s != `FC.tg_d;
@@ -112,7 +113,7 @@ reg        f_dirty = 1'b1, f_gd = 1'b0, f_chk = 1'b0;   // from reset the first 
 integer    f_clean = 0, n_fgate = 0, n_fdirty = 0, n_fbad = 0;
 always @(posedge clk) if (rst) begin f_dirty <= 1'b1; f_chk <= 1'b0; f_clean = 0; end else begin
 	f_chk <= f_tog;
-	if (f_tog) begin f_gd <= f_dirty | f_hold | `FC.lg != `FC.lg_p; f_dirty <= f_hold; end
+	if (f_tog) begin f_gd <= f_dirty | f_hold | `FC.lg != `FC.lg_p; f_dirty <= f_hold | `FC.lg != `FC.lg_p; end
 	else if (f_hold || `FC.lg != `FC.lg_p) f_dirty <= 1'b1;
 	if (f_chk) begin   // the gate that ended last cycle: valid is out, seq follows next cycle
 		f_clean = f_gd ? 0 : f_clean + 1; n_fgate = n_fgate + 1; if (f_gd) n_fdirty = n_fdirty + 1;

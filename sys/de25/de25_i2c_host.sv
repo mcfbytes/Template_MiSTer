@@ -49,7 +49,7 @@ module de25_i2c_host #(
 	input  wire  [5:0] wword,
 	input  wire [31:0] wdata,
 	input  wire  [3:0] be,
-	input  wire        ref_clk,          // de25_fcount's reference: BF23 in the probe, clk_hdmi in the framework
+	input  wire        ref_clk,          // de25_fcount's reference: BF23 in the probe, clk_pix in the framework
 	input  wire        ref_hold,         // clk's domain: ref_clk is being reconfigured or is unlocked (fcount's hold)
 	input  wire  [2:0] locks,            // v3: pll_pix, pll_audio, pll_ddr locked; asynchronous
 	input  wire        goal_v,           // HOST = 0: step toward goal_i/goal_r, else toward nominal
