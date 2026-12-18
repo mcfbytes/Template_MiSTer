@@ -5733,11 +5733,22 @@ task sec8_cases;
 			if (c == 0) check({cn, ": ACCEPT's ok set after the ABORT withdrew the frame"}, nacc, 0);
 			if (c == 2) check({cn, ": the slot not back on SPI with its request after the view"}, nspi, 0);
 			// stored in full, then the same cut: the frame plays whole
-			t = 0; while (sv1.acks == a0 && t < slow(8000)) begin @(negedge clk_sys); t = t + 1; end
+			t = 0; while (sv1.acks == a0 && sv1.strobes == s0x && t < slow(8000)) begin @(negedge clk_sys); t = t + 1; end
+			if (sv1.strobes != s0x) begin t = 0; while (sv1.acks == a0 && t < slow(8000)) begin @(negedge clk_sys); t = t + 1; end end
 			repeat (20) @(negedge clk_sys);
-			check({cn, " after the last word: one ack"}, sv1.acks - a0, 1);
-			check({cn, " after the last word: two strobes a word"}, sv1.strobes - s0x, 2 * TB_XFRAME0);
-			check({cn, " after the last word: byte-exact"}, sv1_bad({25'd0, l}), 0);
+			if (c == 2 && sv1.acks == a0 && sv1.strobes == s0x) begin
+				// not yet playing at the view (3.1.6, the closing level): discarded whole, the slot back on SPI
+				$display("     %s after the last word: the frame had not started; discarded, served over SPI", cn);
+				sv1_spi_wait(ok);
+				check({cn, " after the last word, not started: slot 1 on SPI with its request"}, ok, 1);
+				sv1_spi_serve({cn, " after the last word"}, 16'h4400);
+			end
+			else begin
+				if (c == 2) $display("     %s after the last word: the frame had started; it plays whole", cn);
+				check({cn, " after the last word: one ack"}, sv1.acks - a0, 1);
+				check({cn, " after the last word: two strobes a word"}, sv1.strobes - s0x, 2 * TB_XFRAME0);
+				check({cn, " after the last word: byte-exact"}, sv1_bad({25'd0, l}), 0);
+			end
 			if (c == 2) begin ena_up; sec_wr(S_CTRL, C_EN0 | C_EN1 | C_EN2); end
 			settle; cause_drain(SEC);
 			rd({cn, ": REQ idle"}, SEC + S_REQ, 32'd0);
