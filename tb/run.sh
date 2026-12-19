@@ -823,16 +823,16 @@ sed -e "s/^-- /-- \$c: /" -e "s/^\\(PASSED\\|FAILED\\): /\$c: \\1: /" -e '/\\\$f
 grep -Eq '^(PASSED|FAILED): [0-9]' "$E/\$c/log" ||
   printf -- '-- %s: tb/top_tb.sv ends\\nFAIL %s: tb/top_tb.sv gave no result\\n' "\$c" "\$c" >> "\$L"
 EOS
-  # (xargs -L joins a line that ends in a blank to the next one: no trailing blank)
-  grep '^off' "$E/configs" | sed 's/|$//; s/|/ /' | xargs -P "${LW_TB_JOBS:-8}" -L 1 sh "$E/one.sh"
-  grep -v '^off' "$E/configs" | sed 's/|$//; s/|/ /' | xargs -P "${LW_TB_JOBS:-8}" -L 1 sh "$E/one.sh"
+  # one run a line (-I, which busybox xargs has; -L it lacks): the line is $1, split into one.sh's arguments
+  grep '^off' "$E/configs" | sed 's/|$//; s/|/ /' | xargs -P "${LW_TB_JOBS:-8}" -I @ sh -c 'sh "$0" $1' "$E/one.sh" @
+  grep -v '^off' "$E/configs" | sed 's/|$//; s/|/ /' | xargs -P "${LW_TB_JOBS:-8}" -I @ sh -c 'sh "$0" $1' "$E/one.sh" @
   while IFS='|' read -r c d; do
     v=${c#*.}; [ "$v" = "$c" ] && v=""; b=off${v:+.$v}
     echo "-- $c: elaborates, with no implicit net and no port width beyond $b's ($d)" >> "$1"
     if [ -f "$E/$c.w" ] && [ "$c" != "$b" ]; then
       comm -13 "$E/$b.w" "$E/$c.w" | sed "s/^/FAIL $c: beyond $b: /" >> "$1"
     fi
-    cat "$E/$c.log" >> "$1"
+    if [ -f "$E/$c.log" ]; then cat "$E/$c.log" >> "$1"; else echo "FAIL $c: no log (its run did not start)" >> "$1"; fi
   done < "$E/configs"
   awk -v n="$(wc -l < "$E/configs")" '/^FAIL / { f++ } / PASSED: [0-9]+ checks/ { c += $3 }
     END { if (f) printf "FAILED: %d failures over %d configurations\n", f, n
@@ -1170,7 +1170,7 @@ then vvp -n "$Q/\$n.vvp" > "$Q/\$n.log" 2>&1
 else { echo "-- \$n: compile"; echo "FAIL \$n: does not compile"; head -20 "$Q/\$n.err"; } > "$Q/\$n.log"
 fi
 EOS
-  xargs -P "${LW_TB_JOBS:-8}" -L 1 sh "$Q/one.sh" < "$Q/list"
+  xargs -P "${LW_TB_JOBS:-8}" -I @ sh -c 'sh "$0" $1' "$Q/one.sh" @ < "$Q/list"
   : > "$2"
   while read -r n d; do
     echo "== set $n ($d)" >> "$2"
@@ -1190,10 +1190,12 @@ verdict() {
     /^FAIL /           { if (h in want) got[h] = 1
                          else { bad++; if (!(h in seen)) { seen[h] = 1; cases = cases " [" h "]" } } }
     /^== (seed|set) /  { seed = $2 " " $3 " " }
-    /^PASSED: /        { res = res (res != "" ? "; " : "") (seed != "" ? seed : "") $0 }
+    /^PASSED: /        { res = res (res != "" ? "; " : "") (seed != "" ? seed : "") $0
+                         if ($0 ~ /(^|[^0-9])0 (checks|probe checks|compiles|configurations)/) zero = 1 }
     /^FAILED: [0-9]/   { res = res (res != "" ? "; " : "") (seed != "" ? seed : "") $0 }
     END { for (h in want) if (!(h in got)) { xpass++; xp = xp " [" h "]" }
           if (res == "" && why == "") why = "no result line"
+          if (zero && why == "") why = "a run made 0 checks"
           if (bad || xpass || why != "") {
             printf "arm %s: FAILED%s%s%s%s\n", arm, why != "" ? " (" why ")" : "", bad ? ", failing:" cases : "",
                    xpass ? ", expected to fail but passed:" xp : "", res != "" ? "; " res : ""
