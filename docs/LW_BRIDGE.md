@@ -790,7 +790,7 @@ lw_blk_mux blk_lw
   request again while the previous request's acknowledge is still high (it reset and restarted mid-block) sees no
   acknowledge and no strobe for it until that acknowledge has fallen, then gets it as a fresh request. The normal
   path, a request raised after the acknowledge fell, has the same cycles. Bench cases `save_restart(1)` and
-  `save_restart(2)` (a read and a write raised under a stale acknowledge) are written, not yet run.
+  `save_restart(2)` (a read and a write raised under a stale acknowledge) pass in `tb/run.sh`'s LW arms.
 - **The mux only switches between requests.** While the host's EN is off, everything passes through to `hps_io` and
   SPI serves the slot. Each slot's mux switches only while the slot is idle and its SPI ack is low, and moves to
   the LW side only while `hps_io`'s commit mark reads 0: from a GET_SDSTAT answer that shows the SPI host a request
@@ -995,8 +995,8 @@ slots 2 and 3 (1 KB and 768-byte frames). They cover:
   (plain, rotated, the info box and the `MENU_CORE` header rows), the FIFO full with `clk_sys` stopped, and queued
   bytes discarded when the enable falls.
 
-Cases added by the latest correctness fixes, each written and **not yet run** (UNMEASURED; the owner runs every
-bench once all fixes are in): `save_restart(1)` and `save_restart(2)` (the stale-ack filter on the LW save route);
+Cases added by the latest correctness fixes, each passing in arms 0, 1, L and every R arm (Icarus, every seed):
+`save_restart(1)` and `save_restart(2)` (the stale-ack filter on the LW save route);
 `sec_view_close` and `lane_view_cases` (b) and (c) (a BEGIN, WACK or lane frame met after the enable's fall is not
 started); and `sec_accept_idle` and `sec_accept_fall` (ACCEPT's state from configuration and after the fall). The
 OCRAM-side cases are listed in docs/OCRAM_MAILBOX.md.

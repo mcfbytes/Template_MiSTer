@@ -443,7 +443,7 @@ inside the mailbox. It is still handled:
 - **A ring read or tail store** answered non-OKAY is retried up to 7 times in a row for that ring; the 8th in a row
   faults the ring (its C_STATE fault bit) until the next hello. The LANE capture keeps retrying. A mount or download
   record faulted mid-payload leaves its consumer waiting for the rest, as any ring fault does.
-- These cases (`tb/ocram_tb.sv` cases 31 and 32, BRESP and RRESP SLVERR injection) are written, not yet run.
+- These cases (`tb/ocram_tb.sv` cases 31 and 32, BRESP and RRESP SLVERR injection) pass under `tb/run.sh` arm O.
 
 ### The SECTOR tier as built
 
@@ -653,9 +653,9 @@ share the master at record granularity, so two running together split one budget
 - Write-combined ordering with the ring part-full (every torture run kept it full; `torture --band` is the probe, not yet run on the rig).
 - What this traffic costs the other HPS masters (a loaded run lost 3.5 %, not attributed).
 - Read bursts and a multi-word crossing: designed in prose only.
-- The cases added by the latest correctness fixes, each written and not yet run (the owner runs every bench once
-  all fixes are in): `tb/ocram_tb.sv` case 30 (VALIDs held low through the HPS reset; the slave model's `hold_w` and
-  `hold_r`), 31 (a store answered SLVERR, retried) and 32 (7 read SLVERRs retried, the 8th faults the ring, the next
+- The cases added by the latest correctness fixes, which pass in simulation but have not run on a board:
+  `tb/ocram_tb.sv` case 30 (VALIDs held low through the HPS reset; the slave model's `hold_w` and `hold_r`), 31 (a
+  store answered SLVERR, retried) and 32 (7 read SLVERRs retried, the 8th faults the ring, the next
   hello clears it; `inj_rd_cnt`). Those three and the DIAG freeze case 22 are skipped under `tb/run.sh` arm J,
   whose frozen twin predates the fixes, and arm J compares the AXI valids and readies only outside the HPS reset's
   window; mount case M7 (a landing request and a WRITE's done in the same cycle); `tb/run.sh` arm X's guard rows (the
