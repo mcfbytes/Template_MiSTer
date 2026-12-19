@@ -2973,7 +2973,7 @@ endtask
 task sec_session(input [15:0] nonce, input integer osd);
 	begin
 		reset_floor;
-		sec_head = 0; rq_n = 0; osd_head = 0;
+		sec_head = 0; rq_n = 0; rq_published = 0; osd_head = 0;
 		x_req = 1'b0; x_reset = 1'b0;
 		start_session(0, 0, 0, nonce, ok);        // its zero_page clears H_SECTOR and H_IDX[4]
 		poke(H_SECTOR, 32'd1);
