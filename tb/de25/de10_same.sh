@@ -39,7 +39,20 @@ files = open(os.path.join(B, '.files')).read().split()
 TOK = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|`?[A-Za-z_$][\w$]*|\d[\w\'.]*|\'[sS]?[bodhBODH]\w*|\S', re.S)
 def tokens(text):
     return [t for t in TOK.findall(text) if not t.startswith('//') and not t.startswith('/*')]
+# the tree as `include sees it, less the generated, git-ignored build_id.v a Quartus build leaves (O's is read)
+def tree_noid():
+    d = os.path.abspath(os.path.join(O, 'tree_noid'))
+    os.makedirs(d, exist_ok=True)
+    top = os.path.relpath(d).split(os.sep)[0]   # O's own top directory: no link loop
+    for e in os.listdir('.'):
+        if e not in ('build_id.v', top) and not os.path.lexists(os.path.join(d, e)):
+            os.symlink(os.path.abspath(e), os.path.join(d, e))
+    return d
+TREE = None
 def pp(path, defs, cwd):
+    global TREE
+    if cwd == '.':
+        TREE = TREE or tree_noid(); cwd = TREE
     out = os.path.abspath(os.path.join(O, 'de10_same.pp'))
     r = subprocess.run(['iverilog', '-E', '-I', os.path.abspath(O), '-o', out] + ['-D' + d for d in defs] + [path],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=cwd)
