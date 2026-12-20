@@ -463,7 +463,7 @@ On route A the shell reconfigures `pll_pix` per video mode, and `vsync_adjust=2`
   1890 MHz, 66 ps steps; COMPILE).
 - **The values.** NES 6747 ps, 208 degrees of 85.909 MHz. SNES 6747 ps, 208 degrees of 85.909 MHz (clean at 180, 208
   and 225 degrees with SNES's controller, BOARD 2026-12-18). PSX and MemTest 4921 ps, 180 degrees of 101.605 MHz.
-  N64 11500 ps, 259 degrees of 62.5 MHz (runs; not swept).
+  N64 11500 ps, 259 degrees of 62.5 MHz (clean from 9500 to 14500 ps, fails at 8000 ps; BOARD 2026-12-19).
 - **It is a board measurement.** The SDRAM pins are I/O-cell registers with no constraint in the SDC, so no compile
   chooses the phase. There is no run-time phase shift either, so a sweep is one build per phase.
 - **What the sweep showed.** BOARD (2026-12-07, MemTest's controller, CL2, 3 minutes each):
@@ -481,8 +481,8 @@ On route A the shell reconfigures `pll_pix` per video mode, and `vsync_adjust=2`
 - **Check the precharge rules too.** N64's controller (`rtl/sdram.sv`) wrote a 32-bit word as two beats with
   auto-precharge on the first, so the second landed in a precharging bank. The DE10's modules accept that; the
   DE25's on-board chip dropped the second beat, so every high half kept stale data and the core never booted. No
-  phase cures it either. Fixed under `MISTER_DE25` in N64 23a8759 (BOARD 2026-12-19). N64's 11500 ps itself has not
-  yet been swept with N64's controller on the on-board chip (N64 T15).
+  phase cures it either. Fixed under `MISTER_DE25` in N64 23a8759 (BOARD 2026-12-19). With that controller, N64's
+  phase sweep (T15) on the on-board chip is clean from 9500 to 14500 ps.
 - **A phase does not carry over** from one core or controller to another, nor from the DE10. NES ended at 208
   degrees and PSX at 180; each was found on the board.
 - **The frequency is not free either.** The PSX core's SDRAM clock is 3 × its core clock: 9.84 ns, shorter
