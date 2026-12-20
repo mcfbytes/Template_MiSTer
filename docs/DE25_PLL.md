@@ -30,7 +30,8 @@ A fact read in the code names its file. Nothing marked COMPUTED or COMPILE has b
   (`de25/vid_mhz`), a second fixed rate behind a glitch-free selector (`de25/vid_alt_mhz`), and a core PLL cascaded
   from a second PLL on BF23 for a closer frequency (`de25/core_up`; before route A it came from `pll_pix`, as
   `de25/core_casc`). For a video clock there are two more (section 2.5): a cascade from the core's own PLL
-  (`de25/vid_casc`) and a third rate (`de25/vid_alt2_mhz`, with a four-input selector). Neither has been compiled.
+  (`de25/vid_casc`) and a third rate (`de25/vid_alt2_mhz`, with a four-input selector). The cascade ships in N64
+  (NTSC +3.18 ppm, BOARD 2026-12-19); the third rate has been compiled but not yet fitted (section 2.5).
 - What that gave: NES's clock exact; the PSX core's 432 ppm slow from one PLL and +0.05 ppm with its current
   `de25/core_up` line (11.2 ppm slow with the first cascade line); its NTSC video clock +0.13 ppm, its PAL video
   clock +32 ppm; audio +11 ppm (COMPUTED). All three cores run (BOARD).
@@ -252,7 +253,27 @@ and the PSX core boots a game with picture and sound and takes a savestate.
 
 ### 2.5 A closer video clock, and a third rate: `de25/vid_casc`, `de25/vid_alt2_mhz`
 
-Added 2026-12-18 for the N64 core. COMPUTED only: nothing here has been through ipgen, a fit or a board.
+Added 2026-12-18 for the N64 core. `de25/vid_casc` is now through ipgen, a fit and a board (N64 de25-n64-20261219,
+23a8759, BOARD 2026-12-19); `de25/vid_alt2_mhz` has been through ipgen and synthesis only. What the N64 port showed:
+
+| Step | Result |
+|---|---|
+| ipgen and the fitter, upstream `de25_pll_core` whose cascaded output also clocks logic, beside an output with a phase (`SDRAM_CLK` at 11500 ps) | accepted (fit 3 onward). Answers the "open" item below |
+| Fit 3: `vid_casc` `1 229 7 63` (S = `clk_93`, 93.75 MHz) | fits, but setup on `clk_2x` fails by -0.626 ns on 8 paths. Every transfer with the cascade's upstream output carries 0.740 ns of clock uncertainty, against 0.060 ns for the other core-PLL pairs; no seed closes it (N64:de25/ROUTEA-NOTES.md, "Fit 3") |
+| Fit 4: `vid_casc` `0 229 6 49` (S = `clk_1x`, 62.5 MHz), the same 48.681973 MHz, +3.18 ppm | timing met at every corner; shipped |
+| Board: lock at core load, NTSC picture | locks on every load of the bring-up night; SM64 and MK64 run, and MK64 was played |
+| `de25/vid_alt2_mhz` (MPAL), select `{0, status[79]}` | Error 19252: tying the selector's MPAL input low removes `pll_vid_alt2`'s only load, and Pro refuses an IOPLL with no outputs. Build the third PLL only with the select that uses it (N64 1c9d8da, `N64_DE25_MPAL`) |
+
+- **Pick S by where its transfers go, not by the ratio.** The cascade reaches the same frequency from several core
+  outputs; the one chosen should be a clock with few single-cycle crossings to other clocks, as the cascade's
+  upstream output picks up clock uncertainty. `pll-search.py --ref <each core clock> <target>` lists them.
+- Layout N64 ships: core `pll` at `IOPLL_X63_Y0_N91` (upstream), NTSC `de25_pll_vid` at `IOPLL_X63_Y0_N0`
+  (downstream), PAL `de25_pll_vid_alt` at the HVIO `IOPLL_X121_Y31_N846` on `PLL_REFCLK`, MPAL reserved at
+  `IOPLL_X106_Y2_N346`, the LPDDR4B's EMIF at `IOPLL_X63_Y0_N84`: 8 of 11 PLLs, 9 with MPAL.
+- Not yet shown: jitter of the cascaded clock, its lock after a cold power-on over a long session, PAL and MPAL
+  on the board.
+
+The design notes as written before the first fit:
 
 - **`de25/vid_casc`**, in place of `de25/vid_mhz`: one line `S M N C0 ...`. `de25_pll_vid` takes output S of the
   core's `pll` as its reference (S counts from 0 in `de25/core_mhz`; that output may carry no phase) and makes
@@ -269,9 +290,8 @@ Added 2026-12-18 for the N64 core. COMPUTED only: nothing here has been through 
   48.681973 MHz (M 229, N 7, C 63; +3.18 ppm), where one PLL from 50 MHz gives +49.14 ppm.
 - Not with `de25/core_up`: one cascade per project, and the IP refuses a PLL that is both ends. `make-ip.sh`
   checks the counters against section 1's limits; `lint-a5.sh` (U) checks the files and, after a fit, both sites.
-- **Open.** Whether ipgen and the fitter take an upstream whose cascaded output also clocks logic, beside an
-  output with a phase (the IP's own validation has no rule against it; read in `altera_iopll` 26.3); the lock
-  order and the jitter on the board.
+- ~~**Open.** Whether ipgen and the fitter take an upstream whose cascaded output also clocks logic, beside an
+  output with a phase~~: answered by N64's fits (above). Still open: the jitter on the board.
 - **`de25/vid_alt2_mhz`**, with `de25/vid_alt_mhz`: a third fixed rate, `de25_pll_vid_alt2`, and `de25_clkmux4`
   in place of `de25_clkmux`: the same glitch-free clock-control IP with four inputs (`inclk0x` to `inclk3x`,
   `clkselect[1:0]`; the IP offers 1, 2 or 4). A core ties the fourth input low and never selects it. It needs
@@ -357,6 +377,9 @@ and its 44.1 kHz sound follow `clk_1x` (44,099.5 Hz, COMPUTED).
    `pll_audio` and the core `pll` all unlocked with `pll_ddr` locked. Twelve loads after a power cycle were locked;
    it was not reproduced and is not explained. On route A `pll_pix` takes V16 ungated, running from user mode.
 8. **An unassigned PLL can cost the pairing** (section 1.1). Give every PLL a site; read the hash after every fit.
+   A site assignment can also outlive the layout it was chosen for: N64's RDRAM-on-port-A test build dropped the
+   LPDDR4B but kept `pll_audio` at the HVIO `IOPLL_X121_Y6_N846` fed from `CLK_50M`, which does not lock there;
+   `lint-a5.sh` (P) refused it. Move or drop site lines together with the IP that needed them.
 9. **Only the compiled setting is timed**, and an image is built for 50 MHz only: `make-ip.sh` refuses any other
    reference (`pll_pix`'s counters are written for 50 MHz), and `de25.sdc` constrains BF23 at 20 ns with no
    fallback. The settings `pll_pix` takes at run time stay inside what the compiled analysis covers
@@ -438,7 +461,9 @@ On route A the shell reconfigures `pll_pix` per video mode, and `vsync_adjust=2`
   (`sys/de25/de25_sdram_clk.sv` is a wire to the pin), and its phase is `F@Pps` in `core_mhz` or `C@Pps` in
   `core_up`. The IP takes the nearest eighth of a VCO period: NES asks 6747 ps and the fit reports 6746 ps (VCO
   1890 MHz, 66 ps steps; COMPILE).
-- **The values.** NES 6747 ps, 208 degrees of 85.909 MHz. PSX and MemTest 4921 ps, 180 degrees of 101.605 MHz.
+- **The values.** NES 6747 ps, 208 degrees of 85.909 MHz. SNES 6747 ps, 208 degrees of 85.909 MHz (clean at 180, 208
+  and 225 degrees with SNES's controller, BOARD 2026-12-18). PSX and MemTest 4921 ps, 180 degrees of 101.605 MHz.
+  N64 11500 ps, 259 degrees of 62.5 MHz (runs; not swept).
 - **It is a board measurement.** The SDRAM pins are I/O-cell registers with no constraint in the SDC, so no compile
   chooses the phase. There is no run-time phase shift either, so a sweep is one build per phase.
 - **What the sweep showed.** BOARD (2026-12-07, MemTest's controller, CL2, 3 minutes each):
@@ -453,6 +478,11 @@ On route A the shell reconfigures `pll_pix` per video mode, and `vsync_adjust=2`
 - **Check the command timing before the phase.** With NES's own controller, READ one clock after ACTIVE corrupted
   memory at every phase from 90 to 225 degrees; with two clocks, 180 to 225 degrees were clean. No phase cures a
   short ACTIVE-to-READ gap. docs/DE25.md, the SDRAM paragraph, has the story and the checks.
+- **Check the precharge rules too.** N64's controller (`rtl/sdram.sv`) wrote a 32-bit word as two beats with
+  auto-precharge on the first, so the second landed in a precharging bank. The DE10's modules accept that; the
+  DE25's on-board chip dropped the second beat, so every high half kept stale data and the core never booted. No
+  phase cures it either. Fixed under `MISTER_DE25` in N64 23a8759 (BOARD 2026-12-19). N64's 11500 ps itself has not
+  yet been swept with N64's controller on the on-board chip (N64 T15).
 - **A phase does not carry over** from one core or controller to another, nor from the DE10. NES ended at 208
   degrees and PSX at 180; each was found on the board.
 - **The frequency is not free either.** The PSX core's SDRAM clock is 3 × its core clock: 9.84 ns, shorter
@@ -516,7 +546,8 @@ On route A the shell reconfigures `pll_pix` per video mode, and `vsync_adjust=2`
   when the next load's restore walks it back (DE25-VIDEO-INTERFACE.md section 8). On route A only `pll_pix` follows
   V16, so a trim left behind moves the next load's pixel clock, never a core clock. `TICKS` counts BF23, which no
   trim moves, so it does not show one.
-- Jitter of any clock, the cascaded ones above all.
+- Jitter of any clock, the cascaded ones above all. (N64's `vid_casc` locks and runs NTSC on the board; its jitter
+  is not measured.)
 - Lock after a cold power-on, and the cascade's lock over a long session (caveats 4 and 7).
 - The SDRAM phase window's edges, other boards, other temperatures.
 - Route A's per-mode `pll_pix` reconfiguration and `vsync_adjust=2` (section 5.2; DE25-VIDEO-INTERFACE.md, test
