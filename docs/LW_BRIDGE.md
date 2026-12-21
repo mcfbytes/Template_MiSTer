@@ -795,6 +795,10 @@ host defines what each number means.
   in order. A store to a read role, a partial store, and a store outside the roles are ignored.
 - **The core's ports** (`emu_ports.vh`): `LW_WORDS_ROLE[32N-1:0]` the descriptors (constants), `LW_WORDS_RD[32N-1:0]`
   the read roles' values on `clk_sys`, and the store strobe above.
+- **A table a host refuses:** a count whose table does not fit the block, an offset not 4-aligned, inside the table or
+  outside the block, one `{use, protocol}` named twice, or a descriptor with bits 31:25 set. The block's own offsets
+  always pass; the descriptors are the core's, so a core lists each role once. `tb/words_tb.sv` (arm WD of
+  `tb/run.sh`) reads every table it builds under these rules, and `tb/wfence_tb.sv` the fence below.
 - **The ring-1 fence** (with `MISTER_OCRAM_FIO`): the sweep's launch pulse (`words_tick`, one per role) goes to the
   download player (`hps_ocram_rx`'s `w_tick`, its `WORDS_N`). A frame's last answer, so its C_IDX[1] store, waits
   N + 1 launches after the select drops: every role is relaunched after the record's effect and the last one has

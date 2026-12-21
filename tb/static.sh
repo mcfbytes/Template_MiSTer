@@ -59,9 +59,11 @@
 #      that side, constants), and no net is driven on two clocks.
 # Then, once, the directory's lines, in sys/lw_sys_window.sv with every tier:
 #   8. Every entry is one ent() call whose kind and LINE word are the localparams <B>_KIND and <B>_LINE of one
-#      block B, each localparam in one call. The LINE words name each non-zero ordinal once, a framework kind's
-#      ordinal (kind below 0x8000) in 1-15 and a private kind's in 16-31. line_d is one OR of terms
-#      {3{<b>_lvl & line_en[e_<b>]}} & line_bit(<B>_LINE), one per non-zero ordinal, and line_bit(k) is bit k-1;
+#      block B, each localparam in one call; WORDS (kind 6, NOLINE), which never signals, alone has no <B>_LINE: its
+#      one call passes 0 for CAUSE, LINE, CAUSE_BITS and the kind word, and nothing names a level of it. The LINE
+#      words name each non-zero ordinal once, a framework kind's ordinal (kind below 0x8000) in 1-15 and a private
+#      kind's in 16-31. line_d is one OR of terms {3{<b>_lvl & line_en[e_<b>]}} & line_bit(<B>_LINE), one per
+#      non-zero ordinal, and line_bit(k) is bit k-1;
 #      PENDING's terms put the same <b>_lvl on its entry's bit e_<b>. The lines and the host enable are registers:
 #      lines is line_q alone, line_q is assigned once, on posedge clk, as {3{en_q}} & line_d, and held is
 #      en_q alone, a register assigned only on posedge clk.
@@ -149,7 +151,10 @@ OCRAM_TIERS = [('ocram', ['MISTER_OCRAM']),
                # the events tier, the UIO player and the capture lane through sys_top: its EVT take and lane nets
                ('ocram-evt-uio-lane-lw', ['MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_SECTOR_SLOT=2',
                                          'MISTER_OCRAM_FIO', 'MISTER_OCRAM_UIO', 'MISTER_OCRAM_LANE',
-                                         'MISTER_OCRAM_EVT', 'MISTER_LW', 'MISTER_LW_PAD'])]
+                                         'MISTER_OCRAM_EVT', 'MISTER_LW', 'MISTER_LW_PAD']),
+               # the WORDS block beside the download tier: its role ports at emu and its fence into the player
+               ('ocram-fio-words-lw', ['MISTER_OCRAM', 'MISTER_OCRAM_FIO', 'MISTER_LW', 'MISTER_LW_PAD',
+                                       'MISTER_LW_EVT', 'MISTER_LW_WORDS=3'])]
 OCRAM_VARIANTS = [('', []), ('.nohdmi', ['MISTER_DEBUG_NOHDMI'])]
 CONFIGS += [(t + v, td + vd) for t, td in OCRAM_TIERS for v, vd in OCRAM_VARIANTS]
 # f2h_irq bits -> the lw_sys_window output that must drive them, its bit k-1 being line ordinal k at bit 7+k
@@ -482,7 +487,7 @@ for name, defs in CONFIGS:
 # ---- The crossing structure: every crossing register in sys/lw_cdc.sv's cells, every source named ----
 LWALL = ['MISTER_LW', 'MISTER_LW_PAD', 'MISTER_LW_EVT', 'MISTER_LW_SECTOR_SLOT=1', 'MISTER_LW_LANE', 'MISTER_LW_OSD',
          'MISTER_LW_DIAG', 'MISTER_OCRAM', 'MISTER_OCRAM_DIAG', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_SECTOR_SLOT=1',
-         'MISTER_OCRAM_FIO']
+         'MISTER_OCRAM_FIO', 'MISTER_LW_WORDS=2']
 CDC = 'sys/lw_cdc.sv'
 CELLREG = ('lws0_', 'lws1_', 'lwa0_', 'lwa1_', 'lwq_', 'lwsrc_', 'lwtg_')
 CELLSYNC = {'lws0_q', 'lws1_q', 'lwa0_q', 'lwa1_q'}
@@ -502,12 +507,14 @@ PORTDOM = {'lw_sector': ('clk_sys', 'c_reset c_req c_lba hps_ack c_commit c_wide
            'lw_evt': ('clk_sys', 'st ev lvl'),
            'lw_lane': ('clk_sys', 'l_busy l_wait l_dout'),
            'lw_osd': ('clk_sys', 'sel view'),
+           # lw_words' role descriptors are the core's constants, read on clk; its read words are on clk_sys
+           'lw_words': ('clk_sys', 'rd'),
            'hps_ocram_rx': ('clk_sys', 'sel view x_reset x_hps_ack x_req x_lba x_commit x_wide l_busy l_wait l_dout '
-                                       'xm_hps_ack xm_rd xm_wr xm_lba xm_cnt'),
+                                       'xm_hps_ack xm_rd xm_wr xm_lba xm_cnt w_tick'),
            'ocram_xing': ('clk_sys', 'o_go o_rest f_go f_code f_dat f_rest p_go p_dat p_rest rc_go rc_d mrc_go mrc_d '
                                      'q_rest x_en xm_en x_wide'),
            'lw_sys_window': ('clk_sys', 'lane_busy lane_wait lane_dout osd_sel osd_view hps_lw io_wide xsec_en '
-                                        'xsec_ack xsec_wr xsec_dat xsec_adr xmnt_en xmnt_ack')}
+                                        'xsec_ack xsec_wr xsec_dat xsec_adr xmnt_en xmnt_ack words_rd')}
 # The presence bits, read on the window's clk as constants: each core-side piece ties its bit to 1, and an absent
 # piece leaves it to the pull-down. Only these nets, each assigned exactly this select, are exempt; every other bit
 # of hps_lw is on clk_sys and crosses through a cell.
@@ -1223,6 +1230,18 @@ def lp(suffix, width):
         r[m.group(1)] = int(m.group(2))
     return r
 KINDS, ORDS = lp('KIND', 16), lp('LINE', 8)
+# The one kind with no LINE localparam: WORDS (kind 6) never signals (reads and stores only, no CAUSE), so its one
+# ent() call passes literal zeros for CAUSE, LINE, CAUSE_BITS and the kind word, and no line or PENDING term names it
+NOLINE = {'WRD': 6}
+for b, k in sorted(NOLINE.items()):
+    check(KINDS.get(b) == k and b not in ORDS and
+          len(re.findall(r"\bent \( \w+ , %s_KIND , " % b, wtxt)) == 1 and
+          len(re.findall(r"\bent \( \w+ , %s_KIND , %s_VER , %s_OFF , %s_SIZE , 21'd0 , 8'd0 , 16'd0 , 32'd0 \)"
+                         % (b, b, b, b), wtxt)) == 1 and
+          not re.search(r'\b%s_lvl\b' % b.lower(), wtxt),
+          'lw_sys_window: %s, the kind without a line, is not kind %d with one ent() call of zero CAUSE, LINE, '
+          'CAUSE_BITS and kind word, and no level' % (b, k))
+    KINDS.pop(b, None)
 check(KINDS and set(KINDS) == set(ORDS), 'lw_sys_window: the blocks with a kind (%s) and with a LINE localparam (%s) '
       'differ' % (' '.join(sorted(KINDS)), ' '.join(sorted(ORDS))))
 calls = re.findall(r'\bent \( \w+ , (\w+)_KIND , [^;]*?, (\w+)_LINE ,', wtxt)

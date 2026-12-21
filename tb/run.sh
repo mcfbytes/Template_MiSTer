@@ -167,6 +167,11 @@
 #      between master and rx not compared; plain only, under every seed. Passes when every run passes and prints
 #      "TWIN: N edges compared, 0 mismatches" with N above 0. The live files are sys/hps_ocram_*.sv and
 #      sys/ocram_*.sv
+#   WD the WORDS block (MISTER_LW_WORDS): tb/words_tb.sv, lw_sys_window with 1, 4 and 15 roles (the kind-6 entry, the
+#      role table under a host's refusal rules, the mirrors' reads without side effect and their latency, the gated
+#      full-word stores, latest wins, PAD K9's code set) and with 4 roles without MISTER_LW_KBM_CODES; tb/wfence_tb.sv,
+#      the download player's C_IDX[1] fence over 300 records, seeds 1 and 2; then ten planted faults in lw_words.sv,
+#      lw_sys_window.sv and hps_ocram_rx.sv, each of which must fail its bench
 # LW_TB_ARMS selects arms (default: all); LW_TB_QUICK=1 runs S, N, E, F, 0 and O. LW_TB_JOBS (8) runs at a time
 # in arms E, T and B. Needs Icarus Verilog >= 12
 # (11 cannot parse hps_io's default-less CONF_STR). Without a local one, set LW_TB_IMAGE to a container image
@@ -174,7 +179,7 @@
 # Logs go to $LW_TB_OUT (tb/out). The last lines are one result per arm; the exit status is 0 only if all pass.
 cd "$(dirname "$0")/.." || exit 2
 [ -n "$LW_TB_QUICK" ] && : ${LW_TB_ARMS:=S N E F 0 O}
-ARMS=${LW_TB_ARMS:-S N E Z 1 0 M F G W L X T B R12 R20 R21 R33 R53 R62 R100 R150 H V O C D P Q Y K U A I J}
+ARMS=${LW_TB_ARMS:-S N E Z 1 0 M F G W L X T B R12 R20 R21 R33 R53 R62 R100 R150 H V O C D P Q Y K WD U A I J}
 O=${LW_TB_OUT:-tb/out}
 # LW_TB_DIAG=1 builds every LW arm with MISTER_LW_DIAG (arm 1 always has it, arm 0 never)
 DG=${LW_TB_DIAG:+-DMISTER_LW_DIAG}
@@ -431,6 +436,72 @@ ocram() {
   fi
   if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures" >> "$1"
   else echo "FAILED: $n compiles and runs, $f failures" >> "$1"; fi
+}
+
+# words LOG: arm WD. tb/words_tb.sv (the WORDS block in lw_sys_window) at 1, 4 and 15 roles with the PAD K9 code set,
+# and at 4 without it; tb/wfence_tb.sv (the ring-1 fence) at 8 roles, seeds 1 and 2; then planted faults in
+# lw_words.sv, lw_sys_window.sv and hps_ocram_rx.sv, each of which must fail its bench.
+words() {
+  : > "$1"; n=0; f=0; c=0
+  WD="-DMISTER_LW -DMISTER_LW_PAD -DMISTER_LW_KBM"
+  WF="-DMISTER_OCRAM -DMISTER_OCRAM_FIO -DMISTER_LW -DMISTER_LW_LANE -DMISTER_LW_WORDS=8"
+  wrun() {   # NAME N DEFS WORDS_FILE WINDOW_FILE: 0 if the bench passes
+    iverilog -g2012 $3 -DMISTER_LW_WORDS=$2 -P words_tb.N=$2 -I sys -s words_tb -o "$O/wd_$1.vvp" tb/words_tb.sv "$5" \
+      "$4" sys/lw_pad.sv sys/lw_cdc.sv > "$O/wd_$1.log" 2>&1 && vvp -n "$O/wd_$1.vvp" >> "$O/wd_$1.log" 2>&1
+    grep -q '^PASSED: words_tb' "$O/wd_$1.log"
+  }
+  frun() {   # NAME SEED RX_FILE WORDS_FILE
+    iverilog -g2012 $WF -P wfence_tb.SEED=$2 -I sys -s wfence_tb -o "$O/wd_$1.vvp" tb/wfence_tb.sv "$3" sys/lw_lane.sv \
+      "$4" sys/lw_cdc.sv > "$O/wd_$1.log" 2>&1 && vvp -n "$O/wd_$1.vvp" >> "$O/wd_$1.log" 2>&1
+    grep -q '^PASSED: wfence_tb' "$O/wd_$1.log"
+  }
+  while read -r nm nn x; do
+    echo "-- words_tb $nm" >> "$1"
+    if wrun "$nm" "$nn" "$WD $x" sys/lw_words.sv sys/lw_sys_window.sv; then
+      echo "pass $(grep '^words_tb:' "$O/wd_$nm.log")" >> "$1"; n=$((n + 1))
+    else f=$((f + 1)); { echo "FAIL words_tb $nm"; grep -E '^FAIL|error' "$O/wd_$nm.log" | head -8; } >> "$1"; fi
+  done <<'RUNS'
+n1 1 -DMISTER_LW_KBM_CODES=1
+n4 4 -DMISTER_LW_KBM_CODES=1
+n15 15 -DMISTER_LW_KBM_CODES=1
+n4ps2 4
+RUNS
+  for s in 1 2; do
+    echo "-- wfence_tb seed $s" >> "$1"
+    if frun "fence$s" $s sys/hps_ocram_rx.sv sys/lw_words.sv; then
+      echo "pass $(grep '^wfence_tb:' "$O/wd_fence$s.log")" >> "$1"; n=$((n + 1))
+    else f=$((f + 1)); { echo "FAIL wfence_tb seed $s"; grep -E '^FAIL|error' "$O/wd_fence$s.log" | head -8; } >> "$1"; fi
+  done
+  wfault() {   # NAME FILE SED: the edited copy must fail its bench
+    m="$O/wd_mut_$1.$(basename "$2")"; sed "$3" "$2" > "$m"
+    if cmp -s "$2" "$m"; then echo "FAIL planted fault $1: the edit matched nothing"; return 1; fi
+    case $2 in
+      sys/lw_words.sv) wrun "f_$1" 4 "$WD -DMISTER_LW_KBM_CODES=1" "$m" sys/lw_sys_window.sv && r=0 || r=1 ;;
+      sys/lw_sys_window.sv) wrun "f_$1" 4 "$WD -DMISTER_LW_KBM_CODES=1" sys/lw_words.sv "$m" && r=0 || r=1 ;;
+      sys/hps_ocram_rx.sv) frun "f_$1" 1 "$m" sys/lw_words.sv && r=0 || r=1 ;;
+    esac
+    if [ $r = 0 ]; then echo "FAIL planted fault $1: not caught"; return 1; fi
+    if ! grep -q '^FAIL' "$O/wd_f_$1.log"; then echo "FAIL planted fault $1: did not run"; return 1; fi
+    echo "pass planted fault $1: caught ($(grep -m1 '^FAIL' "$O/wd_f_$1.log" | cut -c1-100))"
+  }
+  echo "-- planted faults" >> "$1"
+  while IFS='|' read -r nm fl ed; do
+    [ -n "$nm" ] || continue
+    if wfault "$nm" "$fl" "$ed" >> "$1"; then c=$((c + 1)); else f=$((f + 1)); fi
+  done <<'FAULTS'
+read_side_effect|sys/lw_words.sv|s/wire        st  = write \&\& wsel/wire        st  = (write || 1) \&\& wsel/
+offset_off_by_4|sys/lw_words.sv|s/8'h80 + {2'd0, tr, 2'd0}/8'h84 + {2'd0, tr, 2'd0}/
+no_dir_check|sys/lw_words.sv|s/\&\& wsl < N \&\& is_wr\[wsl\]/\&\& wsl < N/
+stale_mirror|sys/lw_words.sv|s/if (r_v) mir\[r_q\[35:32\]\] <= r_q\[31:0\];/if (r_v \&\& !mir[r_q[35:32]]) mir[r_q[35:32]] <= r_q[31:0];/
+offset_in_table|sys/lw_words.sv|s/8'h80 + {2'd0, tr, 2'd0}/8'h10 + {2'd0, tr, 2'd0}/
+kind_5|sys/lw_sys_window.sv|s/localparam \[15:0\] WRD_KIND  = 16'd6;/localparam [15:0] WRD_KIND  = 16'd5;/
+k9_bit1|sys/lw_sys_window.sv|s/\& 32'd3) << 1)/\& 32'd3))/
+ungated_store|sys/lw_sys_window.sv|s/.wsel(w_wrd), .write(wr),/.wsel(w_wrd), .write(lw_write),/
+no_fence|sys/hps_ocram_rx.sv|s/if (WN == 0) a_go <= 1'b1;/if (1) a_go <= 1'b1;/
+short_fence|sys/hps_ocram_rx.sv|s/localparam \[4:0\] FWN = WN + 1;/localparam [4:0] FWN = WN - 4;/
+FAULTS
+  if [ $f -eq 0 ]; then echo "PASSED: $n runs, $c planted faults caught, 0 failures" >> "$1"
+  else echo "FAILED: $n runs, $c planted faults caught, $f failures" >> "$1"; fi
 }
 
 # kbmk LOG: arm K, lw_tb.sv's full run with MISTER_LW_KBM (seed 1), then verilator on lw_pad.sv with it.
@@ -1300,6 +1371,15 @@ for g in $ARMS; do
     rmy "$O/rmY.log"
     grep -v "^pass " "$O/rmY.log" | grep -v '^== seed'
     V=$(verdict Y "$O/rmY.log") || rc=1
+    R="$R$V
+"
+    continue
+  fi
+  if [ "$g" = WD ]; then
+    echo "== arm WD: MISTER_LW_WORDS, the WORDS block and its ring-1 fence; planted faults"
+    words "$O/wordsWD.log"
+    grep -v "^pass " "$O/wordsWD.log"
+    V=$(verdict WD "$O/wordsWD.log") || rc=1
     R="$R$V
 "
     continue
