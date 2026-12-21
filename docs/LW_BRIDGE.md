@@ -258,7 +258,7 @@ The frame lane carries link transactions over the bridge. The HPS stores a frame
 
 ### WORDS block (kind 6, PROVISIONAL)
 
-A core's own LW registers, each named by a role: a host touches only the words the table lists, and a role it does not know is skipped. `MISTER_LW_WORDS=N` builds it with N roles (1-15; more stops the build at `lw_words_more_than_15_roles`; a window given `WORDS_N` without the macro stops at `lw_words_needs_MISTER_LW_WORDS`).
+A core's own LW registers, each named by a role: a host touches only the words the table lists, and a role it does not know is skipped. `MISTER_LW_WORDS=N` builds it with N roles (1-15; more stops the build at `lw_words_more_than_15_roles`). Without the macro no file carries a word of it: the window has no `WORDS_N` parameter and the download player no fence, so an LW build without WORDS preprocesses as before it.
 
 | block offset | word |
 |---|---|
