@@ -54,4 +54,5 @@ set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) l
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) lw_lane.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) lw_osd.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) lw_blk_mux.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) lw_words.sv ]
 set_global_assignment -name SOURCE_FILE        [file join $::quartus(qip_path) emu_ports.vh ]

@@ -25,6 +25,7 @@ An optional extension of `sys/` that gives the HPS a second, memory-mapped path 
 | `MISTER_LW_SAVE0_LBA_BITS` | 32 | its LBA bits kept, crossed and compared, 1-32 |
 | `MISTER_LW_SAVE1_SLOT`, `_WSRC`, `_EXTENT`, `_FRAME`, `_LBA_BITS` | absent, 256, 32 | save slot 1 (slot index 2), likewise |
 | `MISTER_LW_LANE` | absent | with `MISTER_LW`: builds the frame lane (LANE block) and its link front, `lw_link` |
+| `MISTER_LW_WORDS` | absent | PROVISIONAL. With `MISTER_LW`: the WORDS block (`lw_words.sv`) with this many roles, 1-15, and the core's `LW_WORDS_*` ports |
 
 A save slot is declared by its `_SLOT` macro, needs its `_WSRC` and needs `MISTER_LW_SECTOR_SLOT` too. **An unservable geometry stops the build** (in synthesis too), naming the undefined module `lw_sector_unservable_geometry`: a primary frame outside 1-4096 words, a save slot's outside 1-510, an LBA width outside 1-32, a gap outside 2-15, an `hps_io` slot above 15, two slots on one `hps_io` slot, or a save slot without an image base. Frames are one fixed length per slot; a slot whose requests vary in length or use `sd_blk_cnt` stays on SPI by not being declared.
 
@@ -36,6 +37,7 @@ A core pays only for what its `.qsf` names. Every figure is **ESTIMATED**: regis
 |---|---|---|---|
 | L0 floor | `MISTER_LW` | the firewall, the decode, the directory and its header words, the host enable, GPI bits 25, 24 and 22, the 384-bit `HPS_BUS` | 150-200 ALMs, no block memory |
 | L1 pads | `MISTER_LW_PAD` | the PAD block, `hps_io`'s LW write arm | 150-185 ALMs, 1 M10K |
+| L1 words (PROVISIONAL) | `MISTER_LW_WORDS` | the WORDS block: its role table, a mirror and a store slot a role, two `lw_xfer` handshakes | 20-40 ALMs and a 32-bit mirror register a role; the store slots may take an MLAB |
 | L2 events | `MISTER_LW_EVT` | the EVT block, `hps_io`'s event exports, line 2 | 85-120 ALMs, 132 of its registers being the status hold on `clk_sys`; no block memory |
 | L3 SECTOR | `MISTER_LW_SECTOR_SLOT` and its geometry | the SECTOR block and its enable link, line 1, the core-side muxes, `hps_io`'s commit mark | 325-400 ALMs and about 12 per mux, 3 M10K |
 | L3 lane | `MISTER_LW_LANE` | the LANE block and its enable link, `lw_link`, line 3 | 225-255 ALMs, 3 M10K |
@@ -73,6 +75,7 @@ Offsets are from the window start; absolute LW offset = `0x40000` + offset. An a
 | window offset | absolute LW | size | block |
 |---|---|---|---|
 | `0x00000` | `0x40000` | `0x1000` | directory: header and entries; the rest of the page reads 0 |
+| `0x01000` | `0x41000` | `0x0100` | WORDS (with `MISTER_LW_WORDS`, PROVISIONAL) |
 | `0x03000` | `0x43000` | `0x1000` | EVT (with `MISTER_LW_EVT`) |
 | `0x04000` | `0x44000` | `0x2000` | OSDBUF (with `MISTER_LW_OSD`) |
 | `0x06000` | `0x46000` | `0x1000` | LANE (with `MISTER_LW_LANE`) |
@@ -122,6 +125,7 @@ Offsets are from the window start; absolute LW offset = `0x40000` + offset. An a
 | 2 | SECTOR | `0x00020000` | `0x08000` / `0x08000` | `0x08000` | 1 | bit *k* per wired slot (`0x1`-`0x7`) | see SECTOR |
 | 4 | EVT | `0x00020000` | `0x03000` / `0x01000` | `0x03000` | 2 | `0xF` | K0 = 4: the status words |
 | 5 | LANE | `0x00010002` | `0x06000` / `0x01000` | `0x06024` | 3 | `0x7` | see LANE |
+| 6 | WORDS | `0x00020000` | `0x01000` / `0x00100` | 0 | 0 | 0 | none; the block's own table (see WORDS) |
 
 ### The host enable
 
@@ -250,6 +254,24 @@ The frame lane carries link transactions over the bridge. The HPS stores a frame
 | K10 | `{reply_depth[31:16] = 256, 0}` (minor 1) |
 
 **`ioctl_wait` has no timeout.** After each strobe the player waits with `io_wait` and `vs_wait` low, the terms that hold the link's ack, so a core that holds `ioctl_wait` high stops the frame in flight, and with it the lane (and the OCRAM download player, which shares it), as it stops a stock SPI host. The enable's fall does not cut it, since a cut would leave an `hps_io` word strobed and unacknowledged; the frame ends, and the lane returns to rest, once the core drops the wait, or at a core reset or reload.
+
+### WORDS block (kind 6, PROVISIONAL)
+
+A core's own LW registers, each named by a role: a host touches only the words the table lists, and a role it does not know is skipped. `MISTER_LW_WORDS=N` builds it with N roles (1-15; more stops the build at `lw_words_more_than_15_roles`; a window given `WORDS_N` without the macro stops at `lw_words_needs_MISTER_LW_WORDS`).
+
+| block offset | word |
+|---|---|
+| `+0x00` | count N |
+| `+0x04 + 8i` | role *i*'s descriptor: `use[15:0] \| protocol[23:16] \| dir[24]` (dir 1 = the host writes it) |
+| `+0x08 + 8i` | role *i*'s byte offset in the block: `0x80 + 4i` in this build |
+| `+0x80 + 4i` | role *i*'s word |
+
+Every other word reads 0. The `use` and `protocol` numbers are the host's: a core lists the roles it serves, and a host defines what each number means.
+
+- **Reads have no side effect.** A read role's word is a mirror: a sweep on `clk_sys` sends each role's value through one held-data handshake (`lw_xfer`), so a value the core set is readable within one sweep (N handshakes, about 6 `clk_sys` cycles each). A write role reads 0. The mirrors are registers, not a RAM: the bridge reads them on its own gated clock, and an inferred dual-clock RAM would leave a read during the sweep's write undefined.
+- **Stores:** a full-width store under the enable to a write role's word. Each role keeps the last word stored and a dirty bit; a drain sends one `{role, word}` at a time to `clk_sys`, where the core sees `LW_WORDS_WE` for one cycle with `LW_WORDS_WI` and `LW_WORDS_WD`. Back-to-back stores to one role may merge: the last word always arrives, in order. A store to a read role, a partial store, and a store outside the roles are ignored.
+- **The core's ports** (`emu_ports.vh`): `LW_WORDS_ROLE[32N-1:0]` the descriptors (constants), `LW_WORDS_RD[32N-1:0]` the read roles' values on `clk_sys`, and the store strobe above.
+- **A table a host refuses:** a count whose table does not fit the block, an offset not 4-aligned, inside the table or outside the block, one `{use, protocol}` named twice, or a descriptor with bits 31:25 set. The block's own offsets always pass; the descriptors are the core's, so a core lists each role once. This branch carries no tb/; the benches (`tb/words_tb.sv`, arm WD) are on de25-framework-routea.
 
 ## Hooking the SECTOR block
 

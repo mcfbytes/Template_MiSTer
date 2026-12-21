@@ -20,7 +20,7 @@
 
 // LW window declared by `SYS_LW_CAPS (emu_ports.vh): the directory (MISTER_LW), then the blocks of the tiers the
 // core builds: PAD (MISTER_LW_PAD, lw_pad.sv), EVT (MISTER_LW_EVT, lw_evt.sv), SECTOR (MISTER_LW_SECTOR_SLOT,
-// lw_sector.sv), OSDBUF (MISTER_LW_OSD, lw_osd.sv) and LANE (MISTER_LW_LANE, lw_lane.sv).
+// lw_sector.sv), OSDBUF (MISTER_LW_OSD, lw_osd.sv), LANE (MISTER_LW_LANE, lw_lane.sv), WORDS (MISTER_LW_WORDS).
 
 module lw_sys_window #(
 	// The tiers (sys_top.v sets each from its macro): 1 = build the block and list it while its piece is present.
@@ -53,7 +53,9 @@ module lw_sys_window #(
 	parameter        SEC_EXT   = 0,
 	// The OCRAM mount slots (sys_top.v sets it with MISTER_OCRAM_MOUNT0_SLOT, _MOUNT1_SLOT; beside SEC_EXT): bit
 	// i = 1, save slot i's to-core bits of HPS_BUS take the xmnt_* inputs. Its save-slot entry is not listed.
-	parameter  [1:0] MNT_EXT   = 2'd0
+	parameter  [1:0] MNT_EXT   = 2'd0,
+	// WORDS block (sys_top.v sets it from MISTER_LW_WORDS): the core's role count, 0 = no block
+	parameter integer WORDS_N  = 0
 )
 (
 	input wire         clk,          // clk_100m
@@ -111,6 +113,15 @@ module lw_sys_window #(
 	output wire  [1:0] xmnt_rd,      // [204], [169], with the mux's and the mark's presence
 	output wire  [1:0] xmnt_wr,      // [203], [168], likewise
 	output wire [63:0] xmnt_lba      // [236:205], [201:170]
+`ifdef MISTER_LW_WORDS
+	,
+	// WORDS (lw_words.sv): the core's descriptors and read values, and its write roles' stores, on clk_sys
+	input wire [32*WORDS_N-1:0] words_role,
+	input wire [32*WORDS_N-1:0] words_rd,
+	output wire        words_we,
+	output wire  [3:0] words_wi,
+	output wire [31:0] words_wd
+`endif
 );
 
 // The window (absolute LW offset and size: the `SYS_LW_CAPS token's two numbers) and its blocks, window-relative.
@@ -128,6 +139,8 @@ localparam [20:0] LANE_OFF  = 21'h06000;
 localparam [20:0] LANE_SIZE = 21'h01000;
 localparam [20:0] PAD_OFF   = 21'h40000;
 localparam [20:0] PAD_SIZE  = 21'h40000;
+localparam [20:0] WRD_OFF   = 21'h01000;
+localparam [20:0] WRD_SIZE  = 21'h00100;
 
 localparam [20:0] DIR_A  = WIN_OFF + DIR_OFF;      // absolute block starts, for the selects
 localparam [20:0] SEC_A  = WIN_OFF + SEC_OFF;
@@ -135,6 +148,7 @@ localparam [20:0] EVT_A  = WIN_OFF + EVT_OFF;
 localparam [20:0] OSD_A  = WIN_OFF + OSD_OFF;
 localparam [20:0] LANE_A = WIN_OFF + LANE_OFF;
 localparam [20:0] PAD_A  = WIN_OFF + PAD_OFF;
+localparam [20:0] WRD_A  = WIN_OFF + WRD_OFF;
 
 // The directory's header (bytes).
 localparam [15:0] HDR_LEN  = 16'h0040;
@@ -159,6 +173,9 @@ localparam [31:0] LANE_VER  = 32'h00010002;
 localparam  [7:0] LANE_LINE = 8'd3;                        // f2h_irq[10], GIC SPI 50
 localparam [20:0] LANE_CAUSE = LANE_OFF + 21'h00024;
 localparam [15:0] LANE_BITS = 16'h0007;                    // PLAYED, REPLY, DROP
+localparam [15:0] WRD_KIND  = 16'd6;
+localparam [31:0] WRD_VER   = 32'h00020000;
+localparam        WRD_EN    = WORDS_N > 0;
 
 localparam        SEC_AW    = 9;          // FIFO depth 512
 localparam  [7:0] SEC_RD    = 8'h01;      // a descriptor's flags: RD, BEGIN_S frames; WR, WACK_S with the bytes
@@ -237,7 +254,8 @@ wire  [4:0] e_sec   = {4'd0, has_pad};
 wire  [4:0] e_osd   = e_sec + {4'd0, has_sec};
 wire  [4:0] e_evt   = e_osd + (OSD_EN ? 5'd1 : 5'd0);
 wire  [4:0] e_lane  = e_evt + {4'd0, has_evt};
-wire  [4:0] count   = e_lane + (LANE_EN ? 5'd1 : 5'd0);
+wire  [4:0] e_wrd   = e_lane + (LANE_EN ? 5'd1 : 5'd0);
+wire  [4:0] count   = e_wrd + (WRD_EN ? 5'd1 : 5'd0);
 wire [31:0] present = (32'd1 << count) - 32'd1;         // bit i = entry i is listed
 
 // The host enable and the lines.
@@ -257,7 +275,8 @@ wire        r_evt  = has_evt && lw_raddr[20:12] == EVT_A[20:12];
 wire        r_osd  = OSD_EN && lw_raddr[20:13] == OSD_A[20:13];
 wire        r_lane = LANE_EN && lw_raddr[20:12] == LANE_A[20:12];
 wire        r_pad  = has_pad && lw_raddr[20:18] == PAD_A[20:18];
-wire        r_none = ~(r_dir | r_sec | r_evt | r_osd | r_lane | r_pad);
+wire        r_wrd  = WRD_EN && lw_raddr[20:8] == WRD_A[20:8];
+wire        r_none = ~(r_dir | r_sec | r_evt | r_osd | r_lane | r_pad | r_wrd);
 
 wire        w_dir  = lw_waddr[20:12] == DIR_A[20:12];
 wire        w_sec  = has_sec && lw_waddr[20:15] == SEC_A[20:15];
@@ -265,6 +284,7 @@ wire        w_evt  = has_evt && lw_waddr[20:12] == EVT_A[20:12];
 wire        w_osd  = OSD_EN && lw_waddr[20:13] == OSD_A[20:13];
 wire        w_lane = LANE_EN && lw_waddr[20:12] == LANE_A[20:12];
 wire        w_pad  = has_pad && lw_waddr[20:18] == PAD_A[20:18];
+wire        w_wrd  = WRD_EN && lw_waddr[20:8] == WRD_A[20:8];
 
 // The gate: ENABLE takes the raw store, every other store needs en_q, and a store to a block with an enable link
 // needs that link open as well.
@@ -290,7 +310,7 @@ wire [17:0] rpad  = lw_raddr[17:0];
 wire [17:2] wpad  = lw_waddr[17:2];
 
 wire        sec_bell, evt_irq, lane_irq;   // each block's CAUSE word is non-zero
-wire [31:0] sec_rdata, evt_rdata, osd_rdata, lane_rdata, pad_rdata;
+wire [31:0] sec_rdata, evt_rdata, osd_rdata, lane_rdata, pad_rdata, wrd_rdata;
 
 // A block's cause level, for the lines and PENDING: only a listed block's.
 wire        sec_lvl = has_sec & sec_bell;
@@ -442,6 +462,8 @@ always @(*) begin
 		dir_ent = ent(dew, EVT_KIND, EVT_VER, EVT_OFF, EVT_SIZE, EVT_OFF, EVT_LINE, EVT_BITS, evt_kw(dk));
 	if (LANE_EN && de == e_lane)
 		dir_ent = ent(dew, LANE_KIND, LANE_VER, LANE_OFF, LANE_SIZE, LANE_CAUSE, LANE_LINE, LANE_BITS, lane_kw(dk));
+	if (WRD_EN && de == e_wrd)              // no line, no cause, no kind words: the block's head is its table
+		dir_ent = ent(dew, WRD_KIND, WRD_VER, WRD_OFF, WRD_SIZE, 21'd0, 8'd0, 16'd0, 32'd0);
 
 	if (dw < 10'd16) case (dw[3:0])
 		4'd0:    dir_rdata = 32'h5244574C;                   // MAGIC "LWDR"
@@ -464,7 +486,7 @@ end
 // The read word: one AND-OR over the exclusive selects.
 assign lw_rdata = ({32{r_dir}}  & dir_rdata)  | ({32{r_sec}} & sec_rdata) | ({32{r_evt}} & evt_rdata) |
                   ({32{r_osd}}  & osd_rdata)  | ({32{r_lane}} & lane_rdata) | ({32{r_pad}} & pad_rdata) |
-                  ({32{r_none}} & 32'hDEADBEEF);
+                  ({32{r_wrd}}  & wrd_rdata)  | ({32{r_none}} & 32'hDEADBEEF);
 
 // HPS_BUS's to-core bits not driven by a block below: the PAD store [94:46], SECTOR's [131:95].
 wire [48:0] pad_q;
@@ -504,6 +526,38 @@ else begin : nopad
 	assign pad_rdata = 32'd0;
 	assign pad_q     = 49'd0;
 end
+endgenerate
+
+generate
+`ifdef MISTER_LW_WORDS
+if (WRD_EN) begin : wrd
+	if (WORDS_N > 15) begin : count
+		lw_words_more_than_15_roles guard();
+	end
+	lw_words #(.N(WRD_EN ? WORDS_N : 1)) words
+	(
+		.clk(clk),
+		.raddr(lw_raddr[7:0]), .rdata(wrd_rdata),
+		.waddr(lw_waddr[7:2]), .wsel(w_wrd), .write(wr), .wdata(lw_wdata), .be(lw_be),
+		.role(words_role), .clk_sys(clk_sys), .rd(words_rd),
+		.we(words_we), .wi(words_wi), .wd(words_wd)
+	);
+end
+else begin : nowrd
+	assign wrd_rdata = 32'd0;
+	assign words_we  = 1'b0;
+	assign words_wi  = 4'd0;
+	assign words_wd  = 32'd0;
+end
+`else
+// WORDS_N without the tier macro: lw_words.sv is empty, so the build stops here, naming the macro
+if (WRD_EN) begin : wrd
+	lw_words_needs_MISTER_LW_WORDS guard();
+end
+else begin : nowrd
+	assign wrd_rdata = 32'd0;
+end
+`endif
 endgenerate
 
 generate
