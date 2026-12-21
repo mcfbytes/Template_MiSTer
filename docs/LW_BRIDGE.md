@@ -795,6 +795,11 @@ host defines what each number means.
   in order. A store to a read role, a partial store, and a store outside the roles are ignored.
 - **The core's ports** (`emu_ports.vh`): `LW_WORDS_ROLE[32N-1:0]` the descriptors (constants), `LW_WORDS_RD[32N-1:0]`
   the read roles' values on `clk_sys`, and the store strobe above.
+- **The ring-1 fence** (with `MISTER_OCRAM_FIO`): the sweep's launch pulse (`words_tick`, one per role) goes to the
+  download player (`hps_ocram_rx`'s `w_tick`, its `WORDS_N`). A frame's last answer, so its C_IDX[1] store, waits
+  N + 1 launches after the select drops: every role is relaunched after the record's effect and the last one has
+  landed in its mirror, so a WORDS read after PLAYED sees the record's effect. At N = 8 this is about 30 `clk_sys`
+  cycles (1.1 µs at 28 MHz), once per record; N = 15 is about 2 µs.
 
 ## Hooking the SECTOR block
 

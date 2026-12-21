@@ -1650,6 +1650,7 @@ wire [32*`MISTER_LW_WORDS-1:0] lw_words_role, lw_words_rd;
 wire        lw_words_we;
 wire  [3:0] lw_words_wi;
 wire [31:0] lw_words_wd;
+wire        lw_words_tick;
 `else
 localparam integer LW_WORDS_N = 0;
 `endif
@@ -1756,7 +1757,8 @@ lw_sys_window #(
 	.words_rd(lw_words_rd),
 	.words_we(lw_words_we),
 	.words_wi(lw_words_wi),
-	.words_wd(lw_words_wd)
+	.words_wd(lw_words_wd),
+	.words_tick(lw_words_tick)
 `endif
 );
 
@@ -1930,7 +1932,11 @@ wire [1:0] ocram_osd_sel = {1'b0, io_osd_hdmi};
 `endif
 hps_ocram_rx #(.ROWS(OCRAM_OSD_ROWS), .OSD_EN(OCRAM_OSD_EN), .SEC_EN(OCRAM_SEC_EN), .FRAME(OCRAM_SEC_FRAME),
                .GAP(OCRAM_SEC_GAP), .FIO_EN(OCRAM_FIO_EN), .FIO_RING(OCRAM_FIO_RING), .FIO_GAP(OCRAM_FIO_GAP),
-               .MNT_EN(OCRAM_MNT_EN), .MFRAME(OCRAM_MNT_FRAME), .BLKSZ(OCRAM_BLKSZ), .FIO_SELS(OCRAM_FIO_SELS)) ocram_rx
+               .MNT_EN(OCRAM_MNT_EN), .MFRAME(OCRAM_MNT_FRAME), .BLKSZ(OCRAM_BLKSZ), .FIO_SELS(OCRAM_FIO_SELS)
+`ifdef MISTER_LW_WORDS
+               , .WORDS_N(`MISTER_LW_WORDS)
+`endif
+               ) ocram_rx
 (
 	.clk(clk_ddr),
 	.clk_sys(clk_sys),
@@ -2069,6 +2075,10 @@ hps_ocram_rx #(.ROWS(OCRAM_OSD_ROWS), .OSD_EN(OCRAM_OSD_EN), .SEC_EN(OCRAM_SEC_E
 	.l_sel(),
 	.l_strobe(),
 	.l_din()
+`endif
+`ifdef MISTER_LW_WORDS
+	,
+	.w_tick(lw_words_tick)                    // the WORDS sweep: C_IDX[1] waits a full one after a record
 `endif
 );
 `endif

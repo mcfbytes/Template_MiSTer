@@ -166,7 +166,8 @@ module lw_sys_window #(
 	input wire [32*WORDS_N-1:0] words_rd,
 	output wire        words_we,
 	output wire  [3:0] words_wi,
-	output wire [31:0] words_wd
+	output wire [31:0] words_wd,
+	output wire        words_tick    // one per role launched to its mirror: the download player's tail fence
 `endif
 );
 
@@ -612,14 +613,15 @@ if (WRD_EN) begin : wrd
 		.raddr(lw_raddr[7:0]), .rdata(wrd_rdata),
 		.waddr(lw_waddr[7:2]), .wsel(w_wrd), .write(wr), .wdata(lw_wdata), .be(lw_be),
 		.role(words_role), .clk_sys(clk_sys), .rd(words_rd),
-		.we(words_we), .wi(words_wi), .wd(words_wd)
+		.we(words_we), .wi(words_wi), .wd(words_wd), .tick(words_tick)
 	);
 end
 else begin : nowrd
-	assign wrd_rdata = 32'd0;
-	assign words_we  = 1'b0;
-	assign words_wi  = 4'd0;
-	assign words_wd  = 32'd0;
+	assign wrd_rdata  = 32'd0;
+	assign words_we   = 1'b0;
+	assign words_wi   = 4'd0;
+	assign words_wd   = 32'd0;
+	assign words_tick = 1'b0;
 end
 `else
 // WORDS_N without the tier macro: lw_words.sv is empty, so the build stops here, naming the macro

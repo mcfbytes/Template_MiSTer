@@ -74,6 +74,8 @@
 //    REPLY (p_post) and crosses the header once the record's header is written (p_start). The player samples
 //    l_dout at each link word's acknowledge and answers each ring word with its two replies, low half first (the
 //    high half 0 past an odd frame's end); the walker holds each answer in p_wd until the master takes it.
+//  * WORDS (MISTER_LW_WORDS, WORDS_N roles): a frame's last answer, so its tail store, waits WORDS_N + 1 sweep
+//    ticks after the select drops, so a WORDS read after C_IDX[1] sees every mirror the record changed.
 //  * The player (hps_ocram_fplay, clk_sys) is the LW lane player's: a frame starts with both link selects low for
 //    two cycles, the link not busy and the enable up; each strobe is followed by GAP consecutive cycles with
 //    l_wait low; the select drops between frames. A frame the session's end cuts ends short at the next word it
@@ -117,7 +119,7 @@ module hps_ocram_rx #(parameter ROWS = 16, parameter OSD_EN = 1, parameter SEC_E
                       parameter [31:0] FRAME = 32'd128, parameter [31:0] GAP = 32'd2,
                       parameter FIO_EN = 0, parameter [31:0] FIO_RING = 32'd10, parameter [31:0] FIO_GAP = 32'd4,
                       parameter [1:0] MNT_EN = 2'd0, parameter [31:0] MFRAME = 32'd128, parameter [2:0] BLKSZ = 3'd2,
-                      parameter [3:0] FIO_SELS = 4'b0010)
+                      parameter [3:0] FIO_SELS = 4'b0010, parameter integer WORDS_N = 0)
 (
 	input  wire        clk,          // clk_100m: the walker
 	input  wire        clk_sys,      // the core clock: the sinks
@@ -229,6 +231,11 @@ module hps_ocram_rx #(parameter ROWS = 16, parameter OSD_EN = 1, parameter SEC_E
 	output wire  [3:0] l_sel,
 	output wire        l_strobe,
 	output wire [15:0] l_din
+`ifdef MISTER_LW_WORDS
+	,
+	// the WORDS block's sweep (lw_words.sv), clk_sys: one pulse per role launched to its mirror
+	input  wire        w_tick
+`endif
 );
 
 // The pieces, by clock: the walker and its parts on clk (ocram_ring_rd: the ring table, the binds, the mount WRITE),
@@ -347,9 +354,14 @@ endgenerate
 `ifdef MISTER_OCRAM_FIO
 generate
 if (FIO_EN != 0) begin : fio
-	hps_ocram_fplay #(.GAP(FIO_GAP[2:0])) player
+	hps_ocram_fplay #(.GAP(FIO_GAP[2:0]), .WN(WORDS_N)) player
 	(
 		.clk_sys(clk_sys), .hen_s(hen_s),
+`ifdef MISTER_LW_WORDS
+		.w_tick(w_tick),
+`else
+		.w_tick(1'b0),
+`endif
 		.w_v(f_v), .w_head(f_head), .w_d(w_d),
 		.a_go(p_go), .a_d(p_dat), .rest(p_rest), .l_dout(l_dout),
 		.l_busy(l_busy), .l_wait(l_wait),
@@ -660,9 +672,13 @@ endmodule
 //============================================================================
 
 /* verilator lint_off DECLFILENAME */   // the player shares hps_ocram_rx's file, as the feeder does
-module hps_ocram_fplay #(parameter [2:0] GAP = 3'd4)   // 4..7
+module hps_ocram_fplay #(parameter [2:0] GAP = 3'd4,   // 4..7
+                        parameter integer WN = 0)        // WORDS roles: the tail waits WN + 1 sweep ticks, 0 none
 (
 	input  wire        clk_sys,
+	/* verilator lint_off UNUSEDSIGNAL */   // without WORDS no fence is kept
+	input  wire        w_tick,       // the WORDS sweep: a role launched to its mirror, the one before it landed
+	/* verilator lint_on UNUSEDSIGNAL */
 	input  wire        hen_s,        // the session's enable level
 	input  wire        w_v,          // one cycle: an entry is in w_d
 	input  wire        w_head,       // it is an LFRAME header
@@ -689,6 +705,9 @@ reg   [1:0] fsel  = 2'd0;
 reg  [14:0] n     = 15'd0;             // the frame's link words still to strobe, the one in hand included
 reg         have  = 1'b0;              // a ring word is in w_d
 reg         half  = 1'b0;              // the link word in hand is the ring word's high half
+reg         fw    = 1'b0;              // the frame's last word awaits the WORDS fence
+reg   [4:0] fc    = 5'd0;              // sweep ticks since the select dropped
+localparam [4:0] FWN = WN + 1;
 
 wire        wpres = have || (w_v && !w_head);
 wire        s_idle, s_beg, s_stb, s_ack, s_rel;
@@ -706,7 +725,7 @@ lw_link_seq #(.GAP(GAP)) seq
 /* verilator lint_on PINCONNECTEMPTY */
 
 assign din  = half ? w_d[31:16] : w_d[15:0];
-assign rest = s_idle && !own && !hold && !strobe && sel == 4'd0 && !fpend && !have && !a_go;
+assign rest = s_idle && !own && !hold && !strobe && sel == 4'd0 && !fpend && !have && !a_go && !fw;
 
 always @(posedge clk_sys) begin
 	a_go  <= 1'b0;
@@ -747,7 +766,16 @@ always @(posedge clk_sys) begin
 	end
 	if (s_rel) begin
 		half <= 1'b0;
-		if (have) begin have <= 1'b0; a_go <= 1'b1; end
+		if (have) begin
+			have <= 1'b0;
+			// with WORDS, C_IDX[1] waits for every role relaunched after the select's drop and landed
+			if (WN == 0) a_go <= 1'b1;
+			else begin fw <= 1'b1; fc <= 5'd0; end
+		end
+	end
+	if (fw) begin
+		if (fc == FWN) begin fw <= 1'b0; a_go <= 1'b1; end
+		else if (w_tick) fc <= fc + 5'd1;
 	end
 end
 

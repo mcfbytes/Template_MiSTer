@@ -543,7 +543,9 @@ walker serves it in every session.
   cycles apart, holds the next strobe while `ioctl_wait` (or the link's own wait) is up, and drops the select
   between frames. A core must raise `ioctl_wait` within GAP - 3 cycles of an `ioctl_wr` to stop the next one. The
   last ring word is answered only once the select has dropped, so C_IDX[1] reaching a frame's end means the frame
-  has played. The session's enable falling ends a frame short: the select drops and the rest of the record is
+  has played. With `MISTER_LW_WORDS` that answer also waits N + 1 launches of the WORDS sweep after the drop, so a
+  WORDS read after C_IDX[1] sees the record's effect (docs/LW_BRIDGE.md, "WORDS block"). The session's enable
+  falling ends a frame short: the select drops and the rest of the record is
   discarded by the walker. The word in flight still waits for its acknowledge, which `ioctl_wait` withholds with no
   timeout (as it stalls a stock SPI host), so a core that holds `ioctl_wait` high keeps the player, and the next
   hello's echo, waiting until it drops it or is reset or reloaded (docs/LW_BRIDGE.md, "Playing").
