@@ -35,7 +35,11 @@ module hps_ocram_rx #(parameter ROWS = 16, parameter OSD_EN = 1, parameter SEC_E
                       parameter [31:0] FRAME = 32'd128, parameter [31:0] GAP = 32'd2,
                       parameter FIO_EN = 0, parameter [31:0] FIO_RING = 32'd10, parameter [31:0] FIO_GAP = 32'd4,
                       parameter [1:0] MNT_EN = 2'd0, parameter [31:0] MFRAME = 32'd128, parameter [2:0] BLKSZ = 3'd2,
-                      parameter [3:0] FIO_SELS = 4'b0010)
+                      parameter [3:0] FIO_SELS = 4'b0010
+`ifdef MISTER_LW_WORDS
+                      , parameter integer WORDS_N = 0
+`endif
+                      )
 (
 	input  wire        clk,          // clk_100m: the walker
 	input  wire        clk_sys,      // the core clock: the sinks
@@ -147,6 +151,11 @@ module hps_ocram_rx #(parameter ROWS = 16, parameter OSD_EN = 1, parameter SEC_E
 	output wire  [3:0] l_sel,
 	output wire        l_strobe,
 	output wire [15:0] l_din
+`ifdef MISTER_LW_WORDS
+	,
+	// the WORDS block's sweep (lw_words.sv), clk_sys: one pulse per role launched to its mirror
+	input  wire        w_tick
+`endif
 );
 
 // The pieces, by clock: the walker and its parts on clk (ocram_ring_rd: the ring table, the binds, the mount
@@ -259,9 +268,16 @@ endgenerate
 `ifdef MISTER_OCRAM_FIO
 generate
 if (FIO_EN != 0) begin : fio
+`ifdef MISTER_LW_WORDS
+	hps_ocram_fplay #(.GAP(FIO_GAP[2:0]), .WN(WORDS_N)) player
+`else
 	hps_ocram_fplay #(.GAP(FIO_GAP[2:0])) player
+`endif
 	(
 		.clk_sys(clk_sys), .hen_s(hen_s),
+`ifdef MISTER_LW_WORDS
+		.w_tick(w_tick),
+`endif
 		.w_v(f_v), .w_head(f_head), .w_d(w_d),
 		.a_go(p_go), .a_d(p_dat), .rest(p_rest), .l_dout(l_dout),
 		.l_busy(l_busy), .l_wait(l_wait),
@@ -551,9 +567,19 @@ endmodule
 // of two link words, low half first) held in w_d until it is answered.
 
 /* verilator lint_off DECLFILENAME */   // the player shares hps_ocram_rx's file, as the feeder does
+`ifdef MISTER_LW_WORDS
+module hps_ocram_fplay #(parameter [2:0] GAP = 3'd4,   // 4..7
+                        parameter integer WN = 0)        // WORDS roles: the tail waits WN + 1 sweep ticks, 0 none
+`else
 module hps_ocram_fplay #(parameter [2:0] GAP = 3'd4)   // 4..7
+`endif
 (
 	input  wire        clk_sys,
+`ifdef MISTER_LW_WORDS
+	/* verilator lint_off UNUSEDSIGNAL */   // at WN 0 no fence is kept
+	input  wire        w_tick,       // the WORDS sweep: a role launched to its mirror, the one before it landed
+	/* verilator lint_on UNUSEDSIGNAL */
+`endif
 	input  wire        hen_s,        // the session's enable level
 	input  wire        w_v,          // one cycle: an entry is in w_d
 	input  wire        w_head,       // it is an LFRAME header
@@ -580,6 +606,11 @@ reg   [1:0] fsel  = 2'd0;
 reg  [14:0] n     = 15'd0;             // the frame's link words still to strobe, the one in hand included
 reg         have  = 1'b0;              // a ring word is in w_d
 reg         half  = 1'b0;              // the link word in hand is the ring word's high half
+`ifdef MISTER_LW_WORDS
+reg         fw    = 1'b0;              // the frame's last word awaits the WORDS fence
+reg   [4:0] fc    = 5'd0;              // sweep ticks since the select dropped
+localparam [4:0] FWN = WN + 1;
+`endif
 
 wire        wpres = have || (w_v && !w_head);
 wire        s_idle, s_beg, s_stb, s_ack, s_rel;
@@ -597,7 +628,11 @@ lw_link_seq #(.GAP(GAP)) seq
 /* verilator lint_on PINCONNECTEMPTY */
 
 assign din  = half ? w_d[31:16] : w_d[15:0];
+`ifdef MISTER_LW_WORDS
+assign rest = s_idle && !own && !hold && !strobe && sel == 4'd0 && !fpend && !have && !a_go && !fw;
+`else
 assign rest = s_idle && !own && !hold && !strobe && sel == 4'd0 && !fpend && !have && !a_go;
+`endif
 
 always @(posedge clk_sys) begin
 	a_go  <= 1'b0;
@@ -638,8 +673,23 @@ always @(posedge clk_sys) begin
 	end
 	if (s_rel) begin
 		half <= 1'b0;
+`ifdef MISTER_LW_WORDS
+		if (have) begin
+			have <= 1'b0;
+			// with WORDS, C_IDX[1] waits for every role relaunched after the select's drop and landed
+			if (WN == 0) a_go <= 1'b1;
+			else begin fw <= 1'b1; fc <= 5'd0; end
+		end
+`else
 		if (have) begin have <= 1'b0; a_go <= 1'b1; end
+`endif
 	end
+`ifdef MISTER_LW_WORDS
+	if (fw) begin
+		if (fc == FWN) begin fw <= 1'b0; a_go <= 1'b1; end
+		else if (w_tick) fc <= fc + 5'd1;
+	end
+`endif
 end
 
 endmodule

@@ -39,7 +39,8 @@ module lw_words #(parameter integer N = 1)
 	input wire [32*N-1:0] rd,         // clk_sys: the read roles' values
 	output wire         we,           // clk_sys: a write role's store
 	output wire   [3:0] wi,
-	output wire  [31:0] wd
+	output wire  [31:0] wd,
+	output wire         tick          // clk_sys: a role's value launched to its mirror, so the last launch has landed
 );
 
 // the descriptor's direction bit, by role
@@ -115,6 +116,7 @@ assign wd = w_q[31:0];
 reg   [3:0] sp = 0;
 wire        r_busy;
 wire        r_go = !r_busy;
+assign tick = r_go;
 always @(posedge clk_sys) if (r_go) sp <= (sp == N - 1) ? 4'd0 : sp + 4'd1;
 wire [35:0] r_q;
 wire        r_v;
