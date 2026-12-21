@@ -99,9 +99,12 @@ module lw_sys_window #(
 	parameter        SEC_EXT   = 0,
 	// The OCRAM mount slots (sys_top.v sets it with MISTER_OCRAM_MOUNT0_SLOT, _MOUNT1_SLOT; beside SEC_EXT): bit
 	// i = 1, save slot i's to-core bits of HPS_BUS take the xmnt_* inputs. Its save-slot entry is not listed.
-	parameter  [1:0] MNT_EXT   = 2'd0,
+	parameter  [1:0] MNT_EXT   = 2'd0
+`ifdef MISTER_LW_WORDS
+	,
 	// WORDS block (sys_top.v sets it from MISTER_LW_WORDS): the core's role count, 0 = no block
 	parameter integer WORDS_N  = 0
+`endif
 )
 (
 	input wire         clk,          // clk_100m
@@ -186,8 +189,10 @@ localparam [20:0] LANE_OFF  = 21'h06000;
 localparam [20:0] LANE_SIZE = 21'h01000;
 localparam [20:0] PAD_OFF   = 21'h40000;
 localparam [20:0] PAD_SIZE  = 21'h40000;
+`ifdef MISTER_LW_WORDS
 localparam [20:0] WRD_OFF   = 21'h01000;
 localparam [20:0] WRD_SIZE  = 21'h00100;
+`endif
 
 localparam [20:0] DIR_A  = WIN_OFF + DIR_OFF;      // absolute block starts, for the selects
 localparam [20:0] SEC_A  = WIN_OFF + SEC_OFF;
@@ -195,7 +200,9 @@ localparam [20:0] EVT_A  = WIN_OFF + EVT_OFF;
 localparam [20:0] OSD_A  = WIN_OFF + OSD_OFF;
 localparam [20:0] LANE_A = WIN_OFF + LANE_OFF;
 localparam [20:0] PAD_A  = WIN_OFF + PAD_OFF;
+`ifdef MISTER_LW_WORDS
 localparam [20:0] WRD_A  = WIN_OFF + WRD_OFF;
+`endif
 
 // The directory's header (bytes).
 localparam [15:0] HDR_LEN  = 16'h0040;
@@ -220,9 +227,11 @@ localparam [31:0] LANE_VER  = 32'h00010002;
 localparam  [7:0] LANE_LINE = 8'd3;                        // f2h_irq[10], GIC SPI 50
 localparam [20:0] LANE_CAUSE = LANE_OFF + 21'h00024;
 localparam [15:0] LANE_BITS = 16'h0007;                    // PLAYED, REPLY, DROP
+`ifdef MISTER_LW_WORDS
 localparam [15:0] WRD_KIND  = 16'd6;
 localparam [31:0] WRD_VER   = 32'h00020000;
 localparam        WRD_EN    = WORDS_N > 0;
+`endif
 
 localparam        SEC_AW    = 9;          // FIFO depth 512
 localparam  [7:0] SEC_RD    = 8'h01;      // a descriptor's flags: RD, BEGIN_S frames; WR, WACK_S with the bytes
@@ -268,13 +277,15 @@ localparam [31:0] PAD_K9_P  = 32'd0;
 `endif
 `ifdef MISTER_LW_KBM_CODES
 localparam [31:0] PAD_K9_C  = PAD_K9_P | ((`MISTER_LW_KBM_CODES & 32'd3) << 1);
-`else
-localparam [31:0] PAD_K9_C  = PAD_K9_P;
-`endif
 `ifdef MISTER_DISABLE_SPI_KBM
 localparam [31:0] PAD_K9    = PAD_K9_C | 32'd8;
 `else
 localparam [31:0] PAD_K9    = PAD_K9_C;
+`endif
+`elsif MISTER_DISABLE_SPI_KBM
+localparam [31:0] PAD_K9    = PAD_K9_P | 32'd8;
+`else
+localparam [31:0] PAD_K9    = PAD_K9_P;
 `endif
 localparam [255:0] PAD_OPS = (256'd1 << 8'h02) | (256'd1 << 8'h03) |
                              (256'd1 << 8'h10) | (256'd1 << 8'h11) |
@@ -309,8 +320,12 @@ wire  [4:0] e_sec   = {4'd0, has_pad};
 wire  [4:0] e_osd   = e_sec + {4'd0, has_sec};
 wire  [4:0] e_evt   = e_osd + (OSD_EN ? 5'd1 : 5'd0);
 wire  [4:0] e_lane  = e_evt + {4'd0, has_evt};
+`ifdef MISTER_LW_WORDS
 wire  [4:0] e_wrd   = e_lane + (LANE_EN ? 5'd1 : 5'd0);
 wire  [4:0] count   = e_wrd + (WRD_EN ? 5'd1 : 5'd0);
+`else
+wire  [4:0] count   = e_lane + (LANE_EN ? 5'd1 : 5'd0);
+`endif
 wire [31:0] present = (32'd1 << count) - 32'd1;         // bit i = entry i is listed
 
 // The host enable and the lines.
@@ -334,8 +349,12 @@ wire        r_evt  = has_evt && lw_raddr[20:12] == EVT_A[20:12];
 wire        r_osd  = OSD_EN && lw_raddr[20:13] == OSD_A[20:13];
 wire        r_lane = LANE_EN && lw_raddr[20:12] == LANE_A[20:12];
 wire        r_pad  = has_pad && lw_raddr[20:18] == PAD_A[20:18];
+`ifdef MISTER_LW_WORDS
 wire        r_wrd  = WRD_EN && lw_raddr[20:8] == WRD_A[20:8];
 wire        r_none = ~(r_dir | r_sec | r_evt | r_osd | r_lane | r_pad | r_wrd);
+`else
+wire        r_none = ~(r_dir | r_sec | r_evt | r_osd | r_lane | r_pad);
+`endif
 
 wire        w_dir  = lw_waddr[20:12] == DIR_A[20:12];
 wire        w_sec  = has_sec && lw_waddr[20:15] == SEC_A[20:15];
@@ -343,7 +362,9 @@ wire        w_evt  = has_evt && lw_waddr[20:12] == EVT_A[20:12];
 wire        w_osd  = OSD_EN && lw_waddr[20:13] == OSD_A[20:13];
 wire        w_lane = LANE_EN && lw_waddr[20:12] == LANE_A[20:12];
 wire        w_pad  = has_pad && lw_waddr[20:18] == PAD_A[20:18];
+`ifdef MISTER_LW_WORDS
 wire        w_wrd  = WRD_EN && lw_waddr[20:8] == WRD_A[20:8];
+`endif
 
 // The gate: ENABLE takes the raw store, every other store needs en_q, and a store to a block with an enable link
 // needs that link open as well.
@@ -369,7 +390,10 @@ wire [17:0] rpad  = lw_raddr[17:0];
 wire [17:2] wpad  = lw_waddr[17:2];
 
 wire        sec_bell, evt_irq, lane_irq;   // each block's CAUSE word is non-zero
-wire [31:0] sec_rdata, evt_rdata, osd_rdata, lane_rdata, pad_rdata, wrd_rdata;
+wire [31:0] sec_rdata, evt_rdata, osd_rdata, lane_rdata, pad_rdata;
+`ifdef MISTER_LW_WORDS
+wire [31:0] wrd_rdata;
+`endif
 
 // A block's cause level, for the lines and PENDING: only a listed block's.
 wire        sec_lvl = has_sec & sec_bell;
@@ -521,8 +545,10 @@ always @(*) begin
 		dir_ent = ent(dew, EVT_KIND, EVT_VER, EVT_OFF, EVT_SIZE, EVT_OFF, EVT_LINE, EVT_BITS, evt_kw(dk));
 	if (LANE_EN && de == e_lane)
 		dir_ent = ent(dew, LANE_KIND, LANE_VER, LANE_OFF, LANE_SIZE, LANE_CAUSE, LANE_LINE, LANE_BITS, lane_kw(dk));
+`ifdef MISTER_LW_WORDS
 	if (WRD_EN && de == e_wrd)              // no line, no cause, no kind words: the block's head is its table
 		dir_ent = ent(dew, WRD_KIND, WRD_VER, WRD_OFF, WRD_SIZE, 21'd0, 8'd0, 16'd0, 32'd0);
+`endif
 
 	if (dw < 10'd16) case (dw[3:0])
 		4'd0:    dir_rdata = 32'h5244574C;                   // MAGIC "LWDR"
@@ -548,7 +574,11 @@ end
 // The read word: one AND-OR over the exclusive selects.
 assign lw_rdata = ({32{r_dir}}  & dir_rdata)  | ({32{r_sec}} & sec_rdata) | ({32{r_evt}} & evt_rdata) |
                   ({32{r_osd}}  & osd_rdata)  | ({32{r_lane}} & lane_rdata) | ({32{r_pad}} & pad_rdata) |
+`ifdef MISTER_LW_WORDS
                   ({32{r_wrd}}  & wrd_rdata)  | ({32{r_none}} & 32'hDEADBEEF);
+`else
+                  ({32{r_none}} & 32'hDEADBEEF);
+`endif
 
 `ifdef MISTER_LW_DIAG
 always @(posedge clk) begin
@@ -601,8 +631,8 @@ else begin : nopad
 end
 endgenerate
 
-generate
 `ifdef MISTER_LW_WORDS
+generate
 if (WRD_EN) begin : wrd
 	if (WORDS_N > 15) begin : count
 		lw_words_more_than_15_roles guard();
@@ -623,16 +653,8 @@ else begin : nowrd
 	assign words_wd   = 32'd0;
 	assign words_tick = 1'b0;
 end
-`else
-// WORDS_N without the tier macro: lw_words.sv is empty, so the build stops here, naming the macro
-if (WRD_EN) begin : wrd
-	lw_words_needs_MISTER_LW_WORDS guard();
-end
-else begin : nowrd
-	assign wrd_rdata = 32'd0;
-end
-`endif
 endgenerate
+`endif
 
 generate
 `ifdef MISTER_LW_EVT

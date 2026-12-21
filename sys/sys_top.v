@@ -2574,13 +2574,10 @@ hps_lw_bridge hps_lw_bridge
 
 // The WORDS block (MISTER_LW_WORDS = the core's role count): its role table and words, to and from emu.
 `ifdef MISTER_LW_WORDS
-localparam integer LW_WORDS_N = `MISTER_LW_WORDS;
 wire [32*`MISTER_LW_WORDS-1:0] lw_words_role, lw_words_rd;
 wire        lw_words_we;
 wire  [3:0] lw_words_wi;
 wire [31:0] lw_words_wd;
-`else
-localparam integer LW_WORDS_N = 0;
 `endif
 
 lw_sys_window #(
@@ -2592,8 +2589,10 @@ lw_sys_window #(
 	.SAVE1_FRAME(LW_SAVE1_FRAME), .SAVE1_LBA_BITS(LW_SAVE1_LBAB),
 	.LANE_EN(LW_LANE_EN),
 	.SEC_EXT(LW_SEC_EXT),
-	.MNT_EXT(LW_MNT_EXT),
-	.WORDS_N(LW_WORDS_N)
+	.MNT_EXT(LW_MNT_EXT)
+`ifdef MISTER_LW_WORDS
+	, .WORDS_N(`MISTER_LW_WORDS)
+`endif
 ) lw_sys_window
 (
 	.clk(clk_100m),
