@@ -165,6 +165,7 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
 An LFRAME with `sel` 0 is one UIO transaction, with `sel` 2 or 3 one transaction on that OSD select. The player is the download tier's, unchanged: it plays only between link transactions, into the link's own decoders through `lw_link`, so each frame's end runs the stock steps (the RTC and timestamp toggles, the mount strobe's fall, an OSD control word's enable).
 
 - **One select a frame.** The link's OSD transaction raises both OSD selects together; on ring 1 it is two frames, `sel` 2 then `sel` 3, each only if the mask serves it.
+- **A core's own mask.** `MISTER_OCRAM_FIO_SELS` (a 4-bit value, `{osd_vga, osd_hdmi, fpga, uio}`) replaces the mask in C_K[9] and the walker, for a core whose FPGA select is not `hps_io`'s: Minimig sets 13 (selects 0, 2 and 3), so a select-1 record is skipped, never played into its floppy decoder. It needs `MISTER_OCRAM_UIO` (`ocram_fio_sels_needs_MISTER_OCRAM_UIO`); without it the mask is as above.
 
 ## What a host must not assume
 
