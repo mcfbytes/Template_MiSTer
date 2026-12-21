@@ -98,13 +98,25 @@ assign midi_rx  = ~mt32_available ? USER_IN[0] : crossed ? USER_IN[6] : USER_IN[
 // i2s receiver
 //
 
+`ifdef MISTER_DE25
+// MISTER_DE25: power-up values at module scope (Quartus Prime Pro re-applies a block's every clock, Warning 16754)
+reg [15:0] i2s_buf = 0;
+reg  [4:0] i2s_cnt = 0;
+reg        i2s_clk = 0;
+reg        i2s_next = 0;
+`endif
 always @(posedge CLK_AUDIO) begin : i2s_proc
+`ifndef MISTER_DE25
 	reg [15:0] i2s_buf = 0;
 	reg  [4:0] i2s_cnt = 0;
 	reg        clk_sr;
 	reg        i2s_clk = 0;
 	reg        old_clk, old_ws;
 	reg        i2s_next = 0;
+`else
+	reg        clk_sr;
+	reg        old_clk, old_ws;
+`endif
 
 	// Debounce clock
 	clk_sr <= i2s_bclk;
@@ -153,13 +165,19 @@ reg        reset_r  = 0;
 wire [7:0] mode_req = reset_r ? 8'hA0 : mt32_mode_req ? 8'hA2 : 8'hA1;
 wire [7:0] rom_req  = {6'd0, mt32_rom_req};
 
+`ifdef MISTER_DE25
+reg  [3:0] cnt = 0;
+reg [10:0] bcnt = 0;
+`endif
 always @(posedge CLK_AUDIO) begin : i2c_slave
 	reg        sda_sr, scl_sr;
 	reg        old_sda, old_scl;
 	reg        sda, scl;
 	reg  [7:0] tmp;
+`ifndef MISTER_DE25
 	reg  [3:0] cnt = 0;
 	reg [10:0] bcnt = 0;
+`endif
 	reg        ack;
 	reg        i2c_rw;
 	reg        disp, dispdata;

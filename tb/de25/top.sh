@@ -22,7 +22,7 @@
 #         the golden one byte for byte (the revision before the ADV7513 words) and edge for edge (tb/de25/hdmi.sh's
 #         --golden; owed after the I2C timing change), then HDMI_CTL and
 #         HDMI_ST: sweeps, requests during a walk, re-plug, INT glitch and stuck, periodic readback, a NACKing chip
-#   e     tb/de25/same16754.sh: osd.v and audio_out.sv, with MISTER_DE25 and without, give the same outputs on every
+#   e     tb/de25/same16754.sh: osd.v, audio_out.sv and mt32pi.sv, with MISTER_DE25 and without, give the same outputs on every
 #         clock (Warning 16754's sites moved out of their always blocks); Icarus's own warning for the construct is
 #         absent from the DE25 build's text
 #   lint  verilator --lint-only -Wall over the same design, without and with the video macro, with o100's OCRAM

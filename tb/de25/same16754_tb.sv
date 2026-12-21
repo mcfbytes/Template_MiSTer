@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// tb/de25/same16754.sh's bench: sys/osd.v (DUT_OSD) or sys/audio_out.sv (DUT_AUD) driven by a fixed pseudo-random
+// tb/de25/same16754.sh's bench: sys/osd.v (DUT_OSD), sys/audio_out.sv (DUT_AUD) or sys/mt32pi.sv (DUT_MT32) driven by a fixed pseudo-random
 // stimulus; every output on every clock is folded into a 64-bit FNV-1a hash, written to +trace=<file> every 2^16
 // clocks and at the end. The script builds the bench twice,
 // with MISTER_DE25 and without, and compares the two traces: the DE25 declarations of the Warning 16754 registers
@@ -128,6 +128,90 @@ initial begin
 	$display("same16754_tb audio: %0d clocks, a_en2 rose at clock %0d, %0d I2S data ones after it, hash %h", cyc, en_at, ndata, h);
 	if (ndata == 0) $display("FAIL same16754_tb audio: the output never enabled (the trace proves nothing)");
 	if (nx != 0) $display("FAIL same16754_tb audio: %0d clocks with an X output after the reset", nx);
+	$fclose(fd);
+	$finish;
+end
+`endif
+
+`ifdef DUT_MT32
+// clk_audio 24.576 MHz; the Pi's I2S on the straight cable (BCLK USER_IN[6], WS [5], data [2]) and its I2C master
+// (SDA [0], SCL [3]) at the slave's 8-clock sample: a mode write, a mode read and a display write
+reg clk = 0, vclk = 0;
+always #20.345 clk = ~clk;
+always #6.734 vclk = ~vclk;
+reg        reset = 1, sda = 1, scl = 1, bclk = 0, ws = 0, sd = 0, ce = 0, vs = 0, de = 0;
+reg        mode_req = 0;
+reg  [1:0] rom_req = 0;
+reg  [7:0] sf_req = 0;
+wire [6:0] uo;
+wire       mrx, avail, nmode, lcd_en, lcd_pix, lcd_upd;
+wire [15:0] il, ir;
+wire [7:0] mode, rom, sf;
+mt32pi dut(.CLK_AUDIO(clk), .CLK_VIDEO(vclk), .CE_PIXEL(ce), .VGA_VS(vs), .VGA_DE(de),
+	.USER_IN({bclk, ws, 1'b0, scl, sd, 1'b0, sda & uo[0]}), .USER_OUT(uo), .reset(reset), .midi_tx(1'b1),
+	.midi_rx(mrx), .mt32_i2s_r(ir), .mt32_i2s_l(il), .mt32_available(avail), .mt32_mode_req(mode_req),
+	.mt32_rom_req(rom_req), .mt32_sf_req(sf_req), .mt32_mode(mode), .mt32_rom(rom), .mt32_sf(sf),
+	.mt32_newmode(nmode), .mt32_lcd_en(lcd_en), .mt32_lcd_pix(lcd_pix), .mt32_lcd_update(lcd_upd));
+integer nw = 0;
+reg [15:0] last_l = 0;
+always @(posedge clk) begin   // the video outputs as sampled here, so one fold order in both builds
+	fold({15'd0, lcd_en, lcd_pix, uo, mrx, avail, nmode, lcd_upd, il, ir, mode, rom, sf});
+	if (il !== last_l) begin nw = nw + 1; last_l = il; end
+end
+integer vx = 0;
+always @(posedge vclk) begin   // a small picture for the LCD overlay's counters: 200-pixel lines, 160 of DE
+	ce <= ~ce;
+	if (ce) vx <= (vx == 200 * 130 - 1) ? 0 : vx + 1;
+	de <= (vx % 200) < 160;
+	vs <= vx >= 200 * 125;
+end
+// I2S: a 16-bit word per WS half, 32 BCLKs a frame, BCLK at clk_audio / 16
+always begin : i2s
+	integer b; reg [15:0] w;
+	w = $random(seed);
+	for (b = 15; b >= 0; b = b - 1) begin
+		sd <= w[b];
+		repeat (8) @(posedge clk); bclk <= 1;
+		repeat (8) @(posedge clk); bclk <= 0;
+		if (b == 1) ws <= ~ws;
+	end
+end
+task automatic q; repeat (80) @(posedge clk); endtask
+task automatic bit_out(input v); begin sda <= v; q; scl <= 1; q; q; scl <= 0; q; end endtask
+task automatic byte_out(input [7:0] v); integer i; begin
+	for (i = 7; i >= 0; i = i - 1) bit_out(v[i]);
+	bit_out(1'b1);                          // the slave's ack slot, SDA released
+end endtask
+task automatic byte_in; integer i; begin for (i = 0; i < 9; i = i + 1) bit_out(1'b1); end endtask
+task automatic start; begin sda <= 1; scl <= 1; q; sda <= 0; q; scl <= 0; q; end endtask
+task automatic stop; begin sda <= 0; q; scl <= 1; q; sda <= 1; q; q; end endtask
+initial begin : drive
+	integer k;
+	for (k = 0; k < 1024; k = k + 1) dut.lcd_data[k] = 8'd0;   // the device's power-up 0, as tb/de25/top.sh
+	{dut.mt32_mode, dut.mt32_rom, dut.mt32_sf, dut.mt32_newmode, dut.mt32_lcd_update} = 26'd0;
+	{dut.mt32_lcd_en, dut.mt32_lcd_pix} = 2'd0;
+	repeat (40) @(posedge clk);
+	reset <= 0;
+	xarm = 1'b1;
+	repeat (20000) @(posedge clk);
+	start; byte_out({7'h45, 1'b0}); byte_out(8'h5A); byte_out(8'h02); byte_out(8'h13); stop;
+	mode_req <= 1; rom_req <= 2'd3; sf_req <= 8'hC4;
+	start; byte_out({7'h45, 1'b1}); byte_in; byte_in; byte_in; stop;
+	start; byte_out({7'h3c, 1'b0}); byte_out(8'h40);
+	for (k = 0; k < 40; k = k + 1) byte_out($random(seed));
+	stop;
+	start; byte_out({7'h22, 1'b0}); stop;   // another address: no ack
+	repeat (200000) @(posedge clk);
+	reset <= 1;
+	repeat (100) @(posedge clk);
+	reset <= 0;
+	repeat (100000) @(posedge clk);
+	$fdisplay(fd, "%0d %h end", cyc, h);
+	$display("same16754_tb mt32: %0d clocks, %0d I2S left words, mode %h rom %h sf %h, available %b, hash %h", cyc, nw,
+		mode, rom, sf, avail, h);
+	if (nw < 8 || mode !== 8'h5A || rom !== 8'h02 || sf !== 8'h13)
+		$display("FAIL same16754_tb mt32: the I2S words or the mode write did not land (the trace proves nothing)");
+	if (nx != 0) $display("FAIL same16754_tb mt32: %0d clocks with an X output after the reset", nx);
 	$fclose(fd);
 	$finish;
 end

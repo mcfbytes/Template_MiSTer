@@ -292,8 +292,8 @@ DE25_TB_IMAGE=<an image with Icarus >= 12> tb/de25/de10_same.sh                #
 (a bench rate; images are 50 MHz only), with the shell's registers starting unknown (X) and with their initial
 values, with and without the video path and the OCRAM mailbox, lint-only arms for the macro sets no run builds, and
 with fault injection (`tb/de25/top.sh F`, which judges a mutant only after its baseline run is green). The video
-arms need GHDL 4 or later on the host. Smaller benches: `hdmi.sh` (the ADV7513 set-up), `same16754.sh` (`osd.v` and
-`audio_out.sv` behave the same with and without the DE25 edits), `run.sh` (the LW firewall), `run_ddr.sh`
+arms need GHDL 4 or later on the host. Smaller benches: `hdmi.sh` (the ADV7513 set-up), `same16754.sh` (`osd.v`,
+`audio_out.sv` and `mt32pi.sv` behave the same with and without the DE25 edits), `run.sh` (the LW firewall), `run_ddr.sh`
 (`ddr_axi4`), `ascal_ddr.sh` (the real `ascal` on `ddr_axi4`), `f2h_ocram.sh`, `lp4b.sh` (the fabric-side LPDDR4's
 shell path and the `DDRAM`/`DDRAM2` splitter), `pclk.sh` and `si5332.sh` (route A's pixel clock and the Si5332),
 `parity.sh` (the two tops' command decode against `parity.allow`), `static.sh` (pins, connections, mutants; no
