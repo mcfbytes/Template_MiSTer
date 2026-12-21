@@ -61,6 +61,7 @@
 // The fabric-side LPDDR4 (bank B). MISTER_DE25_DDRAM2: the core's DDRAM2 port is on it (and the core is held in
 // reset until it serves). MISTER_DE25_DDRAM2_CPU: the HPS-to-FPGA bridge window is it. Either one builds it.
 // MISTER_DE25_DDRAM2_FB (with DDRAM2): the core's FB_BASE is a DDRAM2 address. The bench probe brings its own.
+// MISTER_DE25_DDRAM2_SELF_HOLD (with DDRAM2): RESET does not wait for calibration; the core holds what uses DDRAM2.
 `ifdef MISTER_DE25_DDRAM2
 `define DE25_LP4B
 `endif
@@ -1151,6 +1152,11 @@ wire        cram_clr;
 MISTER_DE25_DDRAM2_FB_needs_MISTER_DE25_DDRAM2 de25_ddram2_fb_guard();
 `endif
 `endif
+`ifdef MISTER_DE25_DDRAM2_SELF_HOLD
+`ifndef MISTER_DE25_DDRAM2
+MISTER_DE25_DDRAM2_SELF_HOLD_needs_MISTER_DE25_DDRAM2 de25_ddram2_self_hold_guard();
+`endif
+`endif
 `ifdef DE25_LP4B
 `ifndef MISTER_DE25_VIDEO
 MISTER_DE25_DDRAM2_needs_MISTER_DE25_VIDEO de25_lp4b_guard();
@@ -1185,7 +1191,10 @@ reg       reset_req `DE25_I(1'b1);
 reg [1:0] resetd    `DE25_I(2'd0);
 reg [1:0] resetd2   `DE25_I(2'd0);
 reg       old_reset `DE25_I(1'b1);
-`ifdef MISTER_DE25_DDRAM2
+`ifdef MISTER_DE25_DDRAM2_SELF_HOLD
+// the core holds its own DDRAM2 users until DDRAM2_BUSY first falls: the link and the rest run during calibration
+assign reset = ~init_done | hps_hold | reset_req;
+`elsif MISTER_DE25_DDRAM2
 // the core is held until its DDRAM2 serves (and again for good if the memory fails)
 wire        cram_ok_lw;
 lw_sync #(.W(1)) cram_ok_sync(.clk(clk_lw), .d(cram_ready_lwx), .q(cram_ok_lw));
