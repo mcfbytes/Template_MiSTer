@@ -119,8 +119,8 @@
 #      commit mark reads 0 on every cycle, present) and without it (the same words show the arms alive); and
 #      six runs that each break one of the core's obligations, each named by hps_io's simulation checks (a mount
 #      request of more than one block among them, with and without MISTER_DISABLE_SPI_BLK).
-#      And the removal MISTER_DISABLE_SPI_KBM: lw_tb.sv's short tier run with MISTER_LW_KBM and it, PAD K9 bit 1
-#      reads 1, arm K's K1 with the link's 0x04, 0x05 and 0x46 changing nothing and the stores landing as the link's
+#      And the removal MISTER_DISABLE_SPI_KBM: lw_tb.sv's short tier run with MISTER_LW_KBM, it and
+#      MISTER_LW_KBM_CODES=1, PAD K9 0xA (bit 3 the removal, bits 2:1 the code set), arm K's K1 with the link's 0x04, 0x05 and 0x46 changing nothing and the stores landing as the link's
 #      frames would, and K2 as in arm K; and
 #      arm I's events shape with MISTER_DISABLE_SPI_EVT, every seed: C_CAPS bit 18 in the hello's exact word, the
 #      link's 0x29, 0x36, 0x3C and 0x?3F replies 0, the records as in arm I
@@ -478,7 +478,7 @@ rmy() {
   fi
   # lw_tb.sv's short tier run, the key tier with MISTER_DISABLE_SPI_KBM
   YK="-DMISTER_LW -DLW_TB_PROBES $DG -DLW_TB_TIER -DMISTER_LW_PAD -DMISTER_LW_EVT -DMISTER_LW_KBM"
-  YK="$YK -DMISTER_DISABLE_SPI_KBM"
+  YK="$YK -DMISTER_DISABLE_SPI_KBM -DMISTER_LW_KBM_CODES=1"
   echo "-- lw_tb compiles (the tier run with MISTER_DISABLE_SPI_KBM)" >> "$1"
   if iverilog -g2012 $YK -I sys -o "$O/rmY_kbm.vvp" $TBF > "$O/rmY_kbm.err" 2>&1; then
     echo "pass lw_tb: compiles (kbm)" >> "$1"; n=$((n + 1))

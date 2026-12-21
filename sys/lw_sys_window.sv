@@ -256,18 +256,24 @@ localparam [255:0] LANE_OPS = (256'd1 << 8'h01) | (256'd1 << 8'h1C) | (256'd1 <<
 localparam [31:0] LANE_CAPS = 32'h0000_0003;
 
 // PAD kind words K0-K7: the honoured-opcode bitmap; K8 {spinner FIFO depth, keyed slots}; K9 bit 0: the link's
-// pad arm is not built (MISTER_DISABLE_SPI_PAD in hps_io.sv), so the pads have no path but this block; K9 bit 1
-// (PROVISIONAL): the link's key, mouse and trigger arms are not built (MISTER_DISABLE_SPI_KBM). MISTER_LW_KBM adds
-// 0x04, 0x05 (K0 bits 4, 5) and 0x46 (K2 bit 6); K8 is unchanged (its FIFO depth is the event FIFO's).
+// pad arm is not built (MISTER_DISABLE_SPI_PAD in hps_io.sv), so the pads have no path but this block; PROVISIONAL:
+// bits 2:1 the key and mouse stores' code set (MISTER_LW_KBM_CODES: 0 PS/2, 1 Amiga keycode), bit 3
+// the link's key, mouse and trigger arms are not built (MISTER_DISABLE_SPI_KBM). MISTER_LW_KBM adds 0x04, 0x05
+// (K0 bits 4, 5) and 0x46 (K2 bit 6); K8 is unchanged (its FIFO depth is the event FIFO's).
 `ifdef MISTER_DISABLE_SPI_PAD
 localparam [31:0] PAD_K9_P  = 32'd1;
 `else
 localparam [31:0] PAD_K9_P  = 32'd0;
 `endif
-`ifdef MISTER_DISABLE_SPI_KBM
-localparam [31:0] PAD_K9    = PAD_K9_P | 32'd2;
+`ifdef MISTER_LW_KBM_CODES
+localparam [31:0] PAD_K9_C  = PAD_K9_P | ((`MISTER_LW_KBM_CODES & 32'd3) << 1);
 `else
-localparam [31:0] PAD_K9    = PAD_K9_P;
+localparam [31:0] PAD_K9_C  = PAD_K9_P;
+`endif
+`ifdef MISTER_DISABLE_SPI_KBM
+localparam [31:0] PAD_K9    = PAD_K9_C | 32'd8;
+`else
+localparam [31:0] PAD_K9    = PAD_K9_C;
 `endif
 localparam [255:0] PAD_OPS = (256'd1 << 8'h02) | (256'd1 << 8'h03) |
                              (256'd1 << 8'h10) | (256'd1 << 8'h11) |

@@ -3242,8 +3242,11 @@ task dm_build;
 `ifdef MISTER_DISABLE_SPI_PAD
 			dm[16 + 32 * e + 17] = 32'd1;                                              // K9: no link pad arm
 `endif
+`ifdef MISTER_LW_KBM_CODES
+			dm[16 + 32 * e + 17] = dm[16 + 32 * e + 17] | ((`MISTER_LW_KBM_CODES & 3) << 1);   // K9 2:1: code set
+`endif
 `ifdef MISTER_DISABLE_SPI_KBM
-			dm[16 + 32 * e + 17] = dm[16 + 32 * e + 17] | 32'd2;                      // K9: no link key arms
+			dm[16 + 32 * e + 17] = dm[16 + 32 * e + 17] | 32'd8;                      // K9 bit 3: no link key arms
 `endif
 			e = e + 1;
 		end
@@ -6470,12 +6473,18 @@ endtask
 
 `endif
 `ifdef MISTER_DISABLE_SPI_KBM
-// Arm Y: with MISTER_DISABLE_SPI_KBM, PAD K9 bit 1 reads 1; the link's 0x04, 0x05 and 0x46 change nothing, and the
-// stores land as the link's frames would (K1); the FIFO behaves as in arm K (K2).
+// Arm Y: with MISTER_DISABLE_SPI_KBM, PAD K9 bit 3 reads 1 (bits 2:1 MISTER_LW_KBM_CODES); the link's 0x04, 0x05
+// and 0x46 change nothing, and the stores land as the link's frames would (K1); the FIFO behaves as in arm K (K2).
+`ifdef MISTER_LW_KBM_CODES
+localparam [31:0] TB_K9_CODES = (`MISTER_LW_KBM_CODES & 3) << 1;
+`else
+localparam [31:0] TB_K9_CODES = 32'd0;
+`endif
 task rm_kbm_case;
 	begin
-		$display("-- MISTER_DISABLE_SPI_KBM: PAD K9 bit 1 reads 1");
-		rd("PAD K9: the link's key, mouse and trigger arms are not built", 21'h40084, 32'd2);
+		$display("-- MISTER_DISABLE_SPI_KBM: PAD K9 bit 3 reads 1, bits 2:1 the code set");
+		rd("PAD K9: the code set, and the link's key, mouse and trigger arms are not built", 21'h40084,
+		   32'd8 | TB_K9_CODES);
 		ena_up;
 		kbm_k1;
 		kbm_k2;

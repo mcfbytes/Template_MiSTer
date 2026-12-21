@@ -62,6 +62,7 @@ MISTER_DISABLE_VGA_SCALER| Removes the scaled picture on the analog output (see 
 MISTER_LW                | LW bridge framework: the lightweight-bridge window beside hps_io (docs/LW_BRIDGE.md)
 MISTER_LW_PAD            | LW PAD block and hps_io's LW write arm; needs MISTER_LW
 MISTER_LW_KBM            | LW keys, mouse and triggers as PAD stores; needs MISTER_LW_PAD
+MISTER_LW_KBM_CODES      | The key store's code set in PAD K9 bits 2:1 (0 PS/2, 1 the core's own; PROVISIONAL)
 MISTER_LW_EVT            | LW EVT block (status, block-request, info, upload flags); needs MISTER_LW
 MISTER_LW_OSD            | LW OSDBUF block, a write port into each osd's osd_buffer; needs MISTER_LW
 MISTER_LW_LANE           | LW frame lane with reply capture; needs MISTER_LW

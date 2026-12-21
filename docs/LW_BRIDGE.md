@@ -91,6 +91,7 @@ preprocesses to nothing and leaves no macro defined; `MISTER_OCRAM` alone still 
 | `MISTER_LW_SAVE1_SLOT`, `_WSRC`, `_EXTENT`, `_FRAME`, `_LBA_BITS` | absent, 256, 32 | save slot 1 (slot index 2), likewise |
 | `MISTER_LW_LANE` | absent | with `MISTER_LW`: builds the frame lane (LANE block) and its link front, `lw_link` |
 | `MISTER_LW_WORDS` | absent | PROVISIONAL. With `MISTER_LW`: the WORDS block (`lw_words.sv`) with this many roles, 1-15, and the core's `LW_WORDS_*` ports |
+| `MISTER_LW_KBM_CODES` | 0 | PROVISIONAL. The key store's code set in PAD K9 bits 2:1: 0 PS/2, 1 the core's own (Minimig: Amiga keycodes) |
 
 A save slot is declared by its `_SLOT` macro, needs its `_WSRC` and needs `MISTER_LW_SECTOR_SLOT` too. **An
 unservable geometry stops the build** (in synthesis too), naming the undefined module
@@ -321,7 +322,7 @@ bitstream builds, so an entry's index (and its PENDING, OWNED and OPEN bits) dep
 
 | kind | block | version | offset / size | CAUSE | LINE | CAUSE_BITS | kind words |
 |---|---|---|---|---|---|---|---|
-| 1 | PAD | `0x00010001` | `0x40000` / `0x40000` | 0 | 0 | 0 | K0-K7: the honoured-opcode bitmap (K0 `0x040F000C`, K1 `0x20000000`; with `MISTER_LW_KBM`, PROVISIONAL, K0 `0x040F003C` and K2 `0x00000040`); K8 `{event FIFO, keyed slots}` = `0x00100018` in every build; K9 bit 0: the link's pad arms are not built (`MISTER_DISABLE_SPI_PAD`), bit 1: its key, mouse and trigger arms are not built (`MISTER_DISABLE_SPI_KBM`, PROVISIONAL) |
+| 1 | PAD | `0x00010001` | `0x40000` / `0x40000` | 0 | 0 | 0 | K0-K7: the honoured-opcode bitmap (K0 `0x040F000C`, K1 `0x20000000`; with `MISTER_LW_KBM`, PROVISIONAL, K0 `0x040F003C` and K2 `0x00000040`); K8 `{event FIFO, keyed slots}` = `0x00100018` in every build; K9 bit 0: the link's pad arms are not built (`MISTER_DISABLE_SPI_PAD`), bits 2:1: the key store's code set (`MISTER_LW_KBM_CODES`, PROVISIONAL), bit 3: its key, mouse and trigger arms are not built (`MISTER_DISABLE_SPI_KBM`, PROVISIONAL) |
 | 2 | SECTOR | `0x00020000` | `0x08000` / `0x08000` | `0x08000` | 1 | bit *k* per wired slot (`0x1`-`0x7`) | see SECTOR |
 | 3 | OSDBUF | `0x00020000` | `0x04000` / `0x02000` | 0 | 0 | 0 | K0 `{rows, row bytes}` = `0x00100100` (`0x00140100` with `MENU_CORE`); K1 `{FIFO entries, 0}` = `0x01000000`; K2 bit 0: the link's row writes are not built (`MISTER_DISABLE_SPI_OSD`, PROVISIONAL), else 0 |
 | 4 | EVT | `0x00020000` | `0x03000` / `0x01000` | `0x03000` | 2 | `0xF` | K0 = 4: the status words |
