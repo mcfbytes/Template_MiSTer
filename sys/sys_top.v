@@ -2561,6 +2561,17 @@ hps_lw_bridge hps_lw_bridge
 	.lw_wburst(lw_wburst)
 );
 
+// The WORDS block (MISTER_LW_WORDS = the core's role count): its role table and words, to and from emu.
+`ifdef MISTER_LW_WORDS
+localparam integer LW_WORDS_N = `MISTER_LW_WORDS;
+wire [32*`MISTER_LW_WORDS-1:0] lw_words_role, lw_words_rd;
+wire        lw_words_we;
+wire  [3:0] lw_words_wi;
+wire [31:0] lw_words_wd;
+`else
+localparam integer LW_WORDS_N = 0;
+`endif
+
 lw_sys_window #(
 	.PAD_EN(LW_PAD_EN), .EVT_EN(LW_EVT_EN), .OSD_EN(LW_OSD_EN),
 	.SEC_EN(LW_SEC_EN), .SEC_SLOT(LW_SEC_SLOT), .SEC_FRAME(LW_SEC_FRAME), .SEC_GAP(LW_SEC_GAP), .BLKSZ(LW_BLKSZ),
@@ -2570,7 +2581,8 @@ lw_sys_window #(
 	.SAVE1_FRAME(LW_SAVE1_FRAME), .SAVE1_LBA_BITS(LW_SAVE1_LBAB),
 	.LANE_EN(LW_LANE_EN),
 	.SEC_EXT(LW_SEC_EXT),
-	.MNT_EXT(LW_MNT_EXT)
+	.MNT_EXT(LW_MNT_EXT),
+	.WORDS_N(LW_WORDS_N)
 ) lw_sys_window
 (
 	.clk(clk_100m),
@@ -2660,6 +2672,14 @@ lw_sys_window #(
 	.xmnt_wr(),
 	.xmnt_lba()
 `endif
+`ifdef MISTER_LW_WORDS
+	,
+	.words_role(lw_words_role),
+	.words_rd(lw_words_rd),
+	.words_we(lw_words_we),
+	.words_wi(lw_words_wi),
+	.words_wd(lw_words_wd)
+`endif
 );
 `ifdef LW_SEC_XNETS
 `undef LW_SEC_XNETS
@@ -2744,6 +2764,14 @@ emu emu
 				 clk_100m, clk_ihdmi,
 				 ce_hpix, hde_emu, hhs_fix, hvs_fix, 
 				 io_wait, clk_sys, io_fpga, io_uio, io_strobe, io_wide, io_din, io_dout}),
+`endif
+
+`ifdef MISTER_LW_WORDS
+	.LW_WORDS_ROLE(lw_words_role),
+	.LW_WORDS_RD(lw_words_rd),
+	.LW_WORDS_WE(lw_words_we),
+	.LW_WORDS_WI(lw_words_wi),
+	.LW_WORDS_WD(lw_words_wd),
 `endif
 
 	.VGA_R(r_out),

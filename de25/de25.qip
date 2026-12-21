@@ -44,6 +44,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) .
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_lane.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_osd.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_blk_mux.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/lw_words.sv ]
 # the OCRAM mailbox's shared files (MISTER_OCRAM; each is empty without it). Its adapter, sys/de25/de25_f2h_ocram.sv
 # above, is always read and instantiated by de25_top only with the macro.
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/hps_ocram_master.sv ]

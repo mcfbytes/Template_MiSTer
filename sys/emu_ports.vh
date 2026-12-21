@@ -43,6 +43,16 @@ inout [383:0] HPS_BUS,
 inout  [45:0] HPS_BUS,
 `endif
 
+`ifdef MISTER_LW_WORDS
+// WORDS block (lw_words.sv), MISTER_LW_WORDS = N roles: each role's descriptor {dir[24], protocol[23:16], use[15:0]}
+// (constants) and read value, role i at [32i +: 32]; a write role's store as one pulse, all on clk_sys
+output [32*`MISTER_LW_WORDS-1:0] LW_WORDS_ROLE,
+output [32*`MISTER_LW_WORDS-1:0] LW_WORDS_RD,
+input         LW_WORDS_WE,
+input   [3:0] LW_WORDS_WI,
+input  [31:0] LW_WORDS_WD,
+`endif
+
 //Base video clock. Usually equals to CLK_SYS.
 output        CLK_VIDEO,
 

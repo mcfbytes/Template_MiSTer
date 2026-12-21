@@ -65,6 +65,7 @@ MISTER_LW_KBM            | LW keys, mouse and triggers as PAD stores; needs MIST
 MISTER_LW_EVT            | LW EVT block (status, block-request, info, upload flags); needs MISTER_LW
 MISTER_LW_OSD            | LW OSDBUF block, a write port into each osd's osd_buffer; needs MISTER_LW
 MISTER_LW_LANE           | LW frame lane with reply capture; needs MISTER_LW
+MISTER_LW_WORDS          | LW WORDS block with this many core roles, 1-15 (PROVISIONAL); needs MISTER_LW
 MISTER_LW_DIAG           | LW window diagnostics (debug builds only); needs MISTER_LW
 MISTER_LW_SECTOR_SLOT    | LW SECTOR block on this hps_io slot; with _FRAME, _GAP, MISTER_LW_BLKSZ (= hps_io's BLKSZ)
 MISTER_LW_SAVE0_SLOT     | LW save slot 0 (likewise SAVE1); needs _WSRC, _EXTENT, the SECTOR slot
