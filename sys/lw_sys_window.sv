@@ -210,16 +210,21 @@ localparam [255:0] LANE_OPS = (256'd1 << 8'h01) | (256'd1 << 8'h1C) | (256'd1 <<
 localparam [31:0] LANE_CAPS = 32'h0000_0003;
 
 // MISTER_LW_KBM adds 0x04, 0x05 (K0 bits 4, 5) and 0x46 (K2 bit 6); K8 is unchanged (its FIFO depth is the event
-// FIFO's).
+// FIFO's). PAD K9 (PROVISIONAL): bits 2:1 the key store's code set (MISTER_LW_KBM_CODES), bit 3 MISTER_DISABLE_SPI_KBM.
 `ifdef MISTER_DISABLE_SPI_PAD
 localparam [31:0] PAD_K9_P  = 32'd1;
 `else
 localparam [31:0] PAD_K9_P  = 32'd0;
 `endif
-`ifdef MISTER_DISABLE_SPI_KBM
-localparam [31:0] PAD_K9    = PAD_K9_P | 32'd2;
+`ifdef MISTER_LW_KBM_CODES
+localparam [31:0] PAD_K9_C  = PAD_K9_P | ((`MISTER_LW_KBM_CODES & 32'd3) << 1);
 `else
-localparam [31:0] PAD_K9    = PAD_K9_P;
+localparam [31:0] PAD_K9_C  = PAD_K9_P;
+`endif
+`ifdef MISTER_DISABLE_SPI_KBM
+localparam [31:0] PAD_K9    = PAD_K9_C | 32'd8;
+`else
+localparam [31:0] PAD_K9    = PAD_K9_C;
 `endif
 localparam [255:0] PAD_OPS = (256'd1 << 8'h02) | (256'd1 << 8'h03) |
                              (256'd1 << 8'h10) | (256'd1 << 8'h11) |

@@ -26,6 +26,7 @@ An optional extension of `sys/` that gives the HPS a second, memory-mapped path 
 | `MISTER_LW_SAVE1_SLOT`, `_WSRC`, `_EXTENT`, `_FRAME`, `_LBA_BITS` | absent, 256, 32 | save slot 1 (slot index 2), likewise |
 | `MISTER_LW_LANE` | absent | with `MISTER_LW`: builds the frame lane (LANE block) and its link front, `lw_link` |
 | `MISTER_LW_WORDS` | absent | PROVISIONAL. With `MISTER_LW`: the WORDS block (`lw_words.sv`) with this many roles, 1-15, and the core's `LW_WORDS_*` ports |
+| `MISTER_LW_KBM_CODES` | 0 | PROVISIONAL. The key store's code set in PAD K9 bits 2:1: 0 PS/2, 1 the core's own (Minimig: Amiga keycodes); bit 3 is `MISTER_DISABLE_SPI_KBM`'s flag (the link's key, mouse and trigger arms not built) |
 
 A save slot is declared by its `_SLOT` macro, needs its `_WSRC` and needs `MISTER_LW_SECTOR_SLOT` too. **An unservable geometry stops the build** (in synthesis too), naming the undefined module `lw_sector_unservable_geometry`: a primary frame outside 1-4096 words, a save slot's outside 1-510, an LBA width outside 1-32, a gap outside 2-15, an `hps_io` slot above 15, two slots on one `hps_io` slot, or a save slot without an image base. Frames are one fixed length per slot; a slot whose requests vary in length or use `sd_blk_cnt` stays on SPI by not being declared.
 
