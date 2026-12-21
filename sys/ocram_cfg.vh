@@ -53,8 +53,10 @@ localparam [31:0] OCRAM_FIO_GAP   = `MISTER_OCRAM_FIO_GAP;
 localparam [31:0] OCRAM_FIO_GAP   = 32'd4;
 `endif
 // the selects an LFRAME may name, {osd_vga, osd_hdmi, fpga, uio}, for the walker and C_K[9]: the FPGA select alone;
-// with MISTER_OCRAM_UIO also the UIO select and the OSD selects, HDMI only with an HDMI osd
-`ifdef MISTER_OCRAM_UIO
+// with MISTER_OCRAM_UIO also the UIO select and the OSD selects, HDMI only with an HDMI osd; MISTER_OCRAM_FIO_SELS sets it
+`ifdef MISTER_OCRAM_FIO_SELS
+localparam  [3:0] OCRAM_FIO_SELS  = `MISTER_OCRAM_FIO_SELS;
+`elsif MISTER_OCRAM_UIO
 `ifdef MISTER_DE25
 localparam  [3:0] OCRAM_FIO_SELS  = 4'b0111;   // the DE25: one osd, the HDMI one
 `elsif MISTER_DEBUG_NOHDMI

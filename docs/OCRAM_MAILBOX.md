@@ -562,6 +562,10 @@ RTC and timestamp toggles, the mount strobe's fall, an OSD control word's enable
 
 - **One select a frame.** The link's OSD transaction raises both OSD selects together; on ring 1 it is two frames,
   `sel` 2 then `sel` 3, each only if the mask serves it.
+- **A core's own mask.** `MISTER_OCRAM_FIO_SELS` (a 4-bit value, `{osd_vga, osd_hdmi, fpga, uio}`) replaces the
+  mask in C_K[9] and the walker, for a core whose FPGA select is not `hps_io`'s: Minimig sets 13 (selects 0, 2 and
+  3), so a select-1 record is skipped, never played into its floppy decoder. It needs `MISTER_OCRAM_UIO`
+  (`ocram_fio_sels_needs_MISTER_OCRAM_UIO`); without it the mask is as above.
 - **Write-only words.** The frame's replies are not read back. A word whose reply the host acts on stays on the
   link (or goes by capture, `MISTER_OCRAM_LANE`). So do `0x14` and `0x30`: `0x30` holds its frame on `vs_wait`,
   and ring 1 behind it, for up to a video frame.

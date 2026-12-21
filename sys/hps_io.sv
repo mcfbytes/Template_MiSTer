@@ -555,6 +555,12 @@ ocram_uio_needs_MISTER_OCRAM_FIO ocram_uio_guard();
 ocram_uio_needs_MISTER_OCRAM_FIO ocram_uio_guard();
 `endif
 `endif
+// MISTER_OCRAM_FIO_SELS replaces the player's select mask (a core whose FPGA select is not hps_io's): only with UIO.
+`ifdef MISTER_OCRAM_FIO_SELS
+`ifndef MISTER_OCRAM_UIO
+ocram_fio_sels_needs_MISTER_OCRAM_UIO ocram_fio_sels_guard();
+`endif
+`endif
 // MISTER_OCRAM_LANE captures the replies of the download tier's frames into REPLY records on the EVT ring: without
 // that tier there is no frame.
 `ifdef MISTER_OCRAM_LANE

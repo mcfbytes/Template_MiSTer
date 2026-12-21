@@ -76,6 +76,7 @@ MISTER_OCRAM_SECTOR_SLOT | OCRAM SECTOR tier on this slot; with _FRAME, _GAP, _B
 MISTER_OCRAM_MOUNT0_SLOT | OCRAM mount slot 0 (likewise MOUNT1); _MOUNT_FRAME >= one block; needs OCRAM SECTOR
 MISTER_OCRAM_FIO         | OCRAM file-download tier; with _FIO_GAP, _FIO_RING; needs MISTER_OCRAM
 MISTER_OCRAM_UIO         | OCRAM link frames on the UIO and OSD selects; needs MISTER_OCRAM_FIO
+MISTER_OCRAM_FIO_SELS    | OCRAM download tier's select mask (C_K[9]), a core's own; needs MISTER_OCRAM_UIO
 MISTER_OCRAM_EVT         | OCRAM events tier (drives HPS_BUS[382]); needs MISTER_OCRAM and MISTER_LW, not MISTER_LW_EVT
 MISTER_OCRAM_LANE        | OCRAM capture lane; needs MISTER_OCRAM_FIO
 MISTER_OCRAM_DIAG        | OCRAM test-core diagnostics; needs MISTER_OCRAM
