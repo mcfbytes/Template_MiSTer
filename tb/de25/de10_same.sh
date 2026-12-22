@@ -16,7 +16,7 @@
 # the files that test one. A macro the base never names, not listed there and not MISTER_DE25*, fails: a change cannot
 # hide behind a new name. tb/de25/de10_same_faults.sh plants changes that must fail.
 # usage: tb/de25/de10_same.sh [BASE]   (default fcdd6ff, the revision the DE25 work was cut from)
-# env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog
+# env:   DE25_TB_OUT (default tb/out/de25; two runs at once need one each, they share scratch files); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog
 set -eu
 cd "$(dirname "$0")/../.."
 BASE=${1:-fcdd6ff}
