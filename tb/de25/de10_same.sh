@@ -11,6 +11,10 @@
 # passes as a delta only if an entry for the file lists a macro the set defines. An entry no differing set uses, or
 # whose file is not in the diff, is stale and fails. The control: a file with MISTER_DE25 code preprocesses to a
 # different stream with MISTER_DE25 than without (the DE25 edits are live), unless its edits are comments alone.
+# A file the base does not have is compared with an empty one. Macros added since the base (FEATURES below) have no base
+# text, so every set holds them undefined: a build that sets none of them must read the base's stream, and a NOTE names
+# the files that test one. A macro the base never names, not listed there and not MISTER_DE25*, fails: a change cannot
+# hide behind a new name. tb/de25/de10_same_faults.sh plants changes that must fail.
 # usage: tb/de25/de10_same.sh [BASE]   (default fcdd6ff, the revision the DE25 work was cut from)
 # env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog
 set -eu
@@ -21,9 +25,10 @@ B="$O/base-$BASE"
 if [ -z "${DE25_TB_INNER:-}" ]; then
 	files=$(git diff --name-only "$BASE" -- '*.v' '*.sv' '*.vh' ':!de25' ':!sys/de25' ':!tb')
 	rm -rf "$B" && mkdir -p "$B"
-	# the base's whole sys/ and the changed files: their `include "sys/..." resolve in the base tree
+	# the base's whole sys/ and the changed files it has: their `include "sys/..." resolve in the base tree
+	old=$(for f in $files; do git cat-file -e "$BASE:$f" 2>/dev/null && echo "$f"; done || :)
 	# shellcheck disable=SC2086
-	git archive "$BASE" sys $files | tar -x -C "$B"
+	git archive "$BASE" sys $old | tar -x -C "$B"
 	echo "$files" > "$B/.files"
 	if ! command -v iverilog >/dev/null; then
 		[ -n "${DE25_TB_IMAGE:-}" ] || { echo "tb/de25/de10_same.sh: needs iverilog, or DE25_TB_IMAGE" >&2; exit 2; }
@@ -80,14 +85,34 @@ if not os.path.exists(ALLOW):
     fail('%s: no allowlist' % ALLOW)
 if not files:
     print('de10_same: no shared Verilog file differs from the base'); files = []
+# the framework's macros added since the base, each a tier or option a build leaves unset by default
+FEATURES = {'MISTER_LW_WORDS', 'MISTER_LW_KBM_CODES', 'MISTER_OCRAM_FIO_SELS'}
+known = set()
+for d, _, fs in os.walk(B):
+    for x in fs:
+        known |= set(re.findall(r'\b\w+\b', open(os.path.join(d, x), errors='replace').read()))
+checks += 1
+if FEATURES & known:
+    fail('FEATURES lists what the base already names: ' + ' '.join(sorted(FEATURES & known)))
 for f in files:
-    cur, base = open(f).read(), open(os.path.join(B, f)).read()
+    bpath = os.path.join(B, f)
+    if not os.path.exists(bpath):
+        os.makedirs(os.path.dirname(bpath), exist_ok=True); open(bpath, 'w').close()
+        print('NOTE %s: not in the base, compared with an empty file' % f)
+    cur, base = open(f).read(), open(bpath).read()
     names, local = set(), set()
     for text in (cur, base):
         names |= set(re.findall(r'`(?:ifdef|ifndef|elsif)\s+(\w+)', text))
         local |= set(re.findall(r'`define\s+(LW_\w*)', text))   # a framework file's own macros begin with LW_
     names.discard('MISTER_DE25')
-    names = sorted(names - local)
+    names -= local
+    checks += 1
+    new = sorted(n for n in names - known - FEATURES if not n.startswith('MISTER_DE25'))
+    if new:
+        fail('%s: tests a macro the base never names, not in FEATURES: %s' % (f, ' '.join(new)))
+    if names & FEATURES:
+        print('NOTE %s: held undefined, no base to compare: %s' % (f, ' '.join(sorted(names & FEATURES))))
+    names = sorted(names - FEATURES)
     mine_e = [e for e in entries if e['file'] == f]
     for e in mine_e:
         for m in sorted(e['macros'] - set(names)):

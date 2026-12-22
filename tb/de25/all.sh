@@ -6,7 +6,7 @@
 # DID NOT RUN and fails the whole.
 #   quick  tb/de25/top.sh (its default top_tb runs, hdmi, same16754, lint, legacy), run.sh, lp4b.sh S D G, pclk.sh's
 #          shorter benches (pll_seq, pclk_A, pclk_TOGGLE, pclk_ABSENT, pclk_OFF, pclk_HOLD), si5332.sh, hdmi.sh,
-#          same16754.sh, f2h_ocram.sh, manifest.sh, powerup.sh, de10_same.sh, parity.sh, static.sh
+#          same16754.sh, f2h_ocram.sh, manifest.sh, powerup.sh, de10_same.sh, de10_same_faults.sh, parity.sh, static.sh
 #   full   quick, then run_ddr.sh, pclk.sh vadj vadj_SLOW (about 45 minutes each), ascal_ddr.sh (GHDL), and the
 #          fault-injection arms: top.sh F, run.sh F, lp4b.sh F, f2h_ocram.sh F
 # usage: tb/de25/all.sh [quick|full]   (default quick)
@@ -53,6 +53,7 @@ one f2h_ocram tb/de25/f2h_ocram.sh
 one manifest tb/de25/manifest.sh
 one powerup tb/de25/powerup.sh
 one de10_same tb/de25/de10_same.sh
+one de10_same_faults tb/de25/de10_same_faults.sh
 one parity tb/de25/parity.sh
 one static tb/de25/static.sh
 if [ "$MODE" = full ]; then
