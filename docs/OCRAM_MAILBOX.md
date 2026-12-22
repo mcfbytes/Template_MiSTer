@@ -168,6 +168,16 @@ An LFRAME with `sel` 0 is one UIO transaction, with `sel` 2 or 3 one transaction
 - **One select a frame.** The link's OSD transaction raises both OSD selects together; on ring 1 it is two frames, `sel` 2 then `sel` 3, each only if the mask serves it.
 - **A core's own mask.** `MISTER_OCRAM_FIO_SELS` (a 4-bit value, `{osd_vga, osd_hdmi, fpga, uio}`) replaces the mask in C_K[9] and the walker, for a core whose FPGA select is not `hps_io`'s: Minimig sets 13 (selects 0, 2 and 3), so a select-1 record is skipped, never played into its floppy decoder. It needs `MISTER_OCRAM_UIO` (`ocram_fio_sels_needs_MISTER_OCRAM_UIO`); without it the mask is as above.
 
+### The capture lane (`MISTER_OCRAM_LANE`, PROVISIONAL)
+
+A capture frame is an LFRAME whose link replies come back over OCRAM, for bulk data from the core to the host. It needs `MISTER_OCRAM_FIO`, builds with or without `MISTER_OCRAM_EVT`, and is declared by C_CAPS bit 12. Status: simulated, also with the events tier beside it; not yet fitted or run on hardware.
+
+- **Record:** `arg = {odd[7], tag[6:3], 1[2], sel[1:0]}`, `len` 1-1,020. The fabric answers with one EVT record, REPLY `0x22`: `arg` echoed whole, the same `len`, and payload word *i* = `{reply[2i+1], reply[2i]}`. `reply[0]` is the reply to the opcode word. Past an odd frame's end the high half is 0.
+- **Flow control:** the frame is held, unplayed, until the EVT ring has `len + 1` words free, and the ring-1 frames behind it wait with it. The other rings are still served. REPLYs come in frame order. If the session ends while a REPLY is open, its head is never stored, so a host sees a whole REPLY or none.
+- **Lengths on ring 1:** a plain LFRAME may fill the ring less its header: 1,023 ring words (2,046 link words) at the default size, 8,191 (16,382) at `MISTER_OCRAM_FIO_RING` 13. A capture frame longer than 1,020 ring words is skipped by length, silently, with no REPLY.
+- **Beside the events:** the EVT ring holds 2,048 words, and a capture of *n* link words costs `(n + 1) / 2 + 1` of them, rounded down. A 512-byte sector (259 link words with its three-word header) costs 131, so at most 15 fit. One of every event is 19 words: a host keeps at least that much free for each set of events it may leave unread. With no room nothing is lost; an event raised while a REPLY is open waits for that one capture.
+- **Retry:** a cut frame may already have changed the core's state (a read pointer, a FIFO). A host needs the core's own rule for restarting a read, and must not use capture for a read that can't be repeated.
+
 ## What a host must not assume
 
 - that the mailbox exists because the RAM holds a plausible control page: only GPI bit 26, the armed value and the echo of its own nonce say so;
