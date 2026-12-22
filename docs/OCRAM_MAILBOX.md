@@ -390,6 +390,32 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
   capture frame, in frame order. The record is open while the frame plays, so other records wait behind it; it
   goes after an owed BIND, REQUEST or WRITE and before the events tier's records, and needs no H_BIND bit. A build
   without the lane skips a capture frame by length. A host gates capture frames on C_CAPS bit 12.
+- **C_IDX[1] past a capture means its REPLY is published.** The head store C_IDX[3] is answered before the tail store
+  C_IDX[1] that passes the frame begins: the walker owes the tail only once the last payload word's store is granted,
+  the record writer then asks for the head (or for that word again, if it was answered non-OKAY) on a port above the
+  walker's, and one transaction is in flight at a time. So a host that reads C_IDX[1] at a capture's end, then
+  C_IDX[3], finds the REPLY. The exceptions:
+  - **The head store is answered non-OKAY.** The writer does not look at that answer: its own head moves on, the
+    control word stays old, nothing retries it, and C_IDX[1] passes the frame. The REPLY shows, whole and in its
+    place, with the next head store that lands, whichever record's it is; if none comes before the session ends,
+    never. The host rule: match a REPLY by its tag, never by its count or place, and drop one it no longer waits for.
+  - **The EVT ring has stopped on a fault** (C_STATE bit 11). A capture already playing plays to its end and C_IDX[1]
+    passes it, with no REPLY. One not yet started is held, and ring 1 with it, plain frames behind it too, until a new
+    hello; C_STATE bit 9 stays 0, and the OSD ring is served (the block slots' binds drop, as on any ring 3 fault).
+    Plain frames ahead of it still play. The host rule: on bit 11, stop waiting for REPLYs and say a new hello.
+  - **The session ends.** The tail store is not made, no head is stored for a part REPLY, and the control words are
+    stale.
+- **Known defect: a line held high stops a capture** (`tb/ocram_tb.sv` LE11, an expected failure). While the EVT line
+  is high (H_LINE bit 3 set, a record unread) or the mark line is, the master re-reads the host's word back to back
+  and gives a turn only when a consumer asks for the bus. The record writer's request does not count, and the walker
+  asks for nothing while it waits for a REPLY's header or word to be taken. So a capture does not start while a record
+  is unread, and one that is playing as the line rises stops at its next reply word with the link's select up: the
+  host's own link words get no acknowledge. Rings 0, 2 and 4 wait too. Reading the EVT ring empty (or disarming the
+  mark) lets it go on. **After a failed head store the ring reads empty and the line stays high, so only clearing
+  H_LINE bit 3 (LE11), or by the RTL a new hello, ends the stop.** With that bit clear and no mark armed none of this
+  happens. A host that takes the line drains the EVT ring before it waits for C_IDX[1] or sends a link word. The
+  events tier alone is only delayed: the walker's poll-period reads let its words through (a STATUS in 9-19 us in the
+  bench).
 - **Frame lengths on ring 1.** A plain LFRAME may fill the ring less its header: 1,023 ring words (2,046 link words) at
   the default size, 8,191 (16,382) at `MISTER_OCRAM_FIO_RING` 13. A capture frame stops at 1,020 ring words (2,040
   link words); a longer one is skipped by length, silently, with no REPLY.
@@ -449,7 +475,8 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
 **Bus errors.** On the DE10 a non-OKAY response comes only from a protection fault; the master's own bounds keep it
 inside the mailbox. It is still handled:
 - **A store** answered non-OKAY is made again at the same offset and not committed; a record's head store is the
-  publish, so a failed one heals on its retry. A failed C_BIND store is made again before its BIND record. Retries
+  publish and is the exception: a failed one is not made again, and its record shows with the next head store
+  ("Records", capture). A failed C_BIND store is made again before its BIND record. Retries
   continue until the session ends.
 - **A ring read or tail store** answered non-OKAY is retried up to 7 times in a row for that ring; the 8th in a row
   faults the ring (its C_STATE fault bit) until the next hello. The LANE capture keeps retrying. A mount or download
