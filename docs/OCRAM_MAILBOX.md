@@ -119,13 +119,14 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
 
 **Bus errors.** A non-OKAY response comes only from a protection fault; the master's own bounds keep it inside the mailbox. It is still handled:
 
-- **A store** answered non-OKAY is made again at the same offset and not committed; a record's head store is the publish, so a failed one heals on its retry. A failed C_BIND store is made again before its BIND record. Retries continue until the session ends.
+- **A store** answered non-OKAY is made again at the same offset and not committed; a record's head store is the publish and is the exception: a failed one is not made again, and its record shows with the next head store. A failed C_BIND store is made again before its BIND record. Retries continue until the session ends.
 - **A ring read or tail store** answered non-OKAY is retried up to 7 times in a row for that ring; the 8th in a row faults the ring (its C_STATE fault bit) until the next hello. The LANE capture keeps retrying. A mount or download record faulted mid-payload leaves its consumer waiting for the rest, as any ring fault does.
 
 ### Doorbells
 
 - **Host to core: none.** The master polls the host half every `2^MISTER_OCRAM_POLL` cycles, and back to back only while a record can be consumed or a line is high. The worst case, 41 us by default, is invisible to an OSD row and small beside a block's service time.
 - **Core to host: one level line per ring that needs one,** declared in the ring's descriptor with the ordinals of `docs/LW_BRIDGE.md` ("Interrupt lines"). It is high while `C_IDX != H_IDX`, and while it is high the master re-reads the host's tail back to back, so the line falls within a few transactions of the store that empties the ring. A host that re-arms sooner sees one more interrupt and an empty ring; its drain must take one empty pass. A host with no interrupt node reads C_IDX from its loop instead: one memory read.
+- **A line's re-reads and the stores take turns.** After a re-read one waiting store or consumer goes (a record's store, the C_BIND store, a ring's walker); after it the line re-reads. Neither holds the other up: at most 8 transactions start ahead of a waiting record or C_BIND store, and H_IDX[3] (the EVT line up) and H_MARK[1] (the mark line up) are read again within 10, a poll pass counted in each.
 
 ### Records
 
