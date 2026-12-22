@@ -169,7 +169,7 @@
 #      head store answered SLVERR: the REPLY shows with the next head store, or never. LE10 the EVT ring stopped: a
 #      playing capture ends with no REPLY, the next holds ring 1. Every case, and arm A's, runs LE8's order monitor.
 #      LE11 records and a C_BIND store beside the EVT or the mark line held up. LE12 both lines up under records without
-#      a pause: how long a store waits, and how far apart a line's re-reads are. Eighteen planted faults, each caught by
+#      a pause: how long a store waits, and how far apart a line's re-reads are. Nineteen planted faults, each caught by
 #      the case named for it. LW_TB_LE_PART=i/n runs every n-th run of the arm from the i-th: n runs side by side
 #   J  the twin (tb/golden/, frozen by tb/golden/freeze.sh from one commit, plus its EVFIX): every tb/ocram_tb.sv
 #      shape that arms O, U, A, I and Y build (diag, osd, sec, fio, mnt at 33.8688 and 20 MHz, uio at both and without HDMI, lane, evt, and
@@ -770,12 +770,12 @@ LED="-DOCRAM_TB_LE -DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_OSD -DMISTER_OCRAM_
 LED="$LED -DMISTER_OCRAM_FIO_GAP=5 -DMISTER_OCRAM_UIO -DMISTER_OCRAM_LANE -DMISTER_OCRAM_EVT -DOCRAM_TB_SYS_HP_PS=17617"
 LEM="$LED -DMISTER_OCRAM_FIO_RING=13 -DMISTER_OCRAM_FIO_SELS=13"
 LEA="$LED -DMISTER_OCRAM_SECTOR_SLOT=2 -DMISTER_OCRAM_SECTOR_FRAME=588 -DMISTER_OCRAM_MOUNT0_SLOT=3 -DMISTER_OCRAM_MOUNT_FRAME=256"
-# lefault NAME CASE FILE SED: the case under that edit of one file; a run that gives no result is not a catch
+# lefault NAME CASE FILE SED: the case under that edit of one file (in the leM shape, or LEFD's); a run that gives no result is not a catch
 lefault() {
   sed "$4" "$3" > "$O/leF_$1.sv"
   if cmp -s "$3" "$O/leF_$1.sv"; then f=$((f + 1)); echo "FAIL fault $1: the edit matched nothing" >> "$L"; return; fi
   echo "leF_$1|$2|1" >> "$O/leRUNS"
-  iverilog -g2012 $LEM -I sys -s ocram_tb -o "$O/leF_$1.vvp" $(echo "$LEB" | sed "s#$3#$O/leF_$1.sv#") > "$O/leF_$1.err" 2>&1 &
+  iverilog -g2012 ${LEFD:-$LEM} -I sys -s ocram_tb -o "$O/leF_$1.vvp" $(echo "$LEB" | sed "s#$3#$O/leF_$1.sv#") > "$O/leF_$1.err" 2>&1 &
 }
 learm() {
   L=$1; : > "$L"; n=0; f=0; rm -f "$O"/le[MCAF]*.log "$O"/le[MCAF]*.vvp; : > "$O/leRUNS"
@@ -802,6 +802,7 @@ learm() {
   lefault failed_head_unmoved 9 $EWF 's/done && !ended && fly == FL_HEAD/done \&\& ok \&\& !ended \&\& fly == FL_HEAD/'
   lefault stop_strands 10 $RDF 's/if (p_wtake || evt_stop) begin/if (p_wtake) begin/'
   lefault line_starves_records 11 $MAF "s/^\trec_wait_q <= .*/\trec_wait_q <= 1${Q}b0;/"
+  LEFD=$LEA; lefault line_ahead_of_bind 11 $MAF 's/^\trec_wait_q <= .*/\trec_wait_q <= w_req;/'; LEFD=
   lefault records_starve_lines 12 $MAF 's/ || (t_job == J_REC) || (t_job == J_BIND) || !turn_req)/ || !turn_req)/'
   lefault stop_not_held 10 $RDF 's/ + 16.d1 <= e_free && !evt_stop/ + 16'"'"'d1 <= e_free/g'
   wait

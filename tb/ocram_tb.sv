@@ -6298,7 +6298,7 @@ task le_hold(input string what, output integer held);  // is the link still the 
 	end
 endtask
 task le_case11;
-	integer kd, ok1, held, m0;
+	integer kd, ok1, held, m0, t;
 	real t0;
 	string nm;
 	begin
@@ -6359,6 +6359,17 @@ task le_case11;
 					poke(H_BIND, 32'h0000_0900); wait_word(C_BIND, 32'h0000_0900, 1000, ok1);
 					check({nm, ": after 12 SLVERRs"}, inj_wr_en, 0);
 					check({nm, ": the OSD binds beside an unread event"}, ok1, 1);
+					// a slot lets go on clk_sys, which stands while H_SECTOR is read: the C_BIND store is then
+					// owed between two polls, where no consumer asks for a turn
+					if (SEC_B) for (t = 0; t < 2; t = t + 1) begin
+						sys_run = 1'b0; poke(H_SECTOR, t ? 32'd0 : {29'd0, MNT_MASK, 1'b1});
+						repeat (3 << POLLC) @(posedge clk);
+						held = 0; while (!(dut.poll_step == 3'd4 && !dut.consumer_req) && held < 100000) begin @(posedge clk); held = held + 1; end
+						lt_rw_max = 0; sys_run = 1'b1;
+						wait_word(C_BIND, 32'h0000_0900 | (t ? 32'd0 : {29'd0, MNT_MASK, 1'b1}), 1000, ok1);
+						check($sformatf("%s: the slots %s beside it", nm, t ? "let go" : "bind"), ok1, 1);
+						check($sformatf("%s: with at most one re-read ahead of the C_BIND store", nm), lt_rw_max <= 1, 1);
+					end
 				end
 				default: begin                              // events alone
 					t0 = $realtime; le_rumble(3'd5, 16'h5555); le_until_ev(1, 1000, ok1);
