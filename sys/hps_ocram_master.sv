@@ -67,7 +67,7 @@
 //    read in the session poll, and the line (mark_line, f2h_irq[12]) is high in a session while H_MARK[1] bit 31
 //    is set and the ring's tail is at or past H_MARK[1][15:0] (modulo 2^16, within half the index space). While it
 //    is high H_MARK[1] is re-read back to back, alternating with the EVT line's re-read and yielding to a waiting
-//    consumer as it does.
+//    record store or consumer as it does.
 //  * MISTER_OCRAM_EVT (with MISTER_LW, whose events span of HPS_BUS its port takes): C_CAPS bit 11, H_BIND
 //    and C_BIND bit 8 (the events bind, read in the session poll until it is set, as the OSD bind is), and d's
 //    records on the EVT ring: STATUS {0x20, 0, 4} then status_req[31:0] first, INFO {0x28, info, 0}, UPLOAD
@@ -677,7 +677,7 @@ wire diag_clr = hello_start;
 
 // The read the poll (or the boot, or the line) wants next, after the consumers' declarations below: a step-4
 // read is the EVT line's back-to-back tail re-read and a step-7 read the mark line's H_MARK[1] re-read; each
-// yields to a requesting consumer (line_yield_q). Steps 1-3, 5, 6 and the periodic H_HELLO poll are unchanged.
+// yields to a waiting record store or consumer (line_yield_q). Steps 1-3, 5, 6 and the periodic H_HELLO poll do not.
 reg  poll_sel;
 reg  [2:0] poll_rd_kind;
 
@@ -710,7 +710,9 @@ assign c1_mid = 1'b0;
 `endif
 
 wire consumer_req = c0_req_v | c1_req_v;   // a consumer is waiting: the line's re-read gives it a turn
-reg  line_yield_q = 1'b0;                  // a step-4 re-read ran and the consumers have not had their turn
+reg  rec_wait_q = 1'b0;                    // a record's store, or the C_BIND store it waits behind, is waiting
+wire turn_req = consumer_req | rec_wait_q; // a line's re-read gives a turn; the register keeps w_req's path short
+reg  line_yield_q = 1'b0;                  // a line's re-read ran and no waiting store or consumer has had its turn
 
 always @(*) begin
 	poll_sel = 1'b0; poll_rd_kind = R_NONE;
@@ -741,10 +743,10 @@ always @(*) begin
 		else if (poll_step == 3'd3) begin
 			poll_sel = 1'b1; poll_rd_kind = R_IDX;
 		end
-		else if (poll_step == 3'd4 && !(line_yield_q && consumer_req)) begin
-			poll_sel = 1'b1; poll_rd_kind = R_IDX;      // at most one re-read between two consumer grants
+		else if (poll_step == 3'd4 && !(line_yield_q && turn_req)) begin
+			poll_sel = 1'b1; poll_rd_kind = R_IDX;      // at most one re-read between two turns
 		end
-		else if (poll_step == 3'd7 && !(line_yield_q && consumer_req)) begin
+		else if (poll_step == 3'd7 && !(line_yield_q && turn_req)) begin
 			poll_sel = 1'b1; poll_rd_kind = R_MARK;     // the mark line's, by the same rule
 		end
 	end
@@ -1066,13 +1068,14 @@ always @(posedge clk) begin
 	if (t_go && !t_we && poll_sel && (poll_rd_kind == R_HELLO)) poll_pend <= 1'b0;
 	else if (poll_tick && run && !hrst_q) poll_pend <= 1'b1;
 
-	// the line's back-to-back tail re-read yields one turn to the consumers after each of its own reads, and
-	// takes it back once a consumer is granted or none is waiting
+	// a line's back-to-back re-read yields one turn after each of its own reads, to a record's store, the C_BIND
+	// store or a consumer, and takes it back once one is granted or none is waiting
 	if ((t_job == J_POLL) && (((poll_step == 3'd4) && (poll_rd_kind == R_IDX)) ||
 	                          ((poll_step == 3'd7) && (poll_rd_kind == R_MARK))))
 		line_yield_q <= 1'b1;
-	else if ((t_job == J_C0) || (t_job == J_C1) || !consumer_req)
+	else if ((t_job == J_C0) || (t_job == J_C1) || (t_job == J_REC) || (t_job == J_BIND) || !turn_req)
 		line_yield_q <= 1'b0;
+	rec_wait_q <= w_req || (bind_pend && !bind_hold);
 
 	// a consumer fault: the ring's bit and the C_STATE store it owes (a fault in the store's own cycle is kept)
 	if (OSD_EN != 0 && c0_fault) osd_stopped_q <= 1'b1;

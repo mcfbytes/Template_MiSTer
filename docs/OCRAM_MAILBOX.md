@@ -355,6 +355,16 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
   ring's tail has reached its index (`(C_IDX[r] - index) & 0x8000` is 0), and while it is high the master re-reads
   H_MARK[*r*] back to back, so it falls within a few transactions of a store that disarms it or moves the index
   ahead. Only ring 1 builds it: ordinal 5, `f2h_irq[12]`. A host with no node for it reads C_IDX[1] instead.
+- **A line's re-reads and the stores take turns,** and each bounds the other. After a re-read one waiting store or
+  consumer goes (a record's store, the C_BIND store a record waits behind, a ring's walker); after it the line re-reads.
+  Counted in transactions that start after the request, if a poll pass ends within its period:
+  - A record's store or a C_BIND store waits for **at most 8**: one re-read, one poll pass (6 reads, once a period) and a
+    C_STATE store. Between passes it is one.
+  - H_IDX[3], with the EVT line up, and H_MARK[1], with the mark line up, are read again within **10**, both lines up
+    and records without a pause (4 between passes). So the line falls within 10 of the host's store, and a few more
+    cycles.
+  In the bench at the rig's transaction rate (`tb/ocram_tb.sv` LE12) a store waited at most 103 cycles of `clk_100m`,
+  and the reads were at most 85 (H_IDX[3]) and 74 (H_MARK[1]) cycles apart.
 
 ### Records
 
@@ -405,17 +415,10 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
     Plain frames ahead of it still play. The host rule: on bit 11, stop waiting for REPLYs and say a new hello.
   - **The session ends.** The tail store is not made, no head is stored for a part REPLY, and the control words are
     stale.
-- **Known defect: a line held high stops a capture** (`tb/ocram_tb.sv` LE11, an expected failure). While the EVT line
-  is high (H_LINE bit 3 set, a record unread) or the mark line is, the master re-reads the host's word back to back
-  and gives a turn only when a consumer asks for the bus. The record writer's request does not count, and the walker
-  asks for nothing while it waits for a REPLY's header or word to be taken. So a capture does not start while a record
-  is unread, and one that is playing as the line rises stops at its next reply word with the link's select up: the
-  host's own link words get no acknowledge. Rings 0, 2 and 4 wait too. Reading the EVT ring empty (or disarming the
-  mark) lets it go on. **After a failed head store the ring reads empty and the line stays high, so only clearing
-  H_LINE bit 3 (LE11), or by the RTL a new hello, ends the stop.** With that bit clear and no mark armed none of this
-  happens. A host that takes the line drains the EVT ring before it waits for C_IDX[1] or sends a link word. The
-  events tier alone is only delayed: the walker's poll-period reads let its words through (a STATUS in 9-19 us in the
-  bench).
+- **A line held high does not hold up the records.** While the EVT line or the mark line is up its re-reads and the
+  waiting stores take turns ("Doorbells"), so a capture, any other record and a C_BIND store start and end beside an
+  unread record or a reached mark. After a failed head store the ring reads empty and the EVT line stays high until
+  the next head store lands: a host that takes the line sees an interrupt with nothing to read.
 - **Frame lengths on ring 1.** A plain LFRAME may fill the ring less its header: 1,023 ring words (2,046 link words) at
   the default size, 8,191 (16,382) at `MISTER_OCRAM_FIO_RING` 13. A capture frame stops at 1,020 ring words (2,040
   link words); a longer one is skipped by length, silently, with no REPLY.

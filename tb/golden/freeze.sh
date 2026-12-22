@@ -6,7 +6,8 @@
 #   gold_hps_ocram_master.sv  sys/hps_ocram_master.sv with hps_ocram_{master,tsink,diag,evt} renamed gold_*, and
 #                             without the trailing undefs of MISTER_OCRAM_MARK and MISTER_OCRAM_POLL (the copy is
 #                             compiled ahead of the live file, which must still see the bench's values); with
-#                             the events-offer fix applied (EVFIX below), a behaviour fix the twin must not hide
+#                             the events-offer and line-turn fixes applied (EVFIX, LINEFIX below), behaviour fixes the
+#                             twin must not hide
 #   gold_hps_ocram_rx.sv      sys/hps_ocram_rx.sv with hps_ocram_{rx,sfeed,fplay} renamed gold_*, its build macro
 #                             GOLD_OCRAM_RX_BUILT
 #   gold_lw_sector.sv         sys/lw_sector.sv, lw_sector renamed gold_lw_sector
@@ -34,8 +35,32 @@ evfix() {
     { print }
     END { if (n1 != 1 || n2 != 1 || n3 != 1) { print "freeze.sh: EVFIX did not apply once" > "/dev/stderr"; exit 1 } }'
 }
-{ echo "$(hdr sys/hps_ocram_master.sv), with EVFIX"
-  git show "$sha:sys/hps_ocram_master.sv" | sed -E "$R" | sed -E '/^`undef MISTER_OCRAM_(MARK|POLL)$/d' | evfix
+# LINEFIX: the EVT and mark lines' re-reads give a waiting record store or C_BIND store its turn, as a consumer's. The
+# frozen file has no w_req: rec_want below is its arbiter's own record conditions. Each edit must apply exactly once.
+LF1="reg  line_yield_q = 1'b0;                  // a step-4 re-read ran and the consumers have not had their turn"
+LF2="	else if ((t_job == J_C0) || (t_job == J_C1) || !consumer_req)"
+LF3="// The arbiter: the terminal store, the fault's C_STATE store, the poll's or the line's reads when due, the"
+linefix() {
+  awk -v a="$LF1" -v b="$LF2" -v c="$LF3" '
+    $0 == a { print "reg  rec_wait_q = 1'"'"'b0;                    // a record'"'"'s store or the C_BIND store is waiting"
+              print "wire turn_req = consumer_req | rec_wait_q;"; print; n1++; next }
+    $0 == b { print "\telse if ((t_job != J_NONE && t_job != J_TERM && t_job != J_FAULT && t_job != J_POLL && t_job != J_HELLO &&"
+              print "\t          t_job != J_STO) || !turn_req)"; n2++; next }
+    /line_yield_q && consumer_req/ { sub(/consumer_req/, "turn_req"); n4++ }
+    $0 == c { print "`ifdef MISTER_OCRAM_DIAG"
+              print "wire rec_want = (rec_act && !(rec_k == 6'"'"'d1 && !rec_kind_q && !snap_ready)) || mark_ok || verdict_ok;"
+              print "`else"; print "`ifdef MISTER_OCRAM_SECTOR_SLOT"
+              print "wire rec_want = (rec_act && (!rec_word || rec_wv || rec_k == rec_len_q + 11'"'"'d1) && (!st_wait || st_wok)) ||"
+              print "                brec_ok || rq_ok || mq_ok"
+              print "`ifdef MISTER_OCRAM_LANE"; print "                || rep_ok"; print "`endif"
+              print "`ifdef MISTER_OCRAM_EVT"; print "                || ev_ok"; print "`endif"; print "                ;"
+              print "`else"; print "wire rec_want = 1'"'"'b0;"; print "`endif"; print "`endif"
+              print "always @(posedge clk) rec_wait_q <= rec_want || (bind_pend && !bind_hold);"; print ""; print; n3++; next }
+    { print }
+    END { if (n1 != 1 || n2 != 1 || n3 != 1 || n4 != 2) { print "freeze.sh: LINEFIX did not apply once" > "/dev/stderr"; exit 1 } }'
+}
+{ echo "$(hdr sys/hps_ocram_master.sv), with EVFIX and LINEFIX"
+  git show "$sha:sys/hps_ocram_master.sv" | sed -E "$R" | sed -E '/^`undef MISTER_OCRAM_(MARK|POLL)$/d' | evfix | linefix
 } > $D/gold_hps_ocram_master.sv || exit 1
 { hdr sys/hps_ocram_rx.sv
   git show "$sha:sys/hps_ocram_rx.sv" | sed -E "$R; s/\bLW_OCRAM_RX_BUILT\b/GOLD_OCRAM_RX_BUILT/g"

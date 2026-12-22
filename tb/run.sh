@@ -168,8 +168,9 @@
 #      is answered before ring 1's tail store passes its frame, a last payload store answered SLVERR included. LE9 the
 #      head store answered SLVERR: the REPLY shows with the next head store, or never. LE10 the EVT ring stopped: a
 #      playing capture ends with no REPLY, the next holds ring 1. Every case, and arm A's, runs LE8's order monitor.
-#      LE11 the EVT or the mark line up as a capture waits: an expected failure (docs/OCRAM_MAILBOX.md, "Capture").
-#      Sixteen planted faults, each caught by the case named for it
+#      LE11 records and a C_BIND store beside the EVT or the mark line held up. LE12 both lines up under records without
+#      a pause: how long a store waits, and how far apart a line's re-reads are. Eighteen planted faults, each caught by
+#      the case named for it. LW_TB_LE_PART=i/n runs every n-th run of the arm from the i-th: n runs side by side
 #   J  the twin (tb/golden/, frozen by tb/golden/freeze.sh from one commit, plus its EVFIX): every tb/ocram_tb.sv
 #      shape that arms O, U, A, I and Y build (diag, osd, sec, fio, mnt at 33.8688 and 20 MHz, uio at both and without HDMI, lane, evt, and
 #      Y's three removal shapes; not arm I's events shape nor arm A's lane shape without SECTOR, which the frozen master
@@ -261,7 +262,7 @@ fi
 if [ -z "$LW_TB_INNER" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]'; then
   if [ -n "$LW_TB_IMAGE" ]; then
     sh tb/offstate.sh --extract   # arm S's upstream tree: the container has no git
-    exec docker run --rm -u "$(id -u):$(id -g)" -e LW_TB_OUT -e LW_TB_ARMS -e LW_TB_QUICK -e LW_TB_SEEDS -e LW_TB_DIAG -e LW_TB_JOBS -e LW_TB_OCRAM_DEFS -e LW_TB_HRUN -e LW_TB_INNER=1 -v "$PWD:/w" -w /w \
+    exec docker run --rm -u "$(id -u):$(id -g)" -e LW_TB_OUT -e LW_TB_ARMS -e LW_TB_QUICK -e LW_TB_SEEDS -e LW_TB_DIAG -e LW_TB_JOBS -e LW_TB_LE_PART -e LW_TB_OCRAM_DEFS -e LW_TB_HRUN -e LW_TB_INNER=1 -v "$PWD:/w" -w /w \
       "$LW_TB_IMAGE" sh tb/run.sh
   fi
   echo "tb/run.sh: needs Icarus Verilog >= 12 on PATH, or LW_TB_IMAGE set to an image with it" >&2; exit 2
@@ -270,8 +271,8 @@ fi
 # Expected failures, one "arm|case" per line, the case as its "-- " heading prints. An arm with entries passes
 # only if exactly its listed cases fail: an unlisted failure, or a listed case that passes under every seed the
 # arm runs, fails the arm.
-# LE11: a line's back-to-back re-reads starve the record writer (docs/OCRAM_MAILBOX.md, "Capture"); not fixed yet.
-XFAIL='LE|LE11: the record writer behind the re-reads of the EVT and mark lines'
+# The list is empty.
+XFAIL=''
 export XFAIL
 
 # lint LOG: arm V's slang runs; status 0 if every run elaborates without an error
@@ -781,9 +782,9 @@ learm() {
   iverilog -g2012 $LEM -I sys -s ocram_tb -o "$O/leM.vvp" $LEB > "$O/leM.err" 2>&1 &
   iverilog -g2012 $LEM -DLW_TB_CDC -I sys -s ocram_tb -o "$O/leC.vvp" $LEB > "$O/leC.err" 2>&1 &
   iverilog -g2012 $LEA -I sys -s ocram_tb -o "$O/leA.vvp" $LEB > "$O/leA.err" 2>&1 &
-  for s in ${LW_TB_SEEDS:-1 2 3}; do for c in 5 2 4 3 6 7 1 11 8 9 10; do echo "leM|$c|$s"; done; done >> "$O/leRUNS"
-  for c in 5 2 4 3 6 7 1 11 8 9 10 0; do echo "leA|$c|1"; done >> "$O/leRUNS"
-  for c in 0 1 2 4 7 8 9 10; do echo "leC|$c|2"; done >> "$O/leRUNS"
+  for s in ${LW_TB_SEEDS:-1 2 3}; do for c in 5 2 4 3 6 7 1 11 12 8 9 10; do echo "leM|$c|$s"; done; done >> "$O/leRUNS"
+  for c in 5 2 4 3 6 7 1 11 12 8 9 10 0; do echo "leA|$c|1"; done >> "$O/leRUNS"
+  for c in 0 1 2 4 7 8 9 10 11 12; do echo "leC|$c|2"; done >> "$O/leRUNS"
   RDF=sys/ocram_ring_rd.sv; EWF=sys/ocram_evt_wr.sv; MAF=sys/hps_ocram_master.sv; Q="'"
   lefault no_hold 2 $RDF 's/if ({5.d0, c_rdata\[10:0\]} + 16.d1 <= e_free && !evt_stop)/if (!evt_stop)/; s/^wire        cap_room = .*$/wire cap_room = !evt_stop;/'
   lefault no_give_back 7 $RDF 's/^\telse if (!cap_room) begin cap_held <= .*$//'
@@ -800,10 +801,15 @@ learm() {
   lefault payload_not_retried 8 $EWF 's/^\t\tif (!ok) begin$/\t\tif (!ok \&\& !last_q) begin/'
   lefault failed_head_unmoved 9 $EWF 's/done && !ended && fly == FL_HEAD/done \&\& ok \&\& !ended \&\& fly == FL_HEAD/'
   lefault stop_strands 10 $RDF 's/if (p_wtake || evt_stop) begin/if (p_wtake) begin/'
+  lefault line_starves_records 11 $MAF "s/^\trec_wait_q <= .*/\trec_wait_q <= 1${Q}b0;/"
+  lefault records_starve_lines 12 $MAF 's/ || (t_job == J_REC) || (t_job == J_BIND) || !turn_req)/ || !turn_req)/'
   lefault stop_not_held 10 $RDF 's/ + 16.d1 <= e_free && !evt_stop/ + 16'"'"'d1 <= e_free/g'
   wait
+  [ -z "$LW_TB_LE_PART" ] || { awk -v i="${LW_TB_LE_PART%/*}" -v n="${LW_TB_LE_PART#*/}" 'NR % n == i % n' "$O/leRUNS" > "$O/leRUNS.p"
+    mv "$O/leRUNS.p" "$O/leRUNS"; }
   tr '\n' '\0' < "$O/leRUNS" | xargs -0 -P "${LW_TB_JOBS:-8}" -n 1 sh -c 'j=$1; b=${j%%|*}; s=${j##*|}; c=${j#*|}; c=${c%|*}
-    [ -f "$0/$b.vvp" ] && timeout 900 vvp -n "$0/$b.vvp" +lw_seed=$s +le_case=$c > "$0/$b.c$c.s$s.log" 2>&1; :' "$O"
+    x=; case $b in leF_*) x=+first_fail;; esac
+    [ -f "$0/$b.vvp" ] && timeout 900 vvp -n "$0/$b.vvp" +lw_seed=$s +le_case=$c $x > "$0/$b.c$c.s$s.log" 2>&1; :' "$O"
   while IFS="|" read -r b c s; do
     l="$O/$b.c$c.s$s.log"
     case $b in

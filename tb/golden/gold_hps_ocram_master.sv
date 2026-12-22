@@ -1,4 +1,4 @@
-// FROZEN from d8fb0a729e14585e21ebe30dd7d711bfebbe9c23:sys/hps_ocram_master.sv by tb/golden/freeze.sh: never edit, re-run the script, with EVFIX
+// FROZEN from d8fb0a729e14585e21ebe30dd7d711bfebbe9c23:sys/hps_ocram_master.sv by tb/golden/freeze.sh: never edit, re-run the script, with EVFIX and LINEFIX
 //============================================================================
 //  hps_ocram_master.sv -- part of the OCRAM mailbox (docs/OCRAM_MAILBOX.md)
 //
@@ -827,6 +827,8 @@ wire c1_sel = (phase == P_SESSION) && c1_req_v && (!c0_req_v || !c_last);
 /* verilator lint_on UNUSEDSIGNAL */
 
 wire consumer_req = c0_req_v | c1_req_v;   // a consumer is waiting: the line's re-read gives it a turn
+reg  rec_wait_q = 1'b0;                    // a record's store or the C_BIND store is waiting
+wire turn_req = consumer_req | rec_wait_q;
 reg  line_yield_q = 1'b0;                  // a step-4 re-read ran and the consumers have not had their turn
 
 always @(*) begin
@@ -858,10 +860,10 @@ always @(*) begin
 		else if (poll_step == 3'd3) begin
 			poll_sel = 1'b1; poll_rd_kind = R_IDX;
 		end
-		else if (poll_step == 3'd4 && !(line_yield_q && consumer_req)) begin
+		else if (poll_step == 3'd4 && !(line_yield_q && turn_req)) begin
 			poll_sel = 1'b1; poll_rd_kind = R_IDX;      // at most one re-read between two consumer grants
 		end
-		else if (poll_step == 3'd7 && !(line_yield_q && consumer_req)) begin
+		else if (poll_step == 3'd7 && !(line_yield_q && turn_req)) begin
 			poll_sel = 1'b1; poll_rd_kind = R_MARK;     // the mark line's, by the same rule
 		end
 	end
@@ -1078,6 +1080,25 @@ assign e_ask = 1'b0;
 assign p_wtake = 1'b0, p_start = 1'b0, e_free = 16'd0;
 `endif
 
+`ifdef MISTER_OCRAM_DIAG
+wire rec_want = (rec_act && !(rec_k == 6'd1 && !rec_kind_q && !snap_ready)) || mark_ok || verdict_ok;
+`else
+`ifdef MISTER_OCRAM_SECTOR_SLOT
+wire rec_want = (rec_act && (!rec_word || rec_wv || rec_k == rec_len_q + 11'd1) && (!st_wait || st_wok)) ||
+                brec_ok || rq_ok || mq_ok
+`ifdef MISTER_OCRAM_LANE
+                || rep_ok
+`endif
+`ifdef MISTER_OCRAM_EVT
+                || ev_ok
+`endif
+                ;
+`else
+wire rec_want = 1'b0;
+`endif
+`endif
+always @(posedge clk) rec_wait_q <= rec_want || (bind_pend && !bind_hold);
+
 // The arbiter: the terminal store, the fault's C_STATE store, the poll's or the line's reads when due, the
 // hello's stores, a state store, a C_BIND store, the EVT record's words, then the consumers.
 always @(*) begin
@@ -1221,7 +1242,8 @@ always @(posedge clk) begin
 	if ((t_job == J_POLL) && (((poll_step == 3'd4) && (poll_rd_kind == R_IDX)) ||
 	                          ((poll_step == 3'd7) && (poll_rd_kind == R_MARK))))
 		line_yield_q <= 1'b1;
-	else if ((t_job == J_C0) || (t_job == J_C1) || !consumer_req)
+	else if ((t_job != J_NONE && t_job != J_TERM && t_job != J_FAULT && t_job != J_POLL && t_job != J_HELLO &&
+	          t_job != J_STO) || !turn_req)
 		line_yield_q <= 1'b0;
 
 	// a consumer fault: the ring's bit and the C_STATE store it owes (a fault in the store's own cycle is kept)
