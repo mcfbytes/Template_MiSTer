@@ -56,7 +56,7 @@
 // without it) capture LFRAMEs on the UIO select: each REPLY against the twin hps_io's in-band replies to the same
 // words, odd and even frames, the tag echoed; a capture frame held while the EVT ring lacks len + 1 words, the OSD
 // ring (and the SECTOR ring, with its tier) served meanwhile.
-// With OCRAM_TB_LE (arm LE, the capture lane beside the events tier) the cases LE1-LE7 run, one per +le_case, with a
+// With OCRAM_TB_LE (arm LE, the capture lane beside the events tier) the cases LE1-LE11 run, one per +le_case, with a
 // reply device on opcode 0x62 for long captures; the osds' video side and, from LE1 on, the twins stand still.
 // With OCRAM_TB_TWIN (arm J, plain only) the frozen pair of tb/golden/ runs beside the live one on the same bench
 // inputs, and every output of the pair (OCRAM_TB_TWIN_OUTS, near the end) is compared with the gold one on every edge
@@ -556,6 +556,7 @@ reg     fast_lat = 1'b0;               // the torture cases: a short latency and
 reg     inj_rd_en = 0, inj_wr_en = 0;
 reg [15:0] inj_rd_addr = 0, inj_wr_addr = 0;
 integer inj_rd_cnt = 0;       // the read injection fails this many reads of its address (0 or 1: once; -1: every one)
+integer inj_wr_cnt = 0;       // the write injection, this many stores of its address (0 or 1: once)
 // case 30 (P1-5): the write channel's readies (hold_w) or the read channel's (hold_r) held low, the rest normal
 reg     hold_w = 0, hold_r = 0;
 // the SECTOR cases' stalls: the next write of the data word stall_wd, or the next read of stall_ra, waits stall_n
@@ -640,7 +641,10 @@ always @(posedge clk) begin
 			aw_seen <= 1'b1;
 			werr_q  <= (mode == M_SECURE_REFUSE && awprot[1] == 1'b0) ||
 			           (inj_wr_en && (awaddr[15:0] == inj_wr_addr));
-			if (inj_wr_en && (awaddr[15:0] == inj_wr_addr)) inj_wr_en <= 1'b0;
+			if (inj_wr_en && (awaddr[15:0] == inj_wr_addr)) begin
+				if (inj_wr_cnt > 1) inj_wr_cnt <= inj_wr_cnt - 1;
+				else inj_wr_en <= 1'b0;
+			end
 		end
 		if (wvalid && wready) begin wdata_q <= wdata; w_seen <= 1'b1; end
 		if ((aw_seen || (awvalid && awready)) && (w_seen || (wvalid && wready))) begin
@@ -776,7 +780,7 @@ task reset_floor;
 	begin
 		mode = M_NORMAL;
 		fast_lat = 1'b0;
-		inj_rd_en = 0; inj_wr_en = 0; inj_rd_cnt = 0;
+		inj_rd_en = 0; inj_wr_en = 0; inj_rd_cnt = 0; inj_wr_cnt = 0;
 		hold_w = 0; hold_r = 0;
 		gpo_reg = GPO_IO;
 		repeat (8) @(posedge clk);
@@ -1079,6 +1083,40 @@ reg [31:0] wr_lba = 0;
 reg [31:0] wr_w [0:1023];
 integer vd_seen = 0;
 
+`ifdef MISTER_OCRAM_LANE
+// the capture order (docs/OCRAM_MAILBOX.md, "Capture"): captures ring 1's tail passed with their REPLY's head answered
+// OKAY before the tail store began, answered non-OKAY, with none as the EVT ring had stopped, and out of order
+integer    ord_ok = 0, ord_fail = 0, ord_stop = 0, ord_bad = 0;
+integer    ord_retry = 0;                 // of ord_ok, the REPLYs whose last payload store was made again
+reg [15:0] ord_tail = 0, ord_last = 0;    // ring 1's tail as last stored; the open REPLY's last payload word
+reg [31:0] ord_h = 0, ord_rh = 0;
+reg        ord_open = 0, ord_fly = 0, ord_have = 0, ord_good = 0, ord_rt = 0;
+task ord_err(input string what);
+	begin ord_bad = ord_bad + 1; merr(what); end
+endtask
+// a store of ring 1's tail begins: each capture frame it passes, read from the ring, has its REPLY's head behind it
+task ord_pass(input [15:0] to);
+	begin
+		while (ord_tail != to) begin
+			ord_h = mem[(FIO_BASE + ((ord_tail & (FIO_WORDS - 1)) << 2)) >> 2];
+			if (ord_h[31:24] == 8'h30 && ord_h[18] && FSELS[ord_h[17:16]] && ord_h[15:0] != 0 && ord_h[15:0] <= 1020) begin
+				if (!ord_have) begin
+					if (dut.stopped_q) ord_stop = ord_stop + 1;
+					else ord_err("ring 1's tail passes a capture before its REPLY's head store is answered");
+				end
+				else if (ord_rh[23:0] !== ord_h[23:0]) ord_err("ring 1's tail passes a capture behind another's REPLY");
+				else if (ord_good) begin ord_ok = ord_ok + 1; ord_retry = ord_retry + ord_rt; end
+				else ord_fail = ord_fail + 1;
+				ord_have = 0;
+			end
+			ord_h[15:0] = ord_tail + ord_h[15:0] + 16'd1;
+			if (((to - ord_h[15:0]) & 16'h8000) != 0) begin ord_err("ring 1's tail inside a frame"); ord_h[15:0] = to; end
+			ord_tail = ord_h[15:0];
+		end
+	end
+endtask
+`endif
+
 function integer bin_of(input integer lat);
 	begin
 		if (lat < 64)        bin_of = lat / 8;
@@ -1229,6 +1267,13 @@ always @(posedge clk) begin
 		end
 		if (w_off_q == C_HELLO && w_data_q[31:16] == 16'h4F43 && w_data_q[15:0] != 16'd0)
 			m_hello = m_hello + 1;
+`ifdef MISTER_OCRAM_LANE
+		if (ord_open && w_off_q == ord_last && bresp != 2'b00) ord_rt = 1;
+		if (ord_fly && w_off_q == C_IDX3) begin
+			if (ord_have) ord_err("a second REPLY's head before ring 1's tail passed the first one's frame");
+			ord_fly = 0; ord_have = 1; ord_good = bresp == 2'b00;
+		end
+`endif
 	end
 	if (rvalid && rready && r_out) begin
 		r_out = 0;
@@ -1273,6 +1318,9 @@ always @(posedge clk) begin
 		for (b = 0; b < 16; b = b + 1) begin m_rd_hist[b] = 0; m_wr_hist[b] = 0; end
 		m_deepest = 0; tail_seen = 0;
 		pub_words = 0; pub_head = 0; rec_writes = 0; ev_rt = 0;
+`ifdef MISTER_OCRAM_LANE
+		ord_tail = 0; ord_open = 0; ord_fly = 0; ord_have = 0;
+`endif
 		mark_started = 0; mark_published = 0; verdict_started = 0; verdict_published = 0;
 		mark_consumed = 0;
 		bind_owed = 0;
@@ -1354,6 +1402,10 @@ always @(posedge clk) begin
 					if (wdata[15:0] !== 16'd1 || wdata[23:16] > 8'd5) merr("a RUMBLE header word");
 				end else if (LANE_B && rec_kind_m == 8'h22) begin
 					if (wdata[15:0] == 16'd0 || wdata[15:0] > 16'd1020 || !wdata[18]) merr("a REPLY header word");
+`ifdef MISTER_OCRAM_LANE
+					ord_rh = wdata; ord_open = 1; ord_rt = 0;
+					ord_last = EVT_BASE + (((pub_words + wdata[15:0]) & (EVT_WORDS - 1)) << 2);
+`endif
 				end else merr("an EVT header of an unknown kind");
 				if (SEC_B && bind_owed) begin
 					if (rec_kind_m != 8'h27) merr("a record between a C_BIND store and its BIND");
@@ -1388,7 +1440,9 @@ always @(posedge clk) begin
 				else if (rec_kind_m == 8'h27) bind_published = bind_published + 1;
 				else if (EVT_B && (rec_kind_m == 8'h20 || rec_kind_m == 8'h28 || rec_kind_m == 8'h29 ||
 				                   rec_kind_m == 8'h2A)) evd_published = evd_published + 1;
-				else if (LANE_B && rec_kind_m == 8'h22) rp_published = rp_published + 1;
+`ifdef MISTER_OCRAM_LANE
+				else if (rec_kind_m == 8'h22) begin rp_published = rp_published + 1; ord_open = 0; ord_fly = 1; end
+`endif
 				else verdict_published = verdict_published + 1;
 				b = (pub_head - (tail_seen & 16'hFFFF)) & 16'hFFFF;
 				if (b <= EVT_WORDS && b > m_deepest) m_deepest = b;
@@ -1398,6 +1452,10 @@ always @(posedge clk) begin
 			end else merr("a C_IDX3 store with a half-written record");
 		end
 	end
+
+`ifdef MISTER_OCRAM_LANE
+	if (awvalid && !awv_d && awaddr[15:0] == C_IDX1 && !in_hello) ord_pass(wdata[15:0]);
+`endif
 
 	// the line's back-to-back tail re-read and the consumers' turns: between two consumer grants at most one
 	// step-4 re-read is launched (line_yield_q), so a consumer waits at most one transaction for the line
@@ -6007,6 +6065,260 @@ task le_case5;
 		hd_on = 1'b0;
 	end
 endtask
+
+// LE8. C_IDX[1] past a capture means its REPLY is published: under three bus latencies, with the EVT line's re-reads and
+// events between, and with the last payload store answered SLVERR once or three times
+integer hv_n = 0, hv_bad = 0;             // the host's view: C_IDX[1] past a frame, C_IDX[3] at its REPLY's end
+task le_case8;
+	integer i, j, n, r0, ok1, want, inj, evs;
+	begin
+		$display("-- LE8: the REPLY's head store before ring 1's tail store, a failed last payload store included");
+		for (j = 0; j < 3; j = j + 1) begin
+			le_session(16'h0B50 + j, j);
+			if (j != 1) poke(H_LINE, 32'd8);
+			repeat (4 << POLLC) @(posedge clk);
+			evs = 0;
+			for (i = 0; i < 16; i = i + 1) begin
+				n = (i < 2) ? 1 + i : 1 + ($random(seed) & 32'h7FFF_FFFF) % ((i % 5 == 4) ? 259 : 40);
+				inj = (i % 4 == 1) ? 1 : (i % 4 == 3) ? 3 : 0;
+				r0 = rp_n; want = (pub_words + 1 + le_len(n)) & 16'hFFFF;
+				if (inj != 0) begin
+					inj_wr_addr = EVT_BASE + (((pub_words + le_len(n)) & (EVT_WORDS - 1)) << 2);
+					inj_wr_cnt = inj; inj_wr_en = 1;
+				end
+				ok1 = rp_takes;
+				le_frame(1'b1, 16'h8000 + 256 * j + i, n, i[3:0]);
+				if (i % 3 == 0) begin                       // an event raised while the REPLY is open waits behind it
+					while (rp_takes == ok1) @(posedge clk);
+					le_rumble(3'd2, le_level(3'd2) + 16'd1); evs = evs + 1;
+				end
+				fio_wait_played(3000, ok1);
+				if (ord_bad != 0) check("LE8: a tail store before its REPLY's head store", ord_bad, 0);
+				if (!ok1) le_stuck("LE8");
+				hv_n = hv_n + 1;
+				if (!ok1 || ((mem[C_IDX3 >> 2] - want) & 16'h8000) != 0) hv_bad = hv_bad + 1;
+				le_until_ev(evs, 3000, ok1);
+				check($sformatf("LE8: capture %0d.%0d, %0d SLVERRs on its last payload word: all answered", j, i, inj), inj_wr_en, 0);
+				repeat (2 << POLLC) @(posedge clk);
+				e_drain;
+				le_reply(r0, 16'h8000 + 256 * j + i, n, i[3:0], $sformatf("LE8 capture %0d.%0d", j, i));
+			end
+			check("LE8: the events between them", evd_n, evs);
+			poke(H_LINE, 32'd0);
+		end
+		check("LE8: C_IDX[3] had the REPLY whenever C_IDX[1] had passed its frame", hv_bad, 0);
+		check("LE8: no tail store before its REPLY's head store", ord_bad, 0);
+		check("LE8: REPLYs whose last payload store was made again", ord_retry, 24);
+	end
+endtask
+
+// LE9. the head store answered SLVERR: the REPLY shows with the next head store (kd 0 a capture's, 1 an event's, 2 after
+// two failures), or a hello drops it (3)
+task le_case9;
+	integer kd, ok1, hx, f0, len;
+	string nm;
+	begin
+		$display("-- LE9: a REPLY's head store answered SLVERR: late, behind the next head store, or never");
+		for (kd = 0; kd < 4; kd = kd + 1) begin
+			nm = $sformatf("LE9.%0d", kd); len = le_len(21);
+			le_session(16'h0B60 + kd, 1);
+			hx = mem[C_IDX3 >> 2][15:0]; f0 = ord_fail;
+			inj_wr_addr = C_IDX3; inj_wr_cnt = (kd == 2) ? 2 : 1; inj_wr_en = 1;
+			le_frame(1'b1, 16'h9000 + kd, 21, 4'd3);
+			fio_wait_played(5000, ok1);
+			if (!ok1) le_stuck({nm, ": the head store failed"});
+			check({nm, ": the head store was answered SLVERR and passed"}, ord_fail - f0, 1);
+			repeat (60 << POLLC) @(posedge clk);
+			check({nm, ": C_IDX[3] stays old, nothing retries it"}, mem[C_IDX3 >> 2][15:0], hx);
+			check({nm, ": the fabric's own head has moved"}, dut.w_head, hx + 1 + len);
+			e_drain;
+			check({nm, ": the host finds no REPLY"}, rp_n, 0);
+			if (kd == 2) begin
+				le_frame(1'b1, 16'h9100, 8, 4'd4); fio_wait_played(5000, ok1);
+				repeat (8 << POLLC) @(posedge clk);
+				check({nm, ": a second failure hides that REPLY too"}, {mem[C_IDX3 >> 2][15:0], inj_wr_en}, {hx[15:0], 1'b0});
+				check({nm, ": both passed"}, ord_fail - f0, 2);
+			end
+			if (kd == 0 || kd == 2) begin
+				le_frame(1'b1, 16'h9200, 33, 4'd5); fio_wait_played(5000, ok1);
+				e_drain;
+				check({nm, ": the next REPLY brings the late ones"}, rp_n, 2 + (kd == 2));
+				le_reply(0, 16'h9000 + kd, 21, 4'd3, {nm, ": the late one, first and whole"});
+				if (kd == 2) le_reply(1, 16'h9100, 8, 4'd4, {nm, ": the second late one"});
+				le_reply(1 + (kd == 2), 16'h9200, 33, 4'd5, {nm, ": then its own"});
+			end
+			else if (kd == 1) begin
+				le_rumble(3'd4, 16'h4444); le_until_ev(1, 3000, ok1);
+				repeat (4 << POLLC) @(posedge clk);
+				e_drain;
+				check({nm, ": an event's head store brings it"}, {rp_n[15:0], evd_n[15:0]}, {16'd1, 16'd1});
+				le_reply(0, 16'h9000 + kd, 21, 4'd3, {nm, ": the late one"});
+			end
+			else begin
+				poke(H_HELLO, 32'd0); wait_armed(2000, ok1);
+				poke(H_BIND, 32'd0); poke(H_SECTOR, 32'd0);
+				poke(H_IDX1, 32'd0); poke(H_IDX2, 32'd0); store_tail(16'd0);
+				fio_head = 0; osd_head = 0; le_zero;
+				poke(H_HELLO, {16'h4F43, 16'h0B6F}); wait_echo(16'h0B6F, 2000, ok1);
+				check({nm, ": the next hello"}, ok1, 1);
+				le_frame(1'b1, 16'h9300, 12, 4'd6); fio_wait_played(5000, ok1);
+				e_drain;
+				check({nm, ": the ended session's REPLY never shows"}, rp_n, 1);
+				le_reply(0, 16'h9300, 12, 4'd6, {nm, ": the new session's own"});
+			end
+		end
+	end
+endtask
+
+// LE10. the EVT ring stops on a fault with a capture playing (kd 0-2: at a random word, in its first words, before its
+// head's store), before one is published (3), and with one held for room (4)
+task le_case10;
+	integer kd, n, t, r0, l0, a0, b0, s0, ok1, need, hx;
+	string nm;
+	begin
+		$display("-- LE10: the EVT ring stopped by a fault: a playing capture ends with no REPLY, a later one holds ring 1");
+		for (kd = 0; kd < 5; kd = kd + 1) begin
+			nm = $sformatf("LE10.%0d", kd);
+			le_session(16'h0B70 + kd, 1);
+			hx = mem[C_IDX3 >> 2][15:0]; r0 = rp_published; s0 = ord_stop; l0 = lg_n; a0 = fio_head; n = LE_BIG;
+			if (kd == 2) begin                          // the last word's store outlasts a poll period: the polls go next
+				stall_wd = {16'd0, x62_f(16'hA000 + kd, n - 1)}; stall_n = 3000; stall_w_en = 1'b1;
+			end
+			if (kd < 3) begin
+				le_frame(1'b1, 16'hA000 + kd, n, 4'd1);
+				need = (kd == 0) ? 20 + ($random(seed) & 32'h7FFF_FFFF) % 80 : (kd == 1) ? 1 : le_len(n);
+				t = 0; while (rp_takes < need && t < 2000000) begin @(posedge clk); t = t + 1; end
+				check({nm, ": the capture is playing"}, t < 2000000, 1);
+			end
+			else if (kd == 4) begin
+				mem[H_IDX3 >> 2] = {16'd0, hx[15:0] - 16'd2040};
+				repeat (8 << POLLC) @(posedge clk);
+				le_frame(1'b1, 16'hA000 + kd, n, 4'd1);
+				t = 0; while (!u_osd.rd.cap_held && t < 400000) begin @(posedge clk); t = t + 1; end
+				check({nm, ": the capture is held for room"}, t < 400000, 1);
+			end
+			mem[H_IDX3 >> 2] = {16'd0, hx[15:0] + 16'd900};
+			t = 0; while (mem[C_STATE >> 2][11] !== 1'b1 && t < 400000) begin @(posedge clk); t = t + 1; end
+			check({nm, ": C_STATE bit 11"}, t < 400000, 1);
+			if (kd < 3) begin
+				fio_wait_played(3000, ok1);
+				if (!ok1) le_stuck(nm);
+				check({nm, ": C_IDX[1] passes the frame"}, ok1, 1);
+				repeat (40) @(posedge clk_sys);
+				le_log(l0, 1'b1, 16'hA000 + kd, n, {nm, ": the frame"});
+				check({nm, ": no REPLY"}, rp_published, r0);
+				if (kd == 2) check({nm, ": every payload word was stored, not the head"}, rp_takes, le_len(n));
+				check({nm, ": the monitor passed it as stopped"}, ord_stop - s0, 1);
+				l0 = l0 + 1;
+			end
+			if (kd == 3) begin                          // a plain frame ahead of the capture still plays
+				le_frame(1'b0, 16'hA100, 12, 4'd0); fio_wait_played(5000, ok1);
+				repeat (40) @(posedge clk_sys);
+				le_log(l0, 1'b0, 16'hA100, 12, {nm, ": a plain frame ahead"}); l0 = l0 + 1;
+			end
+			b0 = mem[C_IDX1 >> 2];
+			if (kd != 4) le_frame(1'b1, 16'hA200, 9, 4'd2);
+			le_frame(1'b0, 16'hA300, 8, 4'd0);
+			mem[H_IDX3 >> 2] = {16'd0, host_tail};      // the host's tail made good changes nothing
+			repeat (100 << POLLC) @(posedge clk);
+			check({nm, ": the next capture is held, and the plain frame behind it"}, {mem[C_IDX1 >> 2][15:0], lg_n[15:0]}, {b0[15:0], l0[15:0]});
+			check({nm, ": ring 1 itself has no fault"}, mem[C_STATE >> 2][9], 0);
+			check({nm, ": C_IDX[3] stands"}, mem[C_IDX3 >> 2][15:0], hx);
+			make_row(3); osd_publish_row(3); osd_publish;
+			osd_wait_tail(osd_head[15:0], 2000, ok1);
+			if (!ok1) le_stuck({nm, ", the OSD ring too"});
+			check({nm, ": the OSD ring is served"}, ok1, 1);
+			// a new hello: ring 1 and the EVT ring serve again
+			le_session(16'h0B78 + kd, 1);
+			check({nm, ": the hello clears the fault"}, mem[C_STATE >> 2][15:8], 0);
+			le_frame(1'b1, 16'hA400, 30, 4'd7); fio_wait_played(5000, ok1);
+			e_drain;
+			check({nm, ": the next session's capture"}, {ok1[15:0], rp_n[15:0]}, {16'd1, 16'd1});
+			le_reply(0, 16'hA400, 30, 4'd7, {nm, ": the next session's"});
+		end
+	end
+endtask
+
+// LE11. the re-read lines against the record writer: with the EVT line up over an unread record, or the mark line up,
+// their re-reads win every idle cycle no consumer asks for, and the walker asks for none while a capture waits
+task le_hold(input string what, output integer held);  // is the link still the player's, for 1 ms on end
+	integer t;
+	begin
+		t = 0; while (!p_own && t < 20000) begin @(posedge clk); t = t + 1; end
+		t = 0; while (t < 100000 && p_own) begin @(posedge clk); t = t + 1; end
+		held = t >= 100000;
+	end
+endtask
+task le_case11;
+	integer kd, ok1, held, m0;
+	real t0;
+	string nm;
+	begin
+		$display("-- LE11: the record writer behind the re-reads of the EVT and mark lines");
+		for (kd = 0; kd < 5; kd = kd + 1) begin
+			nm = $sformatf("LE11.%0d", kd);
+			le_session(16'h0B80 + kd, 1);
+			if (kd != 3) poke(H_LINE, 32'd8);
+			repeat (4 << POLLC) @(posedge clk);
+			case (kd)
+				0: begin                                    // an event unread, then a capture
+					le_rumble(3'd5, 16'h5555); le_until_ev(1, 1000, ok1);
+					repeat (4 << POLLC) @(posedge clk);
+					le_frame(1'b1, 16'hB000, LE_BIG, 4'd1);
+					le_until_rp(1, 1000, ok1);
+					check({nm, ": a capture plays beside an unread event"}, ok1, 1);
+				end
+				1: begin                                    // two captures back to back, the first REPLY unread
+					le_frame(1'b1, 16'hB100, LE_BIG, 4'd1); le_frame(1'b1, 16'hB101, LE_BIG, 4'd2);
+					le_until_rp(1, 1000, ok1);
+					check({nm, ": the first REPLY"}, ok1, 1);
+					le_hold(nm, held); m0 = lg_m;
+					$display("MEASURE %s: the second capture: %0d of %0d link words strobed, the link held %0d", nm, m0, LE_BIG, held);
+					check({nm, ": the player does not keep the link while the REPLY is unread"}, held, 0);
+					le_until_rp(2, 100, ok1);
+					check({nm, ": the second REPLY"}, ok1, 1);
+				end
+				2: begin                                    // a head store answered SLVERR: nothing the host can read
+					inj_wr_addr = C_IDX3; inj_wr_cnt = 1; inj_wr_en = 1;
+					le_frame(1'b1, 16'hB200, 21, 4'd1); fio_wait_played(1000, ok1);
+					repeat (4 << POLLC) @(posedge clk);
+					e_drain;
+					check({nm, ": the ring reads empty"}, rp_n, 0);
+					$display("MEASURE %s: the EVT line is %0d over it", nm, line_out);
+					le_frame(1'b1, 16'hB201, 21, 4'd2); fio_wait_played(1000, ok1);
+					e_drain;
+					check({nm, ": the next capture plays and brings both REPLYs"}, {ok1[15:0], rp_n[15:0]}, {16'd1, 16'd2});
+				end
+				3: begin                                    // the mark line up, the EVT line off
+					fio_mark(1'b1, fio_head[15:0]);
+					repeat (4 << POLLC) @(posedge clk);
+					check({nm, ": the mark line is up"}, mark_out, 1);
+					fio_mark(1'b1, fio_head[15:0] - 16'd1);
+					le_frame(1'b1, 16'hB300, 21, 4'd1);
+					le_until_rp(1, 1000, ok1);
+					check({nm, ": a capture plays while a reached mark stays armed"}, ok1, 1);
+					fio_mark(1'b0, 16'd0);
+				end
+				default: begin                              // events alone: late, not stopped
+					t0 = $realtime; le_rumble(3'd5, 16'h5555); le_until_ev(1, 1000, ok1);
+					$display("MEASURE %s: a RUMBLE into an empty ring: %0.1f us", nm, ($realtime - t0) / 1000.0);
+					repeat (4 << POLLC) @(posedge clk);
+					t0 = $realtime;
+					e_status({$random(seed), $random(seed), $random(seed), $random(seed)}); le_until_ev(2, 1000, ok1);
+					$display("MEASURE %s: a STATUS behind it, unread, the line up: %0.1f us", nm, ($realtime - t0) / 1000.0);
+					check({nm, ": a STATUS is posted beside an unread event"}, ok1, 1);
+				end
+			endcase
+			hd_gap = 300; hd_on = 1'b1;                     // the host reads: does it all come
+			le_until_taken((kd == 1 || kd == 2) ? 2 : (kd == 4) ? 0 : 1, (kd == 0) ? 1 : (kd == 4) ? 2 : 0, 1000, ok1);
+			$display("MEASURE %s: once the host reads on, every record has come: %0d", nm, ok1);
+			poke(H_LINE, 32'd0);
+			le_until_taken((kd == 1 || kd == 2) ? 2 : (kd == 4) ? 0 : 1, (kd == 0) ? 1 : (kd == 4) ? 2 : 0, 1000, ok1);
+			hd_on = 1'b0;
+			$display("MEASURE %s: and with H_LINE 0: %0d", nm, ok1);
+		end
+	end
+endtask
 `endif
 `endif
 `endif
@@ -6144,6 +6456,10 @@ initial begin
 	if (le_case < 0 || le_case == 5) le_case5;
 	if (le_case < 0 || le_case == 6) le_case6;
 	if (le_case < 0 || le_case == 7) le_case7;
+	if (le_case < 0 || le_case == 8) le_case8;
+	if (le_case < 0 || le_case == 9) le_case9;
+	if (le_case < 0 || le_case == 10) le_case10;
+	if (le_case < 0 || le_case == 11) le_case11;
 `endif
 `endif
 `endif
@@ -6151,6 +6467,11 @@ initial begin
 
 	$display("-- the protocol monitor over the whole suite");
 	check("protocol invariant failures", mon_err, 0);
+`ifdef MISTER_OCRAM_LANE
+	$display("MEASURE order: %0d captures passed by ring 1's tail behind their REPLY's head store (%0d with a retried last word), %0d with that store failed, %0d with the EVT ring stopped, %0d out of order",
+	         ord_ok, ord_retry, ord_fail, ord_stop, ord_bad);
+	check("the capture order was checked", ord_ok >= 1 && ord_bad == 0, 1);
+`endif
 	check("present at the end", present_wire, 1);
 
 	if (fails) begin

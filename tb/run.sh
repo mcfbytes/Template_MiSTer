@@ -164,8 +164,12 @@
 #      reads. LE3 15 and 20 captures outstanding leave the events their room. LE4 RUN's fall, an HPS reset and
 #      H_HELLO = 0 with a capture held and playing: no head for a part REPLY, a clean next session. LE5 the longest
 #      plain and capture frames, and one past each. LE6 how long back-to-back captures hold an event off (MEASURE
-#      lines). LE7 an event takes the room a capture was given: the frame is given back. Eleven planted faults, each
-#      caught by the case named for it
+#      lines). LE7 an event takes the room a capture was given: the frame is given back. LE8 a REPLY's head store
+#      is answered before ring 1's tail store passes its frame, a last payload store answered SLVERR included. LE9 the
+#      head store answered SLVERR: the REPLY shows with the next head store, or never. LE10 the EVT ring stopped: a
+#      playing capture ends with no REPLY, the next holds ring 1. Every case, and arm A's, runs LE8's order monitor.
+#      LE11 the EVT or the mark line up as a capture waits: an expected failure (docs/OCRAM_MAILBOX.md, "Capture").
+#      Sixteen planted faults, each caught by the case named for it
 #   J  the twin (tb/golden/, frozen by tb/golden/freeze.sh from one commit, plus its EVFIX): every tb/ocram_tb.sv
 #      shape that arms O, U, A, I and Y build (diag, osd, sec, fio, mnt at 33.8688 and 20 MHz, uio at both and without HDMI, lane, evt, and
 #      Y's three removal shapes; not arm I's events shape nor arm A's lane shape without SECTOR, which the frozen master
@@ -266,8 +270,8 @@ fi
 # Expected failures, one "arm|case" per line, the case as its "-- " heading prints. An arm with entries passes
 # only if exactly its listed cases fail: an unlisted failure, or a listed case that passes under every seed the
 # arm runs, fails the arm.
-# The list is empty.
-XFAIL=''
+# LE11: a line's back-to-back re-reads starve the record writer (docs/OCRAM_MAILBOX.md, "Capture"); not fixed yet.
+XFAIL='LE|LE11: the record writer behind the re-reads of the EVT and mark lines'
 export XFAIL
 
 # lint LOG: arm V's slang runs; status 0 if every run elaborates without an error
@@ -777,9 +781,9 @@ learm() {
   iverilog -g2012 $LEM -I sys -s ocram_tb -o "$O/leM.vvp" $LEB > "$O/leM.err" 2>&1 &
   iverilog -g2012 $LEM -DLW_TB_CDC -I sys -s ocram_tb -o "$O/leC.vvp" $LEB > "$O/leC.err" 2>&1 &
   iverilog -g2012 $LEA -I sys -s ocram_tb -o "$O/leA.vvp" $LEB > "$O/leA.err" 2>&1 &
-  for s in ${LW_TB_SEEDS:-1 2 3}; do for c in 5 2 4 3 6 7 1; do echo "leM|$c|$s"; done; done >> "$O/leRUNS"
-  for c in 5 2 4 3 6 7 1 0; do echo "leA|$c|1"; done >> "$O/leRUNS"
-  for c in 0 1 2 4 7; do echo "leC|$c|2"; done >> "$O/leRUNS"
+  for s in ${LW_TB_SEEDS:-1 2 3}; do for c in 5 2 4 3 6 7 1 11 8 9 10; do echo "leM|$c|$s"; done; done >> "$O/leRUNS"
+  for c in 5 2 4 3 6 7 1 11 8 9 10 0; do echo "leA|$c|1"; done >> "$O/leRUNS"
+  for c in 0 1 2 4 7 8 9 10; do echo "leC|$c|2"; done >> "$O/leRUNS"
   RDF=sys/ocram_ring_rd.sv; EWF=sys/ocram_evt_wr.sv; MAF=sys/hps_ocram_master.sv; Q="'"
   lefault no_hold 2 $RDF 's/if ({5.d0, c_rdata\[10:0\]} + 16.d1 <= e_free && !evt_stop)/if (!evt_stop)/; s/^wire        cap_room = .*$/wire cap_room = !evt_stop;/'
   lefault no_give_back 7 $RDF 's/^\telse if (!cap_room) begin cap_held <= .*$//'
@@ -792,6 +796,11 @@ learm() {
   lefault capture_1019 5 $RDF "s/c_rdata\[15:0\] <= 16.d1020/c_rdata[15:0] <= 16${Q}d1019/"
   lefault capture_1021 5 $RDF "s/c_rdata\[15:0\] <= 16.d1020/c_rdata[15:0] <= 16${Q}d1021/"
   lefault length_12_bits 5 $RDF "s/flen_q <= c_rdata\[13:0\]; k <= 14.d0;/flen_q <= {2${Q}d0, c_rdata[11:0]}; k <= 14${Q}d0;/"
+  lefault tail_first 8 sys/ocram_arb.sv 's/^\t\tif (req\[i\]) sel = /\t\tif (req[i] \&\& !(i == 6 \&\& (req[F] || req[F+1]))) sel = /'
+  lefault payload_not_retried 8 $EWF 's/^\t\tif (!ok) begin$/\t\tif (!ok \&\& !last_q) begin/'
+  lefault failed_head_unmoved 9 $EWF 's/done && !ended && fly == FL_HEAD/done \&\& ok \&\& !ended \&\& fly == FL_HEAD/'
+  lefault stop_strands 10 $RDF 's/if (p_wtake || evt_stop) begin/if (p_wtake) begin/'
+  lefault stop_not_held 10 $RDF 's/ + 16.d1 <= e_free && !evt_stop/ + 16'"'"'d1 <= e_free/g'
   wait
   tr '\n' '\0' < "$O/leRUNS" | xargs -0 -P "${LW_TB_JOBS:-8}" -n 1 sh -c 'j=$1; b=${j%%|*}; s=${j##*|}; c=${j#*|}; c=${c%|*}
     [ -f "$0/$b.vvp" ] && timeout 900 vvp -n "$0/$b.vvp" +lw_seed=$s +le_case=$c > "$0/$b.c$c.s$s.log" 2>&1; :' "$O"
