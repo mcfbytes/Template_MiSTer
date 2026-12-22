@@ -155,6 +155,17 @@
 #      events tier without the SECTOR tier (OSD beside it, at 33.8688 MHz): the same cases less the REQUEST order,
 #      and no BIND record at the bind. Then verilator lints the master and hps_ocram_evt with the macro, without the
 #      SECTOR tier, and with MISTER_DISABLE_SPI_EVT
+#   LE the capture lane and the events tier together (MISTER_OCRAM_LANE, MISTER_OCRAM_EVT): tb/ocram_tb.sv with
+#      OCRAM_TB_LE, a core's shape (UIO, ring 1 of 8,192 words, selects 13, gap 5, no SECTOR; every seed, and once
+#      with the crossing models) and one with every tier. LE1 captures of 1-259 link words and plain frames among
+#      STATUS, INFO, UPLOAD and RUMBLE: each record once, whole, a REPLY before the events when both could open. LE2
+#      the host stops reading: the capture that lacks room and the frames behind it wait, rings 0, 2 and 4 are
+#      served, events are posted until no word is free, nothing is overwritten, and all of it comes when the host
+#      reads. LE3 15 and 20 captures outstanding leave the events their room. LE4 RUN's fall, an HPS reset and
+#      H_HELLO = 0 with a capture held and playing: no head for a part REPLY, a clean next session. LE5 the longest
+#      plain and capture frames, and one past each. LE6 how long back-to-back captures hold an event off (MEASURE
+#      lines). LE7 an event takes the room a capture was given: the frame is given back. Eleven planted faults, each
+#      caught by the case named for it
 #   J  the twin (tb/golden/, frozen by tb/golden/freeze.sh from one commit, plus its EVFIX): every tb/ocram_tb.sv
 #      shape that arms O, U, A, I and Y build (diag, osd, sec, fio, mnt at 33.8688 and 20 MHz, uio at both and without HDMI, lane, evt, and
 #      Y's three removal shapes; not arm I's events shape nor arm A's lane shape without SECTOR, which the frozen master
@@ -179,7 +190,7 @@
 # Logs go to $LW_TB_OUT (tb/out). The last lines are one result per arm; the exit status is 0 only if all pass.
 cd "$(dirname "$0")/.." || exit 2
 [ -n "$LW_TB_QUICK" ] && : ${LW_TB_ARMS:=S N E F 0 O}
-ARMS=${LW_TB_ARMS:-S N E Z 1 0 M F G W L X T B R12 R20 R21 R33 R53 R62 R100 R150 H V O C D P Q Y K WD U A I J}
+ARMS=${LW_TB_ARMS:-S N E Z 1 0 M F G W L X T B R12 R20 R21 R33 R53 R62 R100 R150 H V O C D P Q Y K WD U A LE I J}
 O=${LW_TB_OUT:-tb/out}
 # LW_TB_DIAG=1 builds every LW arm with MISTER_LW_DIAG (arm 1 always has it, arm 0 never)
 DG=${LW_TB_DIAG:+-DMISTER_LW_DIAG}
@@ -744,6 +755,60 @@ aarm() {
   fi
   if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures" >> "$1"
   else echo "FAILED: $n compiles and runs, $f failures" >> "$1"; fi
+}
+
+# learm LOG: arm LE. tb/ocram_tb.sv with the capture lane and the events tier together (OCRAM_TB_LE), its cases side by
+# side by +le_case: leM a core with ring 1 of 8,192 words, the selects 13 and gap 5, leC the same with the crossing
+# models, leA every tier at the defaults; then planted faults, each of which must fail the case named for it.
+LEB="tb/ocram_tb.sv sys/hps_ocram_master.sv $OCMF sys/hps_ocram_rx.sv $OCRF sys/lw_cdc.sv sys/lw_blk_mux.sv sys/osd.v sys/lw_lane.sv sys/hps_io.sv"
+LED="-DOCRAM_TB_LE -DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_OSD -DMISTER_OCRAM_POLL=10 -DMISTER_OCRAM_FIO"
+LED="$LED -DMISTER_OCRAM_FIO_GAP=5 -DMISTER_OCRAM_UIO -DMISTER_OCRAM_LANE -DMISTER_OCRAM_EVT -DOCRAM_TB_SYS_HP_PS=17617"
+LEM="$LED -DMISTER_OCRAM_FIO_RING=13 -DMISTER_OCRAM_FIO_SELS=13"
+LEA="$LED -DMISTER_OCRAM_SECTOR_SLOT=2 -DMISTER_OCRAM_SECTOR_FRAME=588 -DMISTER_OCRAM_MOUNT0_SLOT=3 -DMISTER_OCRAM_MOUNT_FRAME=256"
+# lefault NAME CASE FILE SED: the case under that edit of one file; a run that gives no result is not a catch
+lefault() {
+  sed "$4" "$3" > "$O/leF_$1.sv"
+  if cmp -s "$3" "$O/leF_$1.sv"; then f=$((f + 1)); echo "FAIL fault $1: the edit matched nothing" >> "$L"; return; fi
+  echo "leF_$1|$2|1" >> "$O/leRUNS"
+  iverilog -g2012 $LEM -I sys -s ocram_tb -o "$O/leF_$1.vvp" $(echo "$LEB" | sed "s#$3#$O/leF_$1.sv#") > "$O/leF_$1.err" 2>&1 &
+}
+learm() {
+  L=$1; : > "$L"; n=0; f=0; rm -f "$O"/le[MCAF]*.log "$O"/le[MCAF]*.vvp; : > "$O/leRUNS"
+  iverilog -g2012 $LEM -I sys -s ocram_tb -o "$O/leM.vvp" $LEB > "$O/leM.err" 2>&1 &
+  iverilog -g2012 $LEM -DLW_TB_CDC -I sys -s ocram_tb -o "$O/leC.vvp" $LEB > "$O/leC.err" 2>&1 &
+  iverilog -g2012 $LEA -I sys -s ocram_tb -o "$O/leA.vvp" $LEB > "$O/leA.err" 2>&1 &
+  for s in ${LW_TB_SEEDS:-1 2 3}; do for c in 5 2 4 3 6 7 1; do echo "leM|$c|$s"; done; done >> "$O/leRUNS"
+  for c in 5 2 4 3 6 7 1 0; do echo "leA|$c|1"; done >> "$O/leRUNS"
+  for c in 0 1 2 4 7; do echo "leC|$c|2"; done >> "$O/leRUNS"
+  RDF=sys/ocram_ring_rd.sv; EWF=sys/ocram_evt_wr.sv; MAF=sys/hps_ocram_master.sv; Q="'"
+  lefault no_hold 2 $RDF 's/if ({5.d0, c_rdata\[10:0\]} + 16.d1 <= e_free && !evt_stop)/if (!evt_stop)/; s/^wire        cap_room = .*$/wire cap_room = !evt_stop;/'
+  lefault no_give_back 7 $RDF 's/^\telse if (!cap_room) begin cap_held <= .*$//'
+  lefault no_room 2 $EWF 's/ && room_q && free_q > hdr\[32\*i +: 16\]//'
+  lefault events_first 1 $MAF "s/S_REP = 3.d3, S_EV = 3.d4/S_REP = 3${Q}d4, S_EV = 3${Q}d3/; s/e_post, r_post/r_post, e_post/; s/e_hdr, r_hdr/r_hdr, e_hdr/; s/e_wv, r_wv/r_wv, e_wv/; s/e_wd, r_wd/r_wd, e_wd/"
+  lefault event_lost 6 $MAF 's/&& !st_open && !ev_rec) ev_have/\&\& !st_open \&\& (!ev_rec || w_act)) ev_have/'
+  lefault halves_swapped 1 sys/hps_ocram_rx.sv "s/a_d <= half ? {l_dout, a_d\[15:0\]} : {16.d0, l_dout};/a_d <= half ? {a_d[15:0], l_dout} : {16${Q}d0, l_dout};/"
+  lefault cut_published 4 $EWF "s/^\tif (pub_w || drop || clr) begin\$/\tif (drop \&\& rec_act) last_q <= 1${Q}b1;\n\telse if (pub_w || clr) begin/"
+  lefault stale_word 4 $RDF "s/cap_q <= 1.b0; p_have <= 1.b0;/cap_q <= 1${Q}b0;/"
+  lefault capture_1019 5 $RDF "s/c_rdata\[15:0\] <= 16.d1020/c_rdata[15:0] <= 16${Q}d1019/"
+  lefault capture_1021 5 $RDF "s/c_rdata\[15:0\] <= 16.d1020/c_rdata[15:0] <= 16${Q}d1021/"
+  lefault length_12_bits 5 $RDF "s/flen_q <= c_rdata\[13:0\]; k <= 14.d0;/flen_q <= {2${Q}d0, c_rdata[11:0]}; k <= 14${Q}d0;/"
+  wait
+  tr '\n' '\0' < "$O/leRUNS" | xargs -0 -P "${LW_TB_JOBS:-8}" -n 1 sh -c 'j=$1; b=${j%%|*}; s=${j##*|}; c=${j#*|}; c=${c%|*}
+    [ -f "$0/$b.vvp" ] && timeout 900 vvp -n "$0/$b.vvp" +lw_seed=$s +le_case=$c > "$0/$b.c$c.s$s.log" 2>&1; :' "$O"
+  while IFS="|" read -r b c s; do
+    l="$O/$b.c$c.s$s.log"
+    case $b in
+      leF_*) if grep -q '^FAILED: [0-9]* checks' "$l" 2>/dev/null; then
+          n=$((n + 1)); echo "pass fault ${b#leF_}: caught by case LE$c ($(grep -m1 '^FAIL ' "$l" | cut -c6-110))" >> "$L"
+        else f=$((f + 1)); echo "FAIL fault ${b#leF_}: not caught by case LE$c" >> "$L"; fi;;
+      *) echo "== seed $s $b case LE$c" >> "$L"
+        cat "$l" >> "$L" 2>/dev/null; n=$((n + 1))
+        grep -Eq '^(PASSED|FAILED): [0-9]' "$l" 2>/dev/null ||
+          { echo "FAIL bench $b case LE$c seed $s: gave no result" >> "$L"; head -5 "$O/$b.err" | sed 's/^/   /' >> "$L"; };;
+    esac
+  done < "$O/leRUNS"
+  if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures" >> "$L"
+  else echo "FAILED: $n compiles and runs, $f failures" >> "$L"; fi
 }
 
 # iarm LOG: arm I. tb/ocram_tb.sv's SECTOR shape with the events tier, each shape compiled once, run under every
@@ -1398,6 +1463,15 @@ for g in $ARMS; do
     aarm "$O/laneA.log"
     grep -v "^pass " "$O/laneA.log" | grep -v '^== seed'
     V=$(verdict A "$O/laneA.log") || rc=1
+    R="$R$V
+"
+    continue
+  fi
+  if [ "$g" = LE ]; then
+    echo "== arm LE: tb/ocram_tb.sv with MISTER_OCRAM_LANE and MISTER_OCRAM_EVT together; planted faults"
+    learm "$O/laneLE.log"
+    grep -v "^pass [^f]" "$O/laneLE.log" | grep -v '^== seed'
+    V=$(verdict LE "$O/laneLE.log") || rc=1
     R="$R$V
 "
     continue
