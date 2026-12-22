@@ -53,7 +53,7 @@ for arm in $ARMS; do
 		else echo "FAIL S never calibrated ($O/sf.log)"; bad=$((bad + 1)); fi
 		;;
 	L)
-		shell l sys/de25/de25_lp4b.sv -DMISTER_DE25_DDRAM2_LL -DMISTER_DE25_DDRAM2_CPU -DMISTER_DE25_DDRAM2_FB ||
+		shell l sys/de25/de25_lp4b.sv -DMISTER_DE25_DDRAM2_LL -DMISTER_DE25_DDRAM2_AP -DMISTER_DE25_DDRAM2_CPU -DMISTER_DE25_DDRAM2_FB ||
 			{ echo "FAIL L: compile ($O/l.err)"; cat "$O/l.err"; exit 1; }
 		for v in ${LP4B_TB_VARS:-0 1 2 3 4 5 6 7}; do
 			vvp -n "$O/l.vvp" +var="$v" > "$O/l.$v.log" 2>&1 < /dev/null || true

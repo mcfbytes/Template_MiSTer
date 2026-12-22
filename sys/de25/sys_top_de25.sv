@@ -64,6 +64,7 @@
 // MISTER_DE25_DDRAM2_SELF_HOLD (with DDRAM2): RESET does not wait for calibration; the core holds what uses DDRAM2.
 // MISTER_DE25_DDRAM2_LL, MISTER_DE25_DDRAM_LL: that port's core client is ddr_ll (docs/DE25-DDR-LATENCY.md).
 // MISTER_DE25_DDRAM2_FAST (with DDRAM2_LL): the fabric EMIF's port on pll_ddr's second output (de25/ddr_fast_mhz).
+// MISTER_DE25_DDRAM2_AP (with DDRAM2_LL): the memory closes the row after each read of one line.
 `ifdef MISTER_DE25_DDRAM2
 `define DE25_LP4B
 `endif
@@ -1162,6 +1163,11 @@ MISTER_DE25_DDRAM2_SELF_HOLD_needs_MISTER_DE25_DDRAM2 de25_ddram2_self_hold_guar
 `ifdef MISTER_DE25_DDRAM2_LL
 `ifndef MISTER_DE25_DDRAM2
 MISTER_DE25_DDRAM2_LL_needs_MISTER_DE25_DDRAM2 de25_ddram2_ll_guard();
+`endif
+`endif
+`ifdef MISTER_DE25_DDRAM2_AP
+`ifndef MISTER_DE25_DDRAM2_LL
+MISTER_DE25_DDRAM2_AP_needs_MISTER_DE25_DDRAM2_LL de25_ddram2_ap_guard();
 `endif
 `endif
 `ifdef MISTER_DE25_DDRAM2_FAST

@@ -9,10 +9,17 @@ their macros the build is the one described in `docs/DE25.md`. **None has been t
 |---|---|---|
 | `MISTER_DE25_DDRAM2_LL` | the core's `DDRAM2` port is `sys/de25/ddr_ll.sv` | `MISTER_DE25_DDRAM2` |
 | `MISTER_DE25_DDRAM2_FAST` | the fabric EMIF's AXI port runs on `pll_ddr`'s second output | `_DDRAM2_LL`; not with `_CPU` or `_FB`; `de25/ddr_fast_mhz` |
+| `MISTER_DE25_DDRAM2_AP` | the memory closes the row after each read of one 32-byte line (`ddr_ll`'s `AP1`) | `_DDRAM2_LL` |
 | `MISTER_DE25_DDRAM_LL` | the core's `DDRAM` port is `ddr_ll`, beside `ddr_axi4` (scaler, audio) behind `sys/de25/de25_axi_join.sv` | `MISTER_DE25_VIDEO` |
 
 `de25/ddr_fast_mhz` holds one frequency: 200 (the one to start with), 266.666667 or 320. `de25/ip/make-ip.sh` adds it
 as `de25_pll_ddr`'s second output. No PLL is added, and the memory's own clock and settings do not change.
+
+`de25/emif_b_mhz` (optional) holds the fabric memory's clock: 1066.667, the default, or 1333.333. At 1333.333 the
+controller takes the parameters of Terasic's own 1333 MHz bank-B variant (`LPDDR4_Test_NiosV`, `Qsys_emif_lpddr4a_0`).
+The limits: 1,333 MHz for LPDDR4 on this device group (device data sheet 813918, table 69), 1,600 MHz for the slower
+grade of the memory chip (ISSI IS43/46LQ32256B, page 1), and 1333 MHz for both banks in the board's manual (section
+3.7.4). So it is the FPGA's maximum, with no margin above it. Terasic's `RTL_LPDDR4_AXI4_Test` runs the bank at 1066.667.
 
 ## What `ddr_ll` changes
 
@@ -44,7 +51,8 @@ writes no more than 6 client clocks apart.
   not wait for it.
 - **`de25_axi_join`** grants AR and AW in turn, holds a grant until its ready, and sends W in AW order. Both masters must
   take every B and R without waiting for each other, as `ddr_axi4` and `ddr_ll` do.
-- **`AP1`** (off) sets AxUSER bit 0, the fabric EMIF's close-the-row flag, on one-beat reads. Leave it off on the HPS port.
+- **`AP1`** (`MISTER_DE25_DDRAM2_AP`, off) sets AxUSER bit 0, the fabric EMIF's close-the-row flag, on one-beat reads.
+  It helps random reads and costs reads that stay in a row. Leave it off on the HPS port.
 
 ## Simulated figures
 
@@ -65,8 +73,10 @@ is an estimate until a board run at 200 MHz.
 
 ## Timing
 
-- `de25/de25_lw.sdc` bounds each Gray bus of `ddr_ll` to 3 ns of skew and the FIFO entries' paths to 4 ns of net delay,
-  and raises a critical warning when a crossing is missing or unknown.
+- `de25/de25_lw.sdc` bounds each Gray bus of `ddr_ll` to 3 ns of skew and every path out of a FIFO entry to 5 ns of data
+  delay, and raises a critical warning when a crossing is missing or unknown. The data delay is a `set_data_delay`: a
+  `set_net_delay` is invalid across the read mux, and an asynchronous clock group does not cancel a data delay (Timing
+  Analyzer user guide 683243). The entry has two reader periods to settle: 7.5 ns at 266.67 MHz, 6.25 ns at 320 MHz.
 - `ddr_axi4` closes at 112-119 MHz in fitted cores, so it never runs on the fast clock.
 - The path to watch is on the client's side: address to hazard check to command FIFO in one client clock.
 

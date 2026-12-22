@@ -372,7 +372,11 @@ wire        l_awvalid, l_awready, l_wvalid, l_wready, l_wlast, l_bvalid, l_arval
 wire [255:0] l_wdata;
 wire [31:0] l_wstrb;
 /* verilator lint_off PINCONNECTEMPTY */
-ddr_ll #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_0000), .ID(LL_ID), .MAXB(16)) b_ll
+ddr_ll #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_0000), .ID(LL_ID), .MAXB(16)
+`ifdef MISTER_DE25_DDRAM2_AP
+	, .AP1(1)
+`endif
+	) b_ll
 (
 	.c_clk(ram1_clk),
 	.c_rst(rst_ram1),

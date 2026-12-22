@@ -156,8 +156,15 @@ if [ -s de25/vid_alt2_mhz ]; then
 	[ "$vid_alt" = 1 ] || die "de25/vid_alt2_mhz without de25/vid_alt_mhz"
 	vid_alt2=1; alt2_freqs=$(cat de25/vid_alt2_mhz); freqs_ok de25/vid_alt2_mhz "$alt2_freqs"
 fi
-# the fabric EMIF: only when the project's qsf lists its IP (the same test the input stamp makes)
+# the fabric EMIF: only when the project's qsf lists its IP (the same test the input stamp makes); its memory clock
+# is 1066.667 MHz, or de25/emif_b_mhz's 1333.333
 emif=0; if sh de25/ip/inputs-stamp.sh --emif; then emif=1; fi
+emif_mhz=1066.667
+if [ -e de25/emif_b_mhz ]; then
+	[ "$emif" = 1 ] || die "de25/emif_b_mhz without de25/ip/de25_emif_b.ip in the qsf"
+	emif_mhz=$(cat de25/emif_b_mhz)
+	case $emif_mhz in 1066.667|1333.333) ;; *) die "de25/emif_b_mhz: '$emif_mhz' is not 1066.667 or 1333.333";; esac
+fi
 command -v ip-deploy >/dev/null || PATH=/opt/altera/qsys/bin:$PATH
 command -v ip-deploy >/dev/null || die "no ip-deploy (run inside the Quartus container)"
 echo "$prog: PLL reference (BF23, and V16 for pll_pix) $REF_MHZ MHz"
@@ -288,7 +295,25 @@ fi
 # (EMIF) IP - LPDDR4", with the parameters of Terasic's bank-B variant (RTL_LPDDR4_AXI4_Test, EMIF_Qsys_emif_ddr4a_0),
 # except the two equalisation stages of calibration, which are off (as in the HPS's EMIF): with them the board took
 # 5.75 s from user mode to "calibrated" on every core load, without them 1.19 s (docs/DE25.md, DDRAM2).
+# At 1333.333 MHz: Terasic's 1333 MHz bank-B variant (LPDDR4_Test_NiosV, Qsys_emif_lpddr4a_0), docs/DE25-DDR-LATENCY.md.
 if [ "$emif" = 1 ]; then
+	case $emif_mhz in
+	1066.667)
+		set -- --component-parameter=PHY_REFCLK_FREQ_MHZ=166.6667 \
+			--component-parameter=JEDEC_OVERRIDE_TABLE_PARAM_NAME=MEM_TRFCPB_NS,MEM_TCCD_NS,MEM_TCMDCKE_NS,MEM_TCKCKEH_NS,MEM_TZQCKE_NS,MEM_TESCKE_NS,MEM_RD_POSTAMBLE_CYC,MEM_WR_POSTAMBLE_CYC,MEM_TRFCAB_NS \
+			--component-parameter=MEM_TCCD_NS=16.0 \
+			--component-parameter=MEM_TCMDCKE_NS=2.81 \
+			--component-parameter=MEM_TCKCKEH_NS=2.81 \
+			--component-parameter=MEM_TZQCKE_NS=2.81 \
+			--component-parameter=MEM_TESCKE_NS=2.81 \
+			--component-parameter=MEM_RD_POSTAMBLE_CYC=0 \
+			--component-parameter=MEM_WR_POSTAMBLE_CYC=0 \
+			--component-parameter=MEM_TRFCPB_NS=90.0 \
+			--component-parameter=MEM_TRFCAB_NS=180.0;;
+	*)	set -- --component-parameter=PHY_REFCLK_FREQ_MHZ=166.6666 \
+			--component-parameter=JEDEC_OVERRIDE_TABLE_PARAM_NAME=MEM_TCCD_NS \
+			--component-parameter=MEM_TCCD_NS=8.0;;
+	esac
 	ip-deploy --component-name=emif_io96b_lpddr4 --output-name=de25_emif_b --output-directory=de25/ip \
 		--family="Agilex 5" --part=A5EB013BB23BE4SCS \
 		--component-parameter=MEM_NUM_CHANNELS=1 \
@@ -296,30 +321,20 @@ if [ "$emif" = 1 ]; then
 		--component-parameter=MEM_DIE_DENSITY_GBITS=4 \
 		--component-parameter=MEM_CHANNEL_CS_WIDTH=1 \
 		--component-parameter=MEM_OPERATING_FREQ_MHZ_AUTOSET_EN=false \
-		--component-parameter=MEM_OPERATING_FREQ_MHZ=1066.667 \
+		--component-parameter=MEM_OPERATING_FREQ_MHZ="$emif_mhz" \
 		--component-parameter=CTRL_DM_EN=true \
 		--component-parameter=CTRL_RD_DBI_EN=true \
 		--component-parameter=PHY_REFCLK_FREQ_MHZ_AUTOSET_EN=false \
 		--component-parameter=PHY_REFCLK_ADVANCED_SELECT_EN=true \
-		--component-parameter=PHY_REFCLK_FREQ_MHZ=166.6667 \
 		--component-parameter=PHY_AC_PLACEMENT=BOT \
 		--component-parameter=DEBUG_TOOLS_EN=false \
 		--component-parameter=INSTANCE_ID=1 \
 		--component-parameter=ADV_CAL_ENABLE_REQ=false \
 		--component-parameter=ADV_CAL_ENABLE_WEQ=false \
-		--component-parameter=JEDEC_OVERRIDE_TABLE_PARAM_NAME=MEM_TRFCPB_NS,MEM_TCCD_NS,MEM_TCMDCKE_NS,MEM_TCKCKEH_NS,MEM_TZQCKE_NS,MEM_TESCKE_NS,MEM_RD_POSTAMBLE_CYC,MEM_WR_POSTAMBLE_CYC,MEM_TRFCAB_NS \
-		--component-parameter=MEM_TCCD_NS=16.0 \
-		--component-parameter=MEM_TCMDCKE_NS=2.81 \
-		--component-parameter=MEM_TCKCKEH_NS=2.81 \
-		--component-parameter=MEM_TZQCKE_NS=2.81 \
-		--component-parameter=MEM_TESCKE_NS=2.81 \
-		--component-parameter=MEM_RD_POSTAMBLE_CYC=0 \
-		--component-parameter=MEM_WR_POSTAMBLE_CYC=0 \
-		--component-parameter=MEM_TRFCPB_NS=90.0 \
-		--component-parameter=MEM_TRFCAB_NS=180.0 \
+		"$@" \
 		"--component-parameter=PHY_SWIZZLE_MAP=PIN_SWIZZLE_CH0_DQS0=0,1,6,7,2,4,5,3;PIN_SWIZZLE_CH0_DQS1=15,14,8,9,13,12,10,11;PIN_SWIZZLE_CH0_DQS2=18,17,21,19,20,16,22,23;PIN_SWIZZLE_CH0_DQS3=26,28,27,29,25,24,31,30;"
 	[ -f de25/ip/de25_emif_b.ip ] || { echo "$prog: ip-deploy wrote no de25/ip/de25_emif_b.ip" >&2; exit 1; }
-	echo "$prog: de25/ip/de25_emif_b.ip written"
+	echo "$prog: de25/ip/de25_emif_b.ip written (memory clock $emif_mhz MHz)"
 fi
 
 # the reference the PLLs were made for: de25.sdc checks it is 50, build.sh's manifest step records it as refclk_hz

@@ -427,7 +427,7 @@ if command -v verilator >/dev/null; then
 			ddrll) vd="$VIDEO -DMISTER_DE25_DDRAM_LL=1"; vs="$vsl $LSRC";;
 			ddrllfb) vd="$VIDEO -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_FB=1 -DMISTER_DE25_DDRAM2_LL=1"; vs="$vsl $LSRC";;
 			ddrllfast) vd="$VIDEO -DMISTER_DE25_DDRAM_LL=1 -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_LL=1"
-			           vd="$vd -DMISTER_DE25_DDRAM2_FAST=1"; vs="$vsl $LSRC";;
+			           vd="$vd -DMISTER_DE25_DDRAM2_FAST=1 -DMISTER_DE25_DDRAM2_AP=1"; vs="$vsl $LSRC";;
 			lp4bprobe) vd="$VIDEO -DMISTER_DE25_LP4B_PROBE=1"
 			           vs="$vsl sys/de25/de25_lp4b_probe.sv sys/de25/de25_h2f_ram.sv tb/de25/lp4b_emif_stub.sv";;
 			fb) vd="$VIDEO -DMISTER_FB=1"; vs=$vsl;;
