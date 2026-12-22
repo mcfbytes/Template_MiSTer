@@ -7,7 +7,7 @@
 #   sh de25/ip/inputs-stamp.sh --emif                 exit 0 when the project's qsf lists de25/ip/de25_emif_b.ip
 # make-ip.sh writes the stamp to de25/ip/inputs.sha256 at the end of a run; build.sh's compile step recomputes it and
 # refuses a missing or different one. Covered: make-ip.sh's bytes, REF_MHZ, CORE_MHZ, the bytes or absence of
-# de25/core_mhz, core_up, vid_mhz, vid_casc, vid_alt_mhz, vid_alt2_mhz and core_casc, and whether the qsf lists the fabric EMIF.
+# de25/core_mhz, core_up, vid_mhz, vid_casc, vid_alt_mhz, vid_alt2_mhz, core_casc and ddr_fast_mhz, and whether the qsf lists the fabric EMIF.
 set -eu
 prog=${0##*/}
 # the qsf's IP_FILE line for the fabric EMIF as Quartus reads it: leading blanks, a "quoted" or {braced} path, ./
@@ -30,7 +30,7 @@ part() {
 	part de25/ip/make-ip.sh
 	echo "REF_MHZ $(printf '%s' "$REF_MHZ" | h)"
 	echo "CORE_MHZ $(printf '%s' "$CORE_MHZ" | h)"
-	for f in de25/core_mhz de25/core_up de25/vid_mhz de25/vid_casc de25/vid_alt_mhz de25/vid_alt2_mhz de25/core_casc; do
+	for f in de25/core_mhz de25/core_up de25/vid_mhz de25/vid_casc de25/vid_alt_mhz de25/vid_alt2_mhz de25/core_casc de25/ddr_fast_mhz; do
 		part "$f"
 	done
 	if emif; then echo "de25_emif_b listed"; else echo "de25_emif_b not listed"; fi

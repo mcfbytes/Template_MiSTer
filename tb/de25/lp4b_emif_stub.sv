@@ -84,7 +84,14 @@ always @(posedge clk) begin rnd_aw <= ($random & 3) != 0; rnd_w <= ($random & 7)
 reg w_open = 0; reg [29:0] w_addr; integer bq = 0; integer bdelay = 0;
 assign s0_axi4_awready = s0_axi4_reset_n & ~w_open & rnd_aw;
 assign s0_axi4_wready  = w_open & rnd_w;
-assign s0_axi4_bid = 0; assign s0_axi4_bresp = 0; assign s0_axi4_rid = 0; assign s0_axi4_rresp = 0;
+assign s0_axi4_bresp = 0; assign s0_axi4_rresp = 0;
+// B and R carry their command's ID; both keep the commands' order
+reg [6:0] wid [0:255]; reg [6:0] rid [0:15]; reg [6:0] r_id = 0; reg [7:0] wid_w = 0, wid_r = 0;
+assign s0_axi4_bid = wid[wid_r]; assign s0_axi4_rid = r_id;
+always @(posedge clk) begin
+	if (s0_axi4_awvalid && s0_axi4_awready) begin wid[wid_w] <= s0_axi4_awid; wid_w <= wid_w + 1'd1; end
+	if (s0_axi4_bvalid) wid_r <= wid_r + 1'd1;
+end
 integer nw = 0, nr = 0, bi;
 always @(posedge clk) begin
 	if (s0_axi4_awvalid && s0_axi4_awready) begin
@@ -109,13 +116,13 @@ reg [29:0] rq_a [0:15]; reg [7:0] rq_l [0:15]; integer rq_w = 0, rq_r = 0; integ
 assign s0_axi4_arready = s0_axi4_reset_n & rnd_ar & ((rq_w - rq_r) < 8);
 always @(posedge clk) begin
 	if (s0_axi4_arvalid && s0_axi4_arready) begin
-		rq_a[rq_w & 15] <= s0_axi4_araddr; rq_l[rq_w & 15] <= s0_axi4_arlen; rq_w <= rq_w + 1;
+		rq_a[rq_w & 15] <= s0_axi4_araddr; rq_l[rq_w & 15] <= s0_axi4_arlen; rid[rq_w & 15] <= s0_axi4_arid; rq_w <= rq_w + 1;
 		if (s0_axi4_araddr[4:0] != 0 || s0_axi4_arsize != 5 || s0_axi4_arburst != 1) begin $display("BAD AR"); $finish; end
 	end
 	s0_axi4_rvalid <= 0; s0_axi4_rlast <= 0;
 	if (r_left < 0) begin
 		if (rq_r != rq_w) begin
-			if (r_wait == 12) begin r_left <= rq_l[rq_r & 15]; r_addr <= rq_a[rq_r & 15]; rq_r <= rq_r + 1; r_wait <= 0; end
+			if (r_wait == 12) begin r_left <= rq_l[rq_r & 15]; r_addr <= rq_a[rq_r & 15]; r_id <= rid[rq_r & 15]; rq_r <= rq_r + 1; r_wait <= 0; end
 			else r_wait <= r_wait + 1;
 		end
 	end

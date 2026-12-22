@@ -50,6 +50,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `sys/de25/de25_hdmi_out.sv` | the ADV7513: its init table over I2C (re-walks, the host's `0xBA`, the readback), the pixel bus registers, the forwarded clock |
 | `sys/de25/ddr_axi4.sv` | the one fabric master into HPS DDR: ram1, ram2, vbuf onto F2SDRAM (FB's) |
 | `sys/de25/de25_lp4b.sv` | the fabric-side LPDDR4 (`MISTER_DE25_DDRAM2*`): its EMIF (`de25_emif_b`) and a second `ddr_axi4` on it; ready, fail, the calibration time, the warm-reboot drain |
+| `sys/de25/ddr_ll.sv`, `sys/de25/de25_axi_join.sv` | the low-latency core port and the join that puts it beside `ddr_axi4` (`MISTER_DE25_DDRAM2_LL`, `_DDRAM2_FAST`, `_DDRAM_LL`; docs/DE25-DDR-LATENCY.md) |
 | `sys/de25/de25_h2f_ram.sv` | the HPS-to-FPGA bridge window as that memory (`MISTER_DE25_DDRAM2_CPU`); answers by itself while the memory does not serve |
 | `sys/de25/de25_vbuf_route.sv` | the scaler's reads of a core framebuffer go to the fabric memory (`MISTER_DE25_DDRAM2_FB`), the rest to the HPS's |
 | `sys/de25/de25_ddram_split.sv` | for a core with one DDR master: word addresses in `[A_LO, A_HI)` to `DDRAM`, the rest to `DDRAM2` |

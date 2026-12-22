@@ -91,7 +91,13 @@ end
 `endif
 endmodule
 
+`ifdef MISTER_DE25_DDRAM2_FAST
+module de25_pll_ddr(input wire refclk, input wire rst, output wire outclk_0, output wire outclk_1, output wire locked);
+wire locked_1;
+de25_iopll_model #(.HALF_NS(2.5)) m1(.refclk(refclk), .rst(rst), .outclk_0(outclk_1), .locked(locked_1));
+`else
 module de25_pll_ddr(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
+`endif
 de25_iopll_model #(.HALF_NS(5.0)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
 endmodule
 // outclk_1 is outclk_0 delayed by DE25_PIX_TX_PS ps (top.sh takes it from de25/ip/make-ip.sh's PIX_TX_PS)

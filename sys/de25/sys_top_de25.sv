@@ -62,6 +62,8 @@
 // reset until it serves). MISTER_DE25_DDRAM2_CPU: the HPS-to-FPGA bridge window is it. Either one builds it.
 // MISTER_DE25_DDRAM2_FB (with DDRAM2): the core's FB_BASE is a DDRAM2 address. The bench probe brings its own.
 // MISTER_DE25_DDRAM2_SELF_HOLD (with DDRAM2): RESET does not wait for calibration; the core holds what uses DDRAM2.
+// MISTER_DE25_DDRAM2_LL, MISTER_DE25_DDRAM_LL: that port's core client is ddr_ll (docs/DE25-DDR-LATENCY.md).
+// MISTER_DE25_DDRAM2_FAST (with DDRAM2_LL): the fabric EMIF's port on pll_ddr's second output (de25/ddr_fast_mhz).
 `ifdef MISTER_DE25_DDRAM2
 `define DE25_LP4B
 `endif
@@ -1157,6 +1159,23 @@ MISTER_DE25_DDRAM2_FB_needs_MISTER_DE25_DDRAM2 de25_ddram2_fb_guard();
 MISTER_DE25_DDRAM2_SELF_HOLD_needs_MISTER_DE25_DDRAM2 de25_ddram2_self_hold_guard();
 `endif
 `endif
+`ifdef MISTER_DE25_DDRAM2_LL
+`ifndef MISTER_DE25_DDRAM2
+MISTER_DE25_DDRAM2_LL_needs_MISTER_DE25_DDRAM2 de25_ddram2_ll_guard();
+`endif
+`endif
+`ifdef MISTER_DE25_DDRAM2_FAST
+`ifndef MISTER_DE25_DDRAM2_LL
+MISTER_DE25_DDRAM2_FAST_needs_MISTER_DE25_DDRAM2_LL de25_ddram2_fast_guard();
+`endif
+// ddr_axi4 does not close at the fast clock, and the scaler's reads are on clk_ddr
+`ifdef MISTER_DE25_DDRAM2_CPU
+MISTER_DE25_DDRAM2_FAST_excludes_MISTER_DE25_DDRAM2_CPU de25_ddram2_fast_cpu_guard();
+`endif
+`ifdef MISTER_DE25_DDRAM2_FB
+MISTER_DE25_DDRAM2_FAST_excludes_MISTER_DE25_DDRAM2_FB de25_ddram2_fast_fb_guard();
+`endif
+`endif
 `ifdef DE25_LP4B
 `ifndef MISTER_DE25_VIDEO
 MISTER_DE25_DDRAM2_needs_MISTER_DE25_VIDEO de25_lp4b_guard();
@@ -2215,7 +2234,13 @@ end
 // pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh). Route A: pll_ddr on clk_br (BF23, open from user
 // mode, so the F2SDRAM port runs before the release), pll_audio on clk50 (BF23, gated), pll_pix alone on V16's pad.
 // gate_ddr (de25_clkgate) gives the shared text clk_ddr with no edge before the release, as gate_fab does for stage 2.
+`ifdef MISTER_DE25_DDRAM2_FAST
+wire        clk_dd2x, rst_dd2x;      // the fabric EMIF's port alone, and the shell's DDR reset on it
+de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr), .outclk_0(clk_ddr_f), .outclk_1(clk_dd2x), .locked(ddr_locked));
+de25_rst_sync  rstdd2x_sync(.clk(clk_dd2x), .src(fab_src | rst_lw | ~ddr_locked), .q(rst_dd2x));
+`else
 de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr), .outclk_0(clk_ddr_f), .locked(ddr_locked));
+`endif
 de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
 `ifdef MISTER_DE25_CASC
 // a core clock cascaded from pll_pix would move with every mode change and Si5332 trim (docs/DE25-VIDEO-INTERFACE.md)
@@ -2845,9 +2870,15 @@ de25_lp4b #(.CPU(0)) lp4b
 	.clk_br(clk_br),
 	.ninit_done(ninit_done),
 	.rst_br(rst_br),
+`ifdef MISTER_DE25_DDRAM2_FAST
+	.clk_axi(clk_dd2x),
+	.axi_locked(ddr_locked),
+	.rst_ddr(rst_dd2x),
+`else
 	.clk_axi(clk_ddr_f),
 	.axi_locked(ddr_locked),
 	.rst_ddr(rst_ddr),
+`endif
 	.ready(cram_ready),
 	.fail(cram_fail),
 	.rerr(cram_rerr),
@@ -2939,6 +2970,157 @@ assign h2f_ram_en = cram_ready;
 `endif
 `endif
 
+`ifdef MISTER_DE25_DDRAM_LL
+// The core's DDRAM is ddr_ll (AXI ID 1); ddr_axi4 keeps the audio and the scaler (ID 0); de25_axi_join puts both on
+// the port. Its status bits are the two masters' together.
+wire        dx_idle, dx_rerr, dl_idle, dl_rerr, dl_open, dl_oob_ev;
+wire [15:0] dx_oob;
+wire  [1:0] dx_open;
+reg  [15:0] dl_oob    `DE25_I(16'd0);
+reg  [15:0] ddr_oob_q `DE25_I(16'd0);
+wire [16:0] oob_sum   = {1'b0, dx_oob} + {1'b0, dl_oob};
+always @(posedge clk_ddr_f) begin
+	if (rst_ddr) begin dl_oob <= 16'd0; ddr_oob_q <= 16'd0; end
+	else begin
+		if (dl_oob_ev & ~&dl_oob) dl_oob <= dl_oob + 1'd1;
+		ddr_oob_q <= oob_sum[16] ? 16'hFFFF : oob_sum[15:0];
+	end
+end
+assign ddr_oob       = ddr_oob_q;
+assign ddr_idle_d    = dx_idle & dl_idle;
+assign ddr_rerr      = dx_rerr | dl_rerr;
+assign ddr_port_open = {dx_open[1], dl_open};
+
+wire [39:0] dx_awaddr, dx_araddr, dl_awaddr, dl_araddr;
+wire  [7:0] dx_awlen, dx_awuser, dx_arlen, dx_aruser, dl_awlen, dl_awuser, dl_arlen, dl_aruser;
+wire        dx_awvalid, dx_awready, dx_wvalid, dx_wready, dx_wlast, dx_bvalid, dx_arvalid, dx_arready, dx_rvalid, dx_rready;
+wire        dl_awvalid, dl_awready, dl_wvalid, dl_wready, dl_wlast, dl_bvalid, dl_arvalid, dl_arready, dl_rvalid, dl_rready;
+wire [255:0] dx_wdata, dl_wdata;
+wire [31:0] dx_wstrb, dl_wstrb;
+wire        dj_awid, dj_arid;
+assign f2s_awid   = {4'd0, dj_awid};
+assign f2s_arid   = {4'd0, dj_arid};
+assign f2s_bready = 1'b1;              // both masters take every B at once
+de25_axi_join ddr_join
+(
+	.clk(clk_ddr_f),
+	.rst(rst_ddr),
+	.a_aw({dx_awlen, dx_awuser, dx_awaddr}), .a_awvalid(dx_awvalid), .a_awready(dx_awready),
+	.a_w({dx_wlast, dx_wstrb, dx_wdata}), .a_wvalid(dx_wvalid), .a_wready(dx_wready), .a_bvalid(dx_bvalid),
+	.a_ar({dx_arlen, dx_aruser, dx_araddr}), .a_arvalid(dx_arvalid), .a_arready(dx_arready),
+	.a_rvalid(dx_rvalid), .a_rready(dx_rready),
+	.b_aw({dl_awlen, dl_awuser, dl_awaddr}), .b_awvalid(dl_awvalid), .b_awready(dl_awready),
+	.b_w({dl_wlast, dl_wstrb, dl_wdata}), .b_wvalid(dl_wvalid), .b_wready(dl_wready), .b_bvalid(dl_bvalid),
+	.b_ar({dl_arlen, dl_aruser, dl_araddr}), .b_arvalid(dl_arvalid), .b_arready(dl_arready),
+	.b_rvalid(dl_rvalid), .b_rready(dl_rready),
+	.m_aw({f2s_awlen, f2s_awuser, f2s_awaddr}), .m_awid(dj_awid), .m_awvalid(f2s_awvalid), .m_awready(f2s_awready),
+	.m_w({f2s_wlast, f2s_wstrb, f2s_wdata}), .m_wvalid(f2s_wvalid), .m_wready(f2s_wready),
+	.m_bid(f2s_bid[0]), .m_bvalid(f2s_bvalid),
+	.m_ar({f2s_arlen, f2s_aruser, f2s_araddr}), .m_arid(dj_arid), .m_arvalid(f2s_arvalid), .m_arready(f2s_arready),
+	.m_rid(f2s_rid[0]), .m_rvalid(f2s_rvalid), .m_rready(f2s_rready)
+);
+
+ddr_ll #(.DDR_LO(ASCAL_RAMBASE), .DDR_HI(DDR_WIN_HI), .DDR_OFS(DDR_WIN_OFS), .ID(5'd1), .AXUSER(8'hE0), .MAXB(16)) ddr_ll
+(
+	.c_clk(ram_clk),
+	.c_rst(rst_ram),
+	.c_req(rr_ram1),
+	.c_address(ram_address),
+	.c_burstcount(ram_burstcount),
+	.c_waitrequest(ram_waitrequest),
+	.c_readdata(ram_readdata),
+	.c_readdatavalid(ram_readdatavalid),
+	.c_read(ram_read),
+	.c_writedata(ram_writedata),
+	.c_byteenable(ram_byteenable),
+	.c_write(ram_write),
+	.clk(clk_ddr_f),
+	.rst(rst_ddr),
+	.run(ddr_run_d),
+	.idle(dl_idle),
+	.drained(),
+	.oob_ev(dl_oob_ev),
+	.rerr(dl_rerr),
+	.port_open(dl_open),
+	.m_awid(), .m_awaddr(dl_awaddr), .m_awlen(dl_awlen), .m_awuser(dl_awuser), .m_awvalid(dl_awvalid), .m_awready(dl_awready),
+	.m_wdata(dl_wdata), .m_wstrb(dl_wstrb), .m_wlast(dl_wlast), .m_wvalid(dl_wvalid), .m_wready(dl_wready),
+	.m_bid(f2s_bid), .m_bresp(f2s_bresp), .m_bvalid(dl_bvalid), .m_bready(),
+	.m_arid(), .m_araddr(dl_araddr), .m_arlen(dl_arlen), .m_aruser(dl_aruser), .m_arvalid(dl_arvalid), .m_arready(dl_arready),
+	.m_rid(f2s_rid), .m_rdata(f2s_rdata), .m_rresp(f2s_rresp), .m_rlast(f2s_rlast), .m_rvalid(dl_rvalid), .m_rready(dl_rready)
+);
+
+ddr_axi4 #(.DDR_LO(ASCAL_RAMBASE), .DDR_HI(DDR_WIN_HI), .DDR_OFS(DDR_WIN_OFS), .RD_OUT(4), .WR_OUT(4),
+           .MAXB(16)) ddr_axi4
+(
+	.clk(clk_ddr_f),
+	.rst(rst_ddr),
+	.run(ddr_run_d),
+	.idle(dx_idle),
+	.drained(),          // SHELL_STAT.ddr_idle is idle: no stop here waits on the segment queues (LP4B's drain does)
+	.oob(dx_oob),
+	.rerr(dx_rerr),
+	.port_open(dx_open),
+
+	.ram1_clk(1'b0),
+	.rst_ram1(1'b1),
+	.ram1_reset_req(1'b0),
+	.ram1_address(29'd0),
+	.ram1_burstcount(8'd0),
+	.ram1_waitrequest(),
+	.ram1_readdata(),
+	.ram1_readdatavalid(),
+	.ram1_read(1'b0),
+	.ram1_writedata(64'd0),
+	.ram1_byteenable(8'd0),
+	.ram1_write(1'b0),
+
+	.ram2_clk(clk_audio),
+	.rst_ram2(rst_aud),
+	.ram2_reset_req(rr_ram2),
+	.ram2_address(ram2_address),
+	.ram2_burstcount(ram2_burstcount),
+	.ram2_waitrequest(ram2_waitrequest),
+	.ram2_readdata(ram2_readdata),
+	.ram2_readdatavalid(ram2_readdatavalid),
+	.ram2_read(ram2_read),
+	.ram2_writedata(ram2_writedata),
+	.ram2_byteenable(ram2_byteenable),
+	.ram2_write(ram2_write),
+
+	.vbuf_reset_req(rr_vbuf),
+	.vbuf_address(vbuf_address),
+	.vbuf_burstcount(vbuf_burstcount),
+`ifdef MISTER_DE25_DDRAM2_FB
+	.vbuf_waitrequest(va_waitrequest),
+	.vbuf_readdata(va_readdata),
+	.vbuf_readdatavalid(va_readdatavalid),
+	.vbuf_read(va_read),
+	.vbuf_writedata(vbuf_writedata),
+	.vbuf_byteenable(vbuf_byteenable),
+	.vbuf_write(va_write),
+`else
+	.vbuf_waitrequest(vbuf_waitrequest),
+	.vbuf_readdata(vbuf_readdata),
+	.vbuf_readdatavalid(vbuf_readdatavalid),
+	.vbuf_read(vbuf_read),
+	.vbuf_writedata(vbuf_writedata),
+	.vbuf_byteenable(vbuf_byteenable),
+	.vbuf_write(vbuf_write),
+`endif
+
+	.m_awid(), .m_awaddr(dx_awaddr), .m_awlen(dx_awlen), .m_awsize(f2s_awsize), .m_awburst(f2s_awburst),
+	.m_awlock(f2s_awlock), .m_awcache(f2s_awcache), .m_awprot(f2s_awprot), .m_awqos(f2s_awqos),
+	.m_awuser(dx_awuser), .m_awregion(f2s_awregion), .m_awvalid(dx_awvalid), .m_awready(dx_awready),
+	.m_wdata(dx_wdata), .m_wstrb(dx_wstrb), .m_wlast(dx_wlast), .m_wuser(f2s_wuser), .m_wvalid(dx_wvalid),
+	.m_wready(dx_wready),
+	.m_bid(5'd0), .m_bresp(f2s_bresp), .m_bvalid(dx_bvalid), .m_bready(),
+	.m_arid(), .m_araddr(dx_araddr), .m_arlen(dx_arlen), .m_arsize(f2s_arsize), .m_arburst(f2s_arburst),
+	.m_arlock(f2s_arlock), .m_arcache(f2s_arcache), .m_arprot(f2s_arprot), .m_arqos(f2s_arqos),
+	.m_aruser(dx_aruser), .m_arregion(f2s_arregion), .m_arvalid(dx_arvalid), .m_arready(dx_arready),
+	.m_rid(5'd0), .m_rdata(f2s_rdata), .m_rresp(f2s_rresp), .m_rlast(f2s_rlast), .m_rvalid(dx_rvalid),
+	.m_rready(dx_rready)
+);
+`else
 ddr_axi4 #(.DDR_LO(ASCAL_RAMBASE), .DDR_HI(DDR_WIN_HI), .DDR_OFS(DDR_WIN_OFS), .RD_OUT(4), .WR_OUT(4),
            .MAXB(16)) ddr_axi4
 (
@@ -3010,6 +3192,7 @@ ddr_axi4 #(.DDR_LO(ASCAL_RAMBASE), .DDR_HI(DDR_WIN_HI), .DDR_OFS(DDR_WIN_OFS), .
 	.m_rid(f2s_rid), .m_rdata(f2s_rdata), .m_rresp(f2s_rresp), .m_rlast(f2s_rlast), .m_rvalid(f2s_rvalid),
 	.m_rready(f2s_rready)
 );
+`endif
 
 `else
 

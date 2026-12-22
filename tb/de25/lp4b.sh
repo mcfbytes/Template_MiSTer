@@ -6,7 +6,8 @@
 #   D     tb/de25/ddram_split_tb.sv: de25_ddram_split, seeds LP4B_TB_SEEDS (default 1 2 3)
 #   F     each mutant below, built into a scratch copy of the one file it changes, must not stay green
 #   G     the parameter guards, compile only: each bad row fails naming its guard, each legal neighbour compiles
-# usage: tb/de25/lp4b.sh [S|D|F|G ...]   (default: S D)
+#   L     S again with MISTER_DE25_DDRAM2_LL: ddr_ll as the core's port, joined to ddr_axi4's two
+# usage: tb/de25/lp4b.sh [S|L|D|F|G ...]   (default: S D)
 # env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE, an image with Icarus Verilog >= 12 when the host has none
 set -eu
 cd "$(dirname "$0")/../.."
@@ -28,7 +29,7 @@ shell() {
 	out=$1 f=$2; shift 2
 	iverilog -g2012 -DDE25_TB_RS0 -DMISTER_LW "$@" -s lp4b_tb -o "$O/$out.vvp" tb/de25/lp4b_tb.sv \
 		tb/de25/lp4b_emif_stub.sv "$f" sys/de25/de25_vbuf_route.sv sys/de25/de25_h2f_ram.sv sys/de25/ddr_axi4.sv \
-		sys/de25/de25_rst_sync.sv sys/lw_cdc.sv > "$O/$out.err" 2>&1
+		sys/de25/ddr_ll.sv sys/de25/de25_axi_join.sv sys/de25/de25_rst_sync.sv sys/lw_cdc.sv > "$O/$out.err" 2>&1
 }
 # split OUT SPLIT-FILE
 split() {
@@ -50,6 +51,14 @@ for arm in $ARMS; do
 		vvp -n "$O/sf.vvp" > "$O/sf.log" 2>&1 < /dev/null || true
 		if green "$O/sf.log" && grep -q '^F never calibrated: fail 1 ready 0' "$O/sf.log"; then echo "ok   S never calibrated"
 		else echo "FAIL S never calibrated ($O/sf.log)"; bad=$((bad + 1)); fi
+		;;
+	L)
+		shell l sys/de25/de25_lp4b.sv -DMISTER_DE25_DDRAM2_LL -DMISTER_DE25_DDRAM2_CPU -DMISTER_DE25_DDRAM2_FB ||
+			{ echo "FAIL L: compile ($O/l.err)"; cat "$O/l.err"; exit 1; }
+		for v in ${LP4B_TB_VARS:-0 1 2 3 4 5 6 7}; do
+			vvp -n "$O/l.vvp" +var="$v" > "$O/l.$v.log" 2>&1 < /dev/null || true
+			if green "$O/l.$v.log"; then echo "ok   L variant $v"; else echo "FAIL L variant $v ($O/l.$v.log)"; bad=$((bad + 1)); fi
+		done
 		;;
 	D)
 		split d sys/de25/de25_ddram_split.sv || { echo "FAIL D: compile ($O/d.err)"; cat "$O/d.err"; exit 1; }

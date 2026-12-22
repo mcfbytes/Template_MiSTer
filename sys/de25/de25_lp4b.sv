@@ -108,6 +108,20 @@ wire [255:0] b_wdata, b_rdata;
 wire [31:0] b_wstrb;
 wire  [1:0] b_bresp, b_rresp;
 wire  [6:0] b_bid, b_rid;
+`ifdef MISTER_DE25_DDRAM2_LL
+wire        b_awid1, b_arid1;          // the AXI ID: 1 the core's master, when there are two
+wire [13:0] b_aw14, b_ar14;            // AxUSER; bit 0: auto-precharge
+`ifdef MISTER_DE25_DDRAM2_CPU
+`define DE25_LP4B_JOIN
+`elsif MISTER_DE25_DDRAM2_FB
+`define DE25_LP4B_JOIN
+`endif
+`ifdef DE25_LP4B_JOIN
+localparam [4:0] LL_ID = 5'd1;
+`else
+localparam [4:0] LL_ID = 5'd0;
+`endif
+`endif
 
 wire        lt_arvalid, lt_arready, lt_rvalid, lt_rready;
 wire [31:0] lt_rdata;
@@ -128,24 +142,40 @@ de25_emif_b emif_b
 	.s0_axi4_reset_n(ctrl_ready),
 	.s0_axi4_awaddr(b_awaddr[29:0]),
 	.s0_axi4_awburst(2'b01),
+`ifdef MISTER_DE25_DDRAM2_LL
+	.s0_axi4_awid({6'd0, b_awid1}),
+`else
 	.s0_axi4_awid(7'd0),
+`endif
 	.s0_axi4_awlen(b_awlen),
 	.s0_axi4_awlock(1'b0),
 	.s0_axi4_awqos(4'd0),
 	.s0_axi4_awsize(3'd5),
 	.s0_axi4_awvalid(b_awvalid),
+`ifdef MISTER_DE25_DDRAM2_LL
+	.s0_axi4_awuser(b_aw14),
+`else
 	.s0_axi4_awuser(14'd0),
+`endif
 	.s0_axi4_awprot(3'd0),
 	.s0_axi4_awready(b_awready),
 	.s0_axi4_araddr(b_araddr[29:0]),
 	.s0_axi4_arburst(2'b01),
+`ifdef MISTER_DE25_DDRAM2_LL
+	.s0_axi4_arid({6'd0, b_arid1}),
+`else
 	.s0_axi4_arid(7'd0),
+`endif
 	.s0_axi4_arlen(b_arlen),
 	.s0_axi4_arlock(1'b0),
 	.s0_axi4_arqos(4'd0),
 	.s0_axi4_arsize(3'd5),
 	.s0_axi4_arvalid(b_arvalid),
+`ifdef MISTER_DE25_DDRAM2_LL
+	.s0_axi4_aruser(b_ar14),
+`else
 	.s0_axi4_aruser(14'd0),
+`endif
 	.s0_axi4_arprot(3'd0),
 	.s0_axi4_arready(b_arready),
 	.s0_axi4_wdata(b_wdata),
@@ -332,6 +362,155 @@ assign ready     = serve_s & ~fail & lock_s;
 assign core_open = copen_s & lock_s;
 assign rerr      = rerr_s & lock_s;
 
+`ifdef MISTER_DE25_DDRAM2_LL
+// The core's port is ddr_ll, alone on the EMIF. With the bridge's port or the scaler's reads built as well,
+// ddr_axi4 keeps those and de25_axi_join puts both masters on the EMIF (AXI ID 1 and 0).
+wire        l_drained, l_rerr, l_open;
+wire [39:0] l_awaddr, l_araddr;
+wire  [7:0] l_awlen, l_arlen, l_aruser;
+wire        l_awvalid, l_awready, l_wvalid, l_wready, l_wlast, l_bvalid, l_arvalid, l_arready, l_rvalid, l_rready;
+wire [255:0] l_wdata;
+wire [31:0] l_wstrb;
+/* verilator lint_off PINCONNECTEMPTY */
+ddr_ll #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_0000), .ID(LL_ID), .MAXB(16)) b_ll
+(
+	.c_clk(ram1_clk),
+	.c_rst(rst_ram1),
+	.c_req(ram1_reset_req),
+	.c_address(ram1_address),
+	.c_burstcount(ram1_burstcount),
+	.c_waitrequest(ram1_waitrequest),
+	.c_readdata(ram1_readdata),
+	.c_readdatavalid(ram1_readdatavalid),
+	.c_read(ram1_read),
+	.c_writedata(ram1_writedata),
+	.c_byteenable(ram1_byteenable),
+	.c_write(ram1_write),
+	.clk(clk_axi),
+	.rst(rst_b),
+	.run(run_b),
+	.idle(),
+	.drained(l_drained),
+	.oob_ev(),
+	.rerr(l_rerr),
+	.port_open(l_open),
+	.m_awid(), .m_awaddr(l_awaddr), .m_awlen(l_awlen), .m_awuser(), .m_awvalid(l_awvalid), .m_awready(l_awready),
+	.m_wdata(l_wdata), .m_wstrb(l_wstrb), .m_wlast(l_wlast), .m_wvalid(l_wvalid), .m_wready(l_wready),
+	.m_bid(b_bid[4:0]), .m_bresp(b_bresp), .m_bvalid(l_bvalid), .m_bready(),
+	.m_arid(), .m_araddr(l_araddr), .m_arlen(l_arlen), .m_aruser(l_aruser), .m_arvalid(l_arvalid), .m_arready(l_arready),
+	.m_rid(b_rid[4:0]), .m_rdata(b_rdata), .m_rresp(b_rresp), .m_rlast(b_rlast), .m_rvalid(l_rvalid), .m_rready(l_rready)
+);
+/* verilator lint_on PINCONNECTEMPTY */
+`ifdef DE25_LP4B_JOIN
+wire        x_drained, x_rerr;
+wire  [1:0] x_open;
+wire [39:0] x_awaddr, x_araddr;
+wire  [7:0] x_awlen, x_arlen;
+wire        x_awvalid, x_awready, x_wvalid, x_wready, x_wlast, x_bvalid, x_arvalid, x_arready, x_rvalid, x_rready;
+wire [255:0] x_wdata;
+wire [31:0] x_wstrb;
+wire  [7:0] j_awuser, j_aruser;
+assign b_aw14     = 14'd0;
+assign b_ar14     = {6'd0, j_aruser};
+assign b_bready   = 1'b1;
+assign b_drained  = l_drained & x_drained;
+assign b_rerr     = l_rerr | x_rerr;
+assign b_open     = {x_open[1], l_open};
+de25_axi_join b_join
+(
+	.clk(clk_axi),
+	.rst(rst_b),
+	.a_aw({x_awlen, 8'd0, x_awaddr}), .a_awvalid(x_awvalid), .a_awready(x_awready),
+	.a_w({x_wlast, x_wstrb, x_wdata}), .a_wvalid(x_wvalid), .a_wready(x_wready), .a_bvalid(x_bvalid),
+	.a_ar({x_arlen, 8'd0, x_araddr}), .a_arvalid(x_arvalid), .a_arready(x_arready), .a_rvalid(x_rvalid), .a_rready(x_rready),
+	.b_aw({l_awlen, 8'd0, l_awaddr}), .b_awvalid(l_awvalid), .b_awready(l_awready),
+	.b_w({l_wlast, l_wstrb, l_wdata}), .b_wvalid(l_wvalid), .b_wready(l_wready), .b_bvalid(l_bvalid),
+	.b_ar({l_arlen, l_aruser, l_araddr}), .b_arvalid(l_arvalid), .b_arready(l_arready), .b_rvalid(l_rvalid), .b_rready(l_rready),
+	.m_aw({b_awlen, j_awuser, b_awaddr}), .m_awid(b_awid1), .m_awvalid(b_awvalid), .m_awready(b_awready),
+	.m_w({b_wlast, b_wstrb, b_wdata}), .m_wvalid(b_wvalid), .m_wready(b_wready), .m_bid(b_bid[0]), .m_bvalid(b_bvalid),
+	.m_ar({b_arlen, j_aruser, b_araddr}), .m_arid(b_arid1), .m_arvalid(b_arvalid), .m_arready(b_arready),
+	.m_rid(b_rid[0]), .m_rvalid(b_rvalid), .m_rready(b_rready)
+);
+/* verilator lint_off PINCONNECTEMPTY */
+ddr_axi4 #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_0000), .RD_OUT(4), .WR_OUT(4),
+           .MAXB(16)) b_axi
+(
+	.clk(clk_axi),
+	.rst(rst_b),
+	.run(run_b),
+	.idle(),
+	.drained(x_drained),
+	.oob(),
+	.rerr(x_rerr),
+	.port_open(x_open),
+
+	.ram1_clk(1'b0),
+	.rst_ram1(1'b1),
+	.ram1_reset_req(1'b0),
+	.ram1_address(29'd0),
+	.ram1_burstcount(8'd0),
+	.ram1_waitrequest(),
+	.ram1_readdata(),
+	.ram1_readdatavalid(),
+	.ram1_read(1'b0),
+	.ram1_writedata(64'd0),
+	.ram1_byteenable(8'd0),
+	.ram1_write(1'b0),
+
+	.ram2_clk(CPU != 0 ? clk_br : 1'b0),
+	.rst_ram2(CPU != 0 ? rst_br : 1'b1),
+	.ram2_reset_req(1'b0),
+	.ram2_address({2'd0, h2f_address}),
+	.ram2_burstcount(h2f_burstcount),
+	.ram2_waitrequest(h2f_waitrequest),
+	.ram2_readdata(h2f_readdata),
+	.ram2_readdatavalid(h2f_readdatavalid),
+	.ram2_read(h2f_read),
+	.ram2_writedata(h2f_writedata),
+	.ram2_byteenable(h2f_byteenable),
+	.ram2_write(h2f_write),
+
+	.vbuf_reset_req(vbuf_reset_req),
+	.vbuf_address(vbuf_address),
+	.vbuf_burstcount(vbuf_burstcount),
+	.vbuf_waitrequest(vbuf_waitrequest),
+	.vbuf_readdata(vbuf_readdata),
+	.vbuf_readdatavalid(vbuf_readdatavalid),
+	.vbuf_read(vbuf_read),
+	.vbuf_writedata(128'd0),
+	.vbuf_byteenable(16'd0),
+	.vbuf_write(1'b0),
+
+	.m_awid(), .m_awaddr(x_awaddr), .m_awlen(x_awlen), .m_awsize(), .m_awburst(), .m_awlock(), .m_awcache(),
+	.m_awprot(), .m_awqos(), .m_awuser(), .m_awregion(), .m_awvalid(x_awvalid), .m_awready(x_awready),
+	.m_wdata(x_wdata), .m_wstrb(x_wstrb), .m_wlast(x_wlast), .m_wuser(), .m_wvalid(x_wvalid),
+	.m_wready(x_wready),
+	.m_bid(5'd0), .m_bresp(b_bresp), .m_bvalid(x_bvalid), .m_bready(),
+	.m_arid(), .m_araddr(x_araddr), .m_arlen(x_arlen), .m_arsize(), .m_arburst(), .m_arlock(), .m_arcache(),
+	.m_arprot(), .m_arqos(), .m_aruser(), .m_arregion(), .m_arvalid(x_arvalid), .m_arready(x_arready),
+	.m_rid(5'd0), .m_rdata(b_rdata), .m_rresp(b_rresp), .m_rlast(b_rlast), .m_rvalid(x_rvalid),
+	.m_rready(x_rready)
+);
+/* verilator lint_on PINCONNECTEMPTY */
+`else
+assign b_aw14     = 14'd0;
+assign b_ar14     = {6'd0, l_aruser};
+assign {b_awid1, b_arid1} = 2'b00;
+assign {b_awaddr, b_awlen, b_awvalid, l_awready} = {l_awaddr, l_awlen, l_awvalid, b_awready};
+assign {b_wdata, b_wstrb, b_wlast, b_wvalid, l_wready} = {l_wdata, l_wstrb, l_wlast, l_wvalid, b_wready};
+assign {b_araddr, b_arlen, b_arvalid, l_arready} = {l_araddr, l_arlen, l_arvalid, b_arready};
+assign {b_bready, l_bvalid, b_rready, l_rvalid} = {1'b1, b_bvalid, l_rready, b_rvalid};
+assign {b_drained, b_rerr, b_open} = {l_drained, l_rerr, 1'b0, l_open};
+assign h2f_waitrequest = 1'b1;
+assign {h2f_readdata, h2f_readdatavalid} = 65'd0;
+assign vbuf_waitrequest = 1'b1;
+assign {vbuf_readdata, vbuf_readdatavalid} = 129'd0;
+/* verilator lint_off UNUSEDSIGNAL */
+wire unused_ll = &{1'b0, rst_br, h2f_address, h2f_burstcount, h2f_read, h2f_writedata, h2f_byteenable, h2f_write,
+                   vbuf_reset_req, vbuf_address, vbuf_burstcount, vbuf_read};
+/* verilator lint_on UNUSEDSIGNAL */
+`endif
+`else
 /* verilator lint_off PINCONNECTEMPTY */
 ddr_axi4 #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_0000), .RD_OUT(4), .WR_OUT(4),
            .MAXB(16)) b_axi
@@ -393,6 +572,7 @@ ddr_axi4 #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_000
 	.m_rready(b_rready)
 );
 /* verilator lint_on PINCONNECTEMPTY */
+`endif
 
 /* verilator lint_off UNUSEDSIGNAL */
 wire unused_ok = &{1'b0, b_awaddr[39:30], b_araddr[39:30], b_bid[6:5], b_rid[6:5]};
@@ -400,4 +580,5 @@ wire unused_ok = &{1'b0, b_awaddr[39:30], b_araddr[39:30], b_bid[6:5], b_rid[6:5
 
 endmodule
 
+`undef DE25_LP4B_JOIN
 `default_nettype wire

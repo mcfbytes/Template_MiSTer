@@ -15,6 +15,7 @@
 #         ADV7513 on the I2C pins that ACKs and records the table
 #   v100  v50 at 100 MHz, and DDRAM_CLK running (clk_sys; DE25_TB_RAMCLK) so DDR_STAT shows ram1's port open and
 #         an out-of-window DDRAM read moves oob; no ADV7513 (the walk NACKs)
+#   vl100 v100 with MISTER_DE25_DDRAM_LL (ddr_ll and de25_axi_join on the F2SDRAM port); by name only
 #   o50   v50 with the OCRAM floor and OSD tier (MISTER_OCRAM, MISTER_OCRAM_OSD): GPI[26], f2h_irq[12:11], and a
 #         mailbox hello through de25_f2h_ocram to the bench's OCRAM model, then RUN dropped and the stop proof (top_tb 12)
 #   o100  v100 with every OCRAM tier the Template takes beside its LW blocks (SECTOR slot 2, the download player, UIO)
@@ -211,7 +212,7 @@ OCRAM_ALL="$OCRAM -DMISTER_OCRAM_SECTOR_SLOT=2 -DMISTER_OCRAM_FIO=1 -DMISTER_OCR
 OSRC="sys/de25/de25_f2h_ocram.sv sys/hps_ocram_master.sv sys/ocram_axi.sv sys/ocram_arb.sv sys/ocram_evt_wr.sv
  sys/hps_ocram_rx.sv sys/ocram_xing.sv sys/ocram_ring_rd.sv sys/ocram_bind.sv sys/ocram_mnt_wr.sv sys/ocram_osd_wr.sv
  sys/ocram_blk_req.sv"
-VSRC="sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/scanlines.v sys/shadowmask.sv
+VSRC="sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/de25/ddr_ll.sv sys/de25/de25_axi_join.sv sys/scanlines.v sys/shadowmask.sv
  sys/de25/de25_pclk.sv sys/de25/de25_pll_seq.sv sys/de25/de25_vadj.sv sys/de25/de25_i2c_host.sv
  sys/de25/de25_i2c_guard.sv sys/de25/de25_i2c_tguard.sv sys/de25/de25_fcount.sv
  $O/osd_tb.v sys/math.sv $O/ddr_svc_tb.sv tb/de25/audio_out_stub.sv
@@ -306,6 +307,7 @@ arg() {   # the run of a name: half_ps defines
 		i50) echo "10000";;
 		v50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO";;
 		v100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO";;
+		vl100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO -DMISTER_DE25_DDRAM_LL=1";;
 		o50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO $OCRAM";;
 		o100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO $OCRAM_ALL";;
 	esac
@@ -413,7 +415,7 @@ LSRC="sys/de25/de25_lp4b.sv sys/de25/de25_vbuf_route.sv sys/de25/de25_h2f_ram.sv
  tb/de25/lp4b_emif_stub.sv"
 if command -v verilator >/dev/null; then
 	vsl=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|")
-	for v in plain video ocram up ddram2 ddram2cpu ddram2fb lp4bprobe fb fullhres; do
+	for v in plain video ocram up ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fullhres; do
 		case $v in
 			plain) vd=; vs=;;
 			video) vd=$VIDEO; vs=$vsl;;
@@ -422,6 +424,10 @@ if command -v verilator >/dev/null; then
 			ddram2) vd="$VIDEO -DMISTER_DE25_DDRAM2=1"; vs="$vsl $LSRC";;
 			ddram2cpu) vd="$VIDEO -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_CPU=1"; vs="$vsl $LSRC";;
 			ddram2fb) vd="$VIDEO -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_FB=1"; vs="$vsl $LSRC";;
+			ddrll) vd="$VIDEO -DMISTER_DE25_DDRAM_LL=1"; vs="$vsl $LSRC";;
+			ddrllfb) vd="$VIDEO -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_FB=1 -DMISTER_DE25_DDRAM2_LL=1"; vs="$vsl $LSRC";;
+			ddrllfast) vd="$VIDEO -DMISTER_DE25_DDRAM_LL=1 -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_LL=1"
+			           vd="$vd -DMISTER_DE25_DDRAM2_FAST=1"; vs="$vsl $LSRC";;
 			lp4bprobe) vd="$VIDEO -DMISTER_DE25_LP4B_PROBE=1"
 			           vs="$vsl sys/de25/de25_lp4b_probe.sv sys/de25/de25_h2f_ram.sv tb/de25/lp4b_emif_stub.sv";;
 			fb) vd="$VIDEO -DMISTER_FB=1"; vs=$vsl;;

@@ -213,7 +213,13 @@ mkpll() {
 	[ -f "de25/ip/$name.ip" ] || { echo "$prog: ip-deploy wrote no de25/ip/$name.ip" >&2; exit 1; }
 	echo "$prog: de25/ip/$name.ip written ($freqs MHz from $REF_MHZ MHz)"
 }
-freqs=100;       mkpll de25_pll_ddr
+# pll_ddr's second output (MISTER_DE25_DDRAM2_FAST): the fabric EMIF's AXI clock, one frequency its 3200 MHz VCO divides to
+ddrf=
+if [ -s de25/ddr_fast_mhz ]; then
+	ddrf=$(cat de25/ddr_fast_mhz); freqs_ok de25/ddr_fast_mhz "$ddrf"
+	case $ddrf in 200|266.666667|320) ;; *) die "de25/ddr_fast_mhz: '$ddrf' is not 200, 266.666667 or 320";; esac
+fi
+freqs="100${ddrf:+ $ddrf}"; mkpll de25_pll_ddr
 # mkpll_adv NAME REF M N "C0[@Pps] C1 ..." [ip-deploy arguments]: an IOPLL as mkpll's, with its counters given
 mkpll_adv() {
 	name=$1; ref=$2; m=$3; nn=$4; cs=$5; shift 5; n=0

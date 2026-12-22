@@ -112,12 +112,22 @@ wire axi_own_x = (^{
 		  dut.sys_top.ddr_axi4.rq_wp, dut.sys_top.ddr_axi4.rq_rp, dut.sys_top.ddr_axi4.rbeat,
 		  dut.sys_top.ddr_axi4.rcnt0, dut.sys_top.ddr_axi4.rcnt1, dut.sys_top.ddr_axi4.rcnt2,
 		  dut.sys_top.ddr_axi4.rage0, dut.sys_top.ddr_axi4.rage1}) === 1'bx;
-wire axi_x1 = axi_own_x || dut.sys_top.ddr_axi4.p_vbuf.tb_x !== 1'b0 || dut.sys_top.ddr_axi4.p_ram1.tb_x !== 1'b0;
+`ifdef MISTER_DE25_DDRAM_LL
+wire ram1_x = dut.sys_top.ddr_ll.tb_x;      // the core's port is ddr_ll; ddr_axi4's ram1 has no clock
+`else
+wire ram1_x = dut.sys_top.ddr_axi4.p_ram1.tb_x;
+`endif
+wire axi_x1 = axi_own_x || dut.sys_top.ddr_axi4.p_vbuf.tb_x !== 1'b0 || ram1_x !== 1'b0;
 wire axi_x2 = dut.sys_top.ddr_axi4.p_ram2.tb_x !== 1'b0;
+`ifdef MISTER_DE25_DDRAM_LL
+wire axi_tb_x = axi_x1 || axi_x2;           // ddr_axi4's own summary reads its unclocked ram1: not compared
+`else
+wire axi_tb_x = dut.sys_top.ddr_axi4.tb_x;
+`endif
 always @(posedge dut.sys_top.clk_ddr_f)
 	if (dut.sys_top.rst_ddr === 1'b0 && dut.sys_top.rst_ram === 1'b0 && dut.sys_top.rst_aud === 1'b0) begin
 		axi_x_n = axi_x_n + 1;
-		if (dut.sys_top.ddr_axi4.tb_x !== (axi_x1 || axi_x2)) begin
+		if (axi_tb_x !== (axi_x1 || axi_x2)) begin
 			if (axi_x_list == 0)
 				$display("FAIL the bench's list of ddr_axi4's own registers is not its tb_x's at %0t ps (tb_x %b)", $time,
 				         dut.sys_top.ddr_axi4.tb_x);
@@ -127,7 +137,7 @@ always @(posedge dut.sys_top.clk_ddr_f)
 		if (axi_x1 || (dut.sys_top.ddr_port_open === 2'b11 && axi_x2)) begin
 			if (axi_x_bad == 0)
 				$display("FAIL ddr_axi4 holds an X register after its resets at %0t ps (own %b, vbuf %b, ram1 %b, %s %b)",
-				         $time, axi_own_x, dut.sys_top.ddr_axi4.p_vbuf.tb_x, dut.sys_top.ddr_axi4.p_ram1.tb_x,
+				         $time, axi_own_x, dut.sys_top.ddr_axi4.p_vbuf.tb_x, ram1_x,
 				         dut.sys_top.ddr_port_open === 2'b11 ? "ram2" : "ram2 (not read: a port closed)",
 				         dut.sys_top.ddr_axi4.p_ram2.tb_x);
 			axi_x_bad = axi_x_bad + 1;

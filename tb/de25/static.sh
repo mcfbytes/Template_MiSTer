@@ -181,6 +181,8 @@ CFGS = [('plain', BASE), ('video', VIDEO),
                            'MISTER_OCRAM_FIO', 'MISTER_OCRAM_UIO'}),
         ('ddram2', VIDEO | {'MISTER_DE25_DDRAM2'}),
         ('ddram2cpufb', VIDEO | {'MISTER_DE25_DDRAM2', 'MISTER_DE25_DDRAM2_CPU', 'MISTER_DE25_DDRAM2_FB'}),
+        ('ddrll', VIDEO | {'MISTER_DE25_DDRAM_LL', 'MISTER_DE25_DDRAM2', 'MISTER_DE25_DDRAM2_LL',
+                           'MISTER_DE25_DDRAM2_FAST'}),
         ('lp4bprobe', VIDEO | {'MISTER_DE25_LP4B_PROBE'}),
         ('up', VIDEO | {'MISTER_DE25_UP'})]
 TOP, SYS = 'de25/de25_top.sv', 'sys/de25/sys_top_de25.sv'

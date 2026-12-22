@@ -125,6 +125,50 @@ foreach {de25_n de25_i} {ddr_axi4 *sys_top|ddr_axi4 lp4b|b_axi *sys_top|lp4b|b_a
 	}
 }
 
+# ddr_ll's crossings (the HPS port's ddr_ll, the fabric EMIF's lp4b|b_ll): Gray buses 3 ns of skew, and a net delay
+# from the entries of its unregistered FIFOs (docs/DE25-DDR-LATENCY.md, Timing).
+foreach {de25_n de25_i} {ddr_ll *sys_top|ddr_ll lp4b|b_ll *sys_top|lp4b|b_ll} {
+	set de25_s0 [get_keepers -nowarn "${de25_i}|*|lws0_*"]
+	if {[get_collection_size $de25_s0] == 0} { continue }
+	set de25_nsrc 0
+	set de25_ndst 0
+	set de25_bound 0
+	foreach {s d g} {
+		f_wr|g_x.ddrf_w_lwgray* f_wr|g_x.w_sync|lws0_q* 1    f_wr|g_x.ddrf_r_lwgray* f_wr|g_x.r_sync|lws0_q* 1
+		f_ar|ddrf_w_lwgray*     f_ar|w_sync|lws0_q*     1    f_ar|ddrf_r_lwgray*     f_ar|r_sync|lws0_q*     1
+		f_aw|ddrf_w_lwgray*     f_aw|w_sync|lws0_q*     1    f_aw|ddrf_r_lwgray*     f_aw|r_sync|lws0_q*     1
+		f_rd|ddrf_w_lwgray*     f_rd|w_sync|lws0_q*     1    f_rd|ddrf_r_lwgray*     f_rd|r_sync|lws0_q*     1
+		ddrf_b_lwgray*          b_sync|lws0_q*          1    ddrf_o_lwgray*          o_sync|lws0_q*          1
+		g_hs|ddrh_c_lwx*        g_hs|c2k|lws0_q*        0    g_hs|ddrh_k_lwx*        g_hs|k2c|lws0_q*        0
+	} {
+		set src [get_registers -nowarn "${de25_i}|${s}"]
+		set dst [get_keepers -nowarn "${de25_i}|${d}"]
+		set ns [get_collection_size $src]
+		set nd [get_collection_size $dst]
+		incr de25_nsrc $ns
+		incr de25_ndst $nd
+		if {$ns > 0 && $nd > 0} {
+			if {$g} { set_max_skew -from $src -to $dst 3.0; incr de25_bound }
+		} else {
+			post_message -type warning "de25_lw.sdc: $de25_n crossing $s not in this build's netlist ($ns source(s), $nd first stage(s))"
+		}
+	}
+	set de25_asrc [get_collection_size [get_registers -nowarn "${de25_i}|*_lwgray* ${de25_i}|*_lwx*"]]
+	if {$de25_asrc != $de25_nsrc || [get_collection_size $de25_s0] != $de25_ndst || $de25_bound == 0} {
+		post_message -type critical_warning "de25_lw.sdc: $de25_n holds $de25_asrc Gray/handshake sources and [get_collection_size $de25_s0] first stages, the patterns cover $de25_nsrc and $de25_ndst, $de25_bound bound"
+	}
+	foreach {s d} {f_ar|*mem* m_ar* f_aw|*mem* m_aw* f_rd|*mem* c_readdata*} {
+		set src [get_keepers -nowarn "${de25_i}|${s}"]
+		set dst [get_registers -nowarn "${de25_i}|${d}"]
+		if {[get_collection_size $src] > 0 && [get_collection_size $dst] > 0} {
+			set_net_delay -max 4.0 -from $src -to $dst
+		} else {
+			post_message -type critical_warning "de25_lw.sdc: $de25_n FIFO entries $s to $d are unbounded"
+		}
+	}
+	post_message -type info "de25_lw.sdc: $de25_n: $de25_bound Gray buses bound (3 ns skew)"
+}
+
 # The HDMI output (with the video macro): HDMI_TX_CLK is pll_pix's outclk1 forwarded to DJ24; the pixel bus, DE and
 # syncs leave I/O-cell registers on outclk0. hdmi_tx_clk takes outclk1's waveform, so its phase is the IP's, set by
 # de25/ip/make-ip.sh's PIX_TX_PS (nothing here states it; lint-a5.sh (T) checks it). The ADV7513 samples on its rising
