@@ -20,7 +20,7 @@ build() {   # OUT UART [DEFINE...]
 		! grep -q 'implicit definition' "$O/$o.err"
 }
 runs() {    # "build test seed" lines
-	xargs -P "$J" -L 1 sh -c 'vvp -n "$0/$1.vvp" +test=$2 +seed=$3 +lw_seed=$3 > "$0/$1.$2.$3.log" 2>&1' "$O"
+	xargs -P "$J" -n 3 sh -c 'vvp -n "$0/$1.vvp" +test=$2 +seed=$3 +lw_seed=$3 > "$0/$1.$2.$3.log" 2>&1' "$O"
 }
 for a in ${*:-T}; do case $a in
 T)

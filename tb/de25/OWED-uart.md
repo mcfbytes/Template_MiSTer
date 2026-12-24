@@ -1,6 +1,7 @@
 # Owed: the serial port (`MISTER_DE25_UART`, `docs/DE25-UART.md`)
 
-Written without a simulator, Quartus or a board. **Nothing here has been compiled or run**, except where a line says so.
+The module's bench has passed: `sh tb/de25/uart.sh T` (3 seeds, plain and with the synchronisers' delay model) and `F` (all
+33 faults red). **The rest has not been compiled or run**: the two patches, Quartus and the board, except where a line says so.
 On a shared machine put each command behind its job limiter. The simulations need Icarus Verilog 12 or later, or docker
 and `DE25_TB_IMAGE`.
 
@@ -332,8 +333,6 @@ After it, by hand, in files that change a lot now:
 
 | Command | Expected |
 |---|---|
-| `sh tb/de25/uart.sh T` | 6 lines `ok ... 17 tests` (plain and with the synchronisers' delay model, 3 seeds each), then `PASS`. "exact" has a frame at 110 baud, 3.2 million clocks, and one received at D = 0, 3.6 million. The whole run is estimated at 190 ms of the bench's limit of 400 |
-| `sh tb/de25/uart.sh F` | `ok`, red, for each of the 33 faults |
 | `sh tb/de25/static.sh` | `PASS`. Run here with the patch in: 10,712 checks, 0 failures |
 | `sh tb/de25/top.sh` | the new run `u50` and lint `uart` pass; the others as before, with "no serial port" lines |
 | `sh tb/de25/top.sh F`, `sh tb/de25/parity.sh`, `sh tb/de25/de10_same.sh`, `sh tb/static.sh` | as before |

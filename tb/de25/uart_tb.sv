@@ -369,6 +369,10 @@ task t_overrun;
 	end
 endtask
 
+// LW_TB_CDC moves a pin's edge by a random clock, so one sweep of the distances can step over a race: it is repeated,
+// at most this often, until the race was met.
+localparam SWEEPS = 8;
+
 // THRE's cause, row by row (docs/DE25-UART.md); CTS away holds the transmitter still
 task t_thre;
 	integer k, hit; reg [31:0] a, b;
@@ -386,8 +390,8 @@ task t_thre;
 		cycles(100); rdq("LSR: all sent", LSR, 'h60); rdq("reported once", IIR, 'hC1);
 		// an IIR read at every distance from the byte's leaving: the cause is reported once, never lost
 		hit = 0;
-		for (k = 0; k < 24; k = k + 1) begin
-			core_rts = 1; cycles(100); wr(RBR, 7); core_rts = 0; cycles(k); rd(IIR, a);
+		for (k = 0; k < 24 || (hit == 0 && k < SWEEPS * 24); k = k + 1) begin
+			core_rts = 1; cycles(100); wr(RBR, 7); core_rts = 0; cycles(k % 24); rd(IIR, a);
 			if (c_rd == c_pop + 1) hit = hit + 1;
 			cycles(40); rd(IIR, b);
 			chk((a == 'hC2 && b == 'hC1) || (a == 'hC1 && b == 'hC2), $sformatf("IIR %0h then %0h around the byte's leaving", a, b));
@@ -432,15 +436,18 @@ endtask
 // a read beside an arrival, at every distance: an RBR read (nothing lost, nothing twice), an LSR read (OE reported
 // once), an MSR read (a change reported once)
 task t_races;
-	integer k, hp, ho, hm, hs; reg [31:0] a, b;
+	integer n, k, hp, ho, hm, hs; reg [31:0] a, b;
 	begin
 		hp = 0; ho = 0; hm = 0; hs = 0;
-		for (k = 0; k < 24; k = k + 1) begin
+		for (n = 0; n < 24 || (!(hp > 0 && ho > 0 && hm > 0 && hs > 0) && n < SWEEPS * 24); n = n + 1) begin
+			k = n % 24;
 			set_line(1, 'h03); wr(IIR, 'h07);
 			c_send('h11, 0); cycles(12);
 			fork c_send('h22, 0); begin cycles(66 + k); rd(RBR, a); end join
 			if (c_rd == c_push) hp = hp + 1;
-			eq("the first byte", a, 'h11); cycles(12); rdq("one left", LEVELS, 1); rdq("LSR", LSR, 'h61); rdq("the second", RBR, 'h22);
+			eq("the first byte", a, 'h11); cycles(12);
+			rdq("one left, and one byte lost in each round before", LEVELS, {8'd0, n[7:0], 16'd1});
+			rdq("LSR", LSR, 'h61); rdq("the second", RBR, 'h22);
 			wr(IIR, 0); c_send('h33, 0); cycles(12);
 			fork c_send('h44, 0); begin cycles(66 + k); rd(LSR, a); end join
 			if (c_rd == c_oe || c_rd == c_oe + 1) ho = ho + 1;
