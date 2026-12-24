@@ -14,6 +14,8 @@ held_request_resent|sec|ocram_blk_req.sv|s@^\tmoved <= off & offd & diff & ~sent
 request_lba_live|sec|hps_ocram_master.sv|s@^wire \[31:0\] d_wd   = rec_lba_q; @wire [31:0] d_wd   = rq_lba; @
 held_mount_lost|mnt|ocram_blk_req.sv|s@^wire  \[2:0\] diff = {now2 != sent2, now1 != sent1, @wire  [2:0] diff = {2'b00, @
 write_late_record_masked|mnt|ocram_ring_rd.sv|s@!mw_acc) mw_late <= 1'b1;@!mw_acc) mw_late <= 1'b0;@
+write_lba_from_record|mnt|ocram_ring_rd.sv|s@^assign m_lba    = mw_post ? mw_req\[31:0\] : pr\[31:0\];$@assign m_lba    = pr[31:0];@
+write_count_from_record|mnt|ocram_ring_rd.sv|s@^assign m_arg    = {mw_post ? mw_req\[37:32\] : pr\[38:33\], pk};$@assign m_arg    = {pr[38:33], pk};@;s@^assign m_len    = mw_post ? (mw_n | 11'd1) : mw_job@assign m_len    = mw_job@
 sfeed_ghost_frame_c|g2w1|hps_ocram_rx.sv|s@ && !fend) fs <= F_FILL;@) fs <= F_FILL;@
 sector_end_cut_c|g5w0|lw_sector.sv|s@ && fsel == 2'd0 && !fend) begin@ \&\& fsel == 2'd0) begin@
 sector_end_cut|lw0|lw_sector.sv|s@ && fsel == 2'd0 && !fend) begin@ \&\& fsel == 2'd0) begin@

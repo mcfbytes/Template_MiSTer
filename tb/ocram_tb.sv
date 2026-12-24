@@ -61,7 +61,7 @@
 // With OCRAM_TB_TWIN (arm J, plain only) the frozen pair of tb/golden/ runs beside the live one on the same bench
 // inputs, and every output of the pair (OCRAM_TB_TWIN_OUTS, near the end) is compared with the gold one on every edge
 // (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); cases 30, 31, 32,
-// S18, S19 and M8 (P1-5, 3.1.1, 3.1.2, the feeder's reset fix and requests that move while held, which the frozen
+// S18, S19, M8 and M9 (P1-5, 3.1.1, 3.1.2, the feeder's reset fix and requests that move while held, which the frozen
 // pair predates) and 22 (the DIAG freeze, whose crossing 3.1.17 moved by clk_sys edges) do not run there.
 
 `timescale 1ns/1ps
@@ -4602,6 +4602,61 @@ task mnt_case8;
 	end
 endtask
 
+// M9. a mount WRITE whose LBA or block count moves for 1 to 3 clk_sys cycles and comes back, at every phase of its
+// head's crossing: what is published is the request accepted, never a record that landed meanwhile.
+reg  [31:0] lba_e1 = 32'd0, lba_e2 = 32'd0;      // each slot's LBA at the last edge, and at the edge its ack rose
+reg  [31:0] lba_a1 = 32'd0, lba_a2 = 32'd0;
+reg   [1:0] xm_ack_d = 2'd0;
+integer     mw_stale = 0;                        // WRITEs begun with another LBA in the slot's record
+always @(posedge clk_sys) begin
+	lba_e1 <= mc_lba1; lba_e2 <= mc_lba2; xm_ack_d <= xm_ack;
+	if (xm_ack[0] && !xm_ack_d[0]) lba_a1 <= lba_e1;
+	if (xm_ack[1] && !xm_ack_d[1]) lba_a2 <= lba_e2;
+end
+always @(posedge clk) if (m_start && m_write &&
+	((MK == 1) ? u_osd.rd.mr1[31:0] !== lba_a1 : u_osd.rd.mr2[31:0] !== lba_a2)) mw_stale = mw_stale + 1;
+task mnt_move(input integer cnt, input integer ph, input integer w);
+	integer n0, f0, j;
+	reg [31:0] a;
+	begin
+		a = 32'd700 + 32 * w + ph;
+		mc_pattern(MK); n0 = wr_n; f0 = mc_frames(MK);
+		mc_ask(MK, 1, a, 0);
+		i = 0; @(negedge clk);
+		while (!u_osd.rd.mw_take && i < 200000) begin @(negedge clk); i = i + 1; end
+		repeat (ph + 1) @(negedge clk_sys);
+		if (cnt) begin if (MK == 1) mc_cnt1 = 6'd1; else mc_cnt2 = 6'd1; end
+		else     begin if (MK == 1) mc_lba1 = a + 32'd256; else mc_lba2 = a + 32'd256; end
+		repeat (w) @(negedge clk_sys);
+		if (MK == 1) begin mc_lba1 = a; mc_cnt1 = 6'd0; end else begin mc_lba2 = a; mc_cnt2 = 6'd0; end
+		wr_wait(n0, 5000, ok);
+		check($sformatf("moved %0d cycles at phase %0d: a WRITE is published", w, ph), ok, 1);
+		check($sformatf("moved %0d cycles at phase %0d: for the LBA at the ack's rise", w, ph), wr_lba,
+		      (MK == 1) ? lba_a1 : lba_a2);
+		check($sformatf("moved %0d cycles at phase %0d: one block long", w, ph), wr_len, mwords(0));
+		check($sformatf("moved %0d cycles at phase %0d: its arg", w, ph), wr_arg, {6'd0, MK[1:0]});
+		bad = 0;
+		for (j = 0; j < mwords(0); j = j + 1) if (wr_w[j] !== mc_word(MK, j)) bad = bad + 1;
+		check($sformatf("moved %0d cycles at phase %0d: its words are the buffer's", w, ph), bad, 0);
+		mc_wait(MK, f0, 2000, ok);
+		check($sformatf("moved %0d cycles at phase %0d: its ack falls", w, ph), ok, 1);
+		repeat (2000) @(posedge clk);
+		rq_drain;
+		check($sformatf("moved %0d cycles at phase %0d: one WRITE in all", w, ph), wr_n - n0, 1);
+	end
+endtask
+task mnt_case9;
+	integer ph, w;
+	begin
+		$display("-- mount M9: a WRITE's LBA or block count moves and comes back while its head crosses: the accepted one is published");
+		mnt_session(16'h0D90, 2'b11);
+		mw_stale = 0;
+		for (w = 1; w <= 3; w = w + 1) for (ph = 0; ph < 9; ph = ph + 1) mnt_move(0, ph, w);
+		check("the sweep had a WRITE accepted with another LBA in the record", mw_stale > 0, 1);
+		if (MCN != 0) for (w = 1; w <= 3; w = w + 1) for (ph = 0; ph < 9; ph = ph + 1) mnt_move(1, ph, w);
+	end
+endtask
+
 // M7 (3.1.4). A second ocram_mnt_wr, driven by the bench alone: the full bench cannot put the two lw_xfer arrivals in
 // one cycle. A request landing (land) in the cycle of its slot's WRITE done (the refusal answer, the end token's
 // answer) wins: the slot's WRITE is not over (w_done 0), so the WRITE of the record that landed is not masked.
@@ -6799,6 +6854,7 @@ initial begin
 	mnt_case7;
 `ifndef OCRAM_TB_TWIN
 	mnt_case8;
+	mnt_case9;
 `endif
 `endif
 `endif
