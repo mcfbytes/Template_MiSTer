@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The fabric-side LPDDR4's shell path and the DDRAM/DDRAM2 splitter (docs/DE25.md, "A second DDR port").
 #   S     tb/de25/lp4b_tb.sv: de25_lp4b on a stand-in EMIF with de25_h2f_ram and de25_vbuf_route, three masters and
-#         one model; variants LP4B_TB_VARS (default 0 1 2 3 4 5 6 7), then the run whose calibration never comes
+#         one model; variants LP4B_TB_VARS (default 0 to 10), then the run whose calibration never comes
 #   D     tb/de25/ddram_split_tb.sv: de25_ddram_split, seeds LP4B_TB_SEEDS (default 1 2 3)
 #   F     each mutant below, built into a scratch copy of the one file it changes, must not stay green
 #   G     the parameter guards, compile only: each bad row fails naming its guard, each legal neighbour compiles
@@ -43,7 +43,7 @@ for arm in $ARMS; do
 	case $arm in
 	S)
 		shell s sys/de25/de25_lp4b.sv || { echo "FAIL S: compile ($O/s.err)"; cat "$O/s.err"; exit 1; }
-		for v in ${LP4B_TB_VARS:-0 1 2 3 4 5 6 7}; do
+		for v in ${LP4B_TB_VARS:-0 1 2 3 4 5 6 7 8 9 10}; do
 			vvp -n "$O/s.vvp" +var="$v" > "$O/s.$v.log" 2>&1 < /dev/null || true
 			if green "$O/s.$v.log"; then echo "ok   S variant $v"; else echo "FAIL S variant $v ($O/s.$v.log)"; bad=$((bad + 1)); fi
 		done
@@ -55,7 +55,7 @@ for arm in $ARMS; do
 	L)
 		shell l sys/de25/de25_lp4b.sv -DMISTER_DE25_DDRAM2_LL -DMISTER_DE25_DDRAM2_AP -DMISTER_DE25_DDRAM2_CPU -DMISTER_DE25_DDRAM2_FB ||
 			{ echo "FAIL L: compile ($O/l.err)"; cat "$O/l.err"; exit 1; }
-		for v in ${LP4B_TB_VARS:-0 1 2 3 4 5 6 7}; do
+		for v in ${LP4B_TB_VARS:-0 1 2 3 4 5 6 7 8 9 10}; do
 			vvp -n "$O/l.vvp" +var="$v" > "$O/l.$v.log" 2>&1 < /dev/null || true
 			if green "$O/l.$v.log"; then echo "ok   L variant $v"; else echo "FAIL L variant $v ($O/l.$v.log)"; bad=$((bad + 1)); fi
 		done
@@ -109,6 +109,9 @@ lp4b-tmo30|de25_lp4b|.TMO(30)|de25_lp4b_bad_parameters
 lp4b-tmo29|de25_lp4b|.TMO(29)|ok
 lp4b-tmo15|de25_lp4b|.TMO(15)|de25_lp4b_bad_parameters
 lp4b-tmo16|de25_lp4b|.TMO(16)|ok
+lp4b-rty7|de25_lp4b|.RTY(7)|de25_lp4b_bad_parameters
+lp4b-rty27|de25_lp4b|.RTY(27)|de25_lp4b_bad_parameters
+lp4b-rty26|de25_lp4b|.RTY(26)|ok
 lp4b-drn4|de25_lp4b|.DRN(4)|de25_lp4b_bad_parameters
 lp4b-drn5|de25_lp4b|.DRN(5)|ok
 lp4b-drn31|de25_lp4b|.DRN(31)|de25_lp4b_bad_parameters

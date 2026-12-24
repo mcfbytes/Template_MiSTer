@@ -54,6 +54,8 @@ module de25_pclk #(
 	output wire        core_avl_write,
 	output wire  [7:0] core_avl_writedata,
 	input  wire  [7:0] core_avl_readdata,
+	input  wire        pll_hold,     // de25_pll_seq's hold and own
+	output wire        pll_own,
 	input  wire        pix_locked,   // asynchronous
 	input  wire        clk_pix,      // pll_pix's outclk0: de25_fcount's reference
 	input  wire  [2:0] locks,        // pll_pix, pll_audio, pll_ddr; asynchronous
@@ -75,7 +77,8 @@ wire [31:0] s_stat, s_cnt, s_req, s_app, s_ph, s_r40, s_r44, s_r5c, s_r60;
 de25_pll_seq #(.REF_KHZ(REF_KHZ), .FMAX_KHZ(FMAX_KHZ), .TX_PS(TX_PS), .LOCK_WAIT(LOCK_WAIT), .LOCK_TMO(LOCK_TMO),
                .INIT_DELAY(INIT_DLY), .RETRY_PAUSE(RETRY_P)) seq
 (
-	.clk(clk), .rst(rst), .req(f_v), .req_m(f_m), .req_n(f_n), .req_c(f_c), .busy(seq_busy), .done(seq_done),
+	.clk(clk), .rst(rst), .req(f_v), .req_m(f_m), .req_n(f_n), .req_c(f_c), .hold(pll_hold), .own(pll_own),
+	.busy(seq_busy), .done(seq_done),
 	.w_stat(s_stat), .w_cnt(s_cnt), .w_req(s_req), .w_app(s_app), .w_phase(s_ph), .w_r40(s_r40), .w_r44(s_r44),
 	.w_r5c(s_r5c), .w_r60(s_r60), .core_avl_address(core_avl_address), .core_avl_read(core_avl_read),
 	.core_avl_write(core_avl_write), .core_avl_writedata(core_avl_writedata), .core_avl_readdata(core_avl_readdata),

@@ -104,7 +104,7 @@ decides what the PLL can do. From the fit reports of the Template-layout NES bui
 | `IOPLL_X121_Y6_N846` | HVIO fabric-feeding, 6F | free | `pll_audio` | `pll_audio` |
 | `IOPLL_X106_Y2_N346` | HVIO fabric-feeding, 6F | a core's second PLL (MemTest's) | PSX `pll_vid` | PSX `pll_vid` |
 | `IOPLL_X121_Y31_N846` | HVIO fabric-feeding, 6H | free | PSX `pll_vid_alt` | PSX `pll_vid_alt` |
-| `IOPLL_X1_Y3_N346` | HVIO fabric-feeding | free | free; a PSX trial fit passed there, never run on a board | `pll_ddr`; never run on a board |
+| `IOPLL_X1_Y3_N346` | HVIO fabric-feeding | free | free; a PSX trial fit passed there | `pll_ddr` (its start: 2.6) |
 | `IOPLL_X63_Y53_N84` | IO96B I/O bank, 3A | the HPS memory's controller | the same | the same |
 | `IOPLL_X63_Y53_N0` | IO96B fabric-feeding, 3A | never ours | never ours | never ours |
 
@@ -297,7 +297,47 @@ The design notes as written before the first fit:
   `clkselect[1:0]`; the IP offers 1, 2 or 4). A core ties the fourth input low and never selects it. It needs
   one more site: with the fabric-side LPDDR4 and `de25/vid_casc` that is the HVIO site `de25_pll_vid` leaves.
 
-### 2.6 What is not offered
+### 2.6 `pll_ddr`'s start: `de25_pll_guard`
+
+`pll_ddr` clocks the F2SDRAM port, the DDR master and, with `DDRAM2`, the fabric EMIF's AXI port. Without its lock all
+of them stay in reset. BOARD (2026-12-24, one board): cores with `DDRAM2` (N64, PSX; `pll_ddr` at `IOPLL_X1_Y3_N346`)
+failed 2 of about 100 loads with neither `CRAM_READY` nor `CRAM_FAIL` after 8 s and `ddr_idle` stuck at 0. Cores
+without it (`pll_ddr` at a bank-6 site) did not fail in more than 300. **That `pll_ddr` had not locked is the
+explanation that fits, not a measurement**: no lock bit was read in either failure. The case for it:
+
+- One missing lock explains both symptoms. `rst_emif` holds `core_init_n`, so the port never opens and nothing fails
+  until the timeout; `rst_ddr` holds `ddr_axi4`, whose `idle` is 0 in reset. An EMIF fault alone leaves `ddr_idle` working.
+- Altera wants every IOPLL reference "stable and free running" at the start of configuration, when the power-up
+  calibration runs (UG 813671, 2.2.13). `clk_br` passes a gate that opens at user mode, so every load breaks that
+  rule by a little. Why it shows at this site or with this many PLLs is not known.
+- An HVIO IOPLL that missed its calibration stays unlocked, though the guide says calibration is retried in user mode:
+  PSX's video PLL never locked on a late reference, and a later reset pulse did not help (2026-12-05, one run).
+  Another project on this board met the same with an HVIO IOPLL, and a full recalibration at start cured it
+  ([fes-system/fes#520](https://github.com/fes-system/fes/pull/520), second-hand).
+- An unlocked IOPLL still makes a clock (caveat 6), so the boot firmware's F2SDRAM handshake, which wants clock edges,
+  need not time out. The failed PSX load took 2170 ms, an ordinary time.
+
+What `sys/de25/de25_pll_guard.sv` does, on `clk_br` from user mode:
+
+1. It waits 10.5 ms for the lock (the data sheet's limit is 1 ms). A PLL that locks is never touched.
+2. Otherwise it recalibrates through the reconfiguration port in the order `de25_pll_seq` uses for `pll_pix`: status
+   cleared, reset pulse, permit, request, then up to 84 ms for the lock. No counter is written. Three tries. If the port
+   does not answer, the try is a pulse of the PLL's `rst`.
+3. While it works, and for good once it gives up (0.6 s at most), the lock is masked, so nothing leaves reset.
+4. It starts no recovery once the DDR master has been out of reset with RUN: a lock lost then is recorded and
+   `DDRAM2` fails, because stopping the clock could cut a transaction the HPS still holds.
+
+One HVIO IOPLL may be reconfigured at a time (UG 6.2.1), so the guard first gets `de25_pll_seq` to stand still (`hold`,
+`own`). Only builds with the fabric memory recalibrate: `make-ip.sh` gives `de25_pll_ddr` the port
+(`gui_en_hvio_reconf`) when the project lists `de25_emif_b`. Other builds only report. The results are in `DDR_STAT`
+31:19 (DE25.md, "When a core does not start").
+
+UNMEASURED: that the recalibration brings a `pll_ddr` that failed by itself; that the port of a never-calibrated IOPLL
+answers; that the F2SDRAM port works when its clock is recalibrated after the firmware's handshake. SIM only. Also
+open: `pll_audio` and a core's PLLs on `PLL_REFCLK` start on the same reference and have no such recovery. `DDR_STAT`
+bit 25 shows `pll_audio`'s lock.
+
+### 2.7 What is not offered
 
 No fractional PLL, no run-time retune of a core's PLL, no dynamic phase shift, no fourth rate, no second cascade.
 `pll_pix` alone is retuned, by the shell (DE25-VIDEO-INTERFACE.md).
@@ -370,8 +410,8 @@ and its 44.1 kHz sound follow `clk_1x` (44,099.5 Hz, COMPUTED).
    +2.843 to +2.767 ns, `SDRAM_CLK`'s delay from the PLL to the pin from 6.776 to 6.820 ns, `HDMI_TX_CLK` setup
    from +0.130 to +0.137 ns. The MemTest runs of section 2.4 are the evidence that the SDRAM margin survived.
 6. **An unlocked IOPLL still makes a clock.** It runs free with its VCO near 1.1 GHz (BOARD, section 2.2), so the
-   core runs, slowly, and nothing reports it: the shell has no lock status word. Connect every `locked` to
-   something a host or an LED can read, and measure a clock before believing a symptom.
+   core runs, slowly. `DDR_STAT` 19, 24 and 25 show the locks of `pll_ddr`, `pll_pix` and `pll_audio`; nothing
+   reports a core's own PLLs. Connect each `locked` to something a host or an LED can read, and measure a clock before believing a symptom.
 7. **`CLK_50M` is outside Altera's reference rule too.** The IO96B PLLs lock on it, with one recorded exception:
    BOARD (2026-12-05, before route A, when `pll_pix` was on `CLK_50M` too) one load of a test build showed `pll_pix`,
    `pll_audio` and the core `pll` all unlocked with `pll_ddr` locked. Twelve loads after a power cycle were locked;

@@ -53,7 +53,7 @@
 # or more than half a VCO phase step (1/16 VCO period) from PIX_TX_PS, or (with MISTER_DE25_VIDEO, or when the qsf
 # lists de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report, or (with MISTER_DE25_VIDEO) no
 # pll_pix outclk1 in it; (P) after a fit, pll_pix anywhere but IOPLL_X106_Y53_N346, pll_audio at an HVIO site on
-# clk50 (it starts at the release), or a count of de25_clkgate instances placed at CLKGATE_ sites that is not the
+# clk50 (it starts at the release), pll_ddr not at an HVIO site with the fabric memory, or a count of de25_clkgate instances placed at CLKGATE_ sites that is not the
 # count the sources instantiate (as the build reads them); (U) de25/core_up, the macro
 # MISTER_DE25_UP and the qsf's de25_pll_up.ip line not all three or none, de25/core_casc or MISTER_DE25_CASC (a core
 # clock from pll_pix), or (after a fit) pll_up not at an IO96B site; de25/vid_casc with core_up, vid_mhz or no
@@ -622,6 +622,11 @@ if os.path.exists(fit):
                     'such an IOPLL does not lock' % (q['name'], q.get('site', '?')))
             elif re.search(r'(^|\|)emu\|', q['name']):
                 print('      an HVIO IOPLL: the core gives it PLL_REFCLK and PLL_REFRST, not CLK_50M, and gates its outputs')
+        # with the fabric memory de25_pll_guard recalibrates pll_ddr, and only an HVIO IOPLL has that port
+        if (mine and re.search(r'(^|\|)pll_ddr\|', q['name']) and not q.get('type', '').startswith('HVIO')
+                and DEFS & {'MISTER_DE25_DDRAM2', 'MISTER_DE25_DDRAM2_CPU', 'MISTER_DE25_LP4B_PROBE'}):
+            err('(P) PLL %s fitted at %s (%s): with the fabric memory it needs an HVIO site (its reconfiguration port)' % (
+                q['name'], q.get('site', '?'), q.get('type', '?')))
         if mine and re.search(r'(^|\|)pll_up\|', q['name']) and not q.get('type', '').startswith('IO96B'):
             err('(U) pll_up fitted at %s (%s): a cascade\'s upstream needs an IO96B site' % (q.get('site', '?'), q.get('type', '?')))
         if (mine and casc_file and re.search(r'\|de25_pll_(core|vid)(\||$)', q['name'])

@@ -16,6 +16,7 @@
 # reconfiguration port (the parameters are the baseline's sys_pll.ip's, its src/ip/), ports refclk, rst, outclk_N,
 # locked. Their sites are the qsf's location assignments (Template_DE25.qsf), none in bank 3A; no CLOCK_SPINE.
 #   de25_pll_ddr    100 MHz      clk_ddr: ddr_axi4, the F2SDRAM port, ascal's Avalon side, hps_io's clk_100 slot
+#                   with the fabric EMIF also the HVIO reconfiguration port (de25_pll_guard)
 #   de25_pll_pix    148.5 MHz    clk_hdmi: ascal's output, the osd, the ADV7513 pixel bus; M 297 N 5 C 20, with the
 #                   HVIO reconfiguration port (gui_en_hvio_reconf): de25_pclk sets M/N/C per 0x20 frame;
 #                   + 148.5 at PIX_TX_PS: HDMI_TX_CLK, forwarded from the PLL (not a LUT inversion of clk_hdmi)
@@ -226,7 +227,9 @@ if [ -s de25/ddr_fast_mhz ]; then
 	ddrf=$(cat de25/ddr_fast_mhz); freqs_ok de25/ddr_fast_mhz "$ddrf"
 	case $ddrf in 200|266.666667|320) ;; *) die "de25/ddr_fast_mhz: '$ddrf' is not 200, 266.666667 or 320";; esac
 fi
-freqs="100${ddrf:+ $ddrf}"; mkpll de25_pll_ddr
+# with the fabric EMIF, the HVIO reconfiguration port: de25_pll_guard recalibrates a pll_ddr that does not lock at the start
+freqs="100${ddrf:+ $ddrf}"
+if [ "$emif" = 1 ]; then mkpll de25_pll_ddr --component-parameter=gui_en_hvio_reconf=true; else mkpll de25_pll_ddr; fi
 # mkpll_adv NAME REF M N "C0[@Pps] C1 ..." [ip-deploy arguments]: an IOPLL as mkpll's, with its counters given
 mkpll_adv() {
 	name=$1; ref=$2; m=$3; nn=$4; cs=$5; shift 5; n=0

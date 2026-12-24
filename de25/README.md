@@ -295,7 +295,8 @@ with fault injection (`tb/de25/top.sh F`, which judges a mutant only after its b
 arms need GHDL 4 or later on the host. Smaller benches: `hdmi.sh` (the ADV7513 set-up), `same16754.sh` (`osd.v`,
 `audio_out.sv` and `mt32pi.sv` behave the same with and without the DE25 edits), `run.sh` (the LW firewall), `run_ddr.sh`
 (`ddr_axi4`), `ascal_ddr.sh` (the real `ascal` on `ddr_axi4`), `f2h_ocram.sh`, `lp4b.sh` (the fabric-side LPDDR4's
-shell path and the `DDRAM`/`DDRAM2` splitter), `pclk.sh` and `si5332.sh` (route A's pixel clock and the Si5332),
+shell path and the `DDRAM`/`DDRAM2` splitter), `pll_guard.sh` and `top.sh S` (a load whose `pll_ddr` or fabric
+EMIF does not start; the first alone, then seen by a host), `pclk.sh` and `si5332.sh` (route A's pixel clock and the Si5332),
 `parity.sh` (the two tops' command decode against `parity.allow`), `static.sh` (pins, connections, mutants; no
 simulator), `manifest.sh` and `powerup.sh`. `de10_same.sh` (Rule B) and `tb/offstate.sh` (Rule A) check the DE10
 text. The cases added with the latest fixes are written and not yet run (UNMEASURED); the owner runs every bench

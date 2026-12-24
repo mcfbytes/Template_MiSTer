@@ -42,11 +42,16 @@
 //   7  the status read is answered SLVERR (both status bits set) from the start: past the stub's calibration,
 //      neither calibrated nor fail; then the read is never answered (RVALID; after a new configuration, ARREADY):
 //      fail 2^16 clk_br cycles later each time
+//   8  the PLL never locks (clk_axi runs free, the memory calibrates): neither ready nor fail until pll_dead, then
+//      fail with reason 6 and the calibration visible; every master is still answered
+//   9  the PLL locks long after the memory calibrated: ready, no fail, no core_init_n pulse; then the whole run
+//   10 calibrated and locked, the port closed until the second core_init_n pulse: ready; then the whole run
 // The verdict is the last line: PASS or FAIL.
 `timescale 1ns/1ps
 module lp4b_tb;
 parameter TMO = 28;
 parameter CAL = 3000;
+parameter RTY = 10;
 reg clk_br = 0, clk_axi = 0, clk_c = 0, ninit_done = 1, locked = 0, rst_br = 1, rst_ddr = 1, rst_c = 1, axi_stop = 0;
 always #10 clk_br = ~clk_br;
 always #5 if (!axi_stop) clk_axi = ~clk_axi;     // variant 6 stops it with the lock
@@ -106,9 +111,11 @@ de25_vbuf_route route
 );
 
 wire ready, fail, rerr, core_open; wire [15:0] t_cal;
-de25_lp4b #(.TMO(TMO), .DRN(12)) dut
+reg pll_dead = 0; wire [12:0] diag;
+de25_lp4b #(.TMO(TMO), .DRN(12), .RTY(RTY)) dut
 (
 	.clk_br(clk_br), .ninit_done(ninit_done), .rst_br(rst_br), .clk_axi(clk_axi), .axi_locked(locked), .rst_ddr(rst_ddr),
+	.pll_dead(pll_dead), .diag(diag),
 	.ready(ready), .fail(fail), .rerr(rerr), .t_cal(t_cal),
 	.ram1_clk(clk_c), .rst_ram1(rst_c), .ram1_reset_req(1'b0), .ram1_address(c_a), .ram1_burstcount(c_bc),
 	.ram1_waitrequest(c_wait), .ram1_readdata(c_rdata), .ram1_readdatavalid(c_rdv), .ram1_read(c_rd),
@@ -436,9 +443,10 @@ initial begin
 	sd = var_ns + 1; i = $urandom(sd); i = $random(sd);
 	if (var_ns == 4) route_unit;
 	if (var_ns == 7) begin #1 dut.emif_b.lite_mode = 1; end   // after the stub's own initialiser
+	if (var_ns >= 8) begin #1 dut.emif_b.hw_cal = 1; if (var_ns == 10) dut.emif_b.port_need = 3; end
 	for (i = 0; i < 131072; i = i + 1) model[i] = 0;
 	for (i = 0; i < 4096; i = i + 1) dut.emif_b.mem[i] = 256'd0;
-	#95 ninit_done = 0; #200 locked = 1; #100 rst_br = 0;
+	#95 ninit_done = 0; #200 locked = (var_ns != 8 && var_ns != 9); #100 rst_br = 0;
 	// 1: not calibrated: the bridge answers by itself, before the release and after it; then the scaler is
 	// served by A whatever core_fb says
 	axi_wr(30'h100, 0, 4, 1, 0);
@@ -458,9 +466,25 @@ initial begin
 		$finish;
 	end
 	if (var_ns == 7) lite_case;
+	if (var_ns == 8 || var_ns == 9) begin
+		repeat (20000) @(posedge clk_br);
+		$display("%0d unlocked: ready %b fail %b diag %h", var_ns, ready, fail, diag);
+		if (ready || fail || diag[2:0] != 3'b100 || diag[11:10] != 0) begin errors = errors + 1; $display("  expected calibrated alone"); end
+		if (var_ns == 9) locked = 1;
+		else begin
+			@(posedge clk_br); #1 pll_dead = 1; repeat (4) @(posedge clk_br);
+			if (!fail || ready || diag[9:7] != 3'd6) begin errors = errors + 1; $display("  no fail with reason 6: diag %h", diag); end
+			axi_rd(30'h100, 0, 4, 2, 1); scal_rd(28'h300_0000, 16, 0, 1);
+			if (errors == 0) $display("PASS"); else $display("FAIL");
+			$finish;
+		end
+	end
 	// 2: ready follows the calibration
 	while (!ready) @(posedge clk_br);
 	$display("2 ready at %0t, t_cal %0d, core port open %b", $time, t_cal, core_open);
+	if (diag[2:0] != 3'b111 || diag[9:7] != 0 || diag[11:10] != (var_ns == 10 ? 2 : 0)) begin
+		errors = errors + 1; $display("  diag %h", diag);
+	end
 	if (var_ns == 5) drop_case;
 	if (var_ns == 6) lock_case;
 	// 3: each master alone, then each reads what another wrote

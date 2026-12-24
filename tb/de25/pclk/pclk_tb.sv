@@ -44,7 +44,7 @@ de25_pclk #(.CLK_HZ(HZ), .ID_CY(HZ / 1000), .FLIP_CY(HZ / 1000), .LOCK_WAIT(500)
 	.clk(clk), .rst(rst), .f_v(f_v), .f_m(f_m), .f_n(f_n), .f_c(f_c), .f_adj(f_adj),
 	.rword(rword), .rdata(rdata), .wr(wr), .wword(wword), .wdata(wdata), .be(4'hF),
 	.core_avl_address(aa), .core_avl_read(ar), .core_avl_write(aw), .core_avl_writedata(awd), .core_avl_readdata(ard),
-	.pix_locked(lk_pin), .clk_pix(clk_pix), .locks({3{lk_pin}}), .i_clk(i_clk), .lltune(lltune),
+	.pll_hold(1'b0), .pll_own(), .pix_locked(lk_pin), .clk_pix(clk_pix), .locks({3{lk_pin}}), .i_clk(i_clk), .lltune(lltune),
 	.scl_pin(scl), .sda_pin(sda), .scl_oe(scl_oe), .sda_oe(sda_oe), .lowlat(lowlat), .rewalk(rewalk), .led_locked(led)
 );
 iopll_avl_model pll(.clk(clk), .address(aa), .read(ar), .write(aw), .writedata(awd), .readdata(ard), .locked(lk),
