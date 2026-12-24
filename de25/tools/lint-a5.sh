@@ -49,18 +49,22 @@
 # pads before any IOPLL's SDC is read); (T) route A (docs/DE25-VIDEO-INTERFACE.md): de25/ip/make-ip.sh's PIX_TX_PS
 # (HDMI_TX_CLK's phase) not one whole number of ps in 5400..6000 (V16's site IOPLL_X106_Y53_N346), not
 # de25_map.vh's DE25_PIX_TX_PS (de25_pll_seq keeps it in every mode), or not what de25_pll_pix (M 297 N 5 C 20, the
-# HVIO reconfiguration port) is made with, or (after a fit) that output not 148.5 MHz, its phase outside the window
-# or more than half a VCO phase step (1/16 VCO period) from PIX_TX_PS, or (with MISTER_DE25_VIDEO, or when the qsf
-# lists de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report, or (with MISTER_DE25_VIDEO) no
-# pll_pix outclk1 in it; (P) after a fit, pll_pix anywhere but IOPLL_X106_Y53_N346, pll_audio at an HVIO site on
-# clk50 (it starts at the release), or a count of de25_clkgate instances placed at CLKGATE_ sites that is not the
-# count the sources instantiate (as the build reads them); (U) de25/core_up, the macro
-# MISTER_DE25_UP and the qsf's de25_pll_up.ip line not all three or none, de25/core_casc or MISTER_DE25_CASC (a core
-# clock from pll_pix), or (after a fit) pll_up not at an IO96B site; de25/vid_casc with core_up, vid_mhz or no
-# de25_pll_vid.ip, vid_alt2_mhz without its two IP lines, or (after a fit) vid_casc's two PLLs not at IO96B sites.
+# HVIO reconfiguration port) is made with, or (after a fit) that output not 148.5 MHz, its phase outside the window or
+# more than half a VCO phase step (1/16 VCO period) from PIX_TX_PS, or (with MISTER_DE25_VIDEO, or when the qsf lists
+# de25/ip/de25_pll_pix.ip) not exactly one de25_pll_pix PLL in the fit report, or (with MISTER_DE25_VIDEO) no pll_pix
+# outclk1 in it; (P) pll_audio at an HVIO site on clk50 (it starts at the release), by the qsf's location line and
+# again after a fit; after a fit, pll_pix anywhere but IOPLL_X106_Y53_N346, or a count of de25_clkgate instances
+# placed at CLKGATE_ sites that is not the count the sources instantiate (as the build reads them); (U) de25/core_up,
+# the macro MISTER_DE25_UP and the qsf's de25_pll_up.ip line not all three or none, de25/core_casc or MISTER_DE25_CASC
+# (a core clock from pll_pix), or (after a fit) pll_up not at an IO96B site; de25/vid_casc with core_up, vid_mhz or no
+# de25_pll_vid.ip, vid_alt2_mhz without its two IP lines, or (after a fit) vid_casc's two PLLs not at IO96B sites; (E)
+# in ANY file, Verilog that Quartus Prime Pro refuses in elaboration (de25/tools/elab_rules.py: a variable with both
+# kinds of assignment, Error 13361; an assignment outside an asynchronous reset's test, 13224; a net named NULL,
+# 25542).
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
-# Warning 16746 (an initial value or attribute dropped from a net declared after an implicit use) in the synthesis
-# report, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
+# finding of (E) under an if over a parameter, a Warning 16746 (an initial value or attribute dropped from a net
+# declared after an implicit use) in the synthesis report, and (4) every NON-ZERO declaration initial value in the
+# shared sys/ files.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 command -v python3 >/dev/null || { echo "lint-a5.sh: python3 not on PATH" >&2; exit 1; }
@@ -91,6 +95,7 @@ def note(m): notes.append(m)
 # ---- the file list and the macros: the project's qsf, its QIP_FILEs read in place (de25/tools/qfiles.py, the one
 # reader of qip/qsf lines: a _FILE line it cannot read is an error)
 sys.path.insert(0, root + '/de25/tools')
+sys.dont_write_bytecode = True
 import qfiles
 import glob as _glob
 _q = sorted(_glob.glob(os.path.join(root, '*_DE25.qpf')))
@@ -235,6 +240,29 @@ def scan(f):
 gate_insts = []
 for f in files:
     scan(f)
+
+# ---- (E) what Quartus Prime Pro refuses in elaboration, one or two sites a run (de25/tools/elab_rules.py)
+import elab_rules
+rd = elab_rules.Reader([e.value for e in QF if e.kind == 'VERILOG_MACRO'], root, ['.', 'sys', 'sys/de25'])
+def at(ns): return ', '.join(map(str, ns[:4])) + (' ...' if len(ns) > 4 else '')
+E_TEXT = {
+    13361: lambda x: '%s has = (line %s) and <= (line %s) in one always block and is %s here' % (
+        x.var, at(x.blk), at(x.nb), 'read' if x.why == 'read' else 'assigned with = after <='),
+    17833: lambda x: 'the memory %s is written with = (line %s) and with <= (line %s) in one always block' % (x.var, at(x.blk), at(x.nb)),
+    13224: lambda x: '%s is assigned outside the reset test of an always block with two edges' % x.var,
+    19544: lambda x: 'if (%s) does not test an edge of its always block, which has two' % x.var,
+    22618: lambda x: 'a case, not an if, heads an always block with two edges',
+    25542: lambda x: 'a net, register or instance named NULL',
+}
+for f in files:
+    if os.path.exists(os.path.join(root, f)):
+        try: found = rd.file(f)
+        except (elab_rules.Parse, IndexError, KeyError, RecursionError) as e:
+            found = []; rd.skipped.append('%s: a file it cannot read (%s)' % (f, type(e).__name__))
+        for x in found:
+            (note if x.param else err)('%s:%d: (E) %s: Quartus Prime Pro\'s Error %d%s' % (
+                x.file, x.line, E_TEXT[x.kind](x), x.kind, ', if the parameter in an if above it allows it' if x.param else ''))
+for m in rd.skipped: note('%s: (E) not checked' % m)
 
 # ---- (1) after synthesis: Warning 16754 in the synthesis report. It names the file by its path (File: ...), or by
 # its name only in the summary table; a path under sys/de25/ or de25/ is ours, the rest of sys/ shared, else the core.
@@ -539,6 +567,17 @@ if len(set(alt2)) != 1:
     err('(U) de25/vid_alt2_mhz (%s), the qsf\'s de25/ip/de25_pll_vid_alt2.ip (%s) and de25/ip/de25_clkmux4.ip (%s) '
         'lines do not go together' % tuple('present' if x else 'absent' for x in alt2))
 
+# ---- (P) pll_audio's location line: an HVIO IOPLL locks only on a reference that runs from user mode, and sys_top_de25
+# gives it one (clk_br) only with the fabric memory built (docs/DE25.md, "The fabric-side LPDDR4"). Every IO96B site is
+# at X63 (docs/DE25_PLL.md); the check after a fit is below
+AUD_CLK_BR = {'MISTER_DE25_DDRAM2', 'MISTER_DE25_DDRAM2_CPU', 'MISTER_DE25_LP4B_PROBE'}
+for l in no_comment(qsf):
+    m = re.match(r'set_location_assignment\s+(IOPLL_\w+)\s+-to\s+(.*)', l)
+    if m and re.search(r'\bpll_audio\b|de25_pll_audio', m.group(2)) and not m.group(1).startswith('IOPLL_X63_') and not DEFS & AUD_CLK_BR:
+        err('(P) %s.qsf places pll_audio at %s, an HVIO IOPLL, and without the fabric memory (%s) its reference is '
+            'CLK_50M\'s, which starts at the release: it does not lock. Use a free IO96B site (IOPLL_X63_Y0_N0, N84, N91)' % (
+                PROJ, m.group(1), ', '.join(sorted(AUD_CLK_BR))))
+
 # ---- (P) after a fit: every PLL and clock-control cell, its site and bank; BR's hash-preservation rule
 fit = fit_report or os.path.join(root, 'output_files', PROJ + '.fit.rpt')
 if fit_report and not os.path.exists(fit_report): err('(P) no fit report at %s' % fit_report)
@@ -616,8 +655,7 @@ if os.path.exists(fit):
         print('      outputs %s' % (', '.join('%s at %s' % (f_, ph) for f_, ph in q.get('outs', [])) or '(not reported)'))
         # an HVIO IOPLL locks only on a reference that runs from user mode (de25/CLAUDE.md, Clocks and resets)
         if mine and q.get('type', '').startswith('HVIO'):
-            if re.search(r'(^|\|)pll_audio\|', q['name']) and not DEFS & {'MISTER_DE25_DDRAM2',
-                    'MISTER_DE25_DDRAM2_CPU', 'MISTER_DE25_LP4B_PROBE'}:
+            if re.search(r'(^|\|)pll_audio\|', q['name']) and not DEFS & AUD_CLK_BR:
                 err('(P) PLL %s fitted at %s, an HVIO IOPLL, and its reference is CLK_50M\'s (it starts at the release): '
                     'such an IOPLL does not lock' % (q['name'], q.get('site', '?')))
             elif re.search(r'(^|\|)emu\|', q['name']):

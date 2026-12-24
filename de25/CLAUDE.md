@@ -62,6 +62,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/tools/build.sh` | the build: ipgen, compile, asm, pfg, the HPS IO hash and its offset, the manifest |
 | `de25/tools/hps_io_hash.py` | the HPS IO hash parsed from the image's IO section, cross-checked by a search (build.sh's hash step) |
 | `de25/tools/{powerup,clock-ip,manifest,stage1}.py` | build.sh's power-up report, clock-IP list (`clock-ip.py DST FIT_REPORT QSF`; it lists the placed clock gates), manifest (schema 1; it parses the hash from the image again) and stage-1-at-10-ns line |
+| `de25/tools/elab_rules.py` | lint-a5.sh's rule (E): a small Verilog reader and what Quartus Prime Pro 26.3 refuses, held to `tb/de25/tools/elab.txt` (187 modules and what Quartus said of each) by `tb/de25/tools.sh A5` |
 | `de25/tools/qfiles.py` | the one reader of a project's file list (`_FILE` and `VERILOG_MACRO` lines, `QIP_FILE` in place), for lint-a5.sh, clock-ip.py and port-check.py; a line it cannot read is an error |
 | `de25/tools/port-check.py` | a core's port against three silent mistakes: (a) a DE10 `SDC_FILE` left out without a `de25/sdc_disposition` line, (b) an emu port list copied instead of included, (c) a PLL location assignment naming nothing, or a placed PLL without one; `--pre` before the compile, `--post` after it (also each core SDC's `get_clocks` patterns against the STA's clocks) |
 | `de25/tools/fwdref16788.allow` | the Warnings 16788 a build may carry (`FILE SIGNAL`, two entries); the reports step fails on any other |
@@ -98,8 +99,10 @@ and a Warning 16754 naming one in the synthesis report; (2) a Cyclone V or legac
 `HPS_INITIALIZATION "HPS FIRST"` line; (D) the HPS/EMIF pin delta against the baseline; (B) a pin we add in an HPS or
 EMIF bank, of unknown bank, or taking another baseline signal; (W) `PROMOTE_WARNING_TO_ERROR 12677` missing, or a
 `CLOCK_SPINE` line; (M) `de25/manifest.example.json` not schema 1; (S) `de25/de25.sdc` not once, ahead of the first
-`IP_FILE`, in the qsf only; (T) `PIX_TX_PS`'s window and the fitted phase; (P) after a fit, a PLL of ours with no
-location assignment or fitted elsewhere. Listed only: (1) and (3) in core files (`--strict` makes them errors; (3) in
+`IP_FILE`, in the qsf only; (T) `PIX_TX_PS`'s window and the fitted phase; (P) `pll_audio` placed at an HVIO site
+without the fabric memory (from the qsf, before the build) and, after a fit, a PLL of ours with no location assignment
+or fitted elsewhere; (E) in any file, Verilog Quartus Prime Pro refuses in elaboration, a site or two a run
+(`de25/tools/elab_rules.py`: Errors 13361, 17833, 13224, 19544, 22618, 25542). Listed only: (E) under a parameter's `if`, (1) and (3) in core files (`--strict` makes them errors; (3) in
 shared files likewise), Warning 16746 in the synthesis report, and (4) every non-zero declaration initial value in the
 shared `sys/` files. `--allow-missing` lists an absent file or baseline instead of failing. The project is the one
 `*_DE25.qpf` in the root (else `Template_DE25`), as in build.sh.

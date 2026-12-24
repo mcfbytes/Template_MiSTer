@@ -64,3 +64,19 @@ A4_NOROW|A4|port-check.py|s/if name in built and not clock.get(name):/if False:/
 A4_IPGEN|A4|build.sh|s/^		return \$miss$/		return 0/
 A4_IPACC|A4|build.sh|s/grep -q "^\$o|\[0-9\]"/grep -q "[0-9]"/
 A4_STAMP|A4|build.sh|s/^	mv de25\/ip\/inputs.sha256 de25\/ip\/inputs.sha256.pending$/	cp de25\/ip\/inputs.sha256 de25\/ip\/inputs.sha256.pending/
+A5_JOIN|A5|elab_rules.py|s/for v, f in a.items(): st\[v\] = st.get(v, 0) | f/for v, f in a.items(): st[v] = f/
+A5_READ|A5|elab_rules.py|s/if st.get(v, 0) & 3 == 3 and/if st.get(v, 0) \& 3 == 4 and/
+A5_ORDER|A5|elab_rules.py|s/elif not nb and f & 2:/elif not nb and f \& 1:/
+A5_LOOP|A5|elab_rules.py|s/range(1 if self.once(h) else 2)/range(1)/
+A5_MEMORY|A5|elab_rules.py|s/return v in self.m.arrays and v not in self.plain/return False/
+A5_CONST|A5|elab_rules.py|s/if c is not None: self.stmt/if False: self.stmt/
+A5_LOCAL|A5|elab_rules.py|s/            if n in s: return s\[n\]/            pass/
+A5_CALL|A5|elab_rules.py|s/^            self.stmt(body, st); /            /
+A5_EDGE|A5|elab_rules.py|s/if n > 1: e = /if n > 2: e = /
+A5_NULL|A5|elab_rules.py|s/if t\[i\].t == 'NULL':/if False:/
+A5_OFF|A5|elab_rules.py|s/if k == 'off': on = .*/if k == 'off': pass/
+A5_MACROS|A5|elab_rules.py|s/out += self.pp(\[Tok(x.t, t.f, t.n) for x in body if x.t != .*/pass/
+A5_SKIP|A5|lint-a5.sh|s/^for m in rd.skipped: .*/pass/
+A5_PARAM|A5|lint-a5.sh|s/(note if x.param else err)/(note)/
+A5_AUDIO|A5|lint-a5.sh|s/ and not DEFS & AUD_CLK_BR:$/:/
+A5_SITE|A5|lint-a5.sh|s/not m.group(1).startswith('IOPLL_X63_')/True/

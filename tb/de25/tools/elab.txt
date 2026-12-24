@@ -1,0 +1,767 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What Quartus Prime Pro 26.3.0.114 (quartus_syn --analysis_and_elaboration, A5EB013BB23BE4SCS, SYSTEMVERILOG_2005) said of
+// each module here, every one compiled alone as the top: "//! NAME: the error numbers", nothing for a module it took.
+// "lint" after them is what de25/tools/elab_rules.py says where it differs: "NUMBER?" a finding under a parameter's if.
+// tb/de25/tools.sh A5 holds the rules to this table.
+//! a_twoalways_bits:
+module a_twoalways_bits(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x; always @(posedge clk) x[0] = d[0]; always @(posedge clk) x[1] <= d[1]; assign q={2'b0,x};
+endmodule
+//! b_same_bits:
+module b_same_bits(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x; always @(posedge clk) begin x[0] = d[0]; x[1] <= d[1]; end assign q={2'b0,x};
+endmodule
+//! c_same_elems:
+module c_same_elems(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x[2]; always @(posedge clk) begin x[0] = d[1:0]; x[1] <= d[3:2]; end assign q={x[1],x[0]};
+endmodule
+//! d_struct:
+module d_struct(input clk, input [3:0] d, output [3:0] q);
+struct packed {logic [1:0] a; logic [1:0] b;} x; always @(posedge clk) begin x.a = d[1:0]; x.b <= d[3:2]; end assign q=x;
+endmodule
+//! e_declinit:
+module e_declinit(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x = 4'd3; always @(posedge clk) x <= d; assign q=x;
+endmodule
+//! f_initial:
+module f_initial(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; initial x = 4'd3; always @(posedge clk) x <= d; assign q=x;
+endmodule
+//! f2_initial_nb:
+module f2_initial_nb(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; initial x <= 4'd3; always @(posedge clk) begin x = d; end assign q=x;
+endmodule
+//! g_task:
+module g_task(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; task t(input [3:0] v); x = v; endtask always @(posedge clk) begin if (d[0]) t(d); else x <= 0; end assign q=x;
+endmodule
+//! g2_taskout:
+module g2_taskout(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; task automatic t(input [3:0] v, output [3:0] o); o = v; endtask always @(posedge clk) begin if (d[0]) t(d,x); else x <= 0; end assign q=x;
+endmodule
+//! h_local: 13361
+module h_local(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; always @(posedge clk) begin reg [3:0] x; if (d[0]) x = d; else x <= 0; y <= x; end assign q=y;
+endmodule
+//! i_two_named:
+module i_two_named(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y,z; always @(posedge clk) begin : p reg [3:0] x; x = d; y <= x; end always @(posedge clk) begin : r reg [3:0] x; x <= d; z <= x; end assign q=y^z;
+endmodule
+//! j_comb:
+module j_comb(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; always @* begin x = 0; if (d[0]) x <= d; end assign q=x;
+endmodule
+//! k_translate_off:
+module k_translate_off(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; always @(posedge clk) begin
+// synopsys translate_off
+if (d[1]) x <= 0; else
+// synopsys translate_on
+x = d; end assign q=x;
+endmodule
+//! l_concat:
+module l_concat(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x,y; always @(posedge clk) begin {x,y} = d; if (d[0]) x <= 0; end assign q={x,y};
+endmodule
+//! m_incr:
+module m_incr(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; always @(posedge clk) begin if (d[0]) x++; else x <= d; end assign q=x;
+endmodule
+//! m2_opassign:
+module m2_opassign(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; always @(posedge clk) begin if (d[0]) x += 1; else x <= d; end assign q=x;
+endmodule
+//! n_dead:
+module n_dead(input clk, input [3:0] d, output [3:0] q);
+parameter P=0; reg [3:0] x; always @(posedge clk) begin if (P) x = 0; else x <= d; end assign q=x;
+endmodule
+//! n2_deadgen:
+module n2_deadgen(input clk, input [3:0] d, output [3:0] q);
+parameter P=0; reg [3:0] x; generate if (P) begin always @(posedge clk) x = 0; end else begin always @(posedge clk) x <= d; end endgenerate assign q=x;
+endmodule
+//! o_forvar:
+module o_forvar(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; integer i; always @(posedge clk) begin for (i=0;i<4;i=i+1) x[i] <= d[i]; end always @(posedge clk) if (0) i <= 0; assign q=x;
+endmodule
+//! p_genelems:
+module p_genelems(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; genvar g; generate for (g=0; g<4; g=g+1) begin : G if (g==0) begin always @(posedge clk) x[g] = d[g]; end else begin always @(posedge clk) x[g] <= d[g]; end end endgenerate assign q=x;
+endmodule
+//! r_ff:
+module r_ff(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x; always_ff @(posedge clk) begin x[0] = d[0]; x[1] <= d[1]; end assign q={2'b0,x};
+endmodule
+//! s_foreachvar:
+module s_foreachvar(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; integer i; always @(posedge clk) begin for (i=0;i<4;i=i+1) x[i] = d[i]; if (d[0]) i <= 0; end assign q=x;
+endmodule
+//! h1_local_noread:
+module h1_local_noread(input clk, input [3:0] d, output [3:0] q);
+always @(posedge clk) begin reg [3:0] x; if (d[0]) x = d; else x <= 0; end assign q=d;
+endmodule
+//! h2_module_read: 13361
+module h2_module_read(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d[0]) x = d; else x <= 0; y <= x; end assign q=y;
+endmodule
+//! h3_named_local: 13361
+module h3_named_local(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; always @(posedge clk) begin : p reg [3:0] x; if (d[0]) x = d; else x <= 0; y <= x; end assign q=y;
+endmodule
+//! h4_read_before:
+module h4_read_before(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin y <= x; if (d[0]) x = d; else x <= 0; end assign q=y;
+endmodule
+//! h5_pipe_bits:
+module h5_pipe_bits(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x; always @(posedge clk) begin x[0] = d[0]; x[1] <= x[0]; end assign q=x;
+endmodule
+//! h6_pipe_elem: 13361
+module h6_pipe_elem(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[3]; always @(posedge clk) begin x[0] = d; x[1] <= x[0]; x[2] <= x[1]; end assign q=x[2];
+endmodule
+//! h7_pipe_loop: 13361
+module h7_pipe_loop(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[3]; always @(posedge clk) begin x[0] = d; for (int i=0;i<2;i++) x[i+1] <= x[i]; end assign q=x[2];
+endmodule
+//! h8_twoalways_read:
+module h8_twoalways_read(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x; reg y; always @(posedge clk) begin x[0] = d[0]; y <= x[0]; end always @(posedge clk) x[1] <= d[1]; assign q={y,x};
+endmodule
+//! h9_struct_read:
+module h9_struct_read(input clk, input [3:0] d, output [3:0] q);
+struct packed {logic [1:0] a; logic [1:0] b;} x; always @(posedge clk) begin x.a = d[1:0]; x.b <= x.a; end assign q=x;
+endmodule
+//! h10_struct_pipe: 13361
+module h10_struct_pipe(input clk, input [3:0] d, output [3:0] q);
+typedef struct packed {logic [1:0] a; logic [1:0] b;} T; T x[3]; always @(posedge clk) begin x[0].a = d[1:0]; x[0].b=d[3:2]; x[1] <= x[0]; x[2]<=x[1]; end assign q=x[2];
+endmodule
+//! h11_read_other_bit: 13361
+module h11_read_other_bit(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x; reg y; always @(posedge clk) begin x[0] = d[0]; x[1] <= d[1]; y <= x[1]; end assign q={y,x};
+endmodule
+//! h12_read_cond: 13361
+module h12_read_cond(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; reg y; always @(posedge clk) begin if (d[0]) x = d; else x <= 0; if (x[1]) y <= d[2]; end assign q={y,x[2:0]};
+endmodule
+//! h13_nb_then_b: 13361
+module h13_nb_then_b(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin x <= 0; if (d[0]) x = d; end assign q=x;
+endmodule
+//! h14_b_then_nb:
+module h14_b_then_nb(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin x = 0; if (d[0]) x <= d; end assign q=x;
+endmodule
+//! h15_selfread:
+module h15_selfread(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; always @(posedge clk) begin if (d[0]) x = d; else x <= x+1'd1; end assign q=x;
+endmodule
+//! h16_arrpart: 13361
+module h16_arrpart(input clk, input [3:0] d, output [3:0] q);
+reg [7:0] x[2]; always @(posedge clk) begin x[0][3:0] = d; x[1][3:0] <= d; x[1][7:4] <= x[1][3:0]; x[0][7:4] <= x[0][3:0]; end assign q=x[1][7:4]^x[0][7:4];
+endmodule
+//! h17_reset:
+module h17_reset(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d==4'd3) x <= 0; else begin x = d; y <= x; end end assign q=y;
+endmodule
+//! h18_ram: 17833
+module h18_ram(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [3:0] y; always @(posedge clk) begin x[d[1:0]] = d; if (d[2]) x[d[3:2]] <= 0; end assign q=x[d[1:0]];
+endmodule
+//! h19_partial_elem:
+module h19_partial_elem(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[2]; always @(posedge clk) begin x[0][1:0] = d[1:0]; x[0][3:2] <= d[3:2]; x[1]<=d; end assign q=x[0]^x[1];
+endmodule
+//! h20_case_all:
+module h20_case_all(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; always @(posedge clk) begin case (d[1:0]) 0: x<=d; 1: x<=1; 2: x=3; 3: x<=4; endcase end assign q=x;
+endmodule
+//! h21_oppack: 13361
+module h21_oppack(input clk, input [3:0] d, output [3:0] q);
+typedef struct packed {logic [1:0] a; logic [1:0] b;} T; T x; always @(posedge clk) begin x <= 0; case (d[1:0]) 0: x.a<=d; 1: x.b<=1; 2: x.b=3; 3: x<=4; endcase end assign q=x;
+endmodule
+//! p1_excl_nb_read:
+module p1_excl_nb_read(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d[0]) x = d; else begin x <= 0; y <= x; end end assign q=y^x;
+endmodule
+//! p2_nb_condb: 13361
+module p2_nb_condb(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d[0]) x <= 1; if (d[1]) x = 2; y<=d; end assign q=y^x;
+endmodule
+//! p3_b_nb_read: 13361
+module p3_b_nb_read(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin x = d; x <= 0; y <= x; end assign q=y^x;
+endmodule
+//! p4_elem_other: 13361
+module p4_elem_other(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[2]; reg [3:0] y; always @(posedge clk) begin x[0] = d; x[1] <= d; y <= x[0]; end assign q=y^x[1];
+endmodule
+//! p4b_elem_nbelem: 13361
+module p4b_elem_nbelem(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[2]; reg [3:0] y; always @(posedge clk) begin x[0] = d; x[1] <= d; y <= x[1]; end assign q=y^x[0];
+endmodule
+//! p5_struct_other: 13361
+module p5_struct_other(input clk, input [3:0] d, output [3:0] q);
+struct packed {logic [1:0] a; logic [1:0] b;} x; reg [1:0] y; always @(posedge clk) begin x.a = d[1:0]; x.b <= d[3:2]; y <= x.a; end assign q=x^y;
+endmodule
+//! p6_bit_other: 13361
+module p6_bit_other(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x; reg y; always @(posedge clk) begin x[0] = d[0]; x[1] <= d[1]; y <= x[0]; end assign q={y,x};
+endmodule
+//! p7_nb_b_otherbit: 13361
+module p7_nb_b_otherbit(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x; always @(posedge clk) begin x[1] <= d[1]; x[0] = d[0]; end assign q=x;
+endmodule
+//! p8_nb_b_otherelem: 13361
+module p8_nb_b_otherelem(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[2]; always @(posedge clk) begin x[1] <= d; x[0] = d+1; end assign q=x[1]^x[0];
+endmodule
+//! p9_merge_nb:
+module p9_merge_nb(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d[0]) x = d; else x <= 0; if (d[1]) x <= 1; y<=d; end assign q=y^x;
+endmodule
+//! p10_merge_b: 13361
+module p10_merge_b(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d[0]) x = d; else x <= 0; if (d[1]) x = 1; y<=d; end assign q=y^x;
+endmodule
+//! p11_dead_read:  lint 13361?
+module p11_dead_read(input clk, input [3:0] d, output [3:0] q);
+parameter Z=0; reg [3:0] x,y; always @(posedge clk) begin if (Z) x = d; else x <= 0; y<=x; end assign q=y^x;
+endmodule
+//! p11b_dead_seq:  lint 13361?
+module p11b_dead_seq(input clk, input [3:0] d, output [3:0] q);
+parameter Z=0; reg [3:0] x,y; always @(posedge clk) begin x <= d; if (Z) x = 0; y<=x; end assign q=y^x;
+endmodule
+//! p12_reset_b:
+module p12_reset_b(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d==3) x = 0; else begin x <= d; y <= x; if (d[1]) x <= x+1; end end assign q=y^x;
+endmodule
+//! p13_varidx:
+module p13_varidx(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [3:0] y; always @(posedge clk) begin if (d[0]) x = '{4{0}}; else begin x[d[1:0]] <= d; y <= x[d[3:2]]; end end assign q=y;
+endmodule
+//! p14_ram_rst_two:
+module p14_ram_rst_two(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [3:0] y; always @(posedge clk) begin if (d[0]) x[d[1:0]] = 0; else x[d[1:0]] <= d; y <= x[d[3:2]]; end assign q=y;
+endmodule
+//! p15_ram_ports:
+module p15_ram_ports(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a] = d; end always @(posedge clk) begin if (d[1]) x[a^1] <= d; y <= x[a]; end assign q=y;
+endmodule
+//! p16_case_merge: 13361
+module p16_case_merge(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin case (d[1:0]) 0: x = d; 1: x <= 0; endcase if (x[0]) y <= d; end assign q=y^x;
+endmodule
+//! p17_comb_nb_read: 13361
+module p17_comb_nb_read(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @* begin y = 0; x = d; if (d[0]) x <= 1; y = x; end assign q=y;
+endmodule
+//! p18_comb_excl:
+module p18_comb_excl(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; always @* begin if (d[0]) x <= 1; else x = d; end assign q=x;
+endmodule
+//! p19_loop: 13361
+module p19_loop(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; always @(posedge clk) begin for (int i=0;i<4;i++) begin x[i] = d[i]; if (d[0]) x[i] <= 0; end end assign q=x;
+endmodule
+//! p20_loop_read: 13361
+module p20_loop_read(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin for (int i=0;i<4;i++) begin if (d[i]) x[i] = d[i]; y[i] <= x[i]; if (d[0]) x[i] <= 0; end end assign q=y;
+endmodule
+//! p21_concat: 13361
+module p21_concat(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x,y; always @(posedge clk) begin if (d[0]) x <= 0; {x,y} = d; end assign q={x,y};
+endmodule
+//! p22_func: 13361
+module p22_func(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; function [3:0] f(input i); f = x; endfunction always @(posedge clk) begin x[0] = d[0]; x[1] <= d[1]; y <= f(1'b0); end assign q=y;
+endmodule
+//! p23_whole_read: 13361
+module p23_whole_read(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x; reg [1:0] y; always @(posedge clk) begin x[0] = d[0]; x[1] <= d[1]; y <= x; end assign q={y,x};
+endmodule
+//! p24_nested: 13361
+module p24_nested(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d[0]) begin if (d[1]) x = d; end else x <= 0; if (d[2]) begin y <= x; end end assign q=y^x;
+endmodule
+//! p25_idx_read: 13361
+module p25_idx_read(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x; reg [3:0] y; always @(posedge clk) begin if (d[0]) x = d; else x <= 0; y[x] <= d[2]; end assign q=y;
+endmodule
+//! p26_nb_ok_b_later_excl:
+module p26_nb_ok_b_later_excl(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d[0]) begin x <= d; y <= x; end else begin y <= x; x = d; y <= x; end end assign q=y^x;
+endmodule
+//! p27_const_same_elem_part: 13361
+module p27_const_same_elem_part(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[2]; reg [3:0] y; always @(posedge clk) begin x[0][0] = d[0]; x[0][1] <= d[1]; y <= x[1]; x[1] <= d; end assign q=y^x[0];
+endmodule
+//! p28_task_nb_read: 13361
+module p28_task_nb_read(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; task t; x <= 0; endtask always @(posedge clk) begin if (d[0]) x = d; t; y <= x; end assign q=y;
+endmodule
+//! p29_arr_whole: 13361
+module p29_arr_whole(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[2]; reg [3:0] y; always @(posedge clk) begin x[0] = d; x[1] <= x[0]; y <= x[0]; end assign q=y^x[1];
+endmodule
+//! p30_async:
+module p30_async(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk or posedge d[3]) if (d[3]) x = 0; else begin x <= d; y <= x; end assign q=y;
+endmodule
+//! r1_infeasible: 13361
+module r1_infeasible(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d[0]) x <= 1; if (!d[0]) x = 2; y<=d; end assign q=y^x;
+endmodule
+//! r2_infeasible_rd: 13361
+module r2_infeasible_rd(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d[0]) x <= 1; else x = 2; if (d[0]) y<=x; end assign q=y^x;
+endmodule
+//! r3_taskout: 13361
+module r3_taskout(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x; task automatic t(input [3:0] v, output [3:0] o); o = v; endtask always @(posedge clk) begin x <= 0; if (d[0]) t(d,x); end assign q=x;
+endmodule
+//! r4_ram_b_nb:  lint 17833
+module r4_ram_b_nb(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [3:0] y; reg [5:0] a; always @(posedge clk) begin a<={a,d[0]}; x[a] = d; if (d[0]) x[a+1] <= 0; y<=d; end assign q=y;
+endmodule
+//! r5_ram_excl:
+module r5_ram_excl(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [3:0] y; reg [5:0] a; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a] = d; else x[a] <= 0; y<=d; end assign q=y;
+endmodule
+//! r6_ram_nb_b_const:
+module r6_ram_nb_b_const(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [3:0] y; reg [5:0] a; always @(posedge clk) begin a<={a,d[0]}; x[0] = d; if (d[0]) x[1] <= 0; y<=d; end assign q=y;
+endmodule
+//! r7_ram_b_var_nb_const:
+module r7_ram_b_var_nb_const(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [3:0] y; reg [5:0] a; always @(posedge clk) begin a<={a,d[0]}; x[a] = d; if (d[0]) x[1] <= 0; y<=d; end assign q=y;
+endmodule
+//! r8_ram_read:
+module r8_ram_read(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [3:0] y; reg [5:0] a; always @(posedge clk) begin a<={a,d[0]}; if (d[1]) x[a] = d; else x[a]<=0; end always @(posedge clk) y<=x[a+1]; assign q=y;
+endmodule
+//! r9_vec_varidx:
+module r9_vec_varidx(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin x[d[1:0]] = d[2]; if (d[0]) x[d[3:2]] <= 0; y<=d; end assign q=y^x;
+endmodule
+//! r10_vec_varidx_const:
+module r10_vec_varidx_const(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin x[d[1:0]] = d[2]; if (d[0]) x[1] <= 0; y<=d; end assign q=y^x;
+endmodule
+//! r11_vec_const_varidx:
+module r11_vec_const_varidx(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin x = d; if (d[0]) x[d[2:1]] <= 0; y<=d; end assign q=y^x;
+endmodule
+//! r12_dispread:
+module r12_dispread(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin x = d; x[1] <= 0; $display("%%d",x); y<=d; end assign q=y^x;
+endmodule
+//! r13_toff_read:
+module r13_toff_read(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin x = d; x[1] <= 0;
+// synopsys translate_off
+ y<=x;
+// synopsys translate_on
+ end assign q=y^x;
+endmodule
+//! r14_toff_b:
+module r14_toff_b(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin x[2] <= d[1];
+// synopsys translate_off
+x=0; y<=x;
+// synopsys translate_on
+ x[1] <= 0;  end assign q=y^x;
+endmodule
+//! r15_for_once:
+module r15_for_once(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin for (int i=0;i<1;i++) begin x[i] = d[i]; if (d[0]) x[i] <= 0; end y<=d; end assign q=y^x;
+endmodule
+//! r16_bits_fn:
+module r16_bits_fn(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin x = d; x[1] <= 0; y<=$bits(x); end assign q=y^x;
+endmodule
+//! r17_self_index: 13361
+module r17_self_index(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin x = d; x[1] <= 0; if (d[1]) x[x[1:0]] <= 1; y<=d; end assign q=y^x;
+endmodule
+//! r18_nb_loop_b_first: 13361
+module r18_nb_loop_b_first(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin for (int i=0;i<4;i++) begin if (d[i]) x[i] <= 0; end x[0] = d[0]; y<=d; end assign q=y^x;
+endmodule
+//! r19_early:
+module r19_early(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d[0]) begin x = d; if (d[1]) x <= 0; end else begin x <= 3; if (d[2]) x <= 4; end y<=d; end assign q=y^x;
+endmodule
+//! r20_read_in_branch_after_other:
+module r20_read_in_branch_after_other(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (d[0]) x = d; else x <= 0; if (0) y<=x; else y<=d; end assign q=y^x;
+endmodule
+//! r21_const_else:
+module r21_const_else(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin if (1) x <= d; else x = 0; y<=x; end assign q=y^x;
+endmodule
+//! r22_casex_default:
+module r22_casex_default(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin case (2'd1) 0: x = d; 1: x <= 3; endcase y<=x; end assign q=y^x;
+endmodule
+//! r23_genelse:  lint 13361?
+module r23_genelse(input clk, input [3:0] d, output [3:0] q);
+parameter W=2; reg [3:0] x,y; always @(posedge clk) begin if (W==1) x = d; else x <= d+1; y<=x; end assign q=y;
+endmodule
+//! r24_func_local:
+module r24_func_local(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; function [3:0] f(input [3:0] x); reg [3:0] z; z=x; f=z; endfunction always @(posedge clk) begin x = d; x[1] <= 0; y<=f(d); end assign q=y^x;
+endmodule
+//! r25_final_nb_after_read_path:
+module r25_final_nb_after_read_path(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; always @(posedge clk) begin x = d; if (d[0]) begin x <= 1; end else y <= x; end assign q=y^x;
+endmodule
+//! r26_mem_whole_reset: 13361
+module r26_mem_whole_reset(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [3:0] y; always @(posedge clk) begin if (d[0]) x[d[1:0]] <= d; if (d[1]) x = '{4{0}}; end assign q=x[1];
+endmodule
+//! r27_index_lhs_other: 13361
+module r27_index_lhs_other(input clk, input [3:0] d, output [3:0] q);
+reg [1:0] x; reg [3:0] y; always @(posedge clk) begin x = d; x[1] <= 0; y[x] <= 1; end assign q=y;
+endmodule
+//! s1: 17833
+module s1(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; x[a[1:0]] = d; if (d[0]) x[a[1:0]+1] <= 0; end assign q=x[a^3];
+endmodule
+//! s2: 17833
+module s2(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; x[a] = d; if (d[0]) x[a+1] <= 0; end assign q=x[a^3];
+endmodule
+//! s3:
+module s3(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; x[a[1:0]] = d; if (d[0]) x[1] <= 0; end assign q=x[a^3];
+endmodule
+//! s4:
+module s4(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; x[0] = d; if (d[0]) x[a[1:0]] <= 0; end assign q=x[a^3];
+endmodule
+//! s5:
+module s5(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; x[0] = d; if (d[0]) x[1] <= 0; end assign q=x[a^3];
+endmodule
+//! s6:
+module s6(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a] = d; else x[a] <= 0; end assign q=x[a^3];
+endmodule
+//! s7:
+module s7(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a[1:0]] = d; else x[a[1:0]+1] <= 0; end assign q=x[a^3];
+endmodule
+//! s8: 17833
+module s8(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; x[a] = d; if (d[0]) x[a+1] <= 0; end always @(posedge clk) y <= x[a^3]; assign q=y;
+endmodule
+//! s9:
+module s9(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a] = d; else x[a] <= 0; end always @(posedge clk) y <= x[a^3]; assign q=y;
+endmodule
+//! s10:
+module s10(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a] = d; if (d[1]) x[a] <= 0; end always @(posedge clk) y <= x[a^3]; assign q=y;
+endmodule
+//! s11:
+module s11(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x = '{4{0}}; else if (d[1]) x[a[1:0]] <= 0; end assign q=x[a^3];
+endmodule
+//! s12:
+module s12(input clk, input [3:0] d, output [3:0] q);
+reg [15:0] x; reg [3:0] a; always @(posedge clk) begin a<={a,d[0]}; x[a] = d[1]; if (d[0]) x[a+1] <= 0; end assign q=x[a^3];
+endmodule
+//! a1: 17833
+module a1(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; x[a] = d; x[a+1] <= 0; y<=x[a+2]; end assign q=y;
+endmodule
+//! a2:
+module a2(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a] <= d; if (d[1]) x[a+1] = 0; y<=x[a+2]; end assign q=y;
+endmodule
+//! a3: 17833
+module a3(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; x[a] <= d; x[a+1] = 0; y<=x[a+2]; end assign q=y;
+endmodule
+//! a4:
+module a4(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) begin x[a] = d; x[a+1] <= 0; end y<=x[a+2]; end assign q=y;
+endmodule
+//! a5: 13361
+module a5(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a] = d; else x[a+1] <= 0; y<=x[3]; end assign q=y;
+endmodule
+//! a6: 13361
+module a6(input clk, input [3:0] d, output [3:0] q);
+reg [15:0] x; reg [3:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a] = d; else x[a+1] <= 0; y<=x[a+2]; end assign q=y;
+endmodule
+//! a7: 17833
+module a7(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; x[a] = d; if (d[0]) x[a+1] <= 0; y<=x[a]; end assign q=y;
+endmodule
+//! a8:
+module a8(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a] = d; if (d[1]) x[a+1] <= 0; y<=x[a+2]; end assign q=y;
+endmodule
+//! a9: 13361
+module a9(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[4]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a[1:0]] = d; if (d[1]) x[a[1:0]+1] <= 0; y<=x[1]; end assign q=y;
+endmodule
+//! a10:
+module a10(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a] <= d; if (d[1]) x[a+1] = 0; end assign q=x[a+2];
+endmodule
+//! a11: 13361
+module a11(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[a] = d; if (d[1]) x[5] <= 0; y<=x[a+2]; end assign q=y;
+endmodule
+//! a12: 13361
+module a12(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) x[4] = d; if (d[1]) x[5] <= 0; y<=x[a+2]; end assign q=y;
+endmodule
+//! a13: 13361
+module a13(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) begin x[4] = d; end else begin x[4] <= 0; end y<=x[a+2]; end assign q=y;
+endmodule
+//! a14: 13361
+module a14(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) begin for (int i=0;i<64;i++) x[i] = d; end else begin x[a] <= 0; end y<=x[a+2]; end assign q=y;
+endmodule
+//! a15:
+module a15(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) begin x[a][1:0] = d; end else begin x[a] <= 0; end y<=x[a+2]; end assign q=y;
+endmodule
+//! a16: 13361
+module a16(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[0]) begin x = '{64{0}}; end else begin x[a] <= 0; end y<=x[a+2]; end assign q=y;
+endmodule
+//! t1: 17833
+module t1(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; x[a] <= d; if (d[0]) x[a+1] = 0; y<=x[a+2]; end assign q=y;
+endmodule
+//! t2:
+module t2(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[1]) x[a] <= d; x[a+1] = 0; y<=x[a+2]; end assign q=y;
+endmodule
+//! t3:
+module t3(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[1]) x[a] = d; x[a+1] <= 0; y<=x[a+2]; end assign q=y;
+endmodule
+//! t4:
+module t4(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[3]) y<=0; else begin x[a] = d; x[a+1] <= 0; y<=x[a+2]; end end assign q=y;
+endmodule
+//! t5:
+module t5(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; if (d[3]) y<=0; else begin x[a] = d; if (d[0]) x[a+1] <= 0; y<=x[a+2]; end end assign q=y;
+endmodule
+//! t6: 13361
+module t6(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x[64]; reg [5:0] a; reg [3:0] y; always @(posedge clk) begin a<={a,d[0]}; for (int i=0;i<2;i++) begin x[a+i] = d; if (d[0]) x[a+1] <= 0; y<=x[a+2]; end end assign q=y;
+endmodule
+//! u1: 13224
+module u1(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin x = d; if (!r) y <= 0; else y <= x; end assign q=y^z;
+endmodule
+//! u2: 13224
+module u2(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin z <= d; if (!r) y <= 0; else y <= d; end assign q=y^z;
+endmodule
+//! u3: 13224
+module u3(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin if (!r) y <= 0; else y <= d; z <= d; end assign q=y^z;
+endmodule
+//! u4:
+module u4(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin if (!r) y <= 0; else y <= d; if (!r) z<=0; else z <= d; end assign q=y^z;
+endmodule
+//! u5: 13224
+module u5(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin y <= d; if (!r) y <= 0; end assign q=y^z;
+endmodule
+//! u6: 13224 19544 lint 19544
+module u6(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin if (!r) y <= 0; else y <= d; if (d[0]) z<=0; end assign q=y^z;
+endmodule
+//! u7: 13224
+module u7(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin y <= d; z <= d; if (!r) y <= 0; end assign q=y^z;
+endmodule
+//! u8: 13224
+module u8(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin x = d; if (!r) y <= 0; else y <= d; end assign q=y^z;
+endmodule
+//! u9: 13224
+module u9(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin if (!r) y <= 0; else y <= d; x = d; end assign q=y^z;
+endmodule
+//! u10: 13224
+module u10(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin x = d; if (!r) begin y <= 0; x = 0; end else y <= x; end assign q=y^z;
+endmodule
+//! u11: 13224
+module u11(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin if (!r) begin end else begin y <= d; end z <= 0; end assign q=y^z;
+endmodule
+//! u12:
+module u12(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin if (r) y <= d; else y <= 0; end assign q=y^z;
+endmodule
+//! u13:
+module u13(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin if (!r || d[0]) y <= 0; else y <= d; end assign q=y^z;
+endmodule
+//! u14: 19544
+module u14(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin if (d[0]) y <= 0; else y <= d; end assign q=y^z;
+endmodule
+//! u15: 22618
+module u15(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin case (r) 0: y<=0; default: y<=d; endcase end assign q=y^z;
+endmodule
+//! u16: 13224
+module u16(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin y = d; if (!r) y = 0; end assign q=y^z;
+endmodule
+//! u17: 13224
+module u17(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin x = d; if (!r) y <= x; else y <= d; end assign q=y^z;
+endmodule
+//! u18:
+module u18(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; wire r=d[3]; always @(posedge clk or negedge r) begin if (~r) y <= 0; else if (d[0]) y <= d; end assign q=y;
+endmodule
+//! u19:
+module u19(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; wire r=d[3]; always @(posedge clk or negedge r) begin if (r == 0) y <= 0; else if (d[0]) y <= d; end assign q=y;
+endmodule
+//! u20: 13224 19544 lint 19544
+module u20(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin if (!r) y <= 0; else y <= d; if (d[0]) y<=0; end assign q=y^z;
+endmodule
+//! u21:
+module u21(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] x,y; wire r=d[3]; always @(posedge clk or negedge r) begin for (int i=0;i<4;i++) if (!r) y[i] <= 0; else y[i] <= d[i]; end assign q=y;
+endmodule
+//! n1:
+module n1(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] NULL; always @(posedge clk) NULL<=d; assign q=NULL;
+endmodule
+//! n2:
+module n2(input clk, input [3:0] d, output [3:0] q);
+wire [3:0] NULL=d+1; assign q=NULL;
+endmodule
+//! n3:
+module n3(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] null1,nUll; always @(posedge clk) nUll<=d; assign q=nUll;
+endmodule
+//! n4:
+module n4(input clk, input [3:0] d, output [3:0] q);
+localparam NULL=2; assign q=d+NULL;
+endmodule
+//! n5: 25542
+module n5(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; always @(posedge clk) y<=d; assign q=y; sub NULL(.a(d[0]));
+endmodule
+//! n6:
+module n6(input clk, input [3:0] d, output [3:0] q);
+generate if (1) begin : NULL reg [3:0] y; always @(posedge clk) y<=d; end endgenerate assign q=NULL.y;
+endmodule
+//! n7:
+module n7(input clk, input [3:0] d, output [3:0] q);
+typedef enum {NULL,B,C} e; e s; always @(posedge clk) case(s) NULL: s<=B; B: s<=C; default: s<=NULL; endcase assign q=s;
+endmodule
+//! n8:
+module n8(input clk, input [3:0] d, output [3:0] q);
+always @(posedge clk) begin : p reg [3:0] NULL; NULL = d; end assign q=d;
+endmodule
+//! n9:
+module n9(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; always @(posedge clk) y<=d; assign q=y; function [3:0] f(input [3:0] NULL); f=NULL+1; endfunction
+endmodule
+//! n10:
+module n10(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] NULL[4]; always @(posedge clk) NULL[d[1:0]]<=d; assign q=NULL[d[3:2]];
+endmodule
+//! n11:
+module n11(input clk, input [3:0] d, output [3:0] q);
+wire [3:0] NULL; assign q=d;
+endmodule
+//! v1:
+module v1(input clk, input [3:0] d, output [3:0] q);
+parameter P=0; reg [3:0] x,y,z; wire r=d[3]; always @(posedge clk or negedge r) begin if (P) z<=1; if (!r) y <= 0; else y <= d; end assign q=y^z;
+endmodule
+//! v2:
+module v2(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; always @(posedge clk or posedge d[0]) begin if (d[0]) y<=0; else y<=d; end assign q=y;
+endmodule
+//! v3: 19544
+module v3(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; wire r=d[3]; wire rr=!r; always @(posedge clk or negedge r) begin if (rr) y<=0; else y<=d; end assign q=y;
+endmodule
+//! v4:
+module v4(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; wire r=d[3]; always @(posedge clk, posedge r) begin if (r) y<=0; else y<=d; end assign q=y;
+endmodule
+//! v5: 13224 19544 lint 19544
+module v5(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; wire r=d[3]; always @(posedge clk or negedge r) begin if (d[0]) begin if (!r) y<=0; else y<=d; end end assign q=y;
+endmodule
+//! v6:
+module v6(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; wire r=d[3]; always @(posedge clk or negedge r) begin if (!r) y<=0; else begin y<=d; end begin end end assign q=y;
+endmodule
+//! v7: 13224
+module v7(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; reg t; wire r=d[3]; always @(posedge clk or negedge r) begin reg [3:0] a; a = 0; if (!r) y<=0; else y<=d; end assign q=y;
+endmodule
+//! v8: 19544
+module v8(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; wire r=d[3]; always @(posedge clk or negedge r) begin if (!r & d[0]) y<=0; else y<=d; end assign q=y;
+endmodule
+//! v9: 13224
+module v9(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; wire r=d[3]; always @(posedge clk or negedge clk) y<=d; assign q=y;
+endmodule
+//! v10: 13224
+module v10(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; wire r=d[3]; always @(posedge clk or posedge r) begin y<=d; end assign q=y;
+endmodule
+//! v11:
+module v11(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; wire r=d[3]; integer i; always @(posedge clk or negedge r) begin for (i=0;i<4;i=i+1) if (!r) y[i] <= 0; else y[i] <= d[i]; end assign q=y;
+endmodule
+//! v12:
+module v12(input clk, input [3:0] d, output [3:0] q);
+reg [3:0] y; wire r=d[3]; function automatic [3:0] f(input [3:0] v); f=v+1; endfunction always @(posedge clk or negedge r) begin $display("x"); if (!r) y <= 0; else y <= f(d); end assign q=y;
+endmodule
+//! m1: 25542
+module m1(input clk, input [3:0] d, output [3:0] q);
+reg NULL; always @(posedge clk) NULL<=d[0]; assign q=NULL;
+endmodule
+//! m2: 25542
+module m2(input clk, input [3:0] d, output [3:0] q);
+wire NULL=^d; assign q=NULL;
+endmodule
+//! m4:
+module m4(input clk, input [3:0] d, output [3:0] q);
+always @(posedge clk) begin : p reg NULL; NULL <= d[0]; end assign q=d;
+endmodule
+//! m5: 25542
+module m5(input clk, input [3:0] d, output [3:0] q);
+wire NULL; assign q=d; sub u(.a(NULL));
+endmodule
+//! m6:
+module m6(input clk, input [3:0] d, output [3:0] q);
+reg Null; always @(posedge clk) Null<=d[0]; assign q=Null;
+endmodule
+//! m7: 25542 lint
+module m7(input clk, input [3:0] d, output [3:0] q);
+wire x; sub2 u(.NULL(x)); assign q=x;
+endmodule
+//! m8:
+module m8(input clk, input [3:0] d, output [3:0] q);
+reg VCC,GND; always @(posedge clk) {VCC,GND}<=d[1:0]; assign q={VCC,GND};
+endmodule
+module sub(input a); endmodule
+module sub2(output NULL); assign NULL=1; endmodule
