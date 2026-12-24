@@ -1358,7 +1358,7 @@ integer     n_w1c = 0, n_alias = 0, n_part = 0, n_burst = 0, n_rel = 0, n_mdl = 
 reg         m_rel = 0, m_run = 0, m_ovf = 0, m_hq = 1, m_rq = 1, by_rst = 0;
 reg  [31:0] rst_inflight = 0;
 reg  [15:0] m_cnt = 0;
-integer     n_runclr = 0;
+integer     n_runclr = 0, n_first = 0, n_hfull = 0;
 integer     ii;
 initial for (ii = 0; ii < QN; ii = ii + 1) acc_ep[ii] = -1;
 // store number s as GPO's word: RUN (bit 28) from the number, so a drop meets it both ways
@@ -1420,6 +1420,7 @@ always @(posedge clk) begin : model
 	end
 	else begin
 		m_ticks = m_ticks + 1;
+		if (hr && gp.full) n_hfull = n_hfull + 1;
 		if (hr) begin m_gpo = 0; epoch = epoch + 1; unp = 0; by_rst = 0; end
 		if (full && lw_waddr[11:2] == 10'h040 && !hrst) begin
 			if (gp.full) begin
@@ -1466,6 +1467,8 @@ always @(posedge clk_sys) begin #0.001;
 		else begin
 			for (jj = last_idx + 1; jj < idx; jj = jj + 1)
 				if (acc_ep[jj] == epoch) qfail("an accepted store skipped with no reset after it");
+			if (acc_ep[idx] == epoch && last_seen != 0 && zero_ep != epoch)
+				qfail("a word stored after a reset presented before the reset's 0");
 			if (acc_ep[idx] == epoch) unp = unp - 1;
 			else begin
 				n_old = n_old + 1; if (n_old > max_old) max_old = n_old;
@@ -1498,7 +1501,11 @@ initial begin : stim
 		win_rdata = $random(seed);
 		k = rnd(1000);
 		case (rnd(4)) 0: o = 12'h014; 1: o = 12'h010; 2: o = 12'h100; default: o = 12'h114; endcase
-		if (k < 3) begin rst = 1; n_rst = n_rst + 1; cycles(rnd(12)); @(negedge clk) rst = 0; end
+		if (k < 3) begin
+			rst = 1; n_rst = n_rst + 1; cycles(rnd(12)); @(negedge clk) rst = 0;
+			// a store in the first cycle after it, behind the two zeros the reset queued
+			if (op % 2) begin shell_store(12'h100, qw(seq)); seq = seq + 1; n_first = n_first + 1; end
+		end
 		else if (k < 6) begin hrst = 1; n_hrst = n_hrst + 1; cycles(rnd(40)); @(negedge clk) hrst = 0; end
 		else if (k < 9) begin                                    // lw_hrst rises with a W1C in the same cycle
 			hrst = 1; n_hrst = n_hrst + 1; shell_store(12'h114, 1);
@@ -1529,6 +1536,7 @@ initial begin : stim
 	check(gp.gpo_x.cap.m_n == 0, "a capture took a bit still in flight");
 `endif
 	check(n_runclr > 0, "coverage: no dropped store cleared RUN");
+	check(n_first > 0 && n_hfull > 0, "coverage: no store in the cycle after rst, or no lw_hrst rise at a full queue");
 	check(n_drop > 0 && n_coinc > 0 && n_midrst > 0 && n_old1 > 0 && n_rel > 0 && n_alias > 0,
 	      "coverage: no drop, no W1C at an lw_hrst rise with ovf set, no mid-transfer rst, or no old word after one");
 	$display("Q: stores %0d accepted %0d dropped %0d; W1C %0d (%0d at an lw_hrst rise with ovf set); partial %0d, burst %0d,",

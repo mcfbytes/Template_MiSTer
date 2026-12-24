@@ -35,7 +35,7 @@ fw_b_late|A100|de25/hps_lw_bridge_a5.sv|s@W_DATA: if (wvalid && wlast) wstate <=
 fw_r_high_slow|D100|de25/hps_lw_bridge_a5.sv|s@^\t\trstate  <= R_DATA;$@\t\trstate  <= rhigh_q ? 2'd3 : R_DATA;@
 q_full_offby1|Q33_100|de25/lw_gp.sv|s@^wire         full  = level >= DEPTH_L;@wire         full  = level > DEPTH_L;@
 q_count_once|Q33_100|de25/lw_gp.sv|s@if (ovf_n != 16'hFFFF) ovf_n@if (!ovf_q \&\& ovf_n != 16'hFFFF) ovf_n@
-q_skip|Q2_100|de25/lw_gp.sv|s@\.s_d(mem\[rp\[PW-1:0\]\])@.s_d(mem[rp_n[PW-1:0]])@
+q_skip|Q2_100|de25/lw_gp.sv|s@32'd0 : mem\[rp\[PW-1:0\]\];@32'd0 : mem[rp_n[PW-1:0]];@
 q_hrst_keeps_queue|Q33_100|de25/lw_gp.sv|/^\t\t\twp                 <= rp_n + 1'd1;$/d
 q_level_field|Q33_100|de25/lw_gp.sv|s@^wire  \[4:0\] level5 = lvl8\[4:0\];@wire  [4:0] level5 = lvl8[5:1];@
 q_w1c_ignored|Q33_100|de25/lw_gp.sv|s@lw_wdata\[`DE25_PS_OVF\]) ovf_q <= 1'b0;@lw_wdata[`DE25_PS_OVF]) ovf_q <= ovf_q;@
@@ -47,3 +47,7 @@ q_drop_keeps_run|C33_100|de25/lw_gp.sv|s@if (!lw_wdata\[RUN_B\]) gpo_q@if (1'b0)
 q_drop_keeps_run_q|Q33_100|de25/lw_gp.sv|s@if (!lw_wdata\[RUN_B\]) gpo_q@if (1'b0) gpo_q@
 q_drop_sets_run|C33_100|de25/lw_gp.sv|s@if (!lw_wdata\[RUN_B\]) gpo_q\[RUN_B\] <= 1'b0;@gpo_q[RUN_B] <= lw_wdata[RUN_B];@
 q_drop_clears_view|C33_100|de25/lw_gp.sv|s@gpo_q\[RUN_B\] <= 1'b0;@begin gpo_q[RUN_B] <= 1'b0; gpo_q[31] <= 1'b0; end@
+q_rst_one_zero|Q33_100|de25/lw_gp.sv|s@^\t\tzn     <= 2'd2;$@\t\tzn     <= 2'd1;@
+q_hrst_no_zero|Q33_100|de25/lw_gp.sv|s@^\t\t\tzn                 <= 2'd1;$@\t\t\tzn                 <= 2'd0;@
+q_zeros_stay|Q2_100|de25/lw_gp.sv|s@^\t\tif (go && zn != 2'd0) zn <= zn - 2'd1;$@@
+sh_zn_init|P50|de25/lw_gp.sv|s@^reg   \[1:0\] zn     = 2'd2;@reg   [1:0] zn     = 2'd1;@
