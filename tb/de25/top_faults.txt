@@ -107,7 +107,7 @@ save_stat_unwired|x50|sys/de25/sys_top_de25.sv|s@\.quiet(lw_bus\[383\]),@.quiet(
 save_cap_bit_off|x50|sys/de25/sys_top_de25.sv|s@ | (32'd1 << `DE25_CAP_SAVE)@@
 save_reset_by_core|x50|sys/de25/sys_top_de25.sv|/de25_save_dirty save_dirty/,/);/s@\.rst(rst_br)@.rst(rst_br | reset)@
 rate_cap_bit_off|r50|sys/de25/sys_top_de25.sv|s@^localparam \[31:0\] DE25_CAP_RT = 32'd1 << `DE25_CAP_RATES;@localparam [31:0] DE25_CAP_RT = 32'd0;@
-rate_claim_reset|r50|sys/de25/sys_top_de25.sv|s@^always @(posedge clk_lw) rate_own_lwx <= rate_own;@always \@(posedge clk_lw) rate_own_lwx <= rate_own \& ~rst_lw;@
+rate_claim_reset|r50|sys/de25/sys_top_de25.sv|s%^always @(posedge clk_lw) rate_own_lwx <= rate_own;%always @(posedge clk_lw) rate_own_lwx <= rate_own \& ~rst_lw;%
 rate_guard_blind|r50|sys/de25/sys_top_de25.sv|s@guard_own <= |own_br;@guard_own <= own_br[0];@
 rate_pix_not_held|r50|sys/de25/de25_rate_shell.sv|s@^assign pix_hold = guard_hold | own;@assign pix_hold = guard_hold;@
 uart_line_wrong|u50|sys/de25/sys_top_de25.sv|s@{41'd0, uart_irq, 22'd0}@{42'd0, uart_irq, 21'd0}@
