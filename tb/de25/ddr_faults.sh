@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Planted faults for ddr_axi4 (tb/de25/run_ddr.sh) and de25_ddram_split (ddram_split_tb.sv). Each row's arms first pass on sys/de25; then each mutant, one file
-# changed in a scratch copy, must compile and turn an arm red. One ok/FAIL line a row. From the repository root.
+# changed in a scratch copy, must compile and turn an arm red with a reason in its log. A row whose arms fail on
+# sys/de25 is not judged. One ok/FAIL line a row. From the repository root.
 #   tb/de25/ddr_faults.sh [NAME ...]     (default: every row)
 # env: DDR_TB_SEEDS (1 2), DDR_TB_NB (1500), DDR_TB_JOBS (8), DE25_TB_OUT (tb/out/de25), DE25_TB_IMAGE, an image with
 #      Icarus Verilog >= 12 when the host has none (r513-vl:local). ddr_ll's own faults are tb/de25/ddr_ll.sh F.
@@ -15,11 +16,11 @@ fi
 rm -rf "$O"; mkdir -p "$O"
 export DDR_TB_INNER=1 DDR_TB_SEEDS="${DDR_TB_SEEDS:-1 2}" DDR_TB_NB="${DDR_TB_NB:-1500}"
 
-# axi NAME FILE ARMS: ddr_axi4's bench on FILE, its verdict lines in NAME.log. 0 green, 1 red, 2 no verdict
+# axi NAME FILE ARMS: ddr_axi4's bench on FILE, its verdict lines in NAME.log. 0 green, 1 red with an ERROR line, 2 no verdict
 axi() {
 	# shellcheck disable=SC2086
 	DDR_TB_RTL=$2 DDR_TB_OUT=$O/$1 sh tb/de25/run_ddr.sh $3 > "$O/$1.log" 2>&1 || return 2
-	grep -q ': FAIL' "$O/$1.log" && return 1
+	if grep -q ': FAIL' "$O/$1.log"; then grep -q '^ERROR ' "$O/$1"/*.log && return 1; return 2; fi
 	grep -q ': PASS' "$O/$1.log" || return 2
 }
 
@@ -27,8 +28,10 @@ axi() {
 split() {
 	iverilog -g2012 -s ddram_split_tb -o "$O/$1.vvp" tb/de25/ddram_split_tb.sv "$2" > "$O/$1.log" 2>&1 || return 2
 	for s in $DDR_TB_SEEDS; do
-		vvp -n "$O/$1.vvp" +seed="$s" > "$O/$1.log" 2>&1 < /dev/null || return 1
-		[ "$(grep -v '\$finish called' "$O/$1.log" | tail -n 1)" = PASS ] || return 1
+		vvp -n "$O/$1.vvp" +seed="$s" > "$O/$1.log" 2>&1 < /dev/null || return 2
+		[ "$(grep -v '\$finish called' "$O/$1.log" | tail -n 1)" = PASS ] && continue
+		grep -q '^FAIL\|^TIMEOUT' "$O/$1.log" && return 1
+		return 2
 	done
 }
 
@@ -49,24 +52,26 @@ split-burst-stays-open|split|-|sys/de25/de25_ddram_split.sv|s/^wire        fill 
 split-never-clears|split|-|sys/de25/de25_ddram_split.sv|s/^wire        gone  = .*/wire        gone  = 1'b0;/
 EOF
 
-n=0 bad=0 seen=" "
+n=0 bad=0 seen=" " good=" "
 while IFS='|' read -r name bench arms file sedscr; do
 	[ $# -eq 0 ] || case " $* " in *" $name "*) ;; *) continue;; esac
 	n=$((n + 1))
 	k=${bench}_$(echo "$arms" | tr ' ' '_')
 	case $seen in *" $k "*) ;; *)
 		seen="$seen$k "
-		if ! $bench "sys_$k" "$file" "$arms" < /dev/null; then
+		if $bench "sys_$k" "$file" "$arms" < /dev/null; then good="$good$k "
+		else
 			echo "FAIL $bench $arms on $file as it is ($O/sys_$k.log)"; bad=$((bad + 1))
 		fi;;
 	esac
+	case $good in *" $k "*) ;; *) echo "FAIL $name: not judged, its arms fail on $file as it is"; bad=$((bad + 1)); continue;; esac
 	sed -e "$sedscr" "$file" > "$O/$name.sv"
 	if cmp -s "$file" "$O/$name.sv"; then echo "FAIL $name: changes nothing"; bad=$((bad + 1)); continue; fi
 	rc=0; $bench "m_$name" "$O/$name.sv" "$arms" < /dev/null || rc=$?
 	case $rc in
 		1) echo "ok   $name: red ($(cat "$O/m_$name.log" "$O/m_$name"/*.log 2>/dev/null | grep -m1 'ERROR\|^FAIL\|^TIMEOUT\|^read '))";;
 		0) echo "FAIL $name: stays green"; bad=$((bad + 1));;
-		*) echo "FAIL $name: does not compile, or gave no verdict ($O/m_$name.log)"; bad=$((bad + 1));;
+		*) echo "FAIL $name: does not compile, or no verdict and no reason ($O/m_$name.log)"; bad=$((bad + 1));;
 	esac
 done < "$O/rows"
 [ $bad -eq 0 ] && [ $n -gt 0 ] && echo "PASS tb/de25/ddr_faults.sh: $n faults" || { echo "FAIL tb/de25/ddr_faults.sh: $bad of $n"; exit 1; }

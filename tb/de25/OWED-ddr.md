@@ -7,6 +7,26 @@ Run from the repository root. The simulations need Icarus Verilog 12 or later, o
 machine put each command behind its job limiter. No file the DE10 build reads is changed, so `tb/de25/de10_same.allow`
 needs no entry and no sign-off for this group.
 
+## First: arm H's directed pairs are new runs
+
+In 152b982 a flag that the start-up reset sets (`op_hrst`) made `do_write` leave at once until the random traffic cleared
+it. So the directed pairs of arms H1 and H4 only ever read, arms B and G as first written here would have failed on good
+RTL with no write at all, and arm T's write figures would have hung. The flag is now cleared for each pair and each
+operation of arm T.
+
+- **H1 and H4 have never passed with their writes going out.** Read their first run as the first run of a new arm: a red one may be
+  a fault in the bench, or a real one in 152b982. To tell which, run `DDR_TB_RTL=<152b982's ddr_axi4.sv>`: that needs this
+  bench's hierarchical names removed first (the `hz` compare and `wmid` in `DEP_PORT`).
+- Every pair now checks that the port took all its write beats; "client N wrote 0 of its M words" is a hollow bench. H also fails
+  when no directed read met the hazard, B when no word came with a write in flight.
+- `ddr_faults.sh` counts a mutant as red only with an ERROR line in its log, and only after the unmodified file passed the
+  same arms ("not judged" otherwise).
+
+| Command | Expected |
+|---|---|
+| `sh tb/de25/run_ddr.sh H1 H4` | 6 `PASS` lines; each log has "the pairs wrote N words of N" and a count of hazard clocks above 0 |
+| `sh tb/de25/run_ddr.sh T` | 2 `PASS` lines, and the write figures in MB/s above 0 |
+
 ## A7 (C13): `ddr_ll` held BUSY high while it delivered a long read
 
 **Change.** `c_waitrequest` rises only for a command: with neither RD nor WE it is 0 on an open port. With a command up it
@@ -23,7 +43,7 @@ now RD is 0, so BUSY is 0. In the old text the bench's arm B sees BUSY with ever
 |---|---|
 | `sh tb/de25/ddr_ll.sh T` | `ok` for 105 runs (5 builds, 7 arms, 3 seeds), then `PASS`. New: the 15 runs of arm B (and of W, below) |
 | `sh tb/de25/ddr_ll.sh F` | `ok` for each mutant. New: `busy-in-read`, red in 3 of 3 with "a read word came while BUSY" |
-| `sh tb/de25/run_ddr.sh B` | 3 `PASS` lines, "130560 read words" in each log |
+| `sh tb/de25/run_ddr.sh B` | 3 `PASS` lines; each log has "130560 read words", more than 0 of them with a write in flight, and more than 60,000 words written |
 | `sh tb/de25/ddr_faults.sh axi-busy-in-read` | `ok`, red |
 | `sh tb/de25/lp4b.sh L` and `sh tb/de25/top.sh vl100` | as before: `PASS` |
 
@@ -136,7 +156,7 @@ still. A burst always ends with a push, so the next one starts on a clean entry;
 
 | Command | Expected |
 |---|---|
-| `sh tb/de25/run_ddr.sh` | all arms `PASS`, new arm G ("288 short writes over used FIFO entries") among them |
+| `sh tb/de25/run_ddr.sh` | all arms `PASS`, new arm G ("288 short writes over used FIFO entries", 5584 words written) among them |
 | `sh tb/de25/ddr_faults.sh axi-lane-keeps-strobes axi-first-beat-always axi-empty-beat-writes` | three `ok`, red |
 | `sh tb/de25/ddr_ll.sh T`, `sh tb/de25/lp4b.sh S L`, `sh tb/de25/top.sh`, `sh tb/de25/ascal_ddr.sh` | as before |
 

@@ -592,7 +592,7 @@ else if (!chk_off) begin
 end
 
 // the read hazard against the text it replaced (its proof: tb/de25/ddr_hz.sh), at every clock a split is offered
-integer hzp, hzk, hze, hz_a, hz_n, hz_s, hz_m, n_hz = 0;
+integer hzp, hzk, hze, hz_a, hz_n, hz_s, hz_m, n_hz = 0, n_hzp = 0;
 reg     hz_o;
 always @(negedge clk) if (!rst && !chk_off) begin
 	for (hzp = 0; hzp < 3; hzp = hzp + 1) if (dut.sp_v[hzp]) begin
@@ -1200,7 +1200,7 @@ endtask
 
 // arm H: the order rule by directed pairs. One pair on port c: a write then a read of the bytes given (op 1),
 // or a read then a write (op 2), back to back; the client checks every word against the reference.
-integer n_pair = 0;
+integer n_pair = 0, n_pask = 0, n_pwok = 0;      // pairs; write beats asked for, and taken by the ports
 task hpair(input integer c, input integer op, input [31:0] wba, input integer wn, input [31:0] rba, input integer rn,
            input integer be);
 	begin
@@ -1210,7 +1210,10 @@ task hpair(input integer c, input integer op, input [31:0] wba, input integer wn
 			default: begin cl3.pr_wba = wba; cl3.pr_wn = wn; cl3.pr_rba = rba; cl3.pr_rn = rn; cl3.pr_be = be; cl3.pr_op = op; end
 		endcase
 		while (cl1.pr_op || cl2.pr_op || cl3.pr_op) @(posedge clk);
-		n_pair = n_pair + 1;
+		n_pair = n_pair + 1; n_pask = n_pask + wn;
+		if (cl1.pr_wok + cl2.pr_wok + cl3.pr_wok - n_pwok != wn)
+			`ERR($sformatf("pair %0d: client %0d wrote %0d of its %0d words", n_pair, c, cl1.pr_wok + cl2.pr_wok + cl3.pr_wok - n_pwok, wn))
+		n_pwok = cl1.pr_wok + cl2.pr_wok + cl3.pr_wok;
 	end
 endtask
 // the slave profiles: 0 random knobs; 1 writes land only at their B, late, and reads are sampled at AR (a read
@@ -1262,10 +1265,10 @@ endtask
 
 // arm B: with no command up, waitrequest may not hide a word from a client that looks at both
 reg     strict = 1'b0;
-integer n_strict = 0;
-always @(posedge c1)  if (strict && rv1 && !rd1 && !wr1) begin n_strict = n_strict + 1; if (wq1) `ERR("B: ram1: a read word came while waitrequest was high") end
-always @(posedge c2)  if (strict && rv2 && !rd2 && !wr2) begin n_strict = n_strict + 1; if (wq2) `ERR("B: ram2: a read word came while waitrequest was high") end
-always @(posedge clk) if (strict && rv3 && !rd3 && !wr3) begin n_strict = n_strict + 1; if (wq3) `ERR("B: vbuf: a read word came while waitrequest was high") end
+integer n_strict = 0, n_strictw = 0;      // words that came, and those that came with a write's B still owed
+always @(posedge c1)  if (strict && rv1 && !rd1 && !wr1) begin n_strict = n_strict + 1; if (dut.wr_out != 0) n_strictw = n_strictw + 1; if (wq1) `ERR("B: ram1: a read word came while waitrequest was high") end
+always @(posedge c2)  if (strict && rv2 && !rd2 && !wr2) begin n_strict = n_strict + 1; if (dut.wr_out != 0) n_strictw = n_strictw + 1; if (wq2) `ERR("B: ram2: a read word came while waitrequest was high") end
+always @(posedge clk) if (strict && rv3 && !rd3 && !wr3) begin n_strict = n_strict + 1; if (dut.wr_out != 0) n_strictw = n_strictw + 1; if (wq3) `ERR("B: vbuf: a read word came while waitrequest was high") end
 task strict_all;
 	integer i, c, b, rn, off;
 	reg [31:0] ba;
@@ -1635,12 +1638,15 @@ initial begin : main
 			wait_quiet(100);
 			final_compare("directed pairs");
 		end
+		n_hzp = n_hz;
 		lfix = 1'b0; fixed = 1'b0; knobs_on = 1'b1; reuse10 = 7;
 		traffic(nb_target / 2);
 		wait_quiet(300);
 		final_compare("final");
 		check_idle_falls;
 		$display("H: %0d directed pairs over 5 slave profiles (RAW at, across and next to the write's ends, WAR), then reuse 70%%", n_pair);
+		$display("H: the pairs wrote %0d words of %0d; %0d clocks of them with a read's split that overlaps a write in flight", n_pwok, n_pask, n_hzp);
+		if (n_hzp == 0) `ERR("H: no directed read ever met the hazard")
 		$display("H: %0d clocks with a read's split that overlaps a write in flight", n_hz);
 		if (n_hz == 0) `ERR("H: no read ever met the hazard")
 	end
@@ -1650,14 +1656,15 @@ initial begin : main
 		wait_quiet(300);
 		final_compare("final");
 		check_idle_falls;
-		$display("B: %0d read words to a client that looks at waitrequest", n_strict);
+		$display("B: %0d read words to a client that looks at waitrequest, %0d with a write in flight; %0d words written", n_strict, n_strictw, n_pwok);
 		if (n_strict < 100000) `ERR("B: too few words")
+		if (n_strictw == 0) `ERR("B: no word came with a write in flight")
 	end
 	else if (arm == "G") begin
 		@(posedge clk) run <= 1'b1;
 		repeat (4) holes;
 		check_idle_falls;
-		$display("G: %0d short writes over used FIFO entries", n_hole);
+		$display("G: %0d short writes over used FIFO entries, %0d words written", n_hole, n_pwok);
 	end
 	else if (arm == "O") begin
 		@(posedge clk) run <= 1'b1;
@@ -1938,6 +1945,7 @@ integer s = 1;
 integer nbursts = 0, target = 0, oob_n = 0, n_rst = 0, n_rst_mid = 0, n_zero = 0, n_val = 0, n_rzero = 0, n_owed = 0;
 integer en = 1, force_op = 0, last_n = 0, dir_op = 0, dir_n = 1, dir_oob = 0;
 integer pr_op = 0, pr_wn = 1, pr_rn = 1, pr_be = 0;   // arm H: 1 a write then a read, 2 a read then a write
+integer pr_wok = 0;              // write beats of the directed pairs the port has taken
 reg [31:0] pr_wba = 0, pr_rba = 0;
 reg [31:0] dir_ba = 0;
 reg [31:0] last_ba = 0, last_pb = 0;
@@ -2121,6 +2129,7 @@ task do_write(input [31:0] ba, input integer n, input integer oob);
 				writedata <= d; byteenable <= be; write <= 1'b1;
 				@(posedge clk);
 				while (waitrequest && !hrst) @(posedge clk);
+				if (!hrst && pr_op != 0) pr_wok = pr_wok + 1;
 				if (hrst) aborted = 1'b1;
 				else if (!oob) for (j = 0; j < B; j = j + 1) if (be[j]) begin
 					idx = ddr_axi4_tb.idx_core(ba + i * B + j);
@@ -2191,7 +2200,7 @@ initial begin : main
 	wait (ddr_axi4_tb.go);
 	while (!ddr_axi4_tb.stop_all) begin
 		if (pr_op != 0 && !hrst) begin
-			busy = 1'b1; t_op = $time;
+			busy = 1'b1; t_op = $time; op_hrst = 1'b0;
 			if (pr_op == 1) begin do_write(pr_wba, pr_wn, 0); do_read(pr_rba, pr_rn, 0); end
 			else begin do_read(pr_rba, pr_rn, 0); do_write(pr_wba, pr_wn, 0); end
 			nbursts = nbursts + 2;
@@ -2203,7 +2212,7 @@ initial begin : main
 			@(posedge clk);
 		end
 		else if (ddr_axi4_tb.tm_mode[CID] != 0) begin
-			busy = 1'b1; t_op = $time;
+			busy = 1'b1; t_op = $time; op_hrst = 1'b0;
 			tput_op;
 			nbursts = nbursts + 1;
 			busy = 1'b0;
