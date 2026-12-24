@@ -5,8 +5,7 @@
 #   run    every arm, or those named: A 8-bit, 2 slots; B 16-bit, 14.3 MHz, the shortest gaps; C 10 slots, 106 MHz;
 #          D 8,192-byte blocks; E the longest gaps; G the crossings' delay models and a slow on-chip RAM
 #   F      each fault of tb/de25/disk_faults.txt must turn its arm red; one that does not compile or changes nothing fails
-#   ports  no simulator: hps_io's parameters and ports, in order, against de25_disk_hps.sv's; the patch applies;
-#          every fault changes its files. run and F start with it
+#   ports  no simulator: the patch applies; every fault changes its files. run and F start with it
 # usage: tb/de25/disk.sh [run|F] [ARM...], tb/de25/disk.sh ports
 # env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE, an image with Icarus Verilog >= 12 when the host has none
 set -eu
@@ -26,25 +25,11 @@ if [ -z "${DE25_TB_INNER:-}" ]; then
 	rm -rf "$O/tree"; mkdir -p "$O/tree/tb/de25"
 	cp -r sys "$O/tree/"; cp tb/de25/disk_tb.sv "$O/tree/tb/de25/"
 	if ! grep -q MISTER_OCRAM_DISK sys/hps_ocram_master.sv; then
-		mkdir -p "$O/tree/de25"; cp de25/de25.qip "$O/tree/de25/"; cp tb/de25/parity.allow "$O/tree/tb/de25/"
+		mkdir -p "$O/tree/de25" "$O/tree/docs"; cp de25/de25.qip "$O/tree/de25/"
+		cp tb/de25/parity.allow tb/de25/all.sh "$O/tree/tb/de25/"; cp docs/OCRAM_MAILBOX.md "$O/tree/docs/"
 		sed -n '/^```diff/,/^```/p' tb/de25/OWED-disk.md | sed '1d;$d' > "$O/disk.patch"
 		(cd "$O/tree" && GIT_CEILING_DIRECTORIES=$(dirname "$PWD") git apply ../disk.patch) || { echo "FAIL disk ports: the patch does not apply"; exit 1; }
 	fi
-	python3 -I - <<'PYEOF'
-import re, sys
-def ports(path):
-    s = open(path).read()
-    s = re.sub(r'`ifdef MISTER_LW\n(\s*inout[^\n]*HPS_BUS,\n)`else\n.*?`endif\n', r'\1', s, flags=re.S)
-    s = re.sub(r'//[^\n]*|^`[^\n]*', '', s, flags=re.M)
-    i = s.index('#(parameter CONF_STR'); j = s.index(');', i)
-    s = re.sub(r'\b(reg|wire)\b|(?<=\w)\s*=\s*0(?=\s*[,\n])(?![^(]*PS2)', '', s[i:j])
-    return [' '.join(x.split()).replace('[ ', '[') for x in re.split(r',(?![^\[]*\])', s)]
-a, b = ports('sys/hps_io.sv'), ports('sys/de25/de25_disk_hps.sv')
-bad = [(x, y) for x, y in zip(a, b) if x.replace(' ', '') != y.replace(' ', '')]
-if bad or len(a) != len(b) or len(a) < 100:
-    print('FAIL disk ports: %d and %d entries' % (len(a), len(b)), bad[:3]); sys.exit(1)
-print('ok   disk ports: %d parameters and ports, equal and in order' % len(a))
-PYEOF
 	n=0
 	while IFS='|' read -r name a files scr; do
 		case $name in ''|'#'*) continue;; esac
@@ -78,8 +63,7 @@ build() {    # TREE OUT ARM: compiled inside the tree, so that its sys/ocram_cfg
 	# shellcheck disable=SC2046,SC2086
 	(cd "$1" && iverilog -g2012 -Wimplicit $D $(for p in $P; do echo "-Pdisk_tb.$p"; done) -I . -s disk_tb -o "$out.vvp" \
 		tb/de25/disk_tb.sv sys/lw_cdc.sv sys/ocram_axi.sv sys/ocram_arb.sv sys/ocram_evt_wr.sv sys/hps_ocram_master.sv \
-		sys/hps_io.sv sys/de25/de25_disk.sv sys/de25/de25_disk_ring.sv sys/de25/de25_disk_sys.sv \
-		sys/de25/de25_disk_hps.sv) > "$O/$2.err" 2>&1 < /dev/null
+		sys/hps_io.sv sys/de25/de25_disk.sv sys/de25/de25_disk_ring.sv sys/de25/de25_disk_sys.sv) > "$O/$2.err" 2>&1 < /dev/null
 }
 play() {     # OUT
 	vvp -n "$O/$1.vvp" > "$O/$1.log" 2>&1 < /dev/null || true

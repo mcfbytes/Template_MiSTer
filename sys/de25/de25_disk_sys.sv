@@ -43,7 +43,7 @@ module de25_disk_sys #(
 	input  wire [(WIDE ? 15 : 7):0] sd_buff_din[VDNUM],
 	output wire                     sd_buff_wr,
 
-	// hps_io_link: the requests it may see, its transfer, its mount strobe
+	// the link inside hps_io: the requests it may see, its transfer, its mount strobe
 	output wire         [VDNUM-1:0] l_rd,
 	output wire         [VDNUM-1:0] l_wr,
 	input  wire         [VDNUM-1:0] l_ack,

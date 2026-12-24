@@ -37,6 +37,11 @@ localparam integer GAP = `MISTER_OCRAM_DISK_GAP;
 `else
 localparam integer GAP = 4;
 `endif
+`ifdef MISTER_OCRAM_DISK_WGAP
+localparam integer WGAP = `MISTER_OCRAM_DISK_WGAP;
+`else
+localparam integer WGAP = 8;
+`endif
 localparam integer AMAX = WIDE ? 8191 : 16383;
 localparam integer S    = WIDE ? 2 : 4;            // strobes a word
 localparam integer DWN  = WIDE ? 16 : 8;
@@ -235,6 +240,7 @@ integer     h_wait = 0;              // ns before an answer
 integer     h_seg = 512;             // the largest DSEG
 integer     h_len = 0;               // an answer's words, 0: as asked
 integer     h_twait = 0;             // ns from a record read to its tail store
+reg         h_hoard = 0;             // it keeps the tails of a write's segments to itself
 reg  [15:0] h_skip = 0;              // the slots it has no answer for
 reg  [15:0] et = 0, h4 = 0;          // its EVT tail and ring 4 head
 reg   [3:0] d_tag = 0;               // the last DREQ
@@ -298,7 +304,7 @@ task h_record;
 			#(h_twait);
 			et = et + h[15:0] + 1;
 			if (h[23]) t_wtail = $time;
-			if (!h_stop) mem[M_HIDX3] = et;
+			if (!h_stop && !h_hoard) mem[M_HIDX3] = et;
 			if (h[23]) begin
 				check("a write's length", wn, words_of(d_st));
 				for (i = 0; i < wn; i = i + 1)
@@ -465,6 +471,17 @@ initial begin
 	h_len = 3672; h_seg = 512; whole("14,688 bytes, count 5", 0, 0, 32'h78, 5, -1);
 	h_len = 4096; whole("16,384 bytes", 0, 0, 32'h79, 0, -1);
 	h_len = 0; h_wait = 200000; whole("a host 200 us late", 0, 0, 32'h7A, 0, -1); h_wait = 0;
+	// 8,192 bytes are 16 segments and the ring holds 15: a host that keeps their tails stops the write
+	h_hoard = 1; w0 = n_wdone; a0 = ack_up;
+	ask(0, 1, 32'h180, (64 >> BLKSZ) - 1); until_up(0, ok); unask(0);
+	for (tmo = 0; tmo < 4000000 && wn !== 1920; tmo = tmo + 1) @(negedge clk_sys);
+	repeat (3 * 128 * S * WGAP + 20000) @(negedge clk_sys);
+	check("the tails kept: 15 segments and no more", wn, 1920);
+	check("the tails kept: the acknowledge stays up, no end", {ack[0] === 1'b1, n_wdone === w0}, 2'b11);
+	h_hoard = 0; mem[M_HIDX3] = et;
+	until_dn(0, ok); check("the tail stored: the write ends", ok, 1);
+	check("the tail stored: the host has it once", {n_wdone - w0 == 1, ack_up - a0 == 1}, 2'b11);
+	repeat (300) @(negedge clk_sys);
 
 	$display("-- 3: every slot at once; slots without an answer hold nobody up");
 	a0 = ack_up;
@@ -582,6 +599,21 @@ initial begin
 	check("the mount ends it", ack[0], 0);
 	sdstat; check("and nothing is shown", l_st[1:0], 0);
 	hello(16'h200); dobind(1); host_on = 1;
+	// a new host after one that died in a transfer (docs, state N): the link's round first, then the mount, then the bind
+	for (j = 0; j < 2; j = j + 1) begin
+		tr_n = 0; a0 = ack_up; i = ack_dn;
+		ask(0, j & 1, 32'h930 + j, CX); until_up(0, ok); unask(0); #3000 gpo[28] = 0; #5000;
+		hello(16'h210 + j);
+		check("the cut outlives the hello", {ack[0] === 1'b1, ack_dn === i}, 2'b11);
+		mem[M_HSEC] = 8; #200000 check("no bind over a cut transfer", mem[M_CBIND][3], 0);
+		mem[M_HSEC] = 0; #100000 lserve(op);
+		check("the new host is shown it", op, j ? 2 : 1);
+		until_dn(0, ok); check("and ends it", ok, 1);
+		if (j == 0) trace("a read finished by a new host", 0, 32'h930, (CX + 1) << (BLKSZ + 5));
+		check("one acknowledge across the two hosts", ack_up - a0, 1);
+		ltx(1); word(16'h001C, l_r); word(16'h0001, l_r); ltx(0);
+		dobind(1); host_on = 1;
+	end
 	ask(0, 0, 32'h905, CX); tr_n = 0; a0 = ack_up; until_up(0, ok); unask(0);
 	#3000 clk_on = 0; #1000 gpo[28] = 0; #2000;       // the mailbox's clock dies, then the host ends the run
 	host_on = 0; h_stop = 1;
