@@ -1,0 +1,249 @@
+diff --git a/board/mister/de25nano/socfpga_agilex5_de25nano.dts b/board/mister/de25nano/socfpga_agilex5_de25nano.dts
+index d24c0d6..f9546e0 100644
+--- a/board/mister/de25nano/socfpga_agilex5_de25nano.dts
++++ b/board/mister/de25nano/socfpga_agilex5_de25nano.dts
+@@ -19,6 +19,8 @@
+ 
+ 	aliases {
+ 		serial0 = &uart1;
++		/* The core's UART_* pins: /dev/ttyS1, as on the DE10. */
++		serial1 = &fabric_uart;
+ 		/* Load-bearing: U-Boot writes $ethaddr into the node this alias names. */
+ 		ethernet0 = &gmac0;
+ 		i2c1 = &i2c1;
+@@ -389,11 +391,7 @@
+ 				interrupts = <GIC_SPI 38 IRQ_TYPE_LEVEL_HIGH>;
+ 			};
+ 
+-			f2h-irq22 {
+-				compatible = "generic-uio";
+-				linux,uio-name = "mister_f2h_irq22";
+-				interrupts = <GIC_SPI 39 IRQ_TYPE_LEVEL_HIGH>;
+-			};
++			/* f2h_irq[22] is fabric-serial's: UIO would hold the line from its bind on. */
+ 
+ 			f2h-irq23 {
+ 				compatible = "generic-uio";
+@@ -643,6 +641,27 @@
+ 		};
+ 	};
+ 
++	/* Not a bus Linux fills by itself: de25-fpga-load creates the child when a loaded core has it. */
++	fabric-serial {
++		compatible = "mister,de25-fabric-serial";
++		interrupt-parent = <&intc>;
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++
++		/* de25_uart: 8 fabric clocks of 50 MHz a divisor step, the DE10's 16 of 100 MHz. */
++		fabric_uart: serial@20018000 {
++			compatible = "ns16550a";
++			reg = <0x0 0x20018000 0x0 0x20>;
++			interrupts = <GIC_SPI 39 IRQ_TYPE_LEVEL_HIGH>;
++			clock-frequency = <100000000>;
++			reg-shift = <2>;
++			reg-io-width = <4>;
++			fifo-size = <128>;
++			auto-flow-control;
++		};
++	};
++
+ 	gpio-keys {
+ 		compatible = "gpio-keys";
+ 
+diff --git a/package/de25-fpga-load/src/de25-fpga-load.c b/package/de25-fpga-load/src/de25-fpga-load.c
+index 5a858c5..4089106 100644
+--- a/package/de25-fpga-load/src/de25-fpga-load.c
++++ b/package/de25-fpga-load/src/de25-fpga-load.c
+@@ -2,16 +2,23 @@
+ /* de25-fpga-load - load a full FPGA image by firmware name through fpga-mgr. */
+ #include <linux/array_size.h>
+ #include <linux/atomic.h>
++#include <linux/bits.h>
+ #include <linux/fpga/fpga-mgr.h>
++#include <linux/io.h>
++#include <linux/kstrtox.h>
+ #include <linux/miscdevice.h>
+ #include <linux/mm.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/of.h>
++#include <linux/of_platform.h>
+ #include <linux/pfn.h>
++#include <linux/platform_device.h>
+ #include <linux/random.h>
+ #include <linux/sched/mm.h>
+ #include <linux/sched/signal.h>
+ #include <linux/sched/task.h>
++#include <linux/sizes.h>
+ #include <linux/slab.h>
+ #include <linux/string.h>
+ #include <linux/time64.h>
+@@ -104,6 +111,125 @@ static u64 de25_fpga_load_nonce;
+ static atomic64_t de25_fpga_load_count = ATOMIC64_INIT(0);
+ static atomic64_t de25_fpga_load_done = ATOMIC64_INIT(0);
+ 
++/* The core's serial port (DTS: fabric-serial) is an 8250 child that exists only while a core answers: */
++/* the driver touches its registers at open, close and ioctl, which during a load wedges the CPU. */
++#define DE25_SHELL_BASE		0x20010000
++#define DE25_SHELL_MAGIC	0x41355348
++#define DE25_SHELL_CAPS		0x008
++#define DE25_SHELL_STAT		0x00c
++#define DE25_CAP_UART		BIT(10)
++#define DE25_STAT_RELEASED	BIT(2)
++#define DE25_UART_BASE		0x20018000
++#define DE25_UART_ID		0x800
++#define DE25_UART_ID_VAL	0x54524155
++static DEFINE_MUTEX(de25_serial_lock);
++static struct device *de25_serial_dev;
++static bool de25_serial_attached;
++static bool de25_fabric_bad;		/* the last load failed: its bridges are off */
++
++static void de25_serial_detach(void)
++{
++	lockdep_assert_held(&de25_serial_lock);
++	if (de25_serial_attached)
++		of_platform_depopulate(de25_serial_dev);
++	de25_serial_attached = false;
++}
++
++/* Reads the fabric: the caller has promised that a core is loaded and answers. */
++static int de25_serial_probe_core(void)
++{
++	void __iomem *shell = ioremap(DE25_SHELL_BASE, SZ_4K);
++	void __iomem *uart = ioremap(DE25_UART_BASE, SZ_4K);
++	int ret = -ENOMEM;
++
++	if (shell && uart)
++		ret = readl(shell) == DE25_SHELL_MAGIC &&
++		      (readl(shell + DE25_SHELL_STAT) & DE25_STAT_RELEASED) &&
++		      (readl(shell + DE25_SHELL_CAPS) & DE25_CAP_UART) &&
++		      readl(uart + DE25_UART_ID) == DE25_UART_ID_VAL ? 0 : -ENODEV;
++	if (uart)
++		iounmap(uart);
++	if (shell)
++		iounmap(shell);
++	return ret;
++}
++
++static int de25_serial_child_bound(struct device *dev, void *unused)
++{
++	return dev->driver ? 1 : 0;
++}
++
++static int de25_serial_attach(void)
++{
++	int ret;
++
++	lockdep_assert_held(&de25_serial_lock);
++	if (de25_serial_attached)
++		return 0;
++	if (de25_fabric_bad)
++		return -EIO;
++	ret = de25_serial_probe_core();
++	if (ret)
++		return ret;
++	ret = of_platform_populate(de25_serial_dev->of_node, NULL, NULL, de25_serial_dev);
++	de25_serial_attached = true;
++	if (!ret && !device_for_each_child(de25_serial_dev, NULL, de25_serial_child_bound))
++		ret = -ENXIO;
++	if (ret)
++		de25_serial_detach();
++	return ret;
++}
++
++static ssize_t serial_store(struct device *dev, struct device_attribute *attr,
++			    const char *buf, size_t count)
++{
++	bool on;
++	int ret;
++
++	ret = kstrtobool(buf, &on);
++	if (ret)
++		return ret;
++	/* A load holds the lock for its whole length. */
++	if (!mutex_trylock(&de25_serial_lock))
++		return -EBUSY;
++	if (!de25_serial_dev)
++		ret = -ENODEV;
++	else if (on)
++		ret = de25_serial_attach();
++	else
++		de25_serial_detach();
++	mutex_unlock(&de25_serial_lock);
++	return ret ? ret : count;
++}
++
++static ssize_t serial_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%s\n", !READ_ONCE(de25_serial_dev) ? "absent" :
++			  READ_ONCE(de25_serial_attached) ? "attached" : "detached");
++}
++static DEVICE_ATTR_RW(serial);
++
++static int de25_serial_probe(struct platform_device *pdev)
++{
++	WRITE_ONCE(de25_serial_dev, &pdev->dev);
++	return 0;
++}
++
++static const struct of_device_id de25_serial_match[] = {
++	{ .compatible = "mister,de25-fabric-serial" },
++	{ }
++};
++
++/* No remove: the module cannot be unloaded and the driver cannot be unbound. */
++static struct platform_driver de25_serial_driver = {
++	.probe = de25_serial_probe,
++	.driver = {
++		.name = "de25-fabric-serial",
++		.of_match_table = de25_serial_match,
++		.suppress_bind_attrs = true,
++	},
++};
++
+ static ssize_t load_store(struct device *dev, struct device_attribute *attr,
+ 			  const char *buf, size_t count)
+ {
+@@ -165,10 +291,16 @@ static ssize_t load_store(struct device *dev, struct device_attribute *attr,
+ 		ret = -EBUSY;
+ 		goto out_info;
+ 	}
++	mutex_lock(&de25_serial_lock);
++	de25_serial_detach();
+ 	atomic64_inc(&de25_fpga_load_count);
+ 	start = ktime_get();
+ 	ret = fpga_mgr_load(mgr, info);
+ 	atomic64_inc(&de25_fpga_load_done);
++	/* -ENOENT: no such file, the fabric was not touched. */
++	if (ret != -ENOENT)
++		de25_fabric_bad = ret != 0;
++	mutex_unlock(&de25_serial_lock);
+ 	fpga_mgr_unlock(mgr);
+ 	if (ret)
+ 		dev_err(dev, "%s: load failed (%d)\n", name, ret);
+@@ -204,6 +336,7 @@ static struct attribute *de25_fpga_load_attrs[] = {
+ 	&dev_attr_load.attr,
+ 	&dev_attr_generation.attr,
+ 	&dev_attr_completed.attr,
++	&dev_attr_serial.attr,
+ 	NULL
+ };
+ ATTRIBUTE_GROUPS(de25_fpga_load);
+@@ -222,8 +355,14 @@ static struct miscdevice de25_fpga_load_misc = {
+ 
+ static int __init de25_fpga_load_init(void)
+ {
++	int ret;
++
+ 	de25_fpga_load_nonce = get_random_u64();
+-	return misc_register(&de25_fpga_load_misc);
++	ret = misc_register(&de25_fpga_load_misc);
++	/* Loads matter more than the serial port: its driver's failure leaves "absent". */
++	if (!ret && platform_driver_register(&de25_serial_driver))
++		pr_err("de25-fpga-load: no fabric serial driver\n");
++	return ret;
+ }
+ 
+ /* No module_exit: it cannot be unloaded, so one nonce and one count span the whole boot. */
