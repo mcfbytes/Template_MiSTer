@@ -84,8 +84,8 @@
 //     and lw_xfer has no reset, so after an rst clk_sys sees at most the one word already in flight, then 0.  No
 //     register is on clk_sys: rst_sys is accepted for the top's uniformity and unused.  The queue's storage is an
 //     MLAB with one write port and no reset, written by stores alone: the zeros a reset queues are a count (zn) of
-//     the head words that read 0, and any other word is read only where level says it was stored.  No constant
-//     here depends on the frequency of either clock.
+//     the head words that read 0, and any other word is read only where level says it was stored.  It is configured
+//     to 0, so that zn and rp may wake in any order.  No constant here depends on the frequency of either clock.
 //  Every crossing is an lw_cdc.sv cell.  ddr_idle and ddr_run are clk levels (the top crosses them to the DDR
 //  master's clock).
 //============================================================================
@@ -174,6 +174,10 @@ reg  [15:0] ovf_n  = 16'd0;
 reg         run_q  = 1'b0;
 reg         rel_q  = 1'b0;
 reg  [31:0] ticks  = 32'd0;
+
+// configuration's zeros: a zn that wakes before rp, or after it, still finds a 0 at the head
+integer mi;
+initial for (mi = 0; mi < DEPTH; mi = mi + 1) mem[mi] = 32'd0;
 
 wire         busy;
 wire  [PW:0] cnt   = wp - rp;
