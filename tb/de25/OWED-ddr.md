@@ -103,12 +103,12 @@ a page of 32 beats and page distances 0 to 2 (1.7 million cases); and 2 million 
 
 ## C-2, first half (S3): reads carry one flag for "zeros"
 
-**Change.** The read FIFO stores a flag beside each beat, set for a read outside the window or with `run` 0 and for a beat with
-a bad RRESP. The client's side gives zeros for it. Before, 256 AND gates sat before the FIFO in each port and 256 more on
-the bus. The FIFO is 263 bits wide, not 262: still 7 M20K.
+**Change.** The read FIFO stores a flag beside each beat, set for a read outside the window or with `run` 0 and for a beat
+with a bad RRESP. The client's side gives zeros for it. Before, 256 AND gates sat before the FIFO in each port and 256
+more on the bus. The FIFO is 263 bits wide, not 262: still 7 M20K.
 
-**Trace.** The flag travels in the beat's own entry, so it cannot meet another beat. Every word of an entry is handed over
-from `rq` in the same expression, so no path to `c_readdata` goes round it. The words, their count and their clock are the same.
+**Trace.** The flag travels in the beat's own entry, so it cannot meet another beat. `c_readdata` has one source, and the
+flag is in it. The words, their count and their clock are the same.
 
 | Command | Expected |
 |---|---|
@@ -117,3 +117,46 @@ from `rq` in the same expression, so no path to `c_readdata` goes round it. The 
 
 **Owed in Quartus:** the saving (120 to 130 ALMs a port by the audit's estimate) and that the zero gate, now on the client's
 clock before `c_readdata`, is no worse than the lane multiplexer it follows.
+
+## C-2, second half (S6): writes go straight into one RAM a lane
+
+**Change.** Each client word is written into its own lane's RAM as it comes. The 288 registers that collected an entry and
+the multiplexer behind them are gone from each port. An entry's first beat also writes the other lanes, with strobes 0,
+so a lane no beat reaches keeps nothing from the entry's last use. `ddr_afifo` has a parameter `L` (lanes) and a port
+`w_we` for this; its other users write all lanes with the push, as before. `ddr_ll`'s instance changes only by that port.
+
+**Different on the bus, by intent:** a byte whose strobe is 0 now carries the client's data, not 0.
+
+**Trace.** The entry at `wp` is written only while the FIFO is not full, and `wp` moves with the entry's last beat, so the
+reader sees no part of an entry before all of it is written. "Full" cannot rise in the middle of an entry, as `wp` stands
+still. A burst always ends with a push, so the next one starts on a clean entry; a reset clears `wmid`.
+
+**A Python model** of the old and the new packing agreed on every entry of 30,000 random bursts, cut ones included, for
+2 and 4 lanes, and told each of the three faults below apart. The Verilog has not run.
+
+| Command | Expected |
+|---|---|
+| `sh tb/de25/run_ddr.sh` | all arms `PASS`, new arm G ("288 short writes over used FIFO entries") among them |
+| `sh tb/de25/ddr_faults.sh axi-lane-keeps-strobes axi-first-beat-always axi-empty-beat-writes` | three `ok`, red |
+| `sh tb/de25/ddr_ll.sh T`, `sh tb/de25/lp4b.sh S L`, `sh tb/de25/top.sh`, `sh tb/de25/ascal_ddr.sh` | as before |
+
+**Owed in Quartus:** the fit report's RAM summary must show each `f_wr` as 4 (vbuf: 2) simple dual-port M20K RAMs, 8 M20K
+in all, with no lane in registers; then the saving (120 to 145 ALMs a writing port by the audit's estimate).
+
+## Everything at once
+
+After the single items: `sh tb/de25/all.sh full`, then `sh tb/de25/ddr_faults.sh` (13 faults) and `sh tb/de25/ddr_hz.sh`.
+Then one build of NES or SNES (both `ddr_axi4` changes) and one of a core with `_LL`, and a DDR soak on a board.
+
+## Requests to the owners of other files
+
+1. `tb/de25/all.sh`: in `full`, add `one ddr_faults tb/de25/ddr_faults.sh`, and `one ddr_hz tb/de25/ddr_hz.sh` where yosys
+   is on PATH (it exits 2 without). `ddr_ll.sh T` and `lp4b.sh D` in `quick` pick up the new arms by themselves.
+2. `docs/DE25.md`, the splitter's bullet, add: "Connect `rst` to the shell's RESET, or to 0. A core reset does not cancel
+   reads: every word owed still comes, so a master with no reset of its own does not hang."
+3. `docs/DE25-DDR-LATENCY.md`: under "Design notes": "BUSY rises only for a command: with RD and WE low it is 0, also while
+   a long read delivers. RD or WE made from BUSY without a register is a loop." and "A read waits when 12 reads have
+   passed the oldest waiting write." In "Checks": arms B and W, fifteen faults in place of twelve.
+4. `de25/CLAUDE.md`, the bench table: `tb/de25/ddr_faults.sh`, `tb/de25/ddr_hz.sh`, and arms B and G of `run_ddr.sh`.
+5. `docs/DE25-PORTING-LESSONS.md`: `_LL` is usable again for a core that takes data only while BUSY is low, once these
+   runs pass; until then not.

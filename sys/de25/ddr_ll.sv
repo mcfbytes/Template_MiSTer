@@ -309,7 +309,8 @@ wire        rf_empty_k;                // clk: the client has taken every word
 /* verilator lint_off PINCONNECTEMPTY */
 ddr_afifo #(.W(288), .A(5), .XCLK(1)) f_wr
 (
-	.w_clk(c_clk), .w_rst(c_rst), .w_pub(c_pub), .w_push(lpush), .w_d({acc_s, acc_d}), .w_full(), .w_used(wf_used),
+	.w_clk(c_clk), .w_rst(c_rst), .w_pub(c_pub), .w_push(lpush), .w_we(lpush),
+	.w_d({acc_s, acc_d}), .w_full(), .w_used(wf_used),
 	.r_clk(clk), .r_rst(rst), .r_pub(k_pub), .r_trust(k_trust), .r_pop(w_pop), .r_q(wq), .r_v(wq_v), .r_count()
 );
 ddr_ll_fifo #(.W(38), .A(3), .MLAB(0)) f_ar

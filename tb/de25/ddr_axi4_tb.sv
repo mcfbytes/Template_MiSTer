@@ -43,6 +43,8 @@
 //      none in reset, the clients held by waitrequest, then served exactly again
 //   B  a client that takes read words only while waitrequest is low: a write, then a read of 1 to 255 words from every
 //      lane, on each port in turn; the write inside the read's words, or apart from them and slow to leave
+//   G  strobe holes: every entry of a port's write FIFO filled with strobes, then short writes from every lane whose
+//      other lanes must stay unwritten; the last word of each has part of its bytes
 //   T  throughput against a fixed-latency slave (prints figures)
 // On every arm: `drained` implies idle and, in the cycle it was taken from, every port's queues empty (no segment,
 // claim or reservation; while the port reads open, no command, split or read word left).
@@ -840,7 +842,7 @@ endtask
 `define DEP_PORT(name, p) \
 task name(input integer k, input [255:0] r); \
 	begin \
-		p.c_readdata = r; p.c_readdatavalid = k; p.wb_left = (k & 4) ? 8'hFF : k * 13; p.wl = k; p.acc_d = r; p.acc_s = r; \
+		p.c_readdata = r; p.c_readdatavalid = k; p.wb_left = (k & 4) ? 8'hFF : k * 13; p.wl = k; p.wmid = k >> 3; \
 		p.term = k >> 2; p.rcur_r = k; p.rmid = k >> 1; \
 		p.sp_open = k; p.sp_w = k >> 1; p.sp_ok = k >> 2; p.hd_a = r; p.hd_left = k * 29; p.hd_first = k; p.hd_lo = k; p.hd_hi = k >> 1; \
 		p.wclaim = k * 5; p.rresv = k * 7; p.ws_n = r; p.ws_r = k; p.ws_wp = k; p.ws_rp = k >> 1; p.ws_b = (k & 8) ? 8'hFF : k; \
@@ -1285,6 +1287,27 @@ task strict_all;
 	end
 endtask
 
+// arm G: a full-strobe write of 32 entries, then 8 short ones (at most 3 entries each) in the FIFO's used places
+integer n_hole = 0;
+task holes;
+	integer c, b, nl, l, n, m;
+	reg [31:0] pb;
+	begin
+		for (c = 0; c < 3; c = c + 1) begin
+			b = (c == 2) ? 16 : 8; nl = 32 / b; pb = part_base(c, c); m = 0;
+			for (l = 0; l < nl; l = l + 1)
+				for (n = 1; n <= 2 * nl; n = n + 1) begin
+					if (m % 8 == 0) hpair(c, 1, pb, 32 * nl, pb, 1, 0);
+					hpair(c, 1, pb + 4096 + (m % 32) * 128 + l * b, n, pb + 4096 + (m % 32) * 128, 3 * nl, 1 << srnd(b));
+					m = m + 1; n_hole = n_hole + 1;
+				end
+			wait_clients_idle;
+			wait_quiet(100);
+			final_compare("strobe holes");
+		end
+	end
+endtask
+
 // arm T, contended: vbuf in the scaler's pattern (one 16-word read outstanding, a 16-word write between reads);
 // with ram1 1, single-word reads each waiting for its word (a core's ddram pattern)
 task tput_c(input integer lat, input integer vm, input integer with1);
@@ -1629,6 +1652,12 @@ initial begin : main
 		check_idle_falls;
 		$display("B: %0d read words to a client that looks at waitrequest", n_strict);
 		if (n_strict < 100000) `ERR("B: too few words")
+	end
+	else if (arm == "G") begin
+		@(posedge clk) run <= 1'b1;
+		repeat (4) holes;
+		check_idle_falls;
+		$display("G: %0d short writes over used FIFO entries", n_hole);
 	end
 	else if (arm == "O") begin
 		@(posedge clk) run <= 1'b1;

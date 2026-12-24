@@ -613,8 +613,7 @@ wire          cf_full, wf_full;
 wire          c_open;             // both sides have seen their reset (the handshake below)
 reg     [7:0] wb_left `DDR_IV;    // beats still to come in the open write burst; 0: none open
 reg  [LB-1:0] wl `DDR_IV;         // the lane of its next beat
-reg   [255:0] acc_d `DDR_IV;      // the beat being packed
-reg    [31:0] acc_s `DDR_IV;
+reg           wmid `DDR_IV;       // the write FIFO's open entry has a beat
 reg           term `DDR_IV;       // completing the open burst with empty beats, after a reset request
 
 wire          in_b   = wb_left != 8'd0;
@@ -634,14 +633,20 @@ wire          last   = left == 8'd1;
 wire          wpush  = beat & (ln == LMAX || last);
 wire          rd_acc = rd_try & ~in_b & ~c_waitrequest;
 
-reg   [255:0] m_d;
-reg    [31:0] m_s;
-always @(*) begin
-	m_d = acc_d;
-	m_s = acc_s;
-	m_d[ln * CW +: CW] = s_beat ? {CW{1'b0}} : c_writedata;
-	m_s[ln * B +: B]   = s_beat ? {B{1'b0}} : c_byteenable;
-end
+// Each lane of an entry is a RAM of its own, written straight from the bus. An entry's first beat also writes the
+// other lanes, with strobes 0, so a lane that gets no beat keeps none from the RAM's last use of the entry.
+wire [NL-1:0] w_we;
+wire  [287:0] w_d, w_e;           // lane by lane: {strobes, data}
+genvar gw;
+generate
+	for (gw = 0; gw < NL; gw = gw + 1) begin : g_wl
+		localparam [LB-1:0] GL = gw;
+		assign w_we[gw] = beat & (~wmid | ln == GL);
+		assign w_d[gw * (CW + B) +: CW + B] = {(ln == GL && !s_beat) ? c_byteenable : {B{1'b0}}, c_writedata};
+		assign w_q[gw * CW +: CW]           = w_e[gw * (CW + B) +: CW];
+		assign w_q[256 + gw * B +: B]       = w_e[gw * (CW + B) + CW +: B];
+	end
+endgenerate
 
 // read words back: lanes lo..hi of each entry, one a cycle
 wire  [262:0] rq;
@@ -656,15 +661,14 @@ wire          rpop = rq_v & (rcur == rhi);
 
 always @(posedge c_clk) begin
 	if (c_rst) begin
-		wb_left <= 8'd0; wl <= {LB{1'b0}}; acc_d <= 256'd0; acc_s <= 32'd0; term <= 1'b0;
+		wb_left <= 8'd0; wl <= {LB{1'b0}}; wmid <= 1'b0; term <= 1'b0;
 		c_readdatavalid <= 1'b0; c_readdata <= {CW{1'b0}}; rmid <= 1'b0; rcur_r <= {LB{1'b0}};
 	end
 	else begin
 		if (beat) begin
 			wb_left <= left - 8'd1;
 			wl      <= ln + 1'd1;
-			acc_d   <= wpush ? 256'd0 : m_d;
-			acc_s   <= wpush ? 32'd0 : m_s;
+			wmid    <= ~wpush;
 		end
 		term <= (beat ? !last : in_b) & tq;
 
@@ -686,19 +690,20 @@ wire [262:0] r_d;
 
 ddr_afifo #(.W(42), .A(CA), .XCLK(XCLK)) f_cmd
 (
-	.w_clk(c_clk), .w_rst(c_rst), .w_pub(c_pub), .w_push(first | rd_acc), .w_d({c_req, c_write, bc, ba}), .w_full(cf_full),
-	.w_used(), .r_clk(clk), .r_rst(rst), .r_pub(k_pub), .r_trust(k_trust), .r_pop(ld), .r_q(cq), .r_v(cq_v), .r_count()
+	.w_clk(c_clk), .w_rst(c_rst), .w_pub(c_pub), .w_push(first | rd_acc), .w_we(first | rd_acc),
+	.w_d({c_req, c_write, bc, ba}), .w_full(cf_full), .w_used(),
+	.r_clk(clk), .r_rst(rst), .r_pub(k_pub), .r_trust(k_trust), .r_pop(ld), .r_q(cq), .r_v(cq_v), .r_count()
 );
 
-ddr_afifo #(.W(288), .A(DA), .XCLK(XCLK)) f_wr
+ddr_afifo #(.W(288), .L(NL), .A(DA), .XCLK(XCLK)) f_wr
 (
-	.w_clk(c_clk), .w_rst(c_rst), .w_pub(c_pub), .w_push(wpush), .w_d({m_s, m_d}), .w_full(wf_full), .w_used(),
-	.r_clk(clk), .r_rst(rst), .r_pub(k_pub), .r_trust(k_trust), .r_pop(wpop_all), .r_q(w_q), .r_v(w_v), .r_count(w_cnt)
+	.w_clk(c_clk), .w_rst(c_rst), .w_pub(c_pub), .w_push(wpush), .w_we(w_we), .w_d(w_d), .w_full(wf_full), .w_used(),
+	.r_clk(clk), .r_rst(rst), .r_pub(k_pub), .r_trust(k_trust), .r_pop(wpop_all), .r_q(w_e), .r_v(w_v), .r_count(w_cnt)
 );
 
 ddr_afifo #(.W(263), .A(DA), .XCLK(XCLK)) f_rd
 (
-	.w_clk(clk), .w_rst(rst), .w_pub(k_pub), .w_push(rpush_all), .w_d(r_d), .w_full(), .w_used(r_used),
+	.w_clk(clk), .w_rst(rst), .w_pub(k_pub), .w_push(rpush_all), .w_we(rpush_all), .w_d(r_d), .w_full(), .w_used(r_used),
 	.r_clk(c_clk), .r_rst(c_rst), .r_pub(c_pub), .r_trust(c_trust), .r_pop(rpop), .r_q(rq), .r_v(rq_f), .r_count()
 );
 
@@ -904,7 +909,7 @@ generate
 endgenerate
 
 `ifdef DDR_TB_XSTART
-wire tb_x = (^{c_readdatavalid, wb_left, wl, acc_d, acc_s, term, rcur_r, rmid,
+wire tb_x = (^{c_readdatavalid, wb_left, wl, wmid, term, rcur_r, rmid,
                sp_open, sp_w, sp_ok, hd_a, hd_left, hd_first, hd_lo, hd_hi, wclaim, rresv, ws_n, ws_r, ws_wp, ws_rp,
                ws_b, rs_n, rs_r, rs_lo, rs_hi, rs_wp, rs_rp, rs_b} === 1'bx) || f_cmd.tb_x || f_wr.tb_x || f_rd.tb_x ||
             htb_x;
@@ -918,12 +923,13 @@ endmodule
 // r_clk and the pointers are read directly. w_used and r_count lag the far side, so each errs safe.
 // The RAM is read every cycle at the head's address, so a word read during its own write is re-read. Each side
 // has its reset; the port's handshake keeps a side from trusting the other's pointer until both are fresh.
-module ddr_afifo #(parameter W = 8, parameter A = 2, parameter XCLK = 1)
+module ddr_afifo #(parameter W = 8, parameter A = 2, parameter XCLK = 1, parameter L = 1)
 (
 	input wire          w_clk,
 	input wire          w_rst,
 	input wire          w_pub,      // publish wp to the reader (else its Gray register holds)
 	input wire          w_push,     // ignored while w_full
+	input wire  [L-1:0] w_we,       // the lanes of w_d (W / L bits, a RAM each) to write into the entry w_push ends
 	input wire  [W-1:0] w_d,
 	output wire         w_full,
 	output wire   [A:0] w_used,     // entries taken, as the writer sees them
@@ -933,7 +939,7 @@ module ddr_afifo #(parameter W = 8, parameter A = 2, parameter XCLK = 1)
 	input wire          r_pub,      // publish rp to the writer
 	input wire          r_trust,    // the writer's pointer may be read: r_v is 0 until then
 	input wire          r_pop,      // ignored while !r_v
-	output reg  [W-1:0] r_q,        // data only, qualified by r_v
+	output wire [W-1:0] r_q,        // data only, qualified by r_v
 	output reg          r_v `DDR_IV,
 	output wire   [A:0] r_count     // entries visible to the reader, the head among them
 );
@@ -960,16 +966,22 @@ wire    [A:0] rp_n = (r_pop && r_v) ? rp + 1'd1 : rp;
 
 // The RAM and its read register hold data only: every word is written before the reader can see it, and r_q
 // counts only under r_v. The data FIFOs are block RAM, the command FIFOs MLAB.
+localparam LW = W / L;
+genvar gl;
 generate
-	if (A >= 4) begin : g_m20k
-		(* ramstyle = "M20K, no_rw_check" *) reg [W-1:0] mem [0:(1 << A) - 1];
-		always @(posedge w_clk) if (w_push && !w_full && !w_rst) mem[wp[A-1:0]] <= w_d;
-		always @(posedge r_clk) r_q <= mem[rp_n[A-1:0]];
-	end
-	else begin : g_mlab
-		(* ramstyle = "MLAB, no_rw_check" *) reg [W-1:0] mem [0:(1 << A) - 1];
-		always @(posedge w_clk) if (w_push && !w_full && !w_rst) mem[wp[A-1:0]] <= w_d;
-		always @(posedge r_clk) r_q <= mem[rp_n[A-1:0]];
+	for (gl = 0; gl < L; gl = gl + 1) begin : g_l
+		reg [LW-1:0] q;
+		assign r_q[gl * LW +: LW] = q;
+		if (A >= 4) begin : g_m20k
+			(* ramstyle = "M20K, no_rw_check" *) reg [LW-1:0] mem [0:(1 << A) - 1];
+			always @(posedge w_clk) if (w_we[gl] && !w_full && !w_rst) mem[wp[A-1:0]] <= w_d[gl * LW +: LW];
+			always @(posedge r_clk) q <= mem[rp_n[A-1:0]];
+		end
+		else begin : g_mlab
+			(* ramstyle = "MLAB, no_rw_check" *) reg [LW-1:0] mem [0:(1 << A) - 1];
+			always @(posedge w_clk) if (w_we[gl] && !w_full && !w_rst) mem[wp[A-1:0]] <= w_d[gl * LW +: LW];
+			always @(posedge r_clk) q <= mem[rp_n[A-1:0]];
+		end
 	end
 endgenerate
 

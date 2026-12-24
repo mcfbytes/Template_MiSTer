@@ -41,6 +41,9 @@ axi-hz-short-end|axi|H4|sys/de25/ddr_axi4.sv|s/{1'b0, sp_a\[gwi\]\[6:0\]} + sp_n
 axi-zero-not-for-rresp|axi|ER|sys/de25/ddr_axi4.sv|s/{r_zero | r_bad, /{r_zero, /
 axi-zero-not-for-window|axi|D1 R1|sys/de25/ddr_axi4.sv|s/{r_zero | r_bad, /{r_bad, /
 axi-zero-not-read|axi|D1 ER|sys/de25/ddr_axi4.sv|s/<= rq\[262\] ? {CW{1'b0}} : rq/<= rq/
+axi-lane-keeps-strobes|axi|G|sys/de25/ddr_axi4.sv|s/beat \& (~wmid | ln == GL)/beat \& (ln == GL)/
+axi-first-beat-always|axi|G|sys/de25/ddr_axi4.sv|s/beat \& (~wmid | ln == GL)/beat/
+axi-empty-beat-writes|axi|D1 S|sys/de25/ddr_axi4.sv|s/(ln == GL \&\& !s_beat) ?/(ln == GL) ?/
 split-reset-clears|split|-|sys/de25/de25_ddram_split.sv|s/^wire        gone  = .*/wire        gone  = rst;/
 split-burst-stays-open|split|-|sys/de25/de25_ddram_split.sv|s/^wire        fill  = .*/wire        fill  = 1'b0;/
 split-never-clears|split|-|sys/de25/de25_ddram_split.sv|s/^wire        gone  = .*/wire        gone  = 1'b0;/

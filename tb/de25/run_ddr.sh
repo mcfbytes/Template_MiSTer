@@ -1,12 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ddr_axi4 bench (tb/de25/ddr_axi4_tb.sv), one PASS/FAIL line per arm and seed. Run from the repository root.
-#   tb/de25/run_ddr.sh [ARMS]     ARMS: A B H1 H4 D1 D4 D8 R1 R4 L1 L4 E EW ER J N X Y Z F W K O Q S OS KS OF KF T (default: all but T)
+#   tb/de25/run_ddr.sh [ARMS]     ARMS: A B G H1 H4 D1 D4 D8 R1 R4 L1 L4 E EW ER J N X Y Z F W K O Q S OS KS OF KF T (default: all but T)
 #   DDR_TB_OUT   output directory (default tb/out/ddr_tb; one outside the repository is mounted into the container as itself)
 #   DDR_TB_SEEDS seeds (default 1 2 3); DDR_TB_NB bursts per client and phase (default 3500); DDR_TB_JOBS (8)
 #   DDR_TB_RTL   the RTL file to test (default sys/de25/ddr_axi4.sv; the fault runs point it at a copy)
 # Arms: A the address map by value (directed bursts at and past each end of the window, each port width);
-# B a client that takes read words only while waitrequest is low; D1 run high, RD_OUT = WR_OUT = 1, MAXB 16; D4 the same with 4 in flight each, MAXB 32 (= the FIFO depth);
+# B a client that takes read words only while waitrequest is low; G strobe holes over used write FIFO entries;
+# D1 run high, RD_OUT = WR_OUT = 1, MAXB 16; D4 the same with 4 in flight each, MAXB 32 (= the FIFO depth);
 # D8 one run at clk 50 MHz; W warm reset inside a W and an R burst; R1/R4 run storms; L1/L4 storms against a slave exactly L late (8, 16),
 # asserting the closed-form idle bound; E/EW/ER SLVERR pages on both, writes only, reads only; J a stray B, a stray R, an early RLAST,
 # RID 1, BID 1, each from rerr 0; N the slave stops answering; X every register starts X (DDR_TB_XSTART); Y/Z the same, with clk (Y)
@@ -32,7 +33,7 @@ SEEDS=${DDR_TB_SEEDS:-1 2 3}
 NB=${DDR_TB_NB:-3500}
 JOBS=${DDR_TB_JOBS:-8}
 RTL=${DDR_TB_RTL:-sys/de25/ddr_axi4.sv}
-ARMS=${*:-A B H1 H4 D1 D4 D8 R1 R4 L1 L4 E EW ER J N X Y Z F W K O Q S OS KS OF KF}
+ARMS=${*:-A B G H1 H4 D1 D4 D8 R1 R4 L1 L4 E EW ER J N X Y Z F W K O Q S OS KS OF KF}
 mkdir -p "$O"
 # sys/ddr_svc.sv (arm S's ram2 client) assigns its output ram_bcnt in an always block, which Quartus takes and Icarus
 # does not: the bench builds a copy with that one port declared reg, and nothing else changed.
@@ -60,7 +61,7 @@ n=0
 for a in $ARMS; do
 	x=""
 	case $a in
-		D1|R1|E|EW|ER|J|N|F|A|B|W|K|O|Q|S) v=o1; build o1 "-DTB_RD_OUT=1 -DTB_WR_OUT=1 -DTB_MAXB=16" || exit 1 ;;
+		D1|R1|E|EW|ER|J|N|F|A|B|G|W|K|O|Q|S) v=o1; build o1 "-DTB_RD_OUT=1 -DTB_WR_OUT=1 -DTB_MAXB=16" || exit 1 ;;
 		H1) v=o1; build o1 "-DTB_RD_OUT=1 -DTB_WR_OUT=1 -DTB_MAXB=16" || exit 1 ;;
 		H4) v=o4; build o4 "-DTB_RD_OUT=4 -DTB_WR_OUT=4 -DTB_MAXB=32" || exit 1 ;;
 		D4|R4) v=o4; build o4 "-DTB_RD_OUT=4 -DTB_WR_OUT=4 -DTB_MAXB=32" || exit 1 ;;
