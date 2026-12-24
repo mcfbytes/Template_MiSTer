@@ -477,6 +477,7 @@ wire  [1:0] slast  = c_wide ? 2'd1 : 2'd3;
 wire        gap_ok = gc >= GAP[3:0];
 wire        nxt_ok = gc >= GAP[3:0] - 4'd1;
 wire        wend   = em && sn >= slast && nxt_ok;
+wire        fend   = wend && fexp >= flast;               // the frame's last word ends in this cycle
 // an entry is popped in the cycle it arrives (w_v) or later, as lw_sector pops a FIFO entry the cycle it is visible
 wire        wplay  = w_v && (head ? fidle : fs == F_STREAM);     // the entry just arrived and can be played
 wire        hv     = have || wplay;
@@ -579,6 +580,10 @@ always @(posedge clk_sys) begin
 				sn    <= 2'd0;
 				gc    <= 4'd1;
 			end
+		F_FILL: begin
+			// popped in the cycle a reset or a cut began the fill: answered unplayed, as an entry arriving in it is
+			a_go <= 1'b1; a_code <= head ? A_NOREQ : A_TOOK;
+		end
 		default: ;
 	endcase
 
@@ -643,8 +648,9 @@ always @(posedge clk_sys) begin
 	end
 
 	if (cut) fs <= F_FILL;
-	// the consumer's reset zero-fills the disc slot's frame; a mount slot's plays out whole
-	if (c_reset && fs == F_STREAM && fsel == 2'd0) fs <= F_FILL;
+	// the consumer's reset zero-fills the disc slot's frame, but not one that ends in this cycle; a mount slot's
+	// plays out whole
+	if (c_reset && fs == F_STREAM && fsel == 2'd0 && !fend) fs <= F_FILL;
 end
 
 endmodule

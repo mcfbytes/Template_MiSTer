@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# tb/de25/ocram_faults.sh: name|shape|file under sys/|sed script. The shape is a bench build of that script; each edit
+# must change its file, compile, and make the bench fail a check.
+fill_word_unanswered_c|g2w1|hps_ocram_rx.sv|s@^\t\tF_FILL: begin$@\t\tF_FILL: if (1'b0) begin@
+fill_word_unanswered_c5|g5w0|hps_ocram_rx.sv|s@^\t\tF_FILL: begin$@\t\tF_FILL: if (1'b0) begin@
+fill_word_unanswered|sec|hps_ocram_rx.sv|s@^\t\tF_FILL: begin$@\t\tF_FILL: if (1'b0) begin@
+sfeed_ghost_frame|sec|hps_ocram_rx.sv|s@ && !fend) fs <= F_FILL;@) fs <= F_FILL;@

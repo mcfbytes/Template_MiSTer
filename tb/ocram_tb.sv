@@ -60,9 +60,9 @@
 // reply device on opcode 0x62 for long captures; the osds' video side and, from LE1 on, the twins stand still.
 // With OCRAM_TB_TWIN (arm J, plain only) the frozen pair of tb/golden/ runs beside the live one on the same bench
 // inputs, and every output of the pair (OCRAM_TB_TWIN_OUTS, near the end) is compared with the gold one on every edge
-// (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); cases 30, 31 and 32
-// (P1-5, 3.1.1 and 3.1.2, which the frozen pair predates) and 22 (the DIAG freeze, whose crossing 3.1.17 moved by
-// clk_sys edges) do not run there.
+// (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); cases 30, 31, 32
+// and S18 (P1-5, 3.1.1, 3.1.2 and the feeder's reset fix, which the frozen pair predates) and 22 (the DIAG freeze,
+// whose crossing 3.1.17 moved by clk_sys edges) do not run there.
 
 `timescale 1ns/1ps
 `default_nettype none
@@ -3554,6 +3554,60 @@ task sec_case17;
 		check("the line falls once the ring is drained", line_out, 0);
 	end
 endtask
+
+// S18. the consumer's reset at every phase of a word, from the cycle the feeder takes it, mid-frame and at the last
+// word: a word popped in the reset's cycle is answered, and a frame that ends in it strobes nothing after its ack.
+integer xw_low = 0;
+always @(posedge clk_sys) if (x_wr && !x_ack && xm_ack == 2'd0) xw_low = xw_low + 1;
+task sec_reset_at(input integer w, input integer ph, output integer good);
+	integer f0, s0, z, t, j, wl;
+	reg [31:0] lba;
+	begin
+		lba = 32'd8700 + 32 * (w > 100) + ph;
+		sec_frame(lba, 1); sec_publish;
+		f0 = c_frames; s0 = c_strobes; wl = xw_low;
+		core_ask(lba);
+		t = 0; while (c_strobes < s0 + 2 * w && t < 400000) begin @(posedge clk); t = t + 1; end
+		t = 0; @(negedge clk_sys);
+		while (!(u_osd.s_v && !u_osd.s_head) && t < 20000) begin @(negedge clk_sys); t = t + 1; end
+		repeat (ph) @(negedge clk_sys);
+		x_reset = 1'b1; @(negedge clk_sys); x_reset = 1'b0;
+		core_wait(f0, 5000, good);
+		check($sformatf("reset at word %0d, phase %0d: the ack completes", w, ph), good, 1);
+		wait_word(C_IDX4, {16'd0, sec_head[15:0]}, 3000, good);
+		check($sformatf("reset at word %0d, phase %0d: every word answered, C_IDX[4] at the head", w, ph), good, 1);
+		z = 0; while (z < SFRAME && {cbuf[2*z+1], cbuf[2*z]} === sword(lba, 1, z)) z = z + 1;
+		t = 0; for (j = z; j < SFRAME; j = j + 1) if ({cbuf[2*j+1], cbuf[2*j]} !== 32'd0) t = t + 1;
+		check($sformatf("reset at word %0d, phase %0d: the frame's words, then zeros", w, ph), z >= w && t == 0, 1);
+		repeat (20) @(posedge clk_sys);
+		check($sformatf("reset at word %0d, phase %0d: no strobe with the ack low", w, ph), xw_low - wl, 0);
+		if (xw_low != wl) good = 0;
+		rq_drain;
+	end
+endtask
+task sec_case18;
+	integer ph, f0, good;
+	begin
+		$display("-- SECTOR: the consumer's reset at every phase of a word: each word answered, the ring and the OSD go on");
+		sec_session(16'h0C14, 1);
+		osd_clear;
+		good = 1;
+		for (ph = 0; ph < 16 && good; ph = ph + 1) sec_reset_at(30, ph, good);
+		for (ph = 0; ph < 10 && good; ph = ph + 1) sec_reset_at(SFRAME - 1, ph, good);
+		sec_frame(32'd8790, 1); sec_publish;
+		f0 = c_frames;
+		core_ask(32'd8790);
+		core_wait(f0, 5000, ok);
+		check("the frame after them plays", ok, 1);
+		core_check("its payload", 32'd8790, 1, SFRAME);
+		make_row(2); spi_row(2);
+		osd_publish_row(2); osd_publish;
+		osd_wait_tail(65, 2000, ok);
+		check("an OSD row after them is taken", ok, 1);
+		osd_compare(bad);
+		check("osd B's buffer equals osd A's", bad, 0);
+	end
+endtask
 `endif
 
 `ifdef MISTER_OCRAM_EVT
@@ -6527,6 +6581,9 @@ initial begin
 	sec_case15;
 	sec_case16;
 	sec_case17;
+`ifndef OCRAM_TB_TWIN
+	sec_case18;
+`endif
 `endif
 `endif
 `ifdef OCRAM_TB_LE
@@ -6782,11 +6839,11 @@ final $display("TWIN: %0d edges compared, %0d mismatches", tw_edges, tw_bad);
 `endif
 
 `ifdef OCRAM_TB_MNT
-initial begin #250000000 $display("FAILED: timeout"); $finish; end
+initial begin #300000000 $display("FAILED: timeout"); $finish; end
 `elsif MISTER_OCRAM_LANE
 initial begin #400000000 $display("FAILED: timeout"); $finish; end   // every SECTOR, download and UIO case too
 `else
-initial begin #100000000 $display("FAILED: timeout"); $finish; end
+initial begin #150000000 $display("FAILED: timeout"); $finish; end
 `endif
 
 endmodule
