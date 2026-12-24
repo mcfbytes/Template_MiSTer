@@ -65,7 +65,13 @@
 `endif
 
 //
-module hps_io #(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, BLKSZ=2, PS2WE=0, STRLEN=$size(CONF_STR)>>3, F12KEYMOD=0, FFB=0)
+`ifdef MISTER_OCRAM_DISK
+// The disk lane (sys/de25/de25_disk_hps.sv) has the name hps_io and holds this module behind the core's slots.
+module hps_io_link
+`else
+module hps_io
+`endif
+#(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, BLKSZ=2, PS2WE=0, STRLEN=$size(CONF_STR)>>3, F12KEYMOD=0, FFB=0)
 (
 	input             clk_sys,
 `ifdef MISTER_LW
@@ -401,6 +407,12 @@ endgenerate
 `ifdef MISTER_DE25
 `ifndef MISTER_LW
 de25_needs_MISTER_LW de25_lw_guard();
+`endif
+`endif
+// The disk lane's files are the DE25's alone.
+`ifdef MISTER_OCRAM_DISK
+`ifndef MISTER_DE25
+ocram_disk_needs_MISTER_DE25 ocram_disk_guard();
 `endif
 `endif
 // The OCRAM mount slots share the SECTOR tier's feeder and EVT writer, and take the LW save-slot bits.

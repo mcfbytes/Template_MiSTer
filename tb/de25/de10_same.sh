@@ -86,7 +86,7 @@ if not os.path.exists(ALLOW):
 if not files:
     print('de10_same: no shared Verilog file differs from the base'); files = []
 # the framework's macros added since the base, each a tier or option a build leaves unset by default
-FEATURES = {'MISTER_LW_WORDS', 'MISTER_LW_KBM_CODES', 'MISTER_OCRAM_FIO_SELS'}
+FEATURES = {'MISTER_LW_WORDS', 'MISTER_LW_KBM_CODES', 'MISTER_OCRAM_FIO_SELS', 'MISTER_OCRAM_DISK'}
 known = set()
 for d, _, fs in os.walk(B):
     for x in fs:
