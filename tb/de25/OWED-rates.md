@@ -22,22 +22,27 @@ Without that branch only the two-rate form works, with the hunks of `make-ip.sh`
 
 ## 2. Checked without a simulator
 
-- `tb/de25/rates.sh T`: both tables are what `pll-rates.py` gives; twelve wrong files are refused, each for its own reason.
+- `tb/de25/rates.sh T`: the three tables are what `pll-rates.py` gives; twelve wrong files are refused, each for its own reason.
 - Patch A applied to a copy of that tree, with the new files: `static.sh` passes; `lint-a5.sh --allow-missing` passes as is and
   with the Template's qsf set for this feature, and refuses a `rate_rows` without its IP lines and macro. Patch B: a stale table is refused.
 - `make-ip.sh` against a stand-in for `ip-deploy`: the parameters of both IP, one row and four, no timed row, the file removed again.
-- `de25_rates.sdc` in a Tcl interpreter with stand-ins for Quartus's commands: the two groups come out as meant.
+- `de25_rates.sdc` in a Tcl interpreter with stand-ins for Quartus's commands: exclusive sets with `home core`; with a parking clock the
+  spare PLL's outputs asynchronous to every other clock.
 - The three modules and the port model were copied cycle by cycle into Python (not kept) and traced through cases 0 to 14, 16 and 20 (the
   clocks themselves left out): all as the bench expects. 17 of the 20 planted faults were tried there and seen; `settle_blind`, `no_drop` and
   `fail_kept` were only read through. That tests the logic, not the Verilog, and not the bench.
+- **Changed after that trace, and traced by hand only:** the POST state and `LOCK_DROP` 2, the late lock, the sequencer's writes without a read
+  after the PLL's reset, a read timeout as a failed try, cases 17, 18, 20 and W2, arms O and E, and seven more faults (27 in all).
+  Each fault line does change its file. The patch was applied to a copy of that tree and changed there: the core's claim has its own register,
+  without a reset, and its own synchroniser to the guard. `static.sh` and `lint-a5.sh` have not been run again on it.
 
 ## 3. Simulations owed
 
 | Run | Expect |
 |---|---|
-| `tb/de25/rates.sh N V W D` | PASS; first in Icarus, then once with `-DLW_TB_CDC` added for late synchronisers |
-| `tb/de25/rates.sh F` | all 20 faults red |
-| After patch A: `top.sh` lint and a run with `MISTER_DE25_RATES`, with a small `emu` that drives `RATE_*` | the page reads, CAPS bit 10, a store to the page reaches no other block, CTL only in a bench build |
+| `tb/de25/rates.sh N O V W D E` | PASS; first in Icarus, then once with `-DLW_TB_CDC` added for late synchronisers |
+| `tb/de25/rates.sh F` | all 27 faults red |
+| After patch A: `static.sh`, `lint-a5.sh`, `top.sh` lint and a run with `MISTER_DE25_RATES`, with a small `emu` that drives `RATE_*` | the page reads, CAPS bit 10, a store to the page reaches no other block, CTL only in a bench build; LW reset during a row's write: the guard still sees the claim |
 | `parity.sh`, `de10_same.sh`, `pll_guard.sh T F`, `pclk.sh`, `offstate.sh` | as before |
 | `pll_seq_tb` and `pll_guard_tb` joined with `de25_rate_shell` in place of the stand-ins | never two at once; a kept `0x20` frame is applied |
 | The generated `de25_clksel` RTL in place of the model | `rates.sh N V` unchanged |
@@ -45,18 +50,19 @@ Without that branch only the two-rate form works, with the hunks of `make-ip.sh`
 
 ## 4. Builds owed, before any core uses it
 
-1. A clock skeleton on the Template: home cascaded, three outputs, three selectors, away at `IOPLL_X106_Y2_N346` **with** the port; with and
-   without the fabric memory. Read: placement, the HPS IO hash, that the port's nets are connected, hold inside each set, the ALMs.
-2. The same with four outputs and four selectors.
+1. A clock skeleton on the Template, Atari800's: home cascaded, **four outputs, four selectors**, away at `IOPLL_X106_Y2_N346` **with** the port;
+   with and without the fabric memory. Read: placement, the HPS IO hash, that the port's nets are connected, hold inside each set, the ALMs.
+2. Only if 1 does not place: the same with three outputs and three selectors, then four without the port (Atari800's two rates).
 3. One video clock with `CLK_50M` as the parking clock: the hold slack of `clk_bf23`.
 
-If 1 does not place, only the two-rate form is left.
+If only three outputs place, **Atari800's five rates cannot be had through this block**: it needs the fourth clock (`CLK_VIDEO`, twice `clk_sys`),
+and its two rates stay as they are. If three do not place either, only the two-rate form and one video clock are left.
 
 ## 5. Board tests owed
 
 1. Every row counted against BF23. The compiled row's first comparison passes (`PORT_OK` 1 after the first write); if not, LAST shows the word.
 2. 10,000 random changes: no failure. TIME recorded: the true lock time is not known.
-3. Clock 1 aligned with clock 0 and the SDRAM phase right after each write (C2 has never been written on this board).
+3. Clock 1 aligned with clock 0 and the SDRAM phase right after each write (C2 and C3 have never been written on this board).
 4. SDRAM filled at one rate and verified at every other; an OCRAM download and DDR traffic across changes.
 5. Video modes changed in a loop at the same time; `pll_audio`, in the same bank with the fabric memory, keeps its lock.
 6. Twenty cold power-ons, and warm reboots during a change.
@@ -292,7 +298,7 @@ index 02781a1..4505b25 100644
  // The scan-out block's two ADV7513 words (with SHELL_CAPS bit DE25_CAP_HDMI_CTL; byte offsets in its page).
  // HDMI_CTL, R/W, reset 0x00000060: 7:0 the value written to the ADV7513's register 0xBA (input clock delay) by every
 diff --git a/sys/de25/sys_top_de25.sv b/sys/de25/sys_top_de25.sv
-index 6baa936..41f2bb6 100644
+index 6baa936..339efee 100644
 --- a/sys/de25/sys_top_de25.sv
 +++ b/sys/de25/sys_top_de25.sv
 @@ -64,6 +64,7 @@
@@ -358,24 +364,44 @@ index 6baa936..41f2bb6 100644
  `endif
  
  wire [15:0] scan_frames;
-@@ -2258,6 +2276,7 @@ end
+@@ -2258,6 +2276,9 @@ end
  // de25_pll_guard watches pll_ddr's lock and recalibrates it when it does not come (docs/DE25_PLL.md, 2.6); only
  // with DE25_LP4B_PINS, where make-ip.sh gives the IP its reconfiguration port
  wire        ddr_prst, avl_hold_lwx, pix_own;
-+wire        rate_own;                // a core's de25_rate_seq is at work on its PLL (0 without MISTER_DE25_RATES)
++`ifdef MISTER_DE25_RATES
++wire        rate_own;                // a core's de25_rate_seq is at work on its PLL
++`endif
  wire  [8:0] ddr_avl_address;
  wire        ddr_avl_read, ddr_avl_write;
  wire  [7:0] ddr_avl_writedata;
-@@ -2278,7 +2297,7 @@ lw_sync        ddr_ran_sync(.clk(clk_br), .d(ddr_ran_lwx), .q(ddr_ran_s));
- reg         pix_own_lwx;             // de25_pll_seq at work on pll_pix; 0 while its domain is in reset
+@@ -2279,6 +2300,17 @@ reg         pix_own_lwx;             // de25_pll_seq at work on pll_pix; 0 while
  always @(posedge clk_lw or posedge rst_lw)
  	if (rst_lw) pix_own_lwx <= 1'b0;
--	else pix_own_lwx <= pix_own;
-+	else pix_own_lwx <= pix_own | rate_own;
+ 	else pix_own_lwx <= pix_own;
++`ifdef MISTER_DE25_RATES
++// a core's sequencer runs on through a warm reboot, so its claim has no reset, and a synchroniser of its own
++reg         rate_own_lwx = 1'b0;
++always @(posedge clk_lw) rate_own_lwx <= rate_own;
++wire  [1:0] own_br;
++lw_sync #(.W(2)) own_br_sync(.clk(clk_br), .d({rate_own_lwx, pix_own_lwx}), .q(own_br));
++reg         guard_own = 1'b0;
++always @(posedge clk_br) guard_own <= |own_br;
++`else
++wire        guard_own = pix_own_lwx;
++`endif
  wire        ddr_lock_s, ddr_lost, avl_hold;
  wire  [1:0] ddr_tries;
  wire  [4:0] ddr_tlock;
-@@ -2342,6 +2361,28 @@ localparam integer PCLK_SI = 1;
+@@ -2287,7 +2319,7 @@ lw_sync        avl_hold_sync(.clk(clk_lw), .d(avl_hold_lwx), .q(avl_hold));
+ lw_sync #(.W(2)) oth_lock_sync(.clk(clk_br), .d({aud_locked, pix_locked}), .q(oth_lock_s));
+ de25_pll_guard #(.RECAL(DDR_RECAL)) ddr_guard
+ (
+-	.clk(clk_br), .rst(rst_pllddr), .locked(ddr_lock), .ran(ddr_ran_lwx), .hold_lwx(avl_hold_lwx), .own(pix_own_lwx),
++	.clk(clk_br), .rst(rst_pllddr), .locked(ddr_lock), .ran(ddr_ran_lwx), .hold_lwx(avl_hold_lwx), .own(guard_own),
+ 	.recal(ddr_recal), .dead(ddr_dead), .pll_rst(ddr_prst), .lock_s(ddr_lock_s), .lost(ddr_lost), .tries(ddr_tries),
+ 	.t_lock(ddr_tlock), .core_avl_address(ddr_avl_address), .core_avl_read(ddr_avl_read),
+ 	.core_avl_write(ddr_avl_write), .core_avl_writedata(ddr_avl_writedata), .core_avl_readdata(ddr_avl_readdata)
+@@ -2342,6 +2374,27 @@ localparam integer PCLK_SI = 1;
  `else
  localparam integer PCLK_SI = 0;
  `endif
@@ -399,12 +425,11 @@ index 6baa936..41f2bb6 100644
 +);
 +`else
 +assign pix_hold = avl_hold;
-+assign rate_own = 1'b0;
 +`endif
  de25_pclk #(.SI(PCLK_SI), .TX_PS(`DE25_PIX_TX_PS)) pclk
  (
  	.clk(clk_lw), .rst(rst_lw),
-@@ -2350,7 +2391,7 @@ de25_pclk #(.SI(PCLK_SI), .TX_PS(`DE25_PIX_TX_PS)) pclk
+@@ -2350,7 +2403,7 @@ de25_pclk #(.SI(PCLK_SI), .TX_PS(`DE25_PIX_TX_PS)) pclk
  	.be(lw_be),
  	.core_avl_address(pix_avl_address), .core_avl_read(pix_avl_read), .core_avl_write(pix_avl_write),
  	.core_avl_writedata(pix_avl_writedata), .core_avl_readdata(pix_avl_readdata), .pix_locked(pix_locked),
@@ -413,7 +438,7 @@ index 6baa936..41f2bb6 100644
  	.clk_pix(clk_hdmi), .locks({ddr_locked, aud_locked, pix_locked}), .i_clk(clk_ihdmi), .lltune(lltune),
  	.scl_pin(CAM_I2C_SCL), .sda_pin(CAM_I2C_SDA), .scl_oe(cam_scl_oe), .sda_oe(cam_sda_oe),
  	.lowlat(lowlat_lw), .rewalk(pclk_rewalk), .led_locked(pclk_led)
-@@ -3376,6 +3417,12 @@ emu emu
+@@ -3376,6 +3429,12 @@ emu emu
  `ifdef MISTER_DE25_UP
  	.PLL_UPCLK(clk_up),
  	.PLL_UPLOCKED(up_locked),
@@ -445,7 +470,7 @@ index 0c7d535..37628fd 100644
  
  //Async reset from top-level module.
 diff --git a/tb/de25/all.sh b/tb/de25/all.sh
-index 508def8..4573fa9 100755
+index 508def8..67380f9 100755
 --- a/tb/de25/all.sh
 +++ b/tb/de25/all.sh
 @@ -5,7 +5,7 @@
@@ -453,7 +478,7 @@ index 508def8..4573fa9 100755
  # DID NOT RUN and fails the whole.
  #   quick  tb/de25/top.sh (its default top_tb runs, hdmi, same16754, lint, legacy), top.sh S, run.sh, lp4b.sh S L D G,
 -#          ddr_ll.sh, pll_guard.sh T F, pclk.sh's
-+#          ddr_ll.sh, pll_guard.sh T F, rates.sh T N V W D F, pclk.sh's
++#          ddr_ll.sh, pll_guard.sh T F, rates.sh T N O V W D E F, pclk.sh's
  #          shorter benches (pll_seq, pclk_A, pclk_TOGGLE, pclk_ABSENT, pclk_OFF, pclk_HOLD), si5332.sh, hdmi.sh,
  #          same16754.sh, f2h_ocram.sh, manifest.sh, powerup.sh, de10_same.sh, de10_same_faults.sh, parity.sh, static.sh
  #   full   quick, then run_ddr.sh, pclk.sh vadj vadj_SLOW (about 45 minutes each), ascal_ddr.sh (GHDL), and the
@@ -461,7 +486,7 @@ index 508def8..4573fa9 100755
  one lp4b tb/de25/lp4b.sh S L D G
  one ddr_ll tb/de25/ddr_ll.sh T
  one pll_guard tb/de25/pll_guard.sh T F
-+one rates tb/de25/rates.sh T N V W D F
++one rates tb/de25/rates.sh T N O V W D E F
  one pclk tb/de25/pclk.sh pll_seq pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF pclk_HOLD
  one si5332 tb/de25/si5332.sh
  one hdmi tb/de25/hdmi.sh

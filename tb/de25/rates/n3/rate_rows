@@ -1,4 +1,4 @@
-# bench: Atari800's plan (docs/DE25-RATES.md); home is de25/core_up 57 1 157 139 1 22 88 22@6000ps
+# bench: three clocks a set, Minimig's and VIC20's shape; the numbers are n4's without the last output
 home other 114.693109
 - ntsc  114.54544  252 5 22 88  22@6000ps
 - pal   113.50064  227 4 25 100 25@6000ps

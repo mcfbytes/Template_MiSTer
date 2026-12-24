@@ -27,9 +27,12 @@ module de25_rates #(
 	parameter integer TIMED     = 0,          // the row de25_pll_rate is compiled with
 	parameter integer RECONF    = 0,          // 0: one row, de25_pll_rate has no reconfiguration port
 	parameter integer PARK_ONLY = 0,          // 1: home is a parking clock, not a rate
-	parameter integer LOCK_DROP = 0,          // 1: `locked` falls across a change, so the core's own reset runs
+	parameter integer LOCK_DROP = 0,          // `locked` falls across a change, so the core's own reset runs, and at the end
+	                                          // 1: rises first, `hold` falls POST_N later  2: the other way round (docs)
+	parameter integer POST_N    = 128,        // cycles between the two
 	parameter integer STATS     = RECONF,     // the status page's counters and times
-	parameter integer BENCH     = 0,          // 1: ctl forces a row and the last output's phase
+	parameter integer BENCH     = 0,          // 1: ctl forces a row and the phase of output PH_OUT
+	parameter integer PH_OUT    = NOUT - 1,   // the SDRAM clock's output
 	parameter [27:0]  HOME_HZ   = 28'd0,
 	parameter [ROWS*32*(3+NOUT)-1:0] TABLE = {(ROWS*32*(3+NOUT)){1'b0}},   // de25/rtl/rates_table.vh
 	parameter integer PARK_N    = 48,         // cycles of `parked` before the select moves (docs, "hold and parked")
@@ -75,7 +78,7 @@ module de25_rates #(
 localparam integer RB = 32 * (3 + NOUT);      // one row: 0x40, 0x44, C0 on, the made frequency of clock 0
 localparam [RW-1:0] HOME = {RW{1'b1}};
 localparam [RW-1:0] NONE = {{(RW-1){1'b1}}, 1'b0};
-localparam [2:0] S_BOOT = 0, S_LOOK = 1, S_PROG = 2, S_PARK = 3, S_SEL = 4, S_RUN = 5, S_SETTLE = 6;
+localparam [2:0] S_BOOT = 0, S_LOOK = 1, S_PROG = 2, S_PARK = 3, S_SEL = 4, S_RUN = 5, S_SETTLE = 6, S_POST = 7;
 
 reg              sel;                         // 0 home, 1 away: the one register every selector takes
 reg        [2:0] st;
@@ -155,8 +158,8 @@ generate if (RECONF != 0) begin : g_seq
 	always @(*) begin
 		wc = words[64 +: 32*NOUT];
 		if (ph[11] && !chk) begin
-			wc[32*(NOUT-1) + 19 +: 3] = ph[2:0];
-			wc[32*(NOUT-1) + 11 +: 8] = ph[10:3];
+			wc[32*PH_OUT + 19 +: 3] = ph[2:0];
+			wc[32*PH_OUT + 11 +: 8] = ph[10:3];
 		end
 	end
 	de25_rate_seq #(.NOUT(NOUT), .INIT_CY(INIT_CY), .LOOK(LOOK), .LOCK_TMO(LOCK_TMO), .READ_TMO(READ_TMO),
@@ -175,16 +178,19 @@ end endgenerate
 
 wire       ready   = have == goal && have_ph == ph;            // the wanted row is in the away PLL
 wire       at_goal = sel ? ready : (goal == HOME);
-// it failed and nothing new is asked (a parked video clock is tried again: without it there is no picture)
-wire       given   = fail && fgoal == goal && fph == ph && !(PARK_ONLY != 0 && cnt[AGAIN_LG]);
+// it failed and nothing new is asked. A parked video clock is tried again: without it there is no picture. Otherwise
+// only a lock that came after all, and has stood for 2^WAIT_LG cycles, is taken: a failed write leaves no such row
+wire       late    = PARK_ONLY == 0 && fail && ready && a_lk;
+wire       given   = fail && fgoal == goal && fph == ph && !(PARK_ONLY != 0 ? cnt[AGAIN_LG] : late && cnt[WAIT_LG]);
+// the wanted row runs, or home does after a failure
+wire       quiet   = sel ? at_goal && (a_lk || RECONF == 0 || !port_ok) : at_goal || (given && PARK_ONLY == 0);
 wire [2:0] why     = (RECONF != 0 && !port_ok) ? 3'd6 : 3'd4;
 
 // nothing to do: the core runs, or a parked one waits
 task rest(input keep);
 	begin
 		busy <= keep; hold <= keep;
-		if (!keep) begin boot <= 1'b0; drop <= 1'b0; end
-		if (PARK_ONLY == 0) cnt <= 23'd0;              // else it times the next attempt
+		if (PARK_ONLY == 0 && !late) cnt <= 23'd0;     // else it times the next attempt, or the late lock
 	end
 endtask
 
@@ -198,17 +204,21 @@ always @(posedge clk) begin
 		S_BOOT: if (cnt >= 16 && h_lk) begin cnt <= 23'd0; st <= S_LOOK; end
 
 		S_LOOK:
-			if (sel) begin
-				if (at_goal && (a_lk || RECONF == 0 || !port_ok)) rest(1'b0);
-				else begin
-					busy <= 1'b1; hold <= 1'b0;
-					if (h_lk) begin
-						tgt <= 1'b0; hold <= 1'b1; cnt <= 23'd0; st <= S_PARK;
-						if (!a_lk && RECONF != 0 && port_ok) have <= NONE;   // it lost lock: written again from home
-					end
+			if (quiet) begin
+				if (drop || boot) begin                        // `locked` and `hold` end POST_N cycles apart
+					if (LOCK_DROP == 2) hold <= 1'b0; else begin drop <= 1'b0; boot <= 1'b0; end
+					cnt <= 23'd0; st <= S_POST;
+				end
+				else rest(1'b0);
+			end
+			else if (sel) begin
+				busy <= 1'b1; hold <= 1'b0;
+				if (h_lk) begin
+					tgt <= 1'b0; hold <= 1'b1; cnt <= 23'd0; st <= S_PARK;
+					if (!a_lk && RECONF != 0 && port_ok) have <= NONE;   // it lost lock: written again from home
 				end
 			end
-			else if (at_goal || given) rest(PARK_ONLY != 0);
+			else if (given) rest(1'b1);                        // PARK_ONLY
 			else begin
 				busy <= 1'b1;
 				if (!boot && PARK_ONLY == 0) hold <= 1'b0;     // between two away rows the core runs on home
@@ -240,6 +250,10 @@ always @(posedge clk) begin
 		end
 		S_RUN: if (&twice) begin cnt <= 23'd0; st <= S_SETTLE; end
 		S_SETTLE: if (cnt >= SETTLE_N) begin cnt <= 23'd0; st <= S_LOOK; end
+		// the core's reset is still on (LOCK_DROP 2): a new wish goes straight on. Else its reset pulse runs, under hold
+		S_POST:
+			if (LOCK_DROP == 2 && !quiet) begin cnt <= 23'd0; st <= S_LOOK; end
+			else if (cnt >= POST_N) begin drop <= 1'b0; boot <= 1'b0; cnt <= 23'd0; st <= S_LOOK; end
 		default: st <= S_LOOK;
 	endcase
 end

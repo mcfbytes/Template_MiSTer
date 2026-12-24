@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // de25_rates with its sequencer and the shell's grant, against rates_models.sv: every change measured in hertz, edges
 // and phase, no runt, the selected PLL never written, the select moved only in a standstill. One case a run, +c=N;
-// tb/de25/rates.sh lists the cases and the builds: V a parking clock, W two rates without a port, D reset and bench.
+// tb/de25/rates.sh lists the cases and the builds: V a parking clock, W two rates without a port, D and E reset and bench.
 `timescale 1ns/1ps
 module rates_tb;
 `include "rates_table.vh"
@@ -19,7 +19,9 @@ localparam integer PO = 1;
 `else
 localparam integer PO = 0;
 `endif
-`ifdef D
+`ifdef E
+localparam integer LD = 2, BN = 1;
+`elsif D
 localparam integer LD = 1, BN = 1;
 `else
 localparam integer LD = 0, BN = 0;
@@ -48,8 +50,9 @@ wire [7:0]    wd, rd, rd_h;
 assign ah = clk;
 assign h_lk = 1'b1;
 `else
-// home: pll_up's 18.152866 MHz, M 139, N 1, C 22 88 22 at 6000 ps
-rate_pll_model #(.NOUT(3), .REF(18.1528662), .C40(32'h08B00100), .CC({32'h0588800B, 32'h1600082C, 32'h0580080B}),
+// home: pll_up's 18.152866 MHz, M 139, N 1, C 22 88 22 at 6000 ps, 44
+localparam [127:0] HC = {32'h0B000816, 32'h0588800B, 32'h1600082C, 32'h0580080B};
+rate_pll_model #(.NOUT(NO), .REF(18.1528662), .C40(32'h08B00100), .CC(HC[32*NO-1:0]),
 	.QUIET(1)) mh(.outclk(ah), .locked(h_lk), .clk(clk), .address(9'd0), .read(1'b0), .write(1'b0), .writedata(8'd0),
 	.readdata(rd_h), .in_use(1'b1));
 `endif
@@ -86,7 +89,7 @@ wire parked = parked_r;
 // ---- the device
 reg  [31:0] sctl = 0;
 reg         swr = 0;
-de25_rates #(.NOUT(NO), .ROWS(NR), .RW(RATES_RW), .TIMED(TM), .RECONF(RC), .PARK_ONLY(PO), .LOCK_DROP(LD), .BENCH(BN),
+de25_rates #(.NOUT(NO), .ROWS(NR), .RW(RATES_RW), .TIMED(TM), .RECONF(RC), .PARK_ONLY(PO), .LOCK_DROP(LD), .BENCH(BN), .PH_OUT(PO ? 0 : 2),
 	.STATS(1), .HOME_HZ(RATES_HOME_HZ), .TABLE(TB), .WAIT_LG(12), .AGAIN_LG(13), .INIT_CY(500), .LOOK(500), .LOCK_TMO(5000),
 	.READ_TMO(5000), .PAUSE(500)) dut
 (
@@ -138,7 +141,7 @@ always @(dut.st) if (dut.st == 3'd6) for (mj = 0; mj < NO; mj = mj + 1) if (ne[m
 always @(negedge hold) if (dut.st == 3'd4 || dut.st == 3'd5) err("hold fell during a move");
 real HMIN [0:3];
 initial begin
-	HMIN[0] = PO ? 6.6 : 4.3; HMIN[1] = 17.3; HMIN[2] = 4.3; HMIN[3] = 4.3;
+	HMIN[0] = PO ? 6.6 : 4.3; HMIN[1] = 17.3; HMIN[2] = 4.3; HMIN[3] = 8.6;
 end
 realtime te [0:3], tr [0:3];
 genvar g;
@@ -150,6 +153,19 @@ generate for (g = 0; g < NO; g = g + 1) begin : g_mon
 	end
 	always @(posedge o[g]) begin tr[g] = $realtime; ne[g] = ne[g] + 1; end
 end endgenerate
+
+// ---- the end of a change: which of `locked` and `hold` came first, and by how much
+realtime t_lk = 0, t_hf = 0;
+integer  n_lk = 0;
+always @(posedge locked) begin t_lk = $realtime; n_lk = n_lk + 1; end
+always @(negedge hold) t_hf = $realtime;
+task order_ok;
+	real d;
+begin
+	d = LD == 2 ? t_lk - t_hf : t_hf - t_lk;
+	if (d < 2540.0 || d > 2900.0) err($sformatf("%0.0f ns between locked and hold, LOCK_DROP %0d", d, LD));
+end
+endtask
 
 // ---- helpers
 task settle(input integer us);               // to rest: busy 0, or a parked failure
@@ -172,13 +188,15 @@ begin
 	@(posedge o[0]) t = $realtime; repeat (1000) @(posedge o[0]);
 	f = 1000.0e9 / ($realtime - t);
 	if (f < wanted * 0.999999 || f > wanted * 1.000001) err($sformatf("%0.0f Hz, expected %0.0f", f, wanted));
-	if (NO == 3) begin
+	if (NO > 2) begin
 		repeat (9) begin
 			@(posedge o[1]) #0.02;
 			if ($realtime - tr[0] > 0.05) err($sformatf("output 1 rises %0.3f ns after output 0", $realtime - tr[0]));
 			@(posedge o[2]);
 			if ($realtime - tr[0] < 5.92 || $realtime - tr[0] > 6.08)
 				err($sformatf("output 2 rises %0.3f ns after output 0", $realtime - tr[0]));
+			@(posedge o[NO-1]) #0.02;
+			if (NO > 3 && $realtime - tr[0] > 0.05) err($sformatf("output 3 rises %0.3f ns after output 0", $realtime - tr[0]));
 		end
 	end
 end
@@ -210,7 +228,7 @@ initial begin
 			traffic = 1; settle(300);
 			for (i = 0; i <= NR; i = i + 1) for (j = 0; j <= NR; j = j + 1)
 				if (!PO || (i < NR && j < NR)) begin go(i == NR ? HOME : i); go(j == NR ? HOME : j); end
-			if (!PO && gap > 12000.0) err($sformatf("%0.0f ns between refreshes", gap));
+			if (!PO && gap > (LD == 1 ? 15000.0 : 12000.0)) err($sformatf("%0.0f ns between refreshes", gap));
 		end
 		// want changes at any moment; only the last value counts
 		4: begin
@@ -267,13 +285,22 @@ initial begin
 		15: begin pword = 0; #20 want_i("MAGIC", page, 32'h52415445); pword = 1; #20 want_i("INFO", page[31:8], {8'd1, 8'(NR), 8'(NO)});
 			go(1); pword = 3; #20 want_i("ROW", page[23:0], 24'h010101); pword = 5; #20 want_i("HZ", page, now_hz); end
 		16: begin ma.dead = 1; want = 0; #40000 ma.dead = 0; settle(2000); measure(0); end    // the port answers late
+		17: begin ma.mute = 1; go(0); go(1); go(TM); want_i("retries", stat[119:112], 0); end   // silent until calibrated
+		18: begin                             // the port dies after the reset: the PLL is let go, and the next wish works
+			go(0); #3 want = 1; @(posedge ma.pr); @(negedge ma.pr) ma.dead = 1; settle(4000); want_i("fail", fail, 1);
+			st_f("RESULT", 12, 3, 6); st_f("PORT_OK", 5, 1, 1); want_i("the PLL's reset", ma.pr, 0); measure(HOME);
+			ma.dead = 0; go(2); go(1);
+		end
 `endif
 `ifdef D
-		// the reset form: locked is low from the first standstill to the end, the detour included
+		// the reset form: locked is low from the first standstill to the end, the detour included, and hold and locked
+		// end in LOCK_DROP's order, at the power-up too
 		20: begin
-			go(0); seen = 0; #3 want = 1; @(negedge locked) if (sel !== 1'b1) err("locked fell after the move");
-			while (busy) begin @(posedge clk) if (locked) seen = 1; end
-			want_i("locked in the detour", seen, 0); #200 measure(1);
+			settle(300); order_ok; go(0); order_ok;
+			n_lk = 0; #3 want = 1; @(negedge locked) if (sel !== 1'b1) err("locked fell after the move");
+			settle(4000); want_i("rises of locked", n_lk, 1); order_ok; measure(1);
+			n_lk = 0; ma.no_lock = 3; #3 want = 0; settle(4000); want_i("fail", fail, 1); want_i("rises of locked", n_lk, 1);
+			order_ok; measure(HOME);
 		end
 		// CTL: a row forced, and the SDRAM clock's phase moved from 8 to 8 + 8*C steps
 		21: begin
@@ -293,7 +320,8 @@ initial begin
 			want_i("switches", stat[103:96], 40); end
 		1: begin want = 0; settle(300); measure(0); end
 		2: begin ma.drop = 1; want = 0; settle(300); want_i("fail", fail, 1); st_f("RESULT", 12, 3, 4); measure(HOME);
-			ma.drop = 0; #1000 want_i("sel", sel, 0); go(HOME); go(0); ma.drop = 1; #20000 want_i("sel", sel, 1);
+			ma.drop = 0; #1000 want_i("sel", sel, 0);
+			#100000 settle(100); want_i("fail, the lock came late", fail, 0); measure(0); go(HOME); go(0); ma.drop = 1; #20000 want_i("sel", sel, 1);
 			want_i("locked", locked, 0); ma.drop = 0; #1000 measure(0); go(HOME); go(0); end
 `endif
 		default: err("no such case in this build");

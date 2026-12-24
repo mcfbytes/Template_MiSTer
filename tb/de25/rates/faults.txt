@@ -1,16 +1,23 @@
 # tb/de25/rates.sh F: name|arm|case|file of sys/de25|sed script. Each must turn its case red.
 no_park|N|10|de25_rates.sv|s/if (!parked_s) cnt/if (1'b0) cnt/
-prog_selected|N|3|de25_rates.sv|s/^\t\t\tif (sel) begin$/\t\t\tif (1'b0) begin/
+prog_selected|N|3|de25_rates.sv|s/else if (sel) begin$/else if (1'b0) begin/
 select_unlocked|N|6|de25_rates.sv|s/if (seq_res == 3'd1) begin have/if (1'b1) begin have/
 have_kept|N|7|de25_rates.sv|s/if (seq_dirty) have <= NONE;//
 fail_kept|V|6|de25_rates.sv|s/have_ph <= ph; fail <= 1'b0;/have_ph <= ph;/; s/if (tgt) fail <= 1'b0;//
 settle_blind|N|3|de25_rates.sv|s/if (&twice)/if (1'b1)/
 no_drop|D|20|de25_rates.sv|s/if (LOCK_DROP != 0) drop <= 1'b1;//
 hold_kept|N|3|de25_rates.sv|s/if (!boot \&\& PARK_ONLY == 0) hold <= 1'b0;//
+order_swapped|D|20|de25_rates.sv|s/LOCK_DROP == 2/LOCK_DROP == 1/
+order_swapped_2|E|20|de25_rates.sv|s/LOCK_DROP == 2/1'b0/
+post_short|D|20|de25_rates.sv|s/cnt >= POST_N/1'b1/
+late_ignored|W|2|de25_rates.sv|s/late \&\& cnt\[WAIT_LG\]/1'b0/
 lost_ignored|N|12|de25_rates.sv|s/(a_lk || RECONF == 0 || !port_ok)/1'b1/
 no_grant|N|3|de25_rate_seq.sv|s/if (gnt) st <= known/if (1'b1) st <= known/
 lock_early|N|13|de25_rate_seq.sv|s/(cnt >= LOOK \&\& locked)/locked/
-no_modify|N|2|de25_rate_seq.sv|s/(cap \& ~mask) | (val \& mask)/val \& mask/
+no_modify|N|2|de25_rate_seq.sv|s/(base \& ~mask) | (val \& mask)/val \& mask/
+read_in_reset|N|2|de25_rate_seq.sv|s/^wire        blind = .*/wire        blind = 1'b0;/
+read_while_calibrating|N|17|de25_rate_seq.sv|s/ || step == 4'd13 || step == 4'd14) \&\& !pre/) \&\& !pre/
+silence_fatal|N|18|de25_rate_seq.sv|s/else finish(3'd6);/else begin port_ok <= 1'b0; finish(3'd6); end/
 no_permit|N|2|de25_rate_seq.sv|s/mask = 32'h0000_4000; val = 32'h0000_4000;/mask = 32'h0000_4000; val = 32'h0;/
 bypass_strict|N|2|de25_rate_seq.sv|s/!(chk \&\& val\[8\]) ? mask/1'b1 ? mask/
 no_first_look|N|8|de25_rate_seq.sv|s/st <= known ? Q_STEP : Q_INIT/st <= Q_STEP/

@@ -33,7 +33,7 @@ module de25_rate_seq #(
 	input  wire        clk,
 	input  wire        go,           // level: a row is wanted; taken while idle
 	output reg         done,         // one cycle: res and dirty are the answer
-	output reg   [2:0] res,          // 1 written and locked, 4 no lock, 5 read-back differs, 6 the port is not usable
+	output reg   [2:0] res,          // 1 written and locked, 4 no lock, 5 read-back differs, 6 the port does not answer
 	output reg         dirty,        // a register was written since `go`: the old row is gone
 	output reg         chk,          // the words asked for are the compiled row's (the first use's comparison)
 	input  wire [31:0] w40,          // the row: 0x40, 0x44, and 0x5C on
@@ -41,7 +41,7 @@ module de25_rate_seq #(
 	input  wire [32*NOUT-1:0] wc,
 	output reg         req,          // the device's one reconfiguration at a time: held from here to done
 	input  wire        gnt,
-	output reg         port_ok,      // 0 for good once the compiled row does not read back as expected
+	output reg         port_ok,      // 0 for good if the compiled row does not read back as expected at the first use
 	output reg         retry,        // one cycle: another try starts
 	output reg   [3:0] step,
 	output reg  [31:0] cap,          // the last word read
@@ -55,7 +55,7 @@ module de25_rate_seq #(
 );
 
 localparam [2:0] Q_IDLE = 0, Q_GRANT = 1, Q_INIT = 2, Q_STEP = 3, Q_BUS = 4, Q_PULSE = 5, Q_LOCK = 6, Q_PAUSE = 7;
-localparam [3:0] S_MN = 2, S_CP = 3, S_C0 = 4, S_RST = 8, S_LOCK = 12, S_OFF = 13, S_END = 15;
+localparam [3:0] S_MN = 2, S_CP = 3, S_C0 = 4, S_RST = 8, S_PERM = 10, S_LOCK = 12, S_OFF = 13, S_END = 15;
 localparam [3:0] S_LASTC = S_C0 + NOUT - 1;
 
 reg   [2:0] st;
@@ -64,18 +64,22 @@ reg         cmp;                     // steps 2 to 7 compare instead of writing
 reg         wr;                      // the access is a write
 reg         again, diff;             // the second read of a word, and a byte that differed in it
 reg         tmo;                     // this try did not lock
+reg         pre;                     // steps 10 and 11 only read: 0x48 and 0x88 are kept in r48 and r88
+reg  [31:0] r48, r88;
 reg   [1:0] tries;
 reg   [4:0] cyc;
 reg  [20:0] cnt;
 
 initial begin
 	st = Q_IDLE; known = 1'b0; cmp = 1'b0; wr = 1'b0; again = 1'b0; diff = 1'b0; tmo = 1'b0; tries = 2'd0; cyc = 5'd0;
+	pre = 1'b0; r48 = 32'd0; r88 = 32'd0;
 	cnt = 21'd0; done = 1'b0; res = 3'd0; dirty = 1'b0; chk = 1'b0; req = 1'b0; port_ok = 1'b1; retry = 1'b0;
 	step = 4'd0; cap = 32'd0; core_avl_address = 9'd0; core_avl_read = 1'b0; core_avl_write = 1'b0;
 	core_avl_writedata = 8'd0;
 end
 
-// step: register, the bits it sets, their value; every step is read, changed and written back
+// step: register, the bits it sets, their value; each is read, changed and written back. Nothing is read between the
+// PLL's reset and the lock's end: 9 to 14 write from what was read before it, as de25_pll_guard does
 wire [127:0] wcx = wc;                                // the counters NOUT leaves out read 0
 reg   [8:0] a;
 reg  [31:0] mask, val;
@@ -98,7 +102,9 @@ always @(*) begin
 		default: ;
 	endcase
 end
-wire [31:0] neu  = (cap & ~mask) | (val & mask);
+wire        blind = (step == 4'd9 || step == 4'd10 || step == 4'd11 || step == 4'd13 || step == 4'd14) && !pre;
+wire [31:0] base = !blind || step == 4'd9 ? cap : (step == 4'd10 || step == 4'd14) ? r48 : r88;     // cap: still 0x80's
+wire [31:0] neu  = (base & ~mask) | (val & mask);
 // a bypassed divider (bit 8 of both forms) as the IP compiled it may hold any counts: the first use ignores them
 wire [31:0] msk  = !(chk && val[8]) ? mask : step == S_MN ? 32'h9FF0_0100 : 32'h003F_F900;
 wire        same = ((cap ^ val) & msk) == 32'h0;
@@ -117,7 +123,7 @@ always @(posedge clk) begin
 	cnt <= cnt + 1'd1;
 	case (st)
 		Q_IDLE: begin
-			tries <= 2'd0; dirty <= 1'b0; chk <= 1'b0; cmp <= 1'b0; again <= 1'b0; wr <= 1'b0;
+			tries <= 2'd0; dirty <= 1'b0; chk <= 1'b0; cmp <= 1'b0; again <= 1'b0; wr <= 1'b0; pre <= 1'b0;
 			if (go && !done && !gnt) begin
 				if (port_ok) begin req <= 1'b1; st <= Q_GRANT; end
 				else begin res <= 3'd6; done <= 1'b1; end
@@ -139,12 +145,13 @@ always @(posedge clk) begin
 				step <= S_MN; cmp <= 1'b1;
 				if (tmo) finish(3'd4);
 			end
-			else if (!wr && cnt >= READ_TMO) begin
-				port_ok <= 1'b0; res <= 3'd6; done <= 1'b1; req <= 1'b0; st <= Q_IDLE;
+			else if (!wr && !blind && cnt >= READ_TMO) begin       // never while the PLL is in reset: nothing is read there
+				if (chk) begin port_ok <= 1'b0; res <= 3'd6; done <= 1'b1; req <= 1'b0; st <= Q_IDLE; end
+				else finish(3'd6);
 			end
 			else begin
-				core_avl_write <= wr; core_avl_read <= ~wr; st <= Q_BUS;
-				if (wr) dirty <= 1'b1;
+				wr <= wr | blind; core_avl_write <= wr | blind; core_avl_read <= ~(wr | blind); st <= Q_BUS;
+				if (wr | blind) dirty <= 1'b1;
 			end
 		end
 		Q_BUS: begin
@@ -159,7 +166,8 @@ always @(posedge clk) begin
 				st <= Q_STEP;
 				if (wr) begin
 					wr <= 1'b0; cnt <= 21'd0;
-					step <= step == S_LASTC ? S_RST : step + 1'd1;
+					step <= step == S_LASTC ? S_PERM : step + 1'd1;
+					if (step == S_LASTC) pre <= 1'b1;
 					if (step == S_RST) st <= Q_PULSE;
 				end
 				// a word counts when two reads agree and it is not all ones (the port is not ready yet)
@@ -167,7 +175,11 @@ always @(posedge clk) begin
 				else if (!again || diff) again <= 1'b1;
 				else begin
 					again <= 1'b0; cnt <= 21'd0;
-					if (!cmp) wr <= 1'b1;
+					if (pre) begin
+						if (step == S_PERM) begin r48 <= cap; step <= step + 1'd1; end
+						else begin r88 <= cap; pre <= 1'b0; step <= S_RST; end
+					end
+					else if (!cmp) wr <= 1'b1;
 					else if (!same) begin
 						if (chk) begin port_ok <= 1'b0; res <= 3'd6; done <= 1'b1; req <= 1'b0; st <= Q_IDLE; end
 						else finish(3'd5);
@@ -186,7 +198,7 @@ always @(posedge clk) begin
 			tmo <= ~locked; step <= S_OFF; cnt <= 21'd0; st <= Q_STEP;
 		end
 		default: if (cnt >= PAUSE) begin                                // Q_PAUSE: the whole row again
-			step <= 4'd0; cmp <= 1'b0; retry <= 1'b1; cnt <= 21'd0; st <= Q_STEP;
+			step <= 4'd0; cmp <= 1'b0; pre <= 1'b0; again <= 1'b0; retry <= 1'b1; cnt <= 21'd0; st <= Q_STEP;
 		end
 	endcase
 end

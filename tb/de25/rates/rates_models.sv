@@ -30,7 +30,8 @@ real    lock_ns = 7000.0;    // request to lock
 real    stale_ns = 0.0;      // `locked` stays up this long into the reset
 integer no_lock = 0;         // requests that bring no lock from now on
 integer rd_fault = 0;        // reads of C0 with bit 0 flipped from now on, once C0 has been written
-reg     dead = 1'b0;         // the port reads all ones
+reg     dead = 1'b0;         // the port reads all ones; it always does while the PLL is in reset
+reg     mute = 1'b0;         // and also without lock and while a calibration is requested
 reg     drop = 1'b0;         // the lock is lost while 1
 
 realtime    t0 = 0;                                     // the moment the outputs start together
@@ -115,6 +116,7 @@ always @(posedge clk) begin
 	if ((read || write) && !act) begin
 		act = 1; n = 1; was_wr = write; a = address[6:0]; w = 0;
 		if (in_use) err("the port is used while the PLL is selected");
+		if (read && pr) err("a read while the PLL is in reset");
 		if (address[8:7] != 0 || (read && write)) err("a bad access");
 	end
 	else if (act) n = n + 1;
@@ -122,7 +124,7 @@ always @(posedge clk) begin
 		if (was_wr) w[(n - 6) * 8 +: 8] = writedata;
 		else begin
 			v = r[a] ^ ((a == 7'h17 && c0_w && rd_fault > 0) ? 32'h1 : 32'h0);
-			readdata <= dead ? 8'hFF : v[(n - 6) * 8 +: 8];
+			readdata <= (dead || pr || (mute && (!lk || r[7'h22][11]))) ? 8'hFF : v[(n - 6) * 8 +: 8];
 		end
 	end
 	if (act && n == 10) begin
