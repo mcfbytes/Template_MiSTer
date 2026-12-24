@@ -188,6 +188,10 @@
 #      full-word stores, latest wins, PAD K9's code set) and with 4 roles without MISTER_LW_KBM_CODES; tb/wfence_tb.sv,
 #      the download player's C_IDX[1] fence over 300 records, seeds 1 and 2; then ten planted faults in lw_words.sv,
 #      lw_sys_window.sv and hps_ocram_rx.sv, each of which must fail its bench
+#   JF tb/joyffb_tb.sv, hps_io's 0x46 (analog triggers) and 0x45 (force feedback, with FFB=1 and at the default 0) on
+#      the link, in four builds: no macro (upstream's text); MISTER_LW with the pad and key tiers; the lean one with
+#      MISTER_DISABLE_SPI_PAD, _KBM and _EVT and MISTER_OCRAM_EVT (0x46 dead, 0x45 alive); MISTER_DE25 with MISTER_LW:
+#      every player, the words of each command, the snapshot, players out of range; then five planted faults in hps_io.sv
 # LW_TB_ARMS selects arms (default: all); LW_TB_QUICK=1 runs S, N, E, F, 0 and O. LW_TB_JOBS (8) runs at a time
 # in arms E, T and B. Needs Icarus Verilog >= 12
 # (11 cannot parse hps_io's default-less CONF_STR). Without a local one, set LW_TB_IMAGE to a container image
@@ -195,7 +199,7 @@
 # Logs go to $LW_TB_OUT (tb/out). The last lines are one result per arm; the exit status is 0 only if all pass.
 cd "$(dirname "$0")/.." || exit 2
 [ -n "$LW_TB_QUICK" ] && : ${LW_TB_ARMS:=S N E F 0 O}
-ARMS=${LW_TB_ARMS:-S N E Z 1 0 M F G W L X T B R12 R20 R21 R33 R53 R62 R100 R150 H V O C D P Q Y K WD U A LE I J}
+ARMS=${LW_TB_ARMS:-S N E Z 1 0 M F G W L X T B R12 R20 R21 R33 R53 R62 R100 R150 H V O C D P Q Y K WD U A LE I J JF}
 O=${LW_TB_OUT:-tb/out}
 # LW_TB_DIAG=1 builds every LW arm with MISTER_LW_DIAG (arm 1 always has it, arm 0 never)
 DG=${LW_TB_DIAG:+-DMISTER_LW_DIAG}
@@ -545,6 +549,46 @@ kbmk() {
   fi
   if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures" >> "$1"
   else echo "FAILED: $n compiles and runs, $f failures" >> "$1"; fi
+}
+
+# jfarm LOG: arm JF, tb/joyffb_tb.sv in four builds, then planted faults, each of which must fail the bench.
+jfarm() {
+  : > "$1"; n=0; f=0; c=0
+  JL="-DMISTER_LW -DMISTER_LW_PAD -DMISTER_LW_KBM"
+  while IFS='|' read -r nm d; do
+    echo "-- joyffb_tb compiles ($nm)" >> "$1"
+    if iverilog -g2012 $d -I sys -s joyffb_tb -o "$O/jf_$nm.vvp" tb/joyffb_tb.sv sys/hps_io.sv > "$O/jf_$nm.err" 2>&1; then
+      echo "pass joyffb_tb: compiles ($nm)" >> "$1"; n=$((n + 1))
+      vvp -n "$O/jf_$nm.vvp" > "$O/jf_$nm.log" 2>&1
+      echo "== seed 1 $nm" >> "$1"; cat "$O/jf_$nm.log" >> "$1"
+      grep -Eq '^(PASSED|FAILED): [0-9]' "$O/jf_$nm.log" || echo "FAIL joyffb_tb $nm: gave no result" >> "$1"
+    else
+      f=$((f + 1)); echo "FAIL joyffb_tb: does not compile ($nm)" >> "$1"; head -20 "$O/jf_$nm.err" | sed 's/^/   /' >> "$1"
+    fi
+  done <<EOB
+stock|
+lw|$JL
+lean|$JL -DMISTER_DISABLE_SPI_PAD -DMISTER_DISABLE_SPI_KBM -DMISTER_OCRAM -DMISTER_OCRAM_EVT -DMISTER_DISABLE_SPI_EVT
+de25|$JL -DMISTER_DE25
+EOB
+  while IFS='|' read -r nm x; do
+    echo "-- planted fault: $nm" >> "$1"
+    sed "$x" sys/hps_io.sv > "$O/jf_f_$nm.sv"
+    if cmp -s sys/hps_io.sv "$O/jf_f_$nm.sv"; then f=$((f + 1)); echo "FAIL $nm: the fault changes nothing" >> "$1"; continue; fi
+    if ! iverilog -g2012 $JL -DMISTER_DE25 -I sys -s joyffb_tb -o "$O/jf_f.vvp" tb/joyffb_tb.sv "$O/jf_f_$nm.sv" > "$O/jf_f.err" 2>&1
+    then f=$((f + 1)); echo "FAIL $nm: does not compile" >> "$1"; continue; fi
+    vvp -n "$O/jf_f.vvp" > "$O/jf_f_$nm.log" 2>&1
+    if grep -q '^FAILED: [0-9]' "$O/jf_f_$nm.log"; then c=$((c + 1)); echo "pass $nm: caught" >> "$1"
+    else f=$((f + 1)); echo "FAIL $nm: not caught" >> "$1"; fi
+  done <<'EOF_F'
+trig_swapped|s/3: {joystick_rt_analog_3, joystick_lt_analog_3} <= io_din;/3: {joystick_lt_analog_3, joystick_rt_analog_3} <= io_din;/
+trig_index_wraps|s/2: case(atrig_idx)/2: case(atrig_idx[2:0])/
+ffb_no_snapshot|s/1: io_dout <= ffb_data\[47:32\];/1: io_dout <= joystick_2_ffb[47:32];/
+ffb_no_magic|s/{8'hFB, joystick_4_ffb/{8'h00, joystick_4_ffb/
+ffb_on_by_default|s/F12KEYMOD=0, FFB=0)/F12KEYMOD=0, FFB=1)/
+EOF_F
+  if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, $c planted faults caught, 0 failures" >> "$1"
+  else echo "FAILED: $n compiles and runs, $c planted faults caught, $f failures" >> "$1"; fi
 }
 
 # rmy LOG: arm Y, the two removals. Each shape compiles once and runs under every seed (blkoff_tb once); the
@@ -1452,6 +1496,15 @@ for g in $ARMS; do
     rmy "$O/rmY.log"
     grep -v "^pass " "$O/rmY.log" | grep -v '^== seed'
     V=$(verdict Y "$O/rmY.log") || rc=1
+    R="$R$V
+"
+    continue
+  fi
+  if [ "$g" = JF ]; then
+    echo "== arm JF: tb/joyffb_tb.sv, the analog triggers (0x46) and force feedback (0x45) on the link; planted faults"
+    jfarm "$O/joyffbJF.log"
+    grep -v "^pass " "$O/joyffbJF.log" | grep -v '^== seed'
+    V=$(verdict JF "$O/joyffbJF.log") || rc=1
     R="$R$V
 "
     continue
