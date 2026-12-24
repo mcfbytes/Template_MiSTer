@@ -105,6 +105,8 @@
 // PCLK: the page DE25_PCLK_PAGE (route A's pll_pix, vsync_adjust=2); SI5332: its Si5332 words (docs/DE25-VIDEO-INTERFACE.md)
 `define DE25_CAP_PCLK           7
 `define DE25_CAP_SI5332         8
+// UART: the page DE25_UART_PAGE is de25_uart's (MISTER_DE25_UART, docs/DE25-UART.md)
+`define DE25_CAP_UART           10
 
 // SHELL_STAT bits: {27'd0, cram_fail, cram_ready, released, ddr_idle, 1'b0}; released is RELEASE as stage 2 sees
 // it, never the gate enable. CRAM_READY: the fabric-side memory serves (calibrated, the fabric released). CRAM_FAIL:
@@ -145,6 +147,9 @@
 `endif
 // bench (MISTER_DE25_LP4B_PROBE): de25_lp4b_probe's page
 `define DE25_LP4B_PAGE          9'h014
+// the core's serial port (MISTER_DE25_UART), LW 0x1_8000: reads below offset 0x800 change its state
+`define DE25_UART_BASE          21'h01_8000
+`define DE25_UART_PAGE          9'h018
 
 // The scan-out block's two ADV7513 words (with SHELL_CAPS bit DE25_CAP_HDMI_CTL; byte offsets in its page).
 // HDMI_CTL, R/W, reset 0x00000060: 7:0 the value written to the ADV7513's register 0xBA (input clock delay) by every

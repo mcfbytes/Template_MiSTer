@@ -40,3 +40,4 @@
 -|MISTER_DE25_DDRAM2_AP|macro|DE25 only: the LPDDR4B closes the row after a one-line read
 -|MISTER_DE25_DDRAM_LL|macro|DE25 only: ddr_ll on the HPS's DDR
 -|MISTER_DE25_LP4B_PROBE|macro|DE25 only: the LPDDR4B probe
+-|MISTER_DE25_UART|macro|DE25 only: the UART_* pins on a soft 16550; the DE10 has the HPS's UART there

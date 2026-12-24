@@ -3,6 +3,7 @@
 # The DE25-Nano top-level arm (tb/de25/top_tb.sv): de25_top with the Template's emu against a bench HPS.
 #   x50   the bridge clock at 50 MHz, the shell's registers and every reset cell starting at X (DE25_TB_XSTART)
 #   x100  the same at 100 MHz (the clocks are 50 MHz by the board manual; Altera's baseline says 100)
+#   u50   x50 with MISTER_DE25_UART: the page, CAPS bit 10, f2h_irq[22] and a byte in loopback (docs/DE25-UART.md)
 #   z50   50 MHz with the reset cells and the stage-2 gate's enable starting at 0 (DE25_TB_RS0), the rest at X:
 #         with x50, no reset rests on a flop's power-up value while its clock is stopped
 #   i50   50 MHz with the declaration initial values, as Quartus builds it
@@ -47,7 +48,7 @@
 # usage: tb/de25/top.sh [F|S|SF]
 # env:   DE25_TB_OUT    logs and build products (default tb/out/de25), relative to the repository or absolute; a
 #                       directory outside the repository is mounted into the container as itself
-#        DE25_TB_RUNS   which top_tb runs (default: x50 x100 z50 i50 v50 v100 o50 o100). It selects top_tb runs
+#        DE25_TB_RUNS   which top_tb runs (default: x50 x100 z50 i50 u50 v50 v100 o50 o100). It selects top_tb runs
 #                       only: the hdmi, same16754, lint and legacy steps still run, and need iverilog and verilator
 #        DE25_TB_MUT    arm F: only the mutants whose name matches this extended regular expression
 #        DE25_TB_SEED   the seed of the bench HPS's random waits (+bfm_seed, default 1)
@@ -202,7 +203,7 @@ PYEOF
 SRC="tb/de25/top_tb.sv tb/de25/hps_subsys_bfm.sv tb/de25/de25_stubs.sv de25/de25_top.sv sys/de25/sys_top_de25.sv
  sys/de25/de25_rst_sync.sv sys/de25/de25_fb_regs.sv
  sys/de25/hps_lw_bridge_a5.sv sys/de25/axi4_answer_all.sv sys/de25/lw_gp.sv sys/lw_cdc.sv sys/lw_sys_window.sv
- sys/lw_pad.sv sys/lw_evt.sv sys/lw_sector.sv sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv
+ sys/de25/de25_uart.sv sys/lw_pad.sv sys/lw_evt.sv sys/lw_sector.sv sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv
  Template.sv rtl/lfsr.v rtl/mycore.v de25/rtl/pll.sv tb/de25/adv7513_model.sv"
 # HDMI_TX_CLK's phase as de25/ip/make-ip.sh makes pll_pix: the stub delays its outclk_1 by it, the v arms expect it
 TXPS=$(sed -n 's/^PIX_TX_PS=\([0-9][0-9]*\)$/\1/p' de25/ip/make-ip.sh)
@@ -307,6 +308,7 @@ arg() {   # the run of a name: half_ps defines
 	case $1 in
 		x50) echo "10000 -DDE25_TB_XSTART";;
 		x100) echo "5000 -DDE25_TB_XSTART";;
+		u50) echo "10000 -DDE25_TB_XSTART -DMISTER_DE25_UART=1";;
 		z50) echo "10000 -DDE25_TB_XSTART -DDE25_TB_RS0";;
 		i50) echo "10000";;
 		v50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO";;
@@ -446,7 +448,7 @@ if [ "$ARM" = F ]; then
 	exit 0
 fi
 
-for rn in ${DE25_TB_RUNS:-x50 x100 z50 i50 v50 v100 o50 o100}; do
+for rn in ${DE25_TB_RUNS:-x50 x100 z50 i50 u50 v50 v100 o50 o100}; do
 	set -- $(arg "$rn")
 	hp=$1; shift
 	XSRC=; case $rn in v*) XSRC=$VSRC;; o*) XSRC="$VSRC $OSRC";; esac
@@ -457,9 +459,10 @@ DE25_TB_INNER=1 sh tb/de25/same16754.sh || fail=1
 
 if command -v verilator >/dev/null; then
 	vsl=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|")
-	for v in plain video ocram up ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fullhres; do
+	for v in plain uart video ocram up ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fullhres; do
 		case $v in
 			plain) vd=; vs=;;
+			uart) vd=-DMISTER_DE25_UART=1; vs=sys/de25/de25_uart.sv;;
 			video) vd=$VIDEO; vs=$vsl;;
 			up) vd="$VIDEO -DMISTER_DE25_UP=1"; vs=$vsl;;
 			ocram) vd="$VIDEO $OCRAM_ALL"; vs="$vsl $OSRC";;

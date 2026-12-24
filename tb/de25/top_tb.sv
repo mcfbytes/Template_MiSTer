@@ -955,12 +955,45 @@ always @(posedge dut.clk_br) if (dut.rst_br === 1'b0) begin
 	if (dut.sys_top.lw_idle_w === 1'b0) gpi24_busy = gpi24_busy + 1;
 end
 
+// the serial page (docs/DE25-UART.md): present or absent, the core's idle pins, and with the macro a byte in loopback
+localparam [28:0] SER = 29'h1_8000;
+task automatic uart_page;
+	reg [31:0] d;
+	begin
+		rd(CAPS, d);
+		expect1("the core's UART_RXD, CTS and DSR idle high", &{dut.sys_top.uart_rxd, dut.sys_top.uart_cts_n, dut.sys_top.uart_dsr_n}, 1'b1);
+`ifdef MISTER_DE25_UART
+		expect1("SHELL_CAPS bit 10 (the serial port)", d[10], 1'b1);
+		rd(SER + 'h800, d); expect32("the serial page's ID", d, 32'h5452_4155);
+		wr(SER + 'h01C, 32'h5A); rd(SER + 'h01C, d); expect32("SCR", d, 32'h5A);
+		wr(SER + 'h00C, 32'h83); wr(SER + 'h000, 32'd1); wr(SER + 'h004, 32'd0); wr(SER + 'h00C, 32'h03);   // D 1, 8N1
+		wr(SER + 'h008, 32'h07); wr(SER + 'h010, 32'h10); wr(SER + 'h004, 32'h01);   // FIFOs on, loopback, receive interrupt
+		rd(SER + 'h018, d);
+		expect1("f2h_irq[22] before the byte", dut.f2h_irq[22], 1'b0);
+		wr(SER + 'h000, 32'hC5);
+		repeat (120) @(posedge CLOCK2_50);
+		expect1("f2h_irq[22] with the byte received", dut.f2h_irq[22], 1'b1);
+		rd(SER + 'h000, d); expect32("the byte in loopback", d, 32'hC5);
+		rd(SER + 'h014, d); expect32("LSR after it", d, 32'h60);
+		expect1("f2h_irq[22] after the read", dut.f2h_irq[22], 1'b0);
+		rd(SER + 'h800 + (29'd1 << 21), d); expect32("2 MiB above the page", d, 32'hDEADBEEF);
+`else
+		expect1("SHELL_CAPS bit 10 (no serial port)", d[10], 1'b0);
+		rd(SER + 'h800, d); expect32("the serial page, not built", d, 32'hDEADBEEF);
+`endif
+	end
+endtask
+
 // the f2h_irq map, the DE10's: bit 0 the HDMI vsync, bit 1 video_sync, bits 8..10 the LW lines
 task irq_map;   // static: a procedural force may not name an automatic variable
 	begin
 		force dut.sys_top.hdmi_tx_vs = 1'b0;
 		force dut.sys_top.video_sync = 1'b0;
 		force dut.sys_top.lw_lines = 3'd0;
+`ifdef MISTER_DE25_UART
+		force dut.sys_top.uart_irq = 1'b1; #1; irq_is("the serial port", 64'h40_0000);
+		force dut.sys_top.uart_irq = 1'b0;
+`endif
 `ifdef MISTER_OCRAM
 		force dut.sys_top.ocram_line = 1'b0;
 		force dut.sys_top.ocram_mline = 1'b0;
@@ -980,6 +1013,9 @@ task irq_map;   // static: a procedural force may not name an automatic variable
 		force dut.sys_top.ocram_mline = 1'b1; #1; irq_is("the OCRAM mark line", 64'h1000);
 		release dut.sys_top.ocram_line;
 		release dut.sys_top.ocram_mline;
+`endif
+`ifdef MISTER_DE25_UART
+		release dut.sys_top.uart_irq;
 `endif
 		release dut.sys_top.hdmi_tx_vs;
 		release dut.sys_top.video_sync;
@@ -1240,6 +1276,8 @@ initial begin
 	// 0: no shell register is left at X by its domain's reset (xcheck.vh checks each domain as its reset ends)
 	wait (xdone === 1'b1);
 	if (xbad) fails = fails + xbad; else $display("  ok every shell register (%0d) left X at its reset", xn);
+
+	uart_page;
 
 	// 5, 7
 	io_view_and_conf_str("");

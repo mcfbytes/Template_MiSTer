@@ -1275,6 +1275,18 @@ wire [31:0] win_rdata;
 wire        win_write, win_wburst;   // lw_gp: the firewall's stores outside the shell page, while released
 wire [31:0] sysw_rdata;              // lw_sys_window's word
 wire        sysw_write, sysw_wburst; // the stores lw_sys_window takes
+// MISTER_DE25_UART: page 0x1_8000 is de25_uart's (docs/DE25-UART.md), in front of every other page's word
+wire        uart_rsel, uart_wsel, uart_irq;
+wire [31:0] uart_rdata;
+`ifdef MISTER_DE25_UART
+localparam [31:0] DE25_CAP_SER = 32'd1 << `DE25_CAP_UART;
+`else
+localparam [31:0] DE25_CAP_SER = 32'd0;
+assign uart_rsel  = 1'b0;
+assign uart_wsel  = 1'b0;
+assign uart_irq   = 1'b0;
+assign uart_rdata = 32'd0;
+`endif
 
 // Stage 2's side of lw_gp's port (DESIGN.md 2.4, "Who decodes what"): page 0x1_2000 (DE25_FB_PAGE) is the scan-out
 // block, under MISTER_DE25_VIDEO; everything else is lw_sys_window's. Without the macro the page is the window's,
@@ -1525,14 +1537,14 @@ hps_lw_bridge_a5 hps_lw_bridge
 	.lw_wburst(lw_wburst)
 );
 
-lw_gp #(.CAPS(DE25_CAPS)) lw_gp
+lw_gp #(.CAPS(DE25_CAPS | DE25_CAP_SER)) lw_gp
 (
 	.clk(clk_br),
 	.rst(rst_br),
 	.lw_hrst(lw_hrst),
 	.lw_raddr(lw_raddr),
 	.bus_rdata(lw_rdata),
-	.win_rdata(win_rdata),
+	.win_rdata(uart_rsel ? uart_rdata : win_rdata),
 	.lw_waddr(lw_waddr),
 	.lw_write(lw_write),
 	.lw_wburst(lw_wburst),
@@ -1711,10 +1723,10 @@ lw_sys_window #(
 	.lw_raddr(lw_raddr),
 	.lw_rdata(sysw_rdata),
 	.lw_waddr(lw_waddr),
-	.lw_write(sysw_write),
+	.lw_write(sysw_write & ~uart_wsel),
 	.lw_wdata(lw_wdata),
 	.lw_be(lw_be),
-	.lw_wburst(sysw_wburst),
+	.lw_wburst(sysw_wburst & ~uart_wsel),
 	.lw_hrst(lw_hrst | rst_lw),          // the HPS's reset, or stage 2's: the window starts from its reset state
 	.lw_freed(lw_freed),
 	.lw_idv(lw_idv),
@@ -2162,10 +2174,11 @@ assign osd_byte = lw_osd_byte;
 // [0] the HDMI vsync, as on the DE10. With MISTER_OCRAM, [11] the OCRAM EVT ring's line (framework ordinal 4) and
 // [12] the download ring's mark line (ordinal 5; 0 without MISTER_OCRAM_FIO), the DE10's bits. f2h_irq[N] is GIC
 // SPI 17+N on this board by the DTS (unverified on a board): 28 and 29 here, where the DE10's are 51 and 52.
+// [22], ordinal 15: de25_uart's line (0 without MISTER_DE25_UART).
 `ifdef MISTER_OCRAM
-assign f2h_irq = {51'd0, ocram_mline, ocram_line, lw_lines, 6'd0, video_sync, hdmi_tx_vs};
+assign f2h_irq = {51'd0, ocram_mline, ocram_line, lw_lines, 6'd0, video_sync, hdmi_tx_vs} | {41'd0, uart_irq, 22'd0};
 `else
-assign f2h_irq = {53'd0, lw_lines, 6'd0, video_sync, hdmi_tx_vs};
+assign f2h_irq = {53'd0, lw_lines, 6'd0, video_sync, hdmi_tx_vs} | {41'd0, uart_irq, 22'd0};
 `endif
 
 ///////////////////////////  VIDEO: the sync fix and video_sync, both builds  ///////////////////////////
@@ -3360,6 +3373,37 @@ assign f2s_awregion = '0;
 wire        VGA_DISABLE;
 wire        SD_CS, SD_CLK, SD_MOSI;
 wire        uart_rts, uart_txd, uart_dsr;
+wire        uart_cts_n, uart_rxd, uart_dsr_n;   // to the core; without the lane idle: no modem, no data
+`ifdef MISTER_DE25_UART
+de25_uart #(.PAGE(`DE25_UART_PAGE)) uart
+(
+	.clk(clk_lw),
+	.rst(rst_lw),
+	.released(released),
+	.ar_hs(h2f_lw_arvalid & h2f_lw_arready),
+	.arlen(h2f_lw_arlen),
+	.araddr(h2f_lw_araddr),
+	.raddr(lw_raddr),
+	.rsel(uart_rsel),
+	.rdata(uart_rdata),
+	.waddr(lw_waddr),
+	.wsel(uart_wsel),
+	.write(win_write),
+	.wdata(lw_wdata),
+	.be(lw_be),
+	.irq(uart_irq),
+	.core_txd(uart_txd),
+	.core_rts(uart_rts),
+	.core_dtr(uart_dsr),
+	.core_rxd(uart_rxd),
+	.core_cts(uart_cts_n),
+	.core_dsr(uart_dsr_n)
+);
+`else
+assign uart_cts_n = 1'b1;
+assign uart_rxd   = 1'b1;
+assign uart_dsr_n = 1'b1;
+`endif
 wire  [6:0] user_out;
 // the on-board SDRAM: the core's ports are the pins; chip 1's select is the complement of chip 0's
 assign SDRAM_nCS2 = ~SDRAM_nCS;
@@ -3503,13 +3547,13 @@ emu emu
 	.SD_CS(SD_CS),
 	.SD_CD(1'b1),
 
-	// no HPS UART to the core on this board: the lines idle
-	.UART_CTS(1'b0),
+	// the serial lane (MISTER_DE25_UART), else idle lines: RTS and DTR of the host not asserted
+	.UART_CTS(uart_cts_n),
 	.UART_RTS(uart_rts),
-	.UART_RXD(1'b1),
+	.UART_RXD(uart_rxd),
 	.UART_TXD(uart_txd),
 	.UART_DTR(uart_dsr),
-	.UART_DSR(1'b0),
+	.UART_DSR(uart_dsr_n),
 
 	// no user port on this board: every line reads released (high)
 	.USER_OUT(user_out),
