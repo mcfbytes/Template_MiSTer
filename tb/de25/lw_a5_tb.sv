@@ -1469,6 +1469,7 @@ always @(posedge clk_sys) begin #0.001;
 				if (acc_ep[jj] == epoch) qfail("an accepted store skipped with no reset after it");
 			if (acc_ep[idx] == epoch && last_seen != 0 && zero_ep != epoch)
 				qfail("a word stored after a reset presented before the reset's 0");
+			if (acc_ep[idx] == epoch) zero_ep = epoch;       // the reset's 0 is past, also one that changed nothing
 			if (acc_ep[idx] == epoch) unp = unp - 1;
 			else begin
 				n_old = n_old + 1; if (n_old > max_old) max_old = n_old;
