@@ -145,8 +145,11 @@ always @(posedge dut.sys_top.clk_ddr_f)
 	end
 `endif
 // pll_audio's reference (clk50, gated): no edge before the release; pll_pix's (V16, ungated on route A) runs, its
-// reset held; each IOPLL's reset falls only after its reference has run (at least 2 edges while held)
+// reset held; each IOPLL's reset falls only after its reference has run (at least 2 edges while held), and pll_pix's,
+// whose reference always runs, only through its synchroniser: a reference period or more after pll_rst fell
 integer e_pixref = 0, e_audref = 0, pixref_held = 0, audref_held = 0, pllref_rel_n = 0, pllref_rel_bad = 0;
+realtime t_pllrst = 0;
+always @(negedge dut.sys_top.pll_rst) t_pllrst = $realtime;
 always @(posedge dut.sys_top.pll_pix.refclk) begin
 	e_pixref = e_pixref + 1;
 	if (dut.sys_top.pll_pix.rst === 1'b1) pixref_held = pixref_held + 1;
@@ -161,6 +164,10 @@ always @(negedge dut.sys_top.pll_pix.rst) begin
 	pllref_rel_n = pllref_rel_n + 1;
 	if (pixref_held < 2) begin
 		$display("FAIL pll_pix left reset after %0d reference edges at %0t ps", pixref_held, $time);
+		pllref_rel_bad = pllref_rel_bad + 1;
+	end
+	#0.001 if ($realtime - t_pllrst < BR_HALF_PS / 500.0) begin   // 1 ps on: both may fall in one time step
+		$display("FAIL pll_pix left reset with pll_rst, not by its reference, at %0t ps", $time);
 		pllref_rel_bad = pllref_rel_bad + 1;
 	end
 end
