@@ -130,7 +130,7 @@ endfunction
 
 wire        pen     = lcr[3];
 wire [18:0] bit_n   = {div, 3'b000} - 19'd1;         // 8 D cycles
-wire [18:0] half_n  = {1'b0, div, 2'b00} - 19'd1;    // 4 D cycles
+wire [18:0] half_n  = {1'b0, bit_n[18:1]};           // 4 D cycles, for D = 0 too
 
 //////////////////////////////// core pins in ////////////////////////////////
 

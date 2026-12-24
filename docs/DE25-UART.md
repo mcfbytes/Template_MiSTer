@@ -126,6 +126,14 @@ order, which Arm requires of Device memory. A board test checks it.
 | write to `load` | removes the port first, whatever the host program did |
 
   Writing `1` reads the fabric. It is the caller's promise that a core is loaded and answers.
+- **The detach does not wait for unsent output.** The last close of a tty waits for its bytes to leave, up to 30 s
+  (`closing_wait`), and holds the lock that the hangup needs. A program that `uartmode 0` killed would so hold up the
+  detach, and the core load with it: 17 s for a full buffer at 2400 baud, the whole 30 s when the core keeps `UART_RTS`
+  off and the program uses `CRTSCTS`. So the detach first throws the unsent bytes away and marks the tty as failed. Both
+  waits then end within one poll, a fifth of a character's time (20 ms at 110 baud). The bytes lost are those that the
+  leaving core had not taken.
+- `closing_wait` stays 30 s at all other times, as on the DE10. With `none`, `echo text > /dev/ttyS1` would lose its end.
+  A switch of mode without a detach can therefore wait in the new program's open, as on the DE10.
 - While detached, `/dev/ttyS1` still opens, and reads and writes fail. **Never run `setserial /dev/ttyS1 autoconfig`**: it
   probes the remembered address even then.
 - `/sys/class/tty/ttyS1/rx_trig_bytes` speaks of a plain 16550A: `1` is 1 byte, `4`, `8` and `14` are 32, 64 and 126 here.
@@ -155,19 +163,43 @@ DE10 (a `UART` or `MIDI` token, or command `0x28`).
 |---|---|---|---|
 | U0 NONE | a core is adopted without HAS_LANE | shows no UART entry, whatever `CONF_STR` says; sends `0x3B` with mode 0; ignores a saved mode; runs `uartmode 0` only | U5 |
 | U1 PROBE | the shell is released and identified, `CONF_STR` is read, HAS_LANE | writes `1` to `serial` | U2 on success, U6 on an error |
-| U2 IDLE | the port exists, mode 0 | sends `0x3B` with mode 0; runs `uartmode 0`; if HAS_UI, reads the saved mode and rates | U3 if the mode is not 0; U5 |
-| U3 SWITCH | the saved mode, or the user, asks for mode m and rate r | runs `uartmode 0` and waits for its end; writes `/tmp/UART_SPEED`, `/tmp/CORENAME`, `/tmp/RBFNAME`; writes `rx_trig_bytes`: `1` for mode 3, else `8`; sends `0x3B` with m and r, modes 4 and 5 as 1; runs `uartmode m` | U4; U2 if m is 0 |
+| U2 IDLE | the port exists, mode 0 | sends `0x3B` with mode 0; runs `uartmode 0`; if HAS_UI, reads the saved mode and rates and sets MidiLink's flag files (below), also for mode 0 | U3 if the mode is not 0; U5 |
+| U3 SWITCH | the saved mode, or the user, asks for mode m and rate r | runs `uartmode 0` and waits for its end; removes MidiLink's flag files and creates the one for the MidiLink mode (below); writes `/tmp/UART_SPEED`, `/tmp/CORENAME`, `/tmp/RBFNAME`; writes `rx_trig_bytes`: `1` for mode 3, else `8`; sends `0x3B` with m and r, modes 4 and 5 as 1; runs `uartmode m` | U4; U2 if m is 0 |
 | U4 RUN | `uartmode m` has returned | nothing; "Reset UART connection" and a core reset repeat U3, as today | U3; U5 |
-| U5 LEAVE | a core load, the menu or a reboot is next | runs `uartmode 0` and waits for its end; writes `0` to `serial`; goes on with the load | U0 or U1 after it |
+| U5 LEAVE | a core load, the menu or a reboot is next | runs `uartmode 0` and waits for its end; writes `0` to `serial`; goes on with the load | U0 or U1 after a good load; U1 if the old core still runs (rule 3); U6 after any other failure |
 | U6 FAILED | `serial` refused | logs the error; then as U0; asks again only after the next load | U5 |
 
 1. **`uartmode 0` before the detach.** It finds the programs by who holds `/dev/ttyS1`, and MidiLink spins on a hung-up
    port. The module would detach anyway; this order keeps the programs from being left behind.
 2. Write `rx_trig_bytes` at every switch: it empties the FIFOs, and the driver leaves it at 1 after any rate below 2400.
-3. A load that ends with "no such file" leaves the old core running but the port detached. Go to U1.
+3. **A refused load leaves the old core running, but the port is detached.** Before U5 Main reads `generation`; `completed`
+   must equal it, or somebody else's load is in flight. If writing `load` fails, Main waits until the two are equal again:
+   - `generation` has not moved (`EBUSY` because another process has a fabric window mapped; a bad name): the old core runs.
+   - The error is `ENOENT` and it moved by one: no such file, the old core runs.
+   - The error is `EBUSY` and it moved: somebody else's load went through or failed. Start as after any load of a new core.
+   - Any other error: the fabric is not usable. U6.
+
+   Where the old core runs, Main goes to U1 once the shell answers again, and U2 takes the mode, the MidiLink mode and the
+   rates that were in force before U5 instead of the saved ones.
 4. If Main starts and `serial` reads `attached`, a previous Main left it. Writing `1` succeeds; go on at U2.
 5. A core reset through GPO needs nothing for the port.
 6. Main computes no divisors. Rates and labels come from `CONF_STR` as on the DE10.
+
+**The saved mode**, `uartmode.<core>`, is one 32-bit word: the UART mode m in bits 7:0, the MidiLink mode k in bits 15:8. The
+DE10's corrections come first: m = 4 with k outside 4 to 6 takes k = 4; m = 3 with k above 3 takes k = 0; any other m takes
+k = 0. `uartspeed.<core>` is three 32-bit rates: for modes 1 and 2, for mode 3, and for modes 4 to 6. The third at 0
+means the core's first UART rate, and a rate the core does not list means the first of its list.
+
+**When the user picks a new m** the DE10 derives k from the one in force: m = 4 takes 6 if k was 2, else 4; m = 3 takes 2 if k
+was 6, 0 if k was 4 or 5, else keeps k. Any other m keeps k.
+
+**MidiLink's flag files.** MidiLink reads them when it starts, so they are set after `uartmode 0` and before `uartmode m`.
+Main removes `/tmp/ML_FSYNTH`, `ML_MUNT`, `ML_USBMIDI`, `ML_UDP`, `ML_TCP`, `ML_UDP_ALT`, `ML_TCP_ALT`, `ML_SERMIDI` and
+`ML_USBSER`, all in `/tmp`, then creates one empty file. k = 6 without `/dev/ttyUSB0` counts as 4.
+
+| k | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| File | `ML_FSYNTH` | `ML_MUNT` | `ML_USBMIDI` | `ML_UDP` | `ML_TCP` | `ML_UDP_ALT` | `ML_USBSER` |
 
 ## What can go wrong
 
@@ -178,3 +210,4 @@ DE10 (a `UART` or `MIDI` token, or command `0x28`).
 | The interrupt number is wrong | nothing moves, or in lumps; the line's count in `/proc/interrupts` stays at 0 |
 | Linux is late and the core ignores RTS | bytes lost, OE, counted in LEVELS; as on the DE10 |
 | A tool reads the page | a byte or a status bit is gone |
+| A program dies with output unsent and the core takes nothing | the detach drops the output; the load does not wait |

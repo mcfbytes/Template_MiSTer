@@ -53,10 +53,10 @@ index d24c0d6..f9546e0 100644
  		compatible = "gpio-keys";
  
 diff --git a/package/de25-fpga-load/src/de25-fpga-load.c b/package/de25-fpga-load/src/de25-fpga-load.c
-index 5a858c5..4089106 100644
+index 5a858c5..d92b384 100644
 --- a/package/de25-fpga-load/src/de25-fpga-load.c
 +++ b/package/de25-fpga-load/src/de25-fpga-load.c
-@@ -2,16 +2,23 @@
+@@ -2,20 +2,30 @@
  /* de25-fpga-load - load a full FPGA image by firmware name through fpga-mgr. */
  #include <linux/array_size.h>
  #include <linux/atomic.h>
@@ -76,11 +76,18 @@ index 5a858c5..4089106 100644
  #include <linux/sched/mm.h>
  #include <linux/sched/signal.h>
  #include <linux/sched/task.h>
++#include <linux/serial.h>
 +#include <linux/sizes.h>
  #include <linux/slab.h>
  #include <linux/string.h>
  #include <linux/time64.h>
-@@ -104,6 +111,125 @@ static u64 de25_fpga_load_nonce;
+ #include <linux/timekeeping.h>
++#include <linux/tty.h>
++#include <linux/tty_port.h>
+ 
+ /* stratix10-soc waits this long for the SDM to report completion; 0 fails at once. */
+ #define DE25_FPGA_COMPLETE_TIMEOUT_US	(30 * USEC_PER_SEC)
+@@ -104,6 +114,162 @@ static u64 de25_fpga_load_nonce;
  static atomic64_t de25_fpga_load_count = ATOMIC64_INIT(0);
  static atomic64_t de25_fpga_load_done = ATOMIC64_INIT(0);
  
@@ -100,11 +107,48 @@ index 5a858c5..4089106 100644
 +static bool de25_serial_attached;
 +static bool de25_fabric_bad;		/* the last load failed: its bridges are off */
 +
++/* ttyS1's tty_port: the tty device sits some levels below the 8250 child, with the port as its data. */
++static int de25_serial_find_port(struct device *dev, void *port)
++{
++	if (dev->class && !strcmp(dev->class->name, "tty")) {
++		*(struct tty_port **)port = dev_get_drvdata(dev);
++		return 1;
++	}
++	return device_for_each_child(dev, port, de25_serial_find_port);
++}
++
++/* The last close waits up to 30 s for its output to leave, and holds the lock that the hangup needs. */
++/* The flush ends its wait for the buffer, the error flag the one for the chip; later closes wait for nothing. */
++static void de25_serial_stop_drain(struct tty_port *port)
++{
++	struct tty_struct *tty;
++
++	port->closing_wait = ASYNC_CLOSING_WAIT_NONE;
++	tty = tty_port_tty_get(port);
++	if (!tty)
++		return;
++	set_bit(TTY_IO_ERROR, &tty->flags);
++	tty_driver_flush_buffer(tty);
++	tty_kref_put(tty);
++}
++
 +static void de25_serial_detach(void)
 +{
++	struct tty_port *port = NULL;
++	unsigned int closing_wait = 0;
++
 +	lockdep_assert_held(&de25_serial_lock);
-+	if (de25_serial_attached)
-+		of_platform_depopulate(de25_serial_dev);
++	if (!de25_serial_attached)
++		return;
++	device_for_each_child(de25_serial_dev, &port, de25_serial_find_port);
++	if (port) {
++		closing_wait = port->closing_wait;
++		de25_serial_stop_drain(port);
++	}
++	of_platform_depopulate(de25_serial_dev);
++	/* The tty_port belongs to the 8250 driver's table and outlives the device. */
++	if (port)
++		port->closing_wait = closing_wait;
 +	de25_serial_attached = false;
 +}
 +
@@ -206,7 +250,7 @@ index 5a858c5..4089106 100644
  static ssize_t load_store(struct device *dev, struct device_attribute *attr,
  			  const char *buf, size_t count)
  {
-@@ -165,10 +291,16 @@ static ssize_t load_store(struct device *dev, struct device_attribute *attr,
+@@ -165,10 +331,16 @@ static ssize_t load_store(struct device *dev, struct device_attribute *attr,
  		ret = -EBUSY;
  		goto out_info;
  	}
@@ -223,7 +267,7 @@ index 5a858c5..4089106 100644
  	fpga_mgr_unlock(mgr);
  	if (ret)
  		dev_err(dev, "%s: load failed (%d)\n", name, ret);
-@@ -204,6 +336,7 @@ static struct attribute *de25_fpga_load_attrs[] = {
+@@ -204,6 +376,7 @@ static struct attribute *de25_fpga_load_attrs[] = {
  	&dev_attr_load.attr,
  	&dev_attr_generation.attr,
  	&dev_attr_completed.attr,
@@ -231,7 +275,7 @@ index 5a858c5..4089106 100644
  	NULL
  };
  ATTRIBUTE_GROUPS(de25_fpga_load);
-@@ -222,8 +355,14 @@ static struct miscdevice de25_fpga_load_misc = {
+@@ -222,8 +395,14 @@ static struct miscdevice de25_fpga_load_misc = {
  
  static int __init de25_fpga_load_init(void)
  {

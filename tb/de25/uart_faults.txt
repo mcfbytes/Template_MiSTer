@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # tb/de25/uart.sh arm F: name|test number of uart_tb.sv|sed script on sys/de25/de25_uart.sv. Each must turn that test red.
 bit-one-clock-long|3|s/^\(wire \[18:0\] bit_n .*\) - 19'd1;/\1;/
+half-bit-of-d0-whole|3|s/^wire \[18:0\] half_n .*/wire [18:0] half_n  = {1'b0, div, 2'b00} - 19'd1;/
 half-stop-whole|3|s/^wire \[18:0\] half_n .*/wire [18:0] half_n  = bit_n;/
 parity-inverted|4|s/(^d ^ ~l\[4\])/(^d ^ l[4])/
 stick-inverted|4|s/l\[5\] ? ~l\[4\]/l[5] ? l[4]/

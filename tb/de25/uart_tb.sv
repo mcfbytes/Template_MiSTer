@@ -278,8 +278,11 @@ task t_exact;
 		for (l = 0; l < 64; l = l + 1) exact_go(2, l[7:0], 'hA6, 'h5B, 2);
 		exact_go(1, 'h03, 'h0F, 'hF0, 2);  exact_go(3, 'h1B, 'h81, 'h7E, 2);
 		exact_go(54, 'h03, 'h55, 'hAA, 2); exact_go(200, 'h03, 'h90, 'h7F, 2);
-		exact_go(56818, 'h00, 'h15, 'h00, 1);              // 110 baud: 3.6 million clocks
+		exact_go(56818, 'h00, 'h15, 'h00, 1);              // 110 baud: 3.2 million clocks
 		wr(MCR, 0);
+		// D = 0 is 65536 on the receiver too: a half bit as long as a whole one meets bit 0, a 1, and drops the start
+		set_line(0, 'h00); bitns = 160.0 * 65536; skew = 0.98; wr(IIR, 'h07);
+		c_send('h15, 0); cycles(20); rdq("D 0: one byte received", LEVELS, 1); rdq("D 0: the byte", RBR, 'h15); skew = 1.0;
 	end
 endtask
 

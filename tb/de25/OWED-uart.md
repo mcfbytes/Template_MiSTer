@@ -332,8 +332,8 @@ After it, by hand, in files that change a lot now:
 
 | Command | Expected |
 |---|---|
-| `sh tb/de25/uart.sh T` | 6 lines `ok ... 17 tests` (plain and with the synchronisers' delay model, 3 seeds each), then `PASS`. "exact" has a frame at 110 baud, 3.2 million clocks |
-| `sh tb/de25/uart.sh F` | `ok`, red, for each of the 32 faults |
+| `sh tb/de25/uart.sh T` | 6 lines `ok ... 17 tests` (plain and with the synchronisers' delay model, 3 seeds each), then `PASS`. "exact" has a frame at 110 baud, 3.2 million clocks, and one received at D = 0, 3.6 million. The whole run is estimated at 190 ms of the bench's limit of 400 |
+| `sh tb/de25/uart.sh F` | `ok`, red, for each of the 33 faults |
 | `sh tb/de25/static.sh` | `PASS`. Run here with the patch in: 10,712 checks, 0 failures |
 | `sh tb/de25/top.sh` | the new run `u50` and lint `uart` pass; the others as before, with "no serial port" lines |
 | `sh tb/de25/top.sh F`, `sh tb/de25/parity.sh`, `sh tb/de25/de10_same.sh`, `sh tb/static.sh` | as before |
@@ -344,6 +344,13 @@ LW read path, which has one more multiplexer; `pin_sync` among the cells `de25_l
 
 **Linux**: apply the second patch, build the kernel module and the device tree, `make check` of the repository. Then on the
 board attach and detach 1,000 times with a reader and a writer open, and load a core while `pppd` holds the port.
+
+**The detach with output unsent** (the module's `de25_serial_stop_drain`, traced in 7.4, not compiled). A core that keeps
+`UART_RTS` off; `stty -F /dev/ttyS1 2400 crtscts`; a program writes 4 KiB and is killed with KILL; at once write `0` to
+`serial`, and in a second run a core's name to `load`. Expected: the `0` returns within 0.5 s, and the load takes as long as
+without the program. Again without `crtscts` at 1200 baud, and with the program alive. Then attach and read
+`/sys/class/tty/ttyS1/closing_wait`: 3000 as before.
+The test must fail (up to 30 s) with the call of `de25_serial_stop_drain` taken out.
 
 **Board, in this order:**
 
@@ -370,12 +377,15 @@ board attach and detach 1,000 times with a reader and a writer open, and load a 
 | 16-bit count of lost bytes | 8 bits, stops at 255 | smaller |
 | `tb/static.sh` needs a rule for line 22 | it does not | that script reads the DE10's top. `top_tb` checks this board's lines, and the patch adds this one |
 | `SHELL_CAPS` bit 9 | bit 10 | proposed twice |
+| the detach is a plain removal of the device | it drops unsent output first | the last close waits up to 30 s with the lock the hangup needs, and the load would wait with it |
 | `rx_trig_bytes` 1 and 64 | `1` and `8` | the names of a plain 16550A for the same two codes |
 
 ## 4. Traces by hand
 
 - **Bit length.** `tx_tmr` is loaded with 8D - 1 and the next bit is taken at 0: 8D clocks. The next character is loaded in
   the last clock of the stop bit, so frames follow each other without a gap.
+- **D = 0.** `bit_n` wraps to 524287, 8 x 65536 clocks; `half_n` is its upper 18 bits, 262143, 4 x 65536. For every other D
+  that is (8D - 1) / 2 rounded down, 4D - 1.
 - **Sampling.** The start edge is seen in clock t, checked at t + 4D, bit k sampled at t + 4D + 8D(k + 1): its middle.
 - **RBR.** `rd_q` in clock t takes the word and the FIFO steps. `rx_q` has the next byte at t + 2 and LSR shows it at t + 3,
   the earliest clock of the next read.
@@ -383,6 +393,11 @@ board attach and detach 1,000 times with a reader and a writer open, and load a 
 - **A byte stored.** `tx_cnt` counts it at t + 1, LSR and IIR show it at t + 2; a read after the store's answer is at t + 3.
 - **THRE test of the driver.** IER 0 to 2 with an empty FIFO sets the cause; IIR reports and clears it; IER 0, then 2, sets
   it again. Both reads say "pending", so the driver does not start its timer.
+- **A detach during a close** (7.4). The closer holds `tty_lock` in `tty_wait_until_sent`: first for the buffer, which
+  `tty_driver_flush_buffer` empties, waking it; then in `uart_wait_until_sent` for the chip, which returns when the tty
+  has `TTY_IO_ERROR`. With `CRTSCTS` that second wait has the full 30 s too, so the flush alone is not enough. Only the last
+  close waits, so no other writer can refill the buffer. A close that starts later finds `closing_wait` at "none". The
+  hangup then gets the lock. The next open clears `TTY_IO_ERROR`, and the detach puts `closing_wait` back.
 - **Overfill.** The driver writes 128 bytes only when LSR.THRE is 1, which is "FIFO empty". So no byte can be dropped.
 
-A text check of this branch counted `begin`/`end`, `case` and brackets, and showed that each of the 32 faults changes one line.
+A text check of this branch counted `begin`/`end`, `case` and brackets, and showed that each of the 33 faults changes one line.
