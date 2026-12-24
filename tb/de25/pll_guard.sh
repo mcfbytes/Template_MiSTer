@@ -4,6 +4,7 @@
 #   0 locks by itself  1 locks late  2 the first recalibration helps, de25_pll_seq busy first  3 the third helps
 #   4 never locks  5 the port answers late  6 the port never answers, the rst pin helps  7 lock lost after the master
 #   ran  8 recalibrated before the release  9 never, long  10 no port and no lock  11 lock lost before the master ran
+#   13 the lock leaves when the request bit is cleared (BOARD, 2026-12-24)  14 it comes only then
 #   w  without RECAL (cores without the fabric memory): never locks, nothing touched
 #   F  each mutant below must fail the case it names
 # usage: tb/de25/pll_guard.sh [T] [F]   (default T)   env: DE25_TB_IMAGE, DE25_TB_OUT, as tb/de25/lp4b.sh
@@ -31,7 +32,7 @@ for arm in ${*:-T}; do
 	T)
 		bld t sys/de25/de25_pll_guard.sv && bld w sys/de25/de25_pll_guard.sv -DNO_RECAL ||
 			{ echo "FAIL pll_guard: compile"; cat "$O"/t.err "$O"/w.err; exit 1; }
-		for c in 0 1 2 3 4 5 6 7 8 9 10 11; do
+		for c in 0 1 2 3 4 5 6 7 8 9 10 11 13 14; do
 			vvp -n "$O/t.vvp" +c=$c > "$O/t.$c.log" 2>&1 < /dev/null || true
 			if green "$O/t.$c.log"; then echo "ok   $(grep '^PASS' "$O/t.$c.log")"
 			else echo "FAIL case $c"; grep FAIL "$O/t.$c.log" | head -5; bad=$((bad + 1)); fi
@@ -49,6 +50,7 @@ for arm in ${*:-T}; do
 			if green "$O/m_$name.log"; then echo "FAIL F $name: case $c stays green"; bad=$((bad + 1))
 			else echo "ok   F $name: case $c red ($(grep -m1 FAIL "$O/m_$name.log"))"; fi
 		done <<'LIST'
+no_settle|13|s/else if (cnt\[LOCK_LG\]) begin/else if (1'b1) begin/
 no_own|2|s/else if (!own_s) begin/else begin/
 ran_ignored|7|s/cnt\[LOCK_LG\] && !ran_s/cnt[LOCK_LG]/; s/if (ran_s || lock_s)/if (lock_s)/
 no_recal_mask|4|s/st <= G_DEAD; hold_lwx <= 1'b0; dead <= 1'b1;/st <= G_DEAD; hold_lwx <= 1'b0; dead <= 1'b1; recal <= 1'b0;/

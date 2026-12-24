@@ -57,6 +57,8 @@ initial begin
 		0, 7, 11: ;                                    // locks by itself (7 and 11: then loses it)
 		1: m.self_ns = 60000.0;                        // late, before the first try
 		2, 8: m.self_ns = -1.0;                        // the first recalibration helps
+		13: begin m.self_ns = -1.0; m.dip_ns = 20000.0; end    // and its lock leaves when the request is cleared
+		14: begin m.self_ns = -1.0; m.late = 1; end    // and its lock comes only then
 		3: begin m.self_ns = -1.0; m.good_try = 3; end
 		4, 9, 12: begin m.self_ns = -1.0; m.good_try = 0; end
 		5: begin m.self_ns = -1.0; m.port_ns = 200000.0; end   // the port answers late
@@ -70,6 +72,7 @@ initial begin
 		0: begin #400000 fin(1, 0, 0, 0); want("accesses", acc, 0); want("t_lock", tl, 0); want("ran", ran, 1); end
 		1: begin #400000 fin(1, 0, 0, 0); want("accesses", acc, 0); want("ran", ran, 1); end
 		2: begin #400000 fin(1, 1, 0, 0); want("requests", m.n_req, 1); want("ran", ran, 1); end
+		13, 14: begin #1000000 fin(1, 1, 0, 0); want("requests", m.n_req, 1); want("ran", ran, 1); end
 		3: begin #3000000 fin(1, 3, 0, 0); want("requests", m.n_req, 3); end
 		4: begin #3000000 fin(0, 3, 1, 0); want("requests", m.n_req, 3); want("ran", ran, 0); want("t_lock", tl, 31);
 			m.cal = 1; m.lk = 1; #100000 want("a lock after dead reaches nobody", ran, 0); end

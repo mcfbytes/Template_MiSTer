@@ -15,6 +15,8 @@ integer pin_try = 0;        // the pulse of rst that brings the lock; 0: none do
 real    port_ns = 0.0;      // time from which the port answers (all ones, writes ignored, before); below 0: never
 real    lock_ns = 2000.0;   // request to lock
 reg     drop = 1'b0;        // the lock is lost while 1
+real    dip_ns = 0.0;       // the lock leaves for this long when the request bit is cleared, as on the board
+reg     late = 1'b0;        // 1: a recalibration's lock comes only after the request bit is cleared
 
 reg         lk = 1'b0, cal = 1'b0;     // cal: calibrated, so it locks whenever it is out of reset
 integer     n_req = 0, n_pin = 0, writes = 0, reads = 0, bad = 0, gen = 0;
@@ -73,7 +75,10 @@ always @(posedge clk) begin
 					$display("FAIL model: a request out of the guide's order"); bad = bad + 1;
 				end
 				n_req = n_req + 1; rst_done = 0;
-				if (good_try != 0 && n_req >= good_try) begin cal = 1'b1; start(lock_ns); end
+				if (good_try != 0 && n_req >= good_try) begin cal = 1'b1; if (!late) start(lock_ns); end
+			end
+			if (a == 7'h22 && !w[11] && old[11] && cal && (late || dip_ns > 0.0)) begin
+				lk = 1'b0; gen = gen + 1; start(late ? lock_ns : dip_ns);
 			end
 		end
 	end

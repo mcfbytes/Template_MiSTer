@@ -24,7 +24,7 @@ module de25_pll_guard #(
 	parameter integer RECAL   = 1,       // 0: watch and report only (a pll_ddr without the reconfiguration port)
 	parameter integer LOCK_LG = 19,      // 10.5 ms at 50 MHz (the data sheet's lock time is at most 1 ms)
 	parameter integer CAL_LG  = 22,      // 84 ms: the port's first answer, and the lock after a request
-	parameter integer LOOK    = 5000     // cycles after the request before the lock is looked at (as de25_pll_seq)
+	parameter integer LOOK    = 5000     // cycles from the request to the first look at the lock (as de25_pll_seq), and of steady lock at the end
 )
 (
 	input  wire        clk,
@@ -53,9 +53,10 @@ lw_sync lock_sync(.clk(clk), .d(locked), .q(lock_s));
 lw_sync ran_sync(.clk(clk), .d(ran), .q(ran_s));
 lw_sync own_sync(.clk(clk), .d(own), .q(own_s));
 
-localparam [2:0] G_WAIT = 0, G_OK = 1, G_ARB = 2, G_STEP = 3, G_BUS = 4, G_PULSE = 5, G_LOCK = 6, G_DEAD = 7;
+localparam [3:0] G_WAIT = 0, G_OK = 1, G_ARB = 2, G_STEP = 3, G_BUS = 4, G_PULSE = 5, G_LOCK = 6, G_DEAD = 7, G_SETTLE = 8;
 localparam [3:0] LAST_READ = 4'd6;
-reg   [2:0] st;
+reg   [3:0] st;
+reg  [15:0] good;                        // cycles of lock without a gap, in G_SETTLE
 reg   [3:0] step;
 reg         pin;                         // this try went to the rst pin: no port to clean up after
 reg  [CAL_LG:0] cnt;
@@ -92,7 +93,7 @@ reg   [4:0] cyc;
 wire  [1:0] rb = cyc[1:0] - 2'd2;
 always @(posedge clk) begin
 	if (rst) begin
-		st <= G_WAIT; step <= 4'd0; pin <= 1'b0; cnt <= {(CAL_LG+1){1'b0}}; age <= 21'd0;
+		st <= G_WAIT; step <= 4'd0; pin <= 1'b0; good <= 16'd0; cnt <= {(CAL_LG+1){1'b0}}; age <= 21'd0;
 		cap <= 32'd0; r48 <= 32'd0; r88 <= 32'd0; again <= 1'b0; diff <= 1'b0; cyc <= 5'd0;
 		hold_lwx <= 1'b0; recal <= 1'b0; dead <= 1'b0; pll_rst <= 1'b0; lost <= 1'b0; tries <= 2'd0; t_lock <= 5'd31;
 		core_avl_address <= 9'd0; core_avl_read <= 1'b0; core_avl_write <= 1'b0; core_avl_writedata <= 8'd0;
@@ -147,10 +148,8 @@ always @(posedge clk) begin
 						step <= step + 1'd1;
 						if (step == 4'd7) begin st <= G_PULSE; cnt <= {(CAL_LG+1){1'b0}}; end
 						if (step == 4'd13) begin
-							cnt <= {(CAL_LG+1){1'b0}};
-							if (lock_s) begin st <= G_WAIT; hold_lwx <= 1'b0; recal <= 1'b0; end
-							else if (tries == 2'd3) begin st <= G_DEAD; hold_lwx <= 1'b0; dead <= 1'b1; end
-							else st <= G_ARB;
+							cnt <= {(CAL_LG+1){1'b0}}; good <= 16'd0;
+							st <= G_SETTLE;
 						end
 					end
 					// a word counts when two reads agree and it is not all ones (the port is not ready yet)
@@ -173,6 +172,19 @@ always @(posedge clk) begin
 				else if (lock_s) begin st <= G_WAIT; hold_lwx <= 1'b0; recal <= 1'b0; end
 				else if (tries == 2'd3) begin st <= G_DEAD; hold_lwx <= 1'b0; dead <= 1'b1; end
 				else st <= G_ARB;
+			end
+			// the lock may not be there right after the request bits are cleared (BOARD, 2026-12-24): it has to
+			// stay for LOOK cycles, within the time a start has
+			G_SETTLE: begin
+				good <= lock_s ? good + 1'd1 : 16'd0;
+				if (lock_s && good >= LOOK) begin
+					st <= G_WAIT; hold_lwx <= 1'b0; recal <= 1'b0; cnt <= {(CAL_LG+1){1'b0}};
+				end
+				else if (cnt[LOCK_LG]) begin
+					cnt <= {(CAL_LG+1){1'b0}};
+					if (tries == 2'd3) begin st <= G_DEAD; hold_lwx <= 1'b0; dead <= 1'b1; end
+					else st <= G_ARB;
+				end
 			end
 			default: ;                    // G_DEAD
 		endcase
