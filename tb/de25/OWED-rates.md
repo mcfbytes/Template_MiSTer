@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Owed: several clock rates in one core
 
-What it is: [docs/DE25-RATES.md](../../docs/DE25-RATES.md). **No Verilog here has been compiled, simulated, synthesised or run.**
+What it is: [docs/DE25-RATES.md](../../docs/DE25-RATES.md). The three modules pass their bench in Icarus Verilog 12
+(2026-12-24: `rates.sh T N O V W D E`, the same but T with `-DLW_TB_CDC`, and F's 28 faults). **The patches have not been simulated, and nothing has been
+synthesised or run on a board.**
 
 ## 1. The patches
 
@@ -20,7 +22,7 @@ Without that branch only the two-rate form works, with the hunks of `make-ip.sh`
 - `emu_ports.vh` changes under `MISTER_DE25` alone, so `de10_same.sh` must stay green.
 - `sys_top_de25.sv` and `win_rdata`: a second lane with a page chains in the same place.
 
-## 2. Checked without a simulator
+## 2. Checked before the first simulation
 
 - `tb/de25/rates.sh T`: the three tables are what `pll-rates.py` gives; twelve wrong files are refused, each for its own reason.
 - Patch A applied to a copy of that tree, with the new files: `static.sh` passes; `lint-a5.sh --allow-missing` passes as is and
@@ -28,20 +30,17 @@ Without that branch only the two-rate form works, with the hunks of `make-ip.sh`
 - `make-ip.sh` against a stand-in for `ip-deploy`: the parameters of both IP, one row and four, no timed row, the file removed again.
 - `de25_rates.sdc` in a Tcl interpreter with stand-ins for Quartus's commands: exclusive sets with `home core`; with a parking clock the
   spare PLL's outputs asynchronous to every other clock.
-- The three modules and the port model were copied cycle by cycle into Python (not kept) and traced through cases 0 to 14, 16 and 20 (the
-  clocks themselves left out): all as the bench expects. 17 of the 20 planted faults were tried there and seen; `settle_blind`, `no_drop` and
-  `fail_kept` were only read through. That tests the logic, not the Verilog, and not the bench.
-- **Changed after that trace, and traced by hand only:** the POST state and `LOCK_DROP` 2, the late lock, the sequencer's writes without a read
-  after the PLL's reset, a read timeout as a failed try, cases 17, 18, 20 and W2, arms O and E, and seven more faults (27 in all).
-  Each fault line does change its file. The patch was applied to a copy of that tree and changed there: the core's claim has its own register,
-  without a reset, and its own synchroniser to the guard. `static.sh` and `lint-a5.sh` have not been run again on it.
+- The patch was applied to a copy of that tree and changed there: the core's claim has its own register, without a reset, and its own
+  synchroniser to the guard. `static.sh` and `lint-a5.sh` have not been run again on it.
+
+What the first simulation found, all of it mended: with `LOCK_DROP` 1 a detour that ended at home (a failed row) raised `locked` while the
+memories already ran (case 20; fault `detour_bare`). The rest was the bench: case 8 changed the counter word before the model took its clocks
+from it; case 20 had no rule for that detour with `LOCK_DROP` 2; and a row of zeros gave the model a period that is no number, so F hung.
 
 ## 3. Simulations owed
 
 | Run | Expect |
 |---|---|
-| `tb/de25/rates.sh N O V W D E` | PASS; first in Icarus, then once with `-DLW_TB_CDC` added for late synchronisers |
-| `tb/de25/rates.sh F` | all 27 faults red |
 | After patch A: `static.sh`, `lint-a5.sh`, `top.sh` lint and a run with `MISTER_DE25_RATES`, with a small `emu` that drives `RATE_*` | the page reads, CAPS bit 10, a store to the page reaches no other block, CTL only in a bench build; LW reset during a row's write: the guard still sees the claim |
 | `parity.sh`, `de10_same.sh`, `pll_guard.sh T F`, `pclk.sh`, `offstate.sh` | as before |
 | `pll_seq_tb` and `pll_guard_tb` joined with `de25_rate_shell` in place of the stand-ins | never two at once; a kept `0x20` frame is applied |

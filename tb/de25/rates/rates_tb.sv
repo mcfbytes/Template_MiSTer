@@ -31,7 +31,10 @@ localparam [3:0] HOME = 4'hF, NONE = 4'hE;
 reg clk = 1'b0;
 always #10 clk = ~clk;
 integer c = 0, bad = 0, i, j, mi, mj, seed = 1;
-task err(input string s); begin bad = bad + 1; $display("FAIL %0s at %0t", s, $time); end endtask
+task err(input string s); begin
+	bad = bad + 1; $display("FAIL %0s at %0t", s, $time);
+	if (bad == 200) begin $display("FAILED rates_tb c=%0d: stopped at 200 errors", c); $finish; end
+end endtask
 task want_i(input string s, input integer got, input integer exp);
 	if (got !== exp) err($sformatf("%0s: %0d, expected %0d", s, got, exp));
 endtask
@@ -154,15 +157,24 @@ generate for (g = 0; g < NO; g = g + 1) begin : g_mon
 	always @(posedge o[g]) begin tr[g] = $realtime; ne[g] = ne[g] + 1; end
 end endgenerate
 
-// ---- the end of a change: which of `locked` and `hold` came first, and by how much
-realtime t_lk = 0, t_hf = 0;
-integer  n_lk = 0;
+// ---- the end of a change: which of `locked` and `hold` came first, and by how much. After a detour that ends at home
+// the memories run already with LOCK_DROP 2: there the time counts from the end of the row's write
+realtime t_lk = 0, t_hf = 0, t_pe = 0;
+integer  n_lk = 0, n_up = 0;
+reg [2:0] st_q = 3'd0;
+always @(dut.st) begin if (st_q == 3'd2) t_pe = $realtime; st_q = dut.st; end
+always @(posedge locked) if ($realtime > 1) begin
+	// at the power-up nothing has run that could be cut, and the model has no reset in which to report `parked`
+	if (LD == 1 && (!hold || (!parked && n_up > 0))) err($sformatf("locked rose with hold %b parked %b, LOCK_DROP 1", hold, parked));
+	n_up = n_up + 1;
+	if (LD == 2 && hold) err("locked rose with hold 1, LOCK_DROP 2");
+end
 always @(posedge locked) begin t_lk = $realtime; n_lk = n_lk + 1; end
 always @(negedge hold) t_hf = $realtime;
 task order_ok;
 	real d;
 begin
-	d = LD == 2 ? t_lk - t_hf : t_hf - t_lk;
+	d = LD == 2 ? t_lk - (t_pe > t_hf ? t_pe : t_hf) : t_hf - t_lk;
 	if (d < 2540.0 || d > 2900.0) err($sformatf("%0.0f ns between locked and hold, LOCK_DROP %0d", d, LD));
 end
 endtask
@@ -252,7 +264,9 @@ initial begin
 			want_i("retries", stat[119:112], 2); ma.rd_fault = 0; go(TM); go(0);
 		end
 		8: begin                              // the compiled row is not where it is looked for: never written
-			ma.r[7'h17] = ma.r[7'h17] ^ 32'h1; ma.m0[7'h17] = ma.r[7'h17]; want = 0; settle(2000);
+			// the model takes its clocks from the registers as it locks: the word changes after that, before the first read
+			want = 0; @(posedge ma.run) #50 ma.r[7'h17] = ma.r[7'h17] ^ 32'h1; ma.m0[7'h17] = ma.r[7'h17];
+			want_i("accesses before the change", ma.reads + ma.writes, 0); settle(2000);
 			want_i("fail", fail, 1); want_i("writes", ma.writes, 0); st_f("RESULT", 12, 3, 6); st_f("PORT_OK", 5, 1, 0);
 			want_i("in the away PLL", stat[87:80], TM); ma.r[7'h17] = ma.r[7'h17] ^ 32'h1; go(TM);
 		end
@@ -297,10 +311,16 @@ initial begin
 		// end in LOCK_DROP's order, at the power-up too
 		20: begin
 			settle(300); order_ok; go(0); order_ok;
-			n_lk = 0; #3 want = 1; @(negedge locked) if (sel !== 1'b1) err("locked fell after the move");
+			n_lk = 0; #3 want = 1;
+			fork : fall
+				begin @(negedge locked) if (sel !== 1'b1) err("locked fell after the move"); disable fall; end
+				begin #4_000_000 err("locked did not fall"); disable fall; end
+			join
 			settle(4000); want_i("rises of locked", n_lk, 1); order_ok; measure(1);
 			n_lk = 0; ma.no_lock = 3; #3 want = 0; settle(4000); want_i("fail", fail, 1); want_i("rises of locked", n_lk, 1);
 			order_ok; measure(HOME);
+			go(1); n_lk = 0; #3 want = 0; @(posedge gnt) #5000 want = HOME; settle(4000);     // home wished during the detour
+			want_i("rises of locked", n_lk, 1); order_ok; measure(HOME);
 		end
 		// CTL: a row forced, and the SDRAM clock's phase moved from 8 to 8 + 8*C steps
 		21: begin
@@ -331,5 +351,5 @@ initial begin
 	else $display("FAILED rates_tb c=%0d: %0d", c, bad);
 	$finish;
 end
-initial begin #400_000_000 $display("FAIL rates_tb: time out"); $finish; end
+initial begin #100_000_000 $display("FAIL rates_tb: time out"); $finish; end
 endmodule

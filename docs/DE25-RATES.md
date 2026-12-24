@@ -1,7 +1,8 @@
 # Several clock rates in one core: `de25_rates`
 
 For a core whose DE10 version rewrites its PLL while it runs (PAL and NTSC, 50 and 60 Hz modes, a video clock per
-screen mode). **Nothing here has been simulated, compiled or run on a board yet**: the list of owed runs is
+screen mode). The three modules pass their bench in Icarus Verilog (`tb/de25/rates.sh`);
+**nothing here has been in a Quartus build or on a board yet, and the shell's patch is not simulated**: the list of owed runs is
 [tb/de25/OWED-rates.md](../tb/de25/OWED-rates.md). Off by default: a core that lists none of these files is unchanged.
 Marks: FIT (a fit report), BOARD (seen on a board), CALC (arithmetic), EST (an estimate), OPEN (nobody has shown it).
 
@@ -98,6 +99,8 @@ A core whose reset comes from `locked` must choose. The two edges are `POST_N` c
 
 With 1, the core's reset and that pulse must be over within `POST_N` cycles after `locked` rises; set `POST_N` higher if they are not.
 With 2, the controller's first refreshes must be. During a detour `locked` stays low while `hold` falls and rises again.
+A detour can also end at home: the row failed, or home was wished meanwhile. The memories run there already. With 1, `hold` then rises once
+more and `parked` is awaited before `locked` rises, so the reset pulse still finds them standing; with 2, `locked` rises after the 128 cycles.
 
 ### `hold` and `parked`: the contract
 
@@ -132,9 +135,9 @@ controller follows `hold` alone, so it refreshes during the rewrite.
 | State | Code | Does | Next |
 |---|---|---|---|
 | BOOT | 0 | home selected, `hold` 1, `locked` 0; `want` is sampled | LOOK once home has locked |
-| LOOK | 1 | compares the row that runs with the row wanted | itself (nothing to do), POST (nothing to do, `locked` still low), PROG or PARK |
+| LOOK | 1 | compares the row that runs with the row wanted | itself (nothing to do), POST (nothing to do, `locked` still low), PROG or PARK (also with `LOCK_DROP` 1, a detour that ended at home) |
 | PROG | 2 | home runs; the away PLL is rewritten | LOOK |
-| PARK | 3 | `hold` 1; waits for 48 cycles of `parked` | SEL, or LOOK if the target has lost its lock |
+| PARK | 3 | `hold` 1; waits for 48 cycles of `parked` | SEL, or LOOK if the target has lost its lock or runs already |
 | SEL | 4 | the select, `now` and `now_hz` change | RUN |
 | RUN | 5 | 16 cycles, then each output must show two changes of a level that turns every 8 clocks | SETTLE |
 | SETTLE | 6 | 32 cycles | LOOK |

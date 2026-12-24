@@ -47,6 +47,12 @@ function automatic integer mt(input [31:0] v); mt = v[31] ? 1 : v[28:20]; endfun
 function automatic integer nt(input [31:0] v); nt = v[8] ? 1 : v[7:0] + v[16:9]; endfunction
 function automatic integer ct(input [31:0] v); ct = v[8] ? 1 : v[7:0] + v[30:23]; endfunction
 function automatic real vco_ns(input integer dummy); vco_ns = 1000.0 * nt(r[7'h10]) / (REF * mt(r[7'h10])); endfunction
+function automatic legal(input integer dummy);
+	integer q;
+	legal = mt(r[7'h10]) > 0 && nt(r[7'h10]) > 0;
+	if (legal) legal = vco_ns(0) >= 0.3125 && vco_ns(0) <= 1.66667;
+	for (q = 0; q < NOUT; q = q + 1) if (ct(r[7'h17 + q]) < 1) legal = 1'b0;
+endfunction
 
 initial begin
 	outclk = {NOUT{1'b0}}; readdata = 8'h00;
@@ -138,8 +144,9 @@ always @(posedge clk) begin
 			if (a == 7'h22 && w[11] && !old[11]) begin
 				if (!rst_done || !r[7'h12][14] || (r[7'h16] & 32'h0020_0080) != 0) err("a request out of the guide's order");
 				n_req = n_req + 1;
-				if (vco_ns(0) < 0.3125 || vco_ns(0) > 1.66667) err("the VCO is out of range");
-				if (no_lock > 0) no_lock = no_lock - 1; else start;
+				// a row of zeros has no period (NaN): such a PLL never locks, and its outputs may not be asked for an edge
+				if (!legal(0)) err("the VCO is out of range, or a counter is 0");
+				if (no_lock > 0) no_lock = no_lock - 1; else if (legal(0)) start;
 			end
 		end
 	end

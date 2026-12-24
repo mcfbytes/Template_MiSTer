@@ -13,7 +13,8 @@
 #   E  as D with LOCK_DROP 2
 #   T  the tool: the three tables are what de25/tools/pll-rates.py gives, and it refuses wrong rows (no simulator)
 #   F  each line of tb/de25/rates/faults.txt must turn its case red
-# usage: tb/de25/rates.sh [N] [O] [V] [W] [D] [E] [T] [F]   (default all but F)   env: DE25_TB_IMAGE, DE25_TB_OUT, as tb/de25/lp4b.sh
+# usage: tb/de25/rates.sh [N] [O] [V] [W] [D] [E] [T] [F]   (default all but F)   env: DE25_TB_IMAGE, DE25_TB_OUT, as tb/de25/lp4b.sh;
+#        RATES_CASES="8 12" and RATES_FAULTS="no_park no_drop" run only those; RATES_DEFS=-DLW_TB_CDC adds late synchronisers (the PASS line names all three)
 set -eu
 cd "$(dirname "$0")/../.."
 O=${DE25_TB_OUT:-tb/out/de25}/rates
@@ -25,6 +26,7 @@ if [ "$*" != T ] && [ -z "${DE25_TB_INNER:-}" ] && ! iverilog -V 2>/dev/null | g
 	case $OA in "$PWD"|"$PWD"/*) V="";; *) V="-v $OA:$OA";; esac
 	# shellcheck disable=SC2086
 	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="${DE25_TB_OUT:-tb/out/de25}" $V \
+		-e RATES_CASES="${RATES_CASES:-}" -e RATES_FAULTS="${RATES_FAULTS:-}" -e RATES_DEFS="${RATES_DEFS:-}" \
 		-v "$PWD:/w" -w /w "$DE25_TB_IMAGE" sh tb/de25/rates.sh $arms
 fi
 mkdir -p "$O"
@@ -32,6 +34,7 @@ bad=0
 bld() {   # OUT ARM DIR: DIR holds the three files under test
 	case $2 in V) d="-DV -Itb/de25/rates/v1";; W) d="-DW -Itb/de25/rates/n3";; O) d="-Itb/de25/rates/n3";;
 		D) d="-DD -Itb/de25/rates/n4";; E) d="-DD -DE -Itb/de25/rates/n4";; *) d="-Itb/de25/rates/n4";; esac
+	d="$d ${RATES_DEFS:-}"
 	# shellcheck disable=SC2086
 	iverilog -g2012 -Wimplicit -DMISTER_LW $d -s rates_tb -o "$O/$1.vvp" tb/de25/rates/rates_tb.sv \
 		tb/de25/rates/rates_models.sv "$3/de25_rates.sv" "$3/de25_rate_seq.sv" "$3/de25_rate_shell.sv" sys/lw_cdc.sv \
@@ -41,7 +44,7 @@ green() { grep -q '^PASS rates_tb' "$1" && ! grep -q FAIL "$1"; }
 cases() {   # ARM CASE...
 	arm=$1; shift
 	if ! bld "$arm" "$arm" sys/de25; then echo "FAIL $arm: compile"; head -20 "$O/$arm.err"; bad=$((bad + 1)); return; fi
-	for c in "$@"; do
+	for c in ${RATES_CASES:-"$@"}; do
 		vvp -n "$O/$arm.vvp" +c="$c" > "$O/$arm.$c.log" 2>&1 < /dev/null || true
 		if green "$O/$arm.$c.log"; then echo "ok   $arm $(grep '^PASS' "$O/$arm.$c.log")"
 		else echo "FAIL $arm case $c"; grep FAIL "$O/$arm.$c.log" | head -5; bad=$((bad + 1)); fi
@@ -76,16 +79,18 @@ for arm in ${*:-T N O V W D E}; do
 	F)
 		while IFS='|' read -r name a c file scr; do
 			case $name in ''|'#'*) continue;; esac
+			case " ${RATES_FAULTS:-$name} " in *" $name "*) ;; *) continue;; esac
 			rm -rf "$O/m"; mkdir -p "$O/m"; cp sys/de25/de25_rates.sv sys/de25/de25_rate_seq.sv sys/de25/de25_rate_shell.sv "$O/m"
 			sed -e "$scr" "sys/de25/$file" > "$O/m/$file"
 			if cmp -s "sys/de25/$file" "$O/m/$file"; then echo "FAIL F $name: no change"; bad=$((bad + 1)); continue; fi
 			if ! bld "m_$name" "$a" "$O/m" < /dev/null; then echo "FAIL F $name: does not compile"; bad=$((bad + 1)); continue; fi
 			vvp -n "$O/m_$name.vvp" +c="$c" > "$O/m_$name.log" 2>&1 < /dev/null || true
 			if green "$O/m_$name.log"; then echo "FAIL F $name: $a case $c stays green"; bad=$((bad + 1))
+			elif ! grep -q FAIL "$O/m_$name.log"; then echo "FAIL F $name: $a case $c gives no verdict"; bad=$((bad + 1))
 			else echo "ok   F $name: $a case $c red ($(grep -m1 FAIL "$O/m_$name.log"))"; fi
 		done < tb/de25/rates/faults.txt
 		;;
 	*) echo "tb/de25/rates.sh: no arm $arm" >&2; exit 2;;
 	esac
 done
-[ $bad -eq 0 ] && echo "PASS tb/de25/rates.sh ${*:-T N O V W D E}" || { echo "FAIL tb/de25/rates.sh: $bad"; exit 1; }
+[ $bad -eq 0 ] && echo "PASS tb/de25/rates.sh ${*:-T N O V W D E}${RATES_CASES:+, only cases $RATES_CASES}${RATES_FAULTS:+, only faults $RATES_FAULTS}${RATES_DEFS:+, $RATES_DEFS}" || { echo "FAIL tb/de25/rates.sh: $bad"; exit 1; }

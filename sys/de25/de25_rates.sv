@@ -205,7 +205,9 @@ always @(posedge clk) begin
 
 		S_LOOK:
 			if (quiet) begin
-				if (drop || boot) begin                        // `locked` and `hold` end POST_N cycles apart
+				// a detour that ends at home runs already: LOCK_DROP 1 stops it again before `locked` rises
+				if (LOCK_DROP == 1 && drop && !hold) begin tgt <= sel; hold <= 1'b1; cnt <= 23'd0; st <= S_PARK; end
+				else if (drop || boot) begin                   // `locked` and `hold` end POST_N cycles apart
 					if (LOCK_DROP == 2) hold <= 1'b0; else begin drop <= 1'b0; boot <= 1'b0; end
 					cnt <= 23'd0; st <= S_POST;
 				end
@@ -241,7 +243,7 @@ always @(posedge clk) begin
 		S_PARK: begin
 			if (LOCK_DROP != 0) drop <= 1'b1;
 			if (!parked_s) cnt <= 23'd0;
-			else if (cnt >= PARK_N) begin cnt <= 23'd0; st <= (tgt ? a_lk : h_lk) ? S_SEL : S_LOOK; end
+			else if (cnt >= PARK_N) begin cnt <= 23'd0; st <= tgt != sel && (tgt ? a_lk : h_lk) ? S_SEL : S_LOOK; end
 		end
 		S_SEL: begin
 			sel <= tgt; now <= tgt ? have : HOME; now_hz <= tgt ? hword[RB-32 +: 28] : HOME_HZ;

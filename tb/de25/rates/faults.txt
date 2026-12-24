@@ -26,3 +26,4 @@ no_retry|N|5|de25_rate_seq.sv|s/r == 3'd1 || tries == TRIES - 1/1'b1/
 claim_short|N|14|de25_rate_shell.sv|s/n != 5'd31/1'b0/
 pix_ignored|N|3|de25_rate_shell.sv|s/if (!pix_own) gnt/if (1'b1) gnt/
 guard_ignored|N|14|de25_rate_shell.sv|s/else if (guard_hold) own <= 1'b0;//
+detour_bare|D|20|de25_rates.sv|s/LOCK_DROP == 1 \&\& drop \&\& !hold/1'b0/
