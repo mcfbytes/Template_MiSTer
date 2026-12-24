@@ -455,8 +455,11 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
   its ack, as they must on SPI, where the host reads them at a time of its own. If a core moves one of them under a
   held request, the fabric takes the request as it now stands: frames for the old one are skipped, and one more
   REQUEST (or the WRITE) names the new one. A host may therefore find two REQUESTs for one request of the core, the
-  last one valid. A request that does not move is asked for once, however many wrong frames the host sends. One case
-  stays the core's fault: a mount read whose block count moves in the few cycles in which its frame is accepted.
+  last one valid. A move that comes back counts too, even one of a single cycle, because the frame may have been
+  refused in that cycle: the second REQUEST then names the same LBA, and a host answers it as any other. A request
+  that does not move is asked for once, however many wrong frames the host sends. A WRITE always carries the LBA the
+  core showed as its ack rose. One case stays the core's fault: a mount request whose block count moves in the few
+  cycles in which its frame or WRITE is accepted. A read can then hang, and a WRITE goes out with the old count.
 - **The block slot's handover follows the SECTOR block's rules.** The slot's mux moves only between requests, moves
   to the mailbox side only while `hps_io`'s commit mark reads 0, and one request is never shown on both paths
   (`docs/LW_BRIDGE.md`, "One request, one path"). The rules and the parts are reused: the mailbox's feeder drives the

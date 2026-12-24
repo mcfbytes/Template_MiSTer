@@ -61,7 +61,7 @@
 // With OCRAM_TB_TWIN (arm J, plain only) the frozen pair of tb/golden/ runs beside the live one on the same bench
 // inputs, and every output of the pair (OCRAM_TB_TWIN_OUTS, near the end) is compared with the gold one on every edge
 // (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); cases 30, 31, 32,
-// S18, S19, M8 and M9 (P1-5, 3.1.1, 3.1.2, the feeder's reset fix and requests that move while held, which the frozen
+// S18, S19, M8, M9 and M10 (P1-5, 3.1.1, 3.1.2, the feeder's reset fix and requests that move while held, which the frozen
 // pair predates) and 22 (the DIAG freeze, whose crossing 3.1.17 moved by clk_sys edges) do not run there.
 
 `timescale 1ns/1ps
@@ -3676,9 +3676,9 @@ task sec_case18;
 endtask
 
 // S19. a request held from its first cycle to its ack whose LBA moves meanwhile: the new one is asked for, once, and
-// a request that does not move is never asked for twice.
+// a request that does not move is never asked for twice; one that moves for a single cycle is served all the same.
 task sec_case19;
-	integer f0, n0;
+	integer f0, n0, n1, ph, refd, try;
 	begin
 		$display("-- SECTOR: the LBA changed under a held request, wrong frames queued ahead: one REQUEST for the new one");
 		sec_session(16'h0C15, 0);
@@ -3700,6 +3700,33 @@ task sec_case19;
 		core_wait(f0, 5000, ok);
 		check("the frame for the changed LBA plays", ok, 1);
 		core_check("its payload", 32'd8902, 3, SFRAME);
+
+		$display("-- SECTOR: the LBA gone for one cycle and back, at each phase of its frame's head: the request is served");
+		refd = 0;
+		for (ph = 0; ph < 4; ph = ph + 1) begin
+			n0 = rq_n; f0 = c_frames; n1 = n0 + 1;
+			core_ask(32'd8940 + ph);
+			rq_wait(n0, 3000, ok);
+			check($sformatf("one-cycle move, phase %0d: the first REQUEST", ph), ok, 1);
+			sec_frame(32'd8940 + ph, 3); sec_publish;
+			i = 0; @(negedge clk_sys);
+			while (!(u_osd.s_v && u_osd.s_head && u_osd.w_d == 32'd8940 + ph) && i < 20000) begin
+				@(negedge clk_sys); i = i + 1;
+			end
+			repeat (ph) @(negedge clk_sys);
+			x_lba = 32'd8950; @(negedge clk_sys); x_lba = 32'd8940 + ph;
+			ok = 0;
+			for (try = 0; !ok && try < 6; try = try + 1) begin
+				core_wait(f0, 600, ok);
+				rq_drain;
+				if (!ok && rq_n > n1) begin sec_frame(32'd8940 + ph, 3); sec_publish; n1 = rq_n; end
+			end
+			check($sformatf("one-cycle move, phase %0d: the frame plays", ph), ok, 1);
+			core_check("its payload", 32'd8940 + ph, 3, SFRAME);
+			check($sformatf("one-cycle move, phase %0d: at most one more REQUEST", ph), rq_n - n0 <= 2, 1);
+			if (rq_n - n0 == 2) refd = refd + 1;
+		end
+		check("a phase had its frame refused and asked for again", refd > 0, 1);
 
 		$display("-- SECTOR: a request that does not move, answered by a wrong frame: no second REQUEST");
 		n0 = rq_n; f0 = c_frames;
@@ -4654,6 +4681,40 @@ task mnt_case9;
 		for (w = 1; w <= 3; w = w + 1) for (ph = 0; ph < 9; ph = ph + 1) mnt_move(0, ph, w);
 		check("the sweep had a WRITE accepted with another LBA in the record", mw_stale > 0, 1);
 		if (MCN != 0) for (w = 1; w <= 3; w = w + 1) for (ph = 0; ph < 9; ph = ph + 1) mnt_move(1, ph, w);
+	end
+endtask
+
+// M10. the same for one cycle while the other mount slot's record has the channel: the refused WRITE is tried again
+task mnt_case10;
+	integer ph, n0, m0, f0, g0;
+	begin
+		$display("-- mount M10: a WRITE's LBA gone for one cycle, the other slot's record in the channel: the WRITE is published");
+		mnt_session(16'h0DA0, 2'b11);
+		for (ph = 0; ph < 9; ph = ph + 1) begin
+			mc_pattern(MK); n0 = wr_n; m0 = mrq_n; f0 = mc_frames(MK); g0 = mc_frames(MK2);
+			mc_ask(MK, 1, 32'd800 + ph, 0);
+			i = 0; @(negedge clk);
+			while (!u_osd.rd.mw_take && i < 200000) begin @(negedge clk); i = i + 1; end
+			repeat (ph) @(negedge clk_sys);
+			mc_ask(MK2, 0, 32'd820 + ph, 0);
+			@(negedge clk_sys);
+			if (MK == 1) mc_lba1 = 32'd840; else mc_lba2 = 32'd840;
+			@(negedge clk_sys);
+			if (MK == 1) mc_lba1 = 32'd800 + ph; else mc_lba2 = 32'd800 + ph;
+			wr_wait(n0, 5000, ok);
+			check($sformatf("one-cycle move, phase %0d: the WRITE is published", ph), ok && wr_lba == 32'd800 + ph, 1);
+			mc_wait(MK, f0, 2000, ok);
+			check($sformatf("one-cycle move, phase %0d: its ack falls", ph), ok, 1);
+			mrq_wait(m0, 3000, ok);
+			check($sformatf("one-cycle move, phase %0d: the other slot's REQUEST", ph), ok, 1);
+			mnt_room(mwords(0) + 2, 3000, ok);
+			mnt_frame(MK2, 0, 32'd820 + ph, 0); mnt_publish;
+			mc_wait(MK2, g0, 5000, ok);
+			check($sformatf("one-cycle move, phase %0d: the other slot's block plays", ph), ok, 1);
+			repeat (2000) @(posedge clk);
+			rq_drain;
+			check($sformatf("one-cycle move, phase %0d: one WRITE in all", ph), wr_n - n0, 1);
+		end
 	end
 endtask
 
@@ -6855,6 +6916,7 @@ initial begin
 `ifndef OCRAM_TB_TWIN
 	mnt_case8;
 	mnt_case9;
+	if (MK2 != 0) mnt_case10;
 `endif
 `endif
 `endif
