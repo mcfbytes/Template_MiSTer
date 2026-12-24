@@ -1,0 +1,123 @@
+Timing Analyzer report for Minimig_DE25
+
++---+
+; Clocks ;
++---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+; Clock Name ; Type ; Period ; Frequency ; Rise ; Fall ; Duty Cycle ; Divide by ; Multiply by ; Phase ; Offset ; Edge List ; Edge Shift ; Inverted ; Master ; Source ; Targets ;
++---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+; clk_bf23 ; Base ; 20.000 ; 50.0 MHz ; 0.000 ; 10.000 ; ; ; ; ; ; ; ; ; ; ; { CLOCK2_50 } ;
+; clk_v16 ; Base ; 19.959 ; 50.1 MHz ; 0.000 ; 9.979 ; ; ; ; ; ; ; ; ; ; ; { CLOCK1_50 } ;
+; hdmi_tx_clk ; Generated ; 6.720 ; 148.81 MHz ; 5.544 ; 8.904 ; ; 1 ; 1 ; ; ; ; ; false ; sys_top|pll_pix|de25_pll_pix_outclk1 ; sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll|out_clk[1] ; { HDMI_TX_CLK } ;
+; hps_internal_osc ; Base ; 5.000 ; 200.0 MHz ; 0.000 ; 2.500 ; ; ; ; ; ; ; ; ; ; ; { hps|u_agilex_hps|intel_agilex_5_soc_inst|sm_hps|sundancemesa_hps_inst~intosc_clk } ;
+; internal_clk ; Base ; 10.000 ; 100.0 MHz ; 0.000 ; 5.000 ; ; ; ; ; ; ; ; ; ; ; { auto_fab_0|alt_sld_fab_0|alt_sld_fab_0|agilexconfigreset|user_reset|sdm_gpo_out_user_reset~internal_ctrl_clock.reg } ;
+; sys_top|emu|pll|pll_core|de25_pll_core_m_cnt_clk ; Generated ; 68.648 ; 14.57 MHz ; 0.000 ; 34.324 ; 50.00 ; 1 ; 1 ; ; ; ; ; false ; sys_top|pll_up|de25_pll_up_outclk0 ; sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll|ref_clk0 ; { sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll~mcntr_reg } ;
+; sys_top|emu|pll|pll_core|de25_pll_core_n_cnt_clk ; Generated ; 68.648 ; 14.57 MHz ; 0.000 ; 34.324 ; 50.00 ; 1 ; 1 ; ; ; ; ; false ; sys_top|pll_up|de25_pll_up_outclk0 ; sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll|ref_clk0 ; { sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll~ncntr_reg } ;
+; sys_top|emu|pll|pll_core|de25_pll_core_outclk0 ; Generated ; 8.810 ; 113.5 MHz ; 0.000 ; 4.405 ; 50.00 ; 24 ; 187 ; ; ; ; ; false ; sys_top|pll_up|de25_pll_up_outclk0 ; sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll|ref_clk0 ; { sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll|out_clk[0] } ;
+; sys_top|emu|pll|pll_core|de25_pll_core_outclk1 ; Generated ; 35.242 ; 28.38 MHz ; 0.000 ; 17.621 ; 50.00 ; 96 ; 187 ; ; ; ; ; false ; sys_top|pll_up|de25_pll_up_outclk0 ; sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll|ref_clk0 ; { sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll|out_clk[1] } ;
+; sys_top|emu|pll|pll_core|de25_pll_core_outclk2 ; Generated ; 8.810 ; 113.5 MHz ; 6.010 ; 10.415 ; 50.00 ; 24 ; 187 ; 245.6 ; ; ; ; false ; sys_top|pll_up|de25_pll_up_outclk0 ; sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll|ref_clk0 ; { sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll|out_clk[2] } ;
+; sys_top|emu|pll|pll_vid|de25_pll_vid_m_cnt_clk ; Generated ; 100.000 ; 10.0 MHz ; 0.000 ; 50.000 ; 50.00 ; 1 ; 1 ; ; ; ; ; false ; sys_top|emu|pll|pll_vid|de25_pll_vid_n_cnt_clk ; sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll~ncntr_reg ; { sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll~mcntr_reg } ;
+; sys_top|emu|pll|pll_vid|de25_pll_vid_n_cnt_clk ; Generated ; 100.000 ; 10.0 MHz ; 0.000 ; 50.000 ; 50.00 ; 5 ; 1 ; ; ; ; ; false ; sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll|ref_clk0 ; sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll|ref_clk0 ; { sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll~ncntr_reg } ;
+; sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; Generated ; 8.730 ; 114.55 MHz ; 0.000 ; 4.365 ; 50.00 ; 22 ; 252 ; ; ; ; ; false ; sys_top|emu|pll|pll_vid|de25_pll_vid_n_cnt_clk ; sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll~ncntr_reg ; { sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll|out_clk[0] } ;
+; sys_top|emu|pll|pll_vid|de25_pll_vid_outclk1 ; Generated ; 34.920 ; 28.64 MHz ; 0.000 ; 17.460 ; 50.00 ; 88 ; 252 ; ; ; ; ; false ; sys_top|emu|pll|pll_vid|de25_pll_vid_n_cnt_clk ; sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll~ncntr_reg ; { sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll|out_clk[1] } ;
+; sys_top|emu|pll|pll_vid|de25_pll_vid_outclk2 ; Generated ; 8.730 ; 114.55 MHz ; 6.001 ; 10.366 ; 50.00 ; 22 ; 252 ; 247.5 ; ; ; ; false ; sys_top|emu|pll|pll_vid|de25_pll_vid_n_cnt_clk ; sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll~ncntr_reg ; { sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll|out_clk[2] } ;
+; sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll|ref_clk0 ; Generated ; 20.000 ; 50.0 MHz ; 0.000 ; 10.000 ; ; 1 ; 1 ; ; ; ; ; false ; clk_bf23 ; CLOCK2_50 ; { sys_top|emu|pll|pll_vid|de25_pll_vid|tennm_ph2_iopll|ref_clk0 } ;
+; sys_top|pll_audio|de25_pll_audio_m_cnt_clk ; Generated ; 20.000 ; 50.0 MHz ; 0.000 ; 10.000 ; 50.00 ; 1 ; 1 ; ; ; ; ; false ; sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll|ref_clk0 ; sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll|ref_clk0 ; { sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll~mcntr_reg } ;
+; sys_top|pll_audio|de25_pll_audio_n_cnt_clk ; Generated ; 20.000 ; 50.0 MHz ; 0.000 ; 10.000 ; 50.00 ; 1 ; 1 ; ; ; ; ; false ; sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll|ref_clk0 ; sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll|ref_clk0 ; { sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll~ncntr_reg } ;
+; sys_top|pll_audio|de25_pll_audio_outclk0 ; Generated ; 40.689 ; 24.58 MHz ; 0.000 ; 20.344 ; 50.00 ; 118 ; 58 ; ; ; ; ; false ; sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll|ref_clk0 ; sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll|ref_clk0 ; { sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll|out_clk[0] } ;
+; sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll|ref_clk0 ; Generated ; 20.000 ; 50.0 MHz ; 0.000 ; 10.000 ; ; 1 ; 1 ; ; ; ; ; false ; clk_bf23 ; CLOCK2_50 ; { sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll|ref_clk0 } ;
+; sys_top|pll_ddr|de25_pll_ddr_m_cnt_clk ; Generated ; 20.000 ; 50.0 MHz ; 0.000 ; 10.000 ; 50.00 ; 1 ; 1 ; ; ; ; ; false ; sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll|ref_clk0 ; sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll|ref_clk0 ; { sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll~mcntr_reg } ;
+; sys_top|pll_ddr|de25_pll_ddr_n_cnt_clk ; Generated ; 20.000 ; 50.0 MHz ; 0.000 ; 10.000 ; 50.00 ; 1 ; 1 ; ; ; ; ; false ; sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll|ref_clk0 ; sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll|ref_clk0 ; { sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll~ncntr_reg } ;
+; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; Generated ; 10.000 ; 100.0 MHz ; 0.000 ; 5.000 ; 50.00 ; 32 ; 64 ; ; ; ; ; false ; sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll|ref_clk0 ; sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll|ref_clk0 ; { sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll|out_clk[0] } ;
+; sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll|ref_clk0 ; Generated ; 20.000 ; 50.0 MHz ; 0.000 ; 10.000 ; ; 1 ; 1 ; ; ; ; ; false ; clk_bf23 ; CLOCK2_50 ; { sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll|ref_clk0 } ;
+; sys_top|pll_pix|de25_pll_pix_m_cnt_clk ; Generated ; 99.795 ; 10.02 MHz ; 0.000 ; 49.897 ; 50.00 ; 1 ; 1 ; ; ; ; ; false ; sys_top|pll_pix|de25_pll_pix_n_cnt_clk ; sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll~ncntr_reg ; { sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll~mcntr_reg } ;
+; sys_top|pll_pix|de25_pll_pix_n_cnt_clk ; Generated ; 99.795 ; 10.02 MHz ; 0.000 ; 49.897 ; 50.00 ; 5 ; 1 ; ; ; ; ; false ; sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll|ref_clk0 ; sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll|ref_clk0 ; { sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll~ncntr_reg } ;
+; sys_top|pll_pix|de25_pll_pix_outclk0 ; Generated ; 6.720 ; 148.81 MHz ; 0.000 ; 3.360 ; 50.00 ; 20 ; 297 ; ; ; ; ; false ; sys_top|pll_pix|de25_pll_pix_n_cnt_clk ; sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll~ncntr_reg ; { sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll|out_clk[0] } ;
+; sys_top|pll_pix|de25_pll_pix_outclk1 ; Generated ; 6.720 ; 148.81 MHz ; 5.544 ; 8.904 ; 50.00 ; 20 ; 297 ; 297.0 ; ; ; ; false ; sys_top|pll_pix|de25_pll_pix_n_cnt_clk ; sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll~ncntr_reg ; { sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll|out_clk[1] } ;
+; sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll|ref_clk0 ; Generated ; 19.959 ; 50.1 MHz ; 0.000 ; 9.979 ; ; 1 ; 1 ; ; ; ; ; false ; clk_v16 ; CLOCK1_50 ; { sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll|ref_clk0 } ;
+; sys_top|pll_up|de25_pll_up_m_cnt_clk ; Generated ; 20.000 ; 50.0 MHz ; 0.000 ; 10.000 ; 50.00 ; 1 ; 1 ; ; ; ; ; false ; sys_top|pll_up|de25_pll_up|tennm_ph2_iopll|ref_clk0 ; sys_top|pll_up|de25_pll_up|tennm_ph2_iopll|ref_clk0 ; { sys_top|pll_up|de25_pll_up|tennm_ph2_iopll~mcntr_reg } ;
+; sys_top|pll_up|de25_pll_up_n_cnt_clk ; Generated ; 20.000 ; 50.0 MHz ; 0.000 ; 10.000 ; 50.00 ; 1 ; 1 ; ; ; ; ; false ; sys_top|pll_up|de25_pll_up|tennm_ph2_iopll|ref_clk0 ; sys_top|pll_up|de25_pll_up|tennm_ph2_iopll|ref_clk0 ; { sys_top|pll_up|de25_pll_up|tennm_ph2_iopll~ncntr_reg } ;
+; sys_top|pll_up|de25_pll_up_outclk0 ; Generated ; 68.648 ; 14.57 MHz ; 0.000 ; 34.324 ; 50.00 ; 127 ; 37 ; ; ; ; ; false ; sys_top|pll_up|de25_pll_up|tennm_ph2_iopll|ref_clk0 ; sys_top|pll_up|de25_pll_up|tennm_ph2_iopll|ref_clk0 ; { sys_top|pll_up|de25_pll_up|tennm_ph2_iopll|out_clk[0] } ;
+; sys_top|pll_up|de25_pll_up|tennm_ph2_iopll|ref_clk0 ; Generated ; 20.000 ; 50.0 MHz ; 0.000 ; 10.000 ; ; 1 ; 1 ; ; ; ; ; false ; clk_bf23 ; CLOCK2_50 ; { sys_top|pll_up|de25_pll_up|tennm_ph2_iopll|ref_clk0 } ;
++---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+
++---+
+; Design Closure Summary ;
++---+---+
+; Panel Name ; Result Flag ;
++---+---+
+; Design Closure Summary ; Fail ;
+;   Timing Closure ; Pass ;
+;     Setup Summary ; Pass ;
+;     Hold Summary ; Pass ;
+;     Recovery Summary ; Pass ;
+;     Removal Summary ; Pass ;
+;     Setup Data Delay Summary ; Not Found ;
+;     Recovery Data Delay Summary ; Not Found ;
+;     Minimum Pulse Width Summary ; Pass ;
+;     Max Skew Summary ; Pass ;
+;     Max Clock Skew Summary ; Not Found ;
+;     Net Delay Summary ; Pass ;
+;     Metastability Summary ; Pass ;
+;     Double Data Rate (DDR) Summary ; Not Found ;
+;     Transmitter Channel-to-Channel Skew (TCCS) Summary ; Not Found ;
+;     Receiver Input Skew Margin (RSKM) Summary ; Not Found ;
+;   Design Assistant Summary ; High Severity Violations ;
+;   Unconstrained Paths ; Fail ;
++---+---+
+
+Warning (114001): Time value "19.959375 ns" truncated to "19.959 ns"
+
+Warning: de25_lw.sdc: lp4b|b_axi crossings not in this build's netlist, nothing to bound: p_ram2|f_cmd w (first stage only), p_ram2|f_cmd r (swept), p_ram2|f_wr w (first stage only), p_ram2|f_wr r (swept), p_ram2|f_rd w (swept), p_ram2|f_rd r (first stage only), p_ram2|g_hs c (first stage only), p_ram2|g_hs k (source only)
+
+Warning (21620): Design Assistant Results: 11 of 34 High severity rules issued violations in snapshot 'final'. Please refer to DRC report '/w/output_files/Minimig_DE25.tq.drc.signoff.rpt' for more information
+
+Info: Quartus Prime Timing Analyzer was successful. 0 errors, 3 warnings
+
++---+
+; Unconstrained Paths Summary ;
++---+---+---+
+; Property ; Setup ; Hold ;
++---+---+---+
+; Illegal Clocks ; 0 ; 0 ;
+; Unconstrained Clocks ; 0 ; 0 ;
+; Unconstrained Input Ports ; 16 ; 16 ;
+; Paths from Unconstrained Input Ports (Pairs-Only) ; 16 ; 16 ;
+; Unconstrained Output Ports ; 36 ; 36 ;
+; Paths to Unconstrained Output Ports (Pairs-Only) ; 55 ; 55 ;
++---+---+---+
+
+; sys_top|ddr_axi4|p_ram1|f_cmd|g_x.ddrf_r_lwgray[*] ; sys_top|ddr_axi4|p_ram1|f_cmd|g_x.r_sync|lws0_q[*] ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; sys_top|emu|pll|pll_core|de25_pll_core_outclk0   sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; 2 ; ;
+
+; sys_top|ddr_axi4|p_ram1|f_cmd|g_x.ddrf_w_lwgray[*] ; sys_top|ddr_axi4|p_ram1|f_cmd|g_x.w_sync|lws0_q[*] ; sys_top|emu|pll|pll_core|de25_pll_core_outclk0   sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; 3 ; ;
+
+; sys_top|ddr_axi4|p_ram1|f_rd|g_x.ddrf_r_lwgray[*] ; sys_top|ddr_axi4|p_ram1|f_rd|g_x.r_sync|lws0_q[*] ; sys_top|emu|pll|pll_core|de25_pll_core_outclk0   sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; 2 ; ;
+
+; sys_top|ddr_axi4|p_ram1|f_rd|g_x.ddrf_w_lwgray[*] ; sys_top|ddr_axi4|p_ram1|f_rd|g_x.w_sync|lws0_q[*] ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; sys_top|emu|pll|pll_core|de25_pll_core_outclk0   sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; 3 ; ;
+
+; sys_top|ddr_axi4|p_ram1|f_wr|g_x.ddrf_r_lwgray[*] ; sys_top|ddr_axi4|p_ram1|f_wr|g_x.r_sync|lws0_q[*] ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; sys_top|emu|pll|pll_core|de25_pll_core_outclk0   sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; 2 ; ;
+
+; sys_top|ddr_axi4|p_ram1|f_wr|g_x.ddrf_w_lwgray[*] ; sys_top|ddr_axi4|p_ram1|f_wr|g_x.w_sync|lws0_q[*] ; sys_top|emu|pll|pll_core|de25_pll_core_outclk0   sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; 2 ; ;
+
+; sys_top|ddr_axi4|p_ram2|f_cmd|g_x.ddrf_r_lwgray[*] ; sys_top|ddr_axi4|p_ram2|f_cmd|g_x.r_sync|lws0_q[*] ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; sys_top|pll_audio|de25_pll_audio_outclk0 ; 2 ; ;
+
+; sys_top|ddr_axi4|p_ram2|f_cmd|g_x.ddrf_w_lwgray[*] ; sys_top|ddr_axi4|p_ram2|f_cmd|g_x.w_sync|lws0_q[*] ; sys_top|pll_audio|de25_pll_audio_outclk0 ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; 3 ; ;
+
+; sys_top|ddr_axi4|p_ram2|f_rd|g_x.ddrf_r_lwgray[*] ; sys_top|ddr_axi4|p_ram2|f_rd|g_x.r_sync|lws0_q[*] ; sys_top|pll_audio|de25_pll_audio_outclk0 ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; 2 ; ;
+
+; sys_top|ddr_axi4|p_ram2|f_rd|g_x.ddrf_w_lwgray[*] ; sys_top|ddr_axi4|p_ram2|f_rd|g_x.w_sync|lws0_q[*] ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; sys_top|pll_audio|de25_pll_audio_outclk0 ; 3 ; ;
+
+; sys_top|ddr_axi4|p_ram2|f_wr|g_x.ddrf_r_lwgray[*] ; sys_top|ddr_axi4|p_ram2|f_wr|g_x.r_sync|lws0_q[*] ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; sys_top|pll_audio|de25_pll_audio_outclk0 ; 2 ; ;
+
+; sys_top|ddr_axi4|p_ram2|f_wr|g_x.ddrf_w_lwgray[*] ; sys_top|ddr_axi4|p_ram2|f_wr|g_x.w_sync|lws0_q[*] ; sys_top|pll_audio|de25_pll_audio_outclk0 ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; 3 ; ;
+
+; sys_top|lp4b|b_axi|p_ram1|f_cmd|g_x.ddrf_r_lwgray[*] ; sys_top|lp4b|b_axi|p_ram1|f_cmd|g_x.r_sync|lws0_q[*] ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; sys_top|emu|pll|pll_core|de25_pll_core_outclk0   sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; 2 ; ;
+
+; sys_top|lp4b|b_axi|p_ram1|f_cmd|g_x.ddrf_w_lwgray[*] ; sys_top|lp4b|b_axi|p_ram1|f_cmd|g_x.w_sync|lws0_q[*] ; sys_top|emu|pll|pll_core|de25_pll_core_outclk0   sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; 3 ; ;
+
+; sys_top|lp4b|b_axi|p_ram1|f_rd|g_x.ddrf_r_lwgray[*] ; sys_top|lp4b|b_axi|p_ram1|f_rd|g_x.r_sync|lws0_q[*] ; sys_top|emu|pll|pll_core|de25_pll_core_outclk0   sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; 2 ; ;
+
+; sys_top|lp4b|b_axi|p_ram1|f_rd|g_x.ddrf_w_lwgray[*] ; sys_top|lp4b|b_axi|p_ram1|f_rd|g_x.w_sync|lws0_q[*] ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; sys_top|emu|pll|pll_core|de25_pll_core_outclk0   sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; 3 ; ;
+
+; sys_top|lp4b|b_axi|p_ram1|f_wr|g_x.ddrf_r_lwgray[*] ; sys_top|lp4b|b_axi|p_ram1|f_wr|g_x.r_sync|lws0_q[*] ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; sys_top|emu|pll|pll_core|de25_pll_core_outclk0   sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; 2 ; ;
+
+; sys_top|lp4b|b_axi|p_ram1|f_wr|g_x.ddrf_w_lwgray[*] ; sys_top|lp4b|b_axi|p_ram1|f_wr|g_x.w_sync|lws0_q[*] ; sys_top|emu|pll|pll_core|de25_pll_core_outclk0   sys_top|emu|pll|pll_vid|de25_pll_vid_outclk0 ; sys_top|pll_ddr|de25_pll_ddr_outclk0 ; 2 ; ;

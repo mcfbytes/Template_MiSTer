@@ -17,17 +17,20 @@
 #   QUARTUS_LICENSE  licence file(s), colon-separated, as quartus-run.sh takes them (a compile needs them)
 #   QUARTUS_MAC      the NIC ID the licence was issued for, as quartus-run.sh takes it
 #   QUARTUS_RUN      the container runner, default de25/tools/quartus-run.sh (used by the container steps)
-#   DE25_EXPECT_HPS_IO_HASH  if set, the build FAILS when the measured HPS IO hash differs (no default: the
-#                    hash is a measurement until the base generation's value is confirmed)
+#   DE25_EXPECT_HPS_IO_HASH  the HPS IO hash the build must measure, or it FAILS: default generation 1's (GEN1_HASH
+#                    below, the boot image's; every core built so far has it); `any` accepts another
 #   DE25_REFCLK_MHZ  BF23's frequency, make-ip.sh's one parameter: 50, the only value it accepts (default 50);
 #                    recorded as the manifest's refclk_hz (the host measures BF23 with TICKS and refuses a mismatch)
 #   DE25_IN_CONTAINER=1      run the Quartus commands directly (set by the detached form, inside the image)
 #   DE25_BUILD_SLOTS how many builds may run at once on this machine (default 2, 0 = no limit); a build waits for
 #                    a free slot, an flock on a file in DE25_BUILD_SLOT_DIR (default $XDG_RUNTIME_DIR/de25-build-slots)
 #
-# Steps. Before the container steps, on the host: de25/tools/port-check.py --pre (a failure, or no python3, stops the
-# build). check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
-# build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ, then quartus_ipgenerate. compile: de25/ip must
+# Steps. Before the container steps, on the host: de25/tools/port-check.py --pre, and before a compile lint-a5.sh on the
+# sources (<rev>.prelint.txt); a failure, or no python3, stops the build. In a core's file an initial value that Quartus
+# Prime Pro ignores (lint rule (1), Warning 16754) stops it too, here and after the fit, unless de25/init16754.allow
+# lists it (FILE|TEXT, as the build prints it, a line for each register). check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
+# build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ (a PLL output
+# that cannot have its frequency is a failure, unless de25/pll_accept lists it), then quartus_ipgenerate. compile: de25/ip must
 # carry make-ip.sh's stamp of the inputs as they are now (de25/ip/inputs.sha256, de25/ip/inputs-stamp.sh), then
 # quartus_sh --flow compile (the qsf disables the assembler). asm: quartus_asm. pfg: the HPS-first core image; the file
 # quartus_pfg actually wrote (x.core.rbf, or x.core.core.rbf where the token doubles) is the one the loader is given,
@@ -47,8 +50,15 @@
 # a bad magic or type, a parsed value that is not the reported one, or a search that does not find it exactly once
 # at the parsed offset is a failure; the offset is shown against generation 1's 0x6A374. manifest: <image name less
 # .rbf>.json beside the image (DESIGN.md 2.9), with the hash and offset parsed again from the image, which must be
-# the hash step's. Timing is reported after compile and, if any requirement is not met, the script carries on and
-# exits 3 at the end. One build at a time: about 10 minutes and 7 GB; past DE25_BUILD_SLOTS builds at once (default
+# the hash step's.
+# Timing (de25/tools/sta-verdict.sh): the compile's <rev>.sta.rpt is read after compile, and again by every run that
+# starts at asm, pfg, info or reports; one missing or older than the fit report is a failure. An SDC constraint that was
+# not applied and that de25/sdc_messages.allow (a core's, optional) does not list, or a clock with no constraint, stops
+# the build: those paths are not timed. Timing not met: the script carries on and exits 3 at the end. The reports step, once all its checks pass, writes <rev>.verdict (the sof's
+# sha256, the timing verdict); hash and manifest refuse to run without this sof's, and exit 3 on "timing NOT MET".
+# The image is tied to its sof: a compile or an asm first deletes the old sof and everything made from it, pfg
+# records both sha256s in <rev>.image, and info, reports, hash and manifest stop if either file is another now.
+# One build at a time: about 10 minutes and 7 GB; past DE25_BUILD_SLOTS builds at once (default
 # 2), a build waits for a slot.
 set -eu
 
@@ -93,22 +103,49 @@ sof=$out/$rev.sof rbf=$out/$rev.core.rbf
 # the image quartus_pfg wrote, once the pfg step has run (DESIGN.md 2.9: hps=ON may double the token)
 [ -s "$out/$rev.rbf-name" ] && rbf=$out/$(cat "$out/$rev.rbf-name")
 info=$rbf.info
+fit=$out/$rev.fit.rpt sta=$out/$rev.sta.rpt
 # the core's own `pll` frequencies, one per outclk (make-ip.sh's CORE_MHZ): de25/core_mhz if the core has one
 core_mhz=; [ -s de25/core_mhz ] && core_mhz=$(cat de25/core_mhz)
 ref_set=${DE25_REFCLK_MHZ:+1}
 : "${DE25_REFCLK_MHZ:=50}"
 GEN1_OFFSET=0x6A374
+GEN1_HASH=DF9589F2122209AF6D453BEE8BA0DD18F3192FA556B0B6E245CD3CB1A8FE4B1F
+# the SDC messages the core accepts (de25/tools/sta-verdict.sh's ALLOW), if it has any
+sdc_file=de25/sdc_messages.allow sdc_allow=; [ ! -f "$sdc_file" ] || sdc_allow=$sdc_file
 
 : "${QUARTUS_IMAGE:=de25/quartus-pro:26.3.0.114-agilex5}"
 export QUARTUS_IMAGE
 : "${QUARTUS_RUN:=$root/de25/tools/quartus-run.sh}"
 PINNED_BUILD="Version 26.3.0 Build 114"
 
+# core_init LINT_OUTPUT: the initial values in core files that Quartus Prime Pro ignores and init16754.allow does not
+# list. One line of the list accepts one site: a second register with the same text in that file needs its own
+core_init() {
+	left=$(sed -n -e 's/^  LIST \([^:]*:[0-9]*\): (1) declared with an initial value inside [^:]*: /\1|/p' \
+		-e 's/^  LIST \([^:]*:[0-9]*\): (1) Warning 16754 in [^:]*: /\1|/p' "$1" | sort -u |
+		awk 'BEGIN { while ((getline l < "de25/init16754.allow") > 0) ok[l]++ }
+			{ sub(/:[0-9]*[|]/, "|"); if (ok[$0]-- <= 0) print }')
+	[ -z "$left" ] || { printf '%s\n' "$left" >&2
+		die "a core file's register loses its initial value (above): Quartus Prime Pro ignores it or applies it on every clock. Fix it, or list the line in de25/init16754.allow, once for each register ($1 has the line numbers)"; }
+}
+# lint-a5.sh before the compile. It reads output_files/ when there is one, an older build's then, so it is run in a
+# directory of links to everything else
+lint_sources() {
+	mkdir -p "$out"; links=$root/$out/.prelint; rm -rf "$links"; mkdir "$links"
+	for f in "$root"/*; do [ "$f" = "$root/$out" ] || ln -s "$f" "$links/"; done
+	lint_rc=0; "$links/de25/tools/lint-a5.sh" > "$out/$rev.prelint.txt" 2>&1 || lint_rc=$?
+	rm -rf "$links"
+	[ "$lint_rc" = 0 ] || { cat "$out/$rev.prelint.txt" >&2; die "de25/tools/lint-a5.sh fails on the sources (see $out/$rev.prelint.txt)"; }
+	core_init "$out/$rev.prelint.txt"
+	say "$(tail -1 "$out/$rev.prelint.txt") on the sources"
+}
+
 # porting checks before the container steps, on the host (the image may have no python3): a failure stops the build,
 # and so does a host without python3, which would skip them unseen (the host steps need it too)
 if [ "${DE25_IN_CONTAINER:-0}" != 1 ] && [ "$nf" -le "$(idx info)" ]; then
 	command -v python3 >/dev/null || die "no python3 on the host: de25/tools/port-check.py --pre cannot run"
 	python3 -I de25/tools/port-check.py --pre "$rev" >&2 || die "de25/tools/port-check.py --pre $rev fails (above)"
+	if [ "$nf" -le "$(idx compile)" ] && [ "$nt" -ge "$(idx compile)" ]; then lint_sources; fi
 fi
 
 if [ "$detached" = 1 ]; then
@@ -152,11 +189,73 @@ pix_ip_phase() {
 		END { print r["u"] " " r["s"] }' "$1")
 	[ "$got" = "ps $want_ps.0" ] || { echo "$1: outclk1 phase '$got', make-ip.sh asks for 'ps $want_ps.0'"; return 1; }
 }
+# pll_exact LOG: no output of a PLL of the core's (or of pll_ddr) missed its frequency in ip-deploy's messages, or
+# de25/pll_accept lists it. pll_audio's always does (24.576271 MHz); a phase to the nearest VCO step is normal
+pll_exact() {
+	sed -n 's/^.*Warning: \([A-Za-z0-9_]*\)\.[^:]*: .*Actual outclk frequency \([0-9][0-9]*\) differs from requested.*/\1|\2/p' "$1" |
+		sort -u | grep -v '^de25_pll_audio|0$' | {
+		miss=0
+		while read -r o; do
+			if [ -f de25/pll_accept ] && sed 's/[[:space:]]*|[[:space:]]*/|/g' de25/pll_accept | grep -q "^$o|[0-9]"; then say "note: $o misses its frequency, accepted in de25/pll_accept"
+			else say "$o misses the frequency asked for" >&2; miss=1; fi
+		done
+		return $miss
+	}
+}
 # the reports, the hash offset and the manifest are Python, run on the host (the Quartus image may have none)
 if want reports || want hash || want manifest; then
 	command -v python3 >/dev/null || die "no python3: the reports, hash and manifest steps need it (run them on the host: --from reports)"
 fi
-timing_failed=0
+timing_failed=0 timing=''
+
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+# everything pfg and the steps after it make from a sof
+drop_image() {
+	for f in core.rbf core.rbf.info core.json core.core.rbf core.core.rbf.info core.core.json rbf-name image pfg.log hash; do
+		rm -f "${out:?}/${rev:?}.$f"
+	done
+}
+drop_sof() { drop_image; for f in sof asm.rpt verdict; do rm -f "${out:?}/${rev:?}.$f"; done; }
+# the image is the one pfg made from the sof that is there now
+image_is_sofs() {
+	[ -f "$sof" ] || die "no $sof: run asm (--from asm)"
+	[ -s "$out/$rev.image" ] || die "no $out/$rev.image, so nothing ties an image to $sof: run pfg (--from pfg)"
+	read -r i_sof i_rbf i_name < "$out/$rev.image"
+	rbf=$out/$i_name info=$out/$i_name.info
+	[ -f "$rbf" ] || die "no $rbf: run pfg (--from pfg)"
+	[ "$(sha "$sof")" = "$i_sof" ] || die "$rbf was made from another $sof than the one there now: run pfg (--from pfg)"
+	[ "$(sha "$rbf")" = "$i_rbf" ] || die "$rbf is not the image pfg wrote: run pfg (--from pfg)"
+}
+# this compile's timing verdict, from its timing report: sets timing_failed, or stops the build
+timing_read() {
+	[ -f "$fit" ] || die "no $fit: run from compile (--from compile)"
+	[ -f "$sta" ] || die "no $sta, so the timing of this fit is not known: run from compile (--from compile)"
+	[ -z "$(find "$fit" -prune -newer "$sta")" ] ||
+		die "$sta is older than $fit (another fit since), so the timing of this fit is not known: run from compile (--from compile)"
+	rc=0; words=$(sh de25/tools/sta-verdict.sh "$sta" $sdc_allow) || rc=$?
+	timing=$(printf '%s\n' "$words" | sed -n '/^timing /p')
+	printf '%s\n' "$words" | sed -n '/^note: /p'
+	# latches and clocks without a constraint are named in the fit report too
+	grep -h '(335091)' "$fit" "$sta" | sort -u || true
+	case $rc in
+		0) timing_failed=0; say "$timing ($sta)";;
+		3) timing_failed=1; say "TIMING: $timing, see $sta; continuing";;
+		1) printf '%s\n' "$words" >&2; grep -h '(332060)' "$fit" "$sta" | sort -u >&2 || true
+			die "$sta: a constraint is not applied, or a clock has none (above): paths of this fit are not timed. A message the core accepts goes into $sdc_file, then --from asm";;
+		*) die "$words";;
+	esac
+}
+# the verdict the reports step left for this sof: sets timing_failed, or stops the build
+verdict_read() {
+	v=$out/$rev.verdict
+	[ -s "$v" ] || die "no $v (the reports step writes it when all its checks pass): run reports (--from reports)"
+	[ "$(sed -n '1s/^sof sha256 //p' "$v")" = "$(sha "$sof")" ] || die "$v is another $sof's: run reports (--from reports)"
+	case $(sed -n 2p "$v") in
+		"timing met") timing_failed=0;;
+		"timing NOT MET"*) timing_failed=1; say "TIMING: $(sed -n 2p "$v"); continuing";;
+		*) die "$v has no timing verdict: run reports (--from reports)";;
+	esac
+}
 
 # a build holds one slot's flock (fd 9) until it exits; with every slot held it waits and names the holders
 slot_wait() {
@@ -209,13 +308,21 @@ fi
 
 if want ipgen; then
 	step ipgen "the shell's IP variants, then quartus_ipgenerate"
-	q sh de25/ip/make-ip.sh "$DE25_REFCLK_MHZ" ${core_mhz:+"$core_mhz"}
+	mkdir -p "$out"
+	q sh de25/ip/make-ip.sh "$DE25_REFCLK_MHZ" ${core_mhz:+"$core_mhz"} > "$out/$rev.ipgen.log" 2>&1 ||
+		{ cat "$out/$rev.ipgen.log" >&2; die "de25/ip/make-ip.sh failed"; }
+	cat "$out/$rev.ipgen.log"
 	# the stamp stands only once quartus_ipgenerate has made the IP's RTL: a failed or interrupted run leaves none
 	mv de25/ip/inputs.sha256 de25/ip/inputs.sha256.pending
+	pll_exact "$out/$rev.ipgen.log" || { rm -f de25/ip/inputs.sha256.pending
+		die "a PLL cannot make the frequency asked for (above), and the IP takes the nearest one: a core clock at another speed. Correct the frequency, or accept the nearest with '<IP>|<output>|<its MHz>|<reason>' in de25/pll_accept"; }
 	q quartus_ipgenerate "$proj" -c "$rev" --synthesis=verilog --clear_ip_generation_dirs ||
 		{ rm -f de25/ip/inputs.sha256.pending; die "quartus_ipgenerate failed"; }
 	mv de25/ip/inputs.sha256.pending de25/ip/inputs.sha256
 fi
+
+# a run that starts after the compile: the timing of the fit it starts from
+if [ "$nf" -gt "$(idx compile)" ] && [ "$nf" -le "$(idx reports)" ]; then rm -f "$out/$rev.verdict"; timing_read; fi
 
 if want compile; then
 	step compile "quartus_sh --flow compile"
@@ -234,16 +341,17 @@ if want compile; then
 		die "de25/ip was made from other inputs than the tree's (de25/ip/inputs.sha256 is not $stamp): run ipgen (--from ipgen)"
 	pix_ip_phase de25/ip/de25_pll_pix.ip de25/ip/make-ip.sh >&2 ||
 		die "de25/ip/de25_pll_pix.ip is not what de25/ip/make-ip.sh makes now (a stale IP): run from ipgen (--from ipgen)"
+	# from here the old sof, image and timing report describe nothing: a compile that stops leaves none of them
+	drop_sof; rm -f "$sta" "$out/$rev.sta.summary"
 	q quartus_sh --flow compile "$proj" -c "$rev"
-	if grep -qs 'Critical Warning (332148)\|Warning (332148)' "$out/$rev.sta.rpt"; then
-		timing_failed=1; say "TIMING: requirements not met (332148), see $out/$rev.sta.rpt; continuing"
-	fi
+	timing_read
 	[ -f "$out/$rev.sta.summary" ] && grep -B1 -A2 'Slack' "$out/$rev.sta.summary" | head -40 || true
 fi
 
 
 if want asm; then
 	step asm "quartus_asm"
+	drop_sof
 	q quartus_asm "$proj" -c "$rev"
 	[ -f "$sof" ] || die "the assembler wrote no $sof"
 fi
@@ -251,7 +359,10 @@ fi
 if want pfg; then
 	rbf=$out/$rev.core.rbf
 	step pfg "the HPS-first core image $rbf"
-	for f in core.rbf core.rbf.info core.core.rbf core.core.rbf.info rbf-name; do rm -f "${out:?}/${rev:?}.$f"; done
+	drop_image
+	[ -f "$sof" ] || die "no $sof: run asm (--from asm)"
+	[ -z "$(find "$fit" -prune -newer "$sof")" ] || die "$sof is older than $fit (another fit since its asm): run asm (--from asm)"
+	sof_sha=$(sha "$sof")
 	q quartus_pfg -c "$sof" "$rbf" -o hps=ON -o hps_core_only=ON > "$out/$rev.pfg.log" 2>&1 ||
 		{ cat "$out/$rev.pfg.log" >&2; die "quartus_pfg failed"; }
 	cat "$out/$rev.pfg.log"
@@ -262,11 +373,13 @@ if want pfg; then
 	[ $# -eq 1 ] || die "quartus_pfg wrote ${wrote:-no image} (expected exactly one of $rev.core.rbf, $rev.core.core.rbf)"
 	echo "$1" > "$out/$rev.rbf-name"
 	rbf=$out/$1 info=$out/$1.info
+	echo "$sof_sha $(sha "$rbf") $1" > "$out/$rev.image"
 	if [ "$1" = "$rev.core.rbf" ]; then say "quartus_pfg wrote $1 (the name given)"
 	else say "NOTE: quartus_pfg wrote $1, not $rev.core.rbf (the token doubled): the loader is given $1"; fi
 fi
 
 if want info; then
+	image_is_sofs
 	step info "quartus_pfg -i $rbf"
 	q quartus_pfg -i "$rbf" > "$info" 2>&1 || { cat "$info" >&2; die "quartus_pfg -i failed"; }
 fi
@@ -283,7 +396,8 @@ if want reports; then
 		die "$sof is older than $out/$rev.fit.rpt (another fit since its asm): run asm (--from asm)"
 	[ -z "$(find "$out/$rev.syn.rpt" -prune -newer "$out/$rev.fit.rpt")" ] ||
 		die "$out/$rev.fit.rpt is older than $out/$rev.syn.rpt (a synthesis since that fit): run from compile (--from compile)"
-	sof_sha=$(sha256sum "$sof" | cut -d' ' -f1)
+	image_is_sofs
+	sof_sha=$i_sof
 	bind() { { echo "sof sha256 $sof_sha"; cat "$1"; } > "$1.tmp" && mv "$1.tmp" "$1"; }
 	# Quartus Prime Pro's use-before-declaration warnings (16746 an implicit net, 16749, 16788 an undriven one in a
 	# generate block), every one listed: a shared-file site the lead rules on
@@ -312,10 +426,11 @@ if want reports; then
 		lint_rc=$?
 	bind "$out/$rev.lint.txt"
 	[ "$lint_rc" = 0 ] || { cat "$out/$rev.lint.txt" >&2; die "lint-a5.sh fails after the fit (see $out/$rev.lint.txt)"; }
+	core_init "$out/$rev.lint.txt"
 	grep '^lint-a5: (1) ' "$out/$rev.lint.txt" || true
 	sed -n '/^lint-a5: (P)/,/^lint-a5: [0-9]* files/p' "$out/$rev.lint.txt" | sed '$d'
 	# the porting checks after the fit (de25/tools/port-check.py): a failure stops the build
-	python3 -I de25/tools/port-check.py --post "$rev" "$out/$rev.fit.rpt" "$out/$rev.sta.rpt" ||
+	python3 -I de25/tools/port-check.py --post "$rev" "$fit" "$sta" "$out/$rev.syn.rpt" ||
 		die "de25/tools/port-check.py --post $rev fails (above)"
 	# stage 1 (clk_br) at 10 ns whatever the board's BF23: PASS or NOT SHOWN, never a stop; stage1.py failing to
 	# give either (no report, its own error) is one (de25/tools/stage1.py)
@@ -329,6 +444,7 @@ if want reports; then
 		else say "de25/tools/stage1.tcl failed (see $out/stage1.log): the first stage-1 line stands"; fi
 	fi
 	bind "$out/$rev.stage1.txt"
+	printf 'sof sha256 %s\n%s\n' "$sof_sha" "$timing" > "$out/$rev.verdict"
 fi
 
 hash_of() {   # every HPS IO hash a file prints, one per line
@@ -338,6 +454,7 @@ hash_of() {   # every HPS IO hash a file prints, one per line
 }
 hps_hash= hash_off= hash_gen1= hash_count= hash_src=
 [ -s "$out/$rev.hash" ] && read -r hps_hash hash_off hash_gen1 hash_count hash_src < "$out/$rev.hash"
+if want hash || want manifest; then image_is_sofs; verdict_read; fi
 if want hash; then
 	step hash "the HPS IO hash, from every source"
 	all=
@@ -354,11 +471,12 @@ if want hash; then
 	[ "$(printf '%s\n' "$uniq" | wc -l)" -eq 1 ] || { printf '%s\n' "$uniq" >&2; die "the sources disagree on the HPS IO hash"; }
 	hps_hash=$uniq
 	say "HPS IO hash (measured): $hps_hash"
-	if [ -n "${DE25_EXPECT_HPS_IO_HASH:-}" ]; then
-		exp=$(echo "$DE25_EXPECT_HPS_IO_HASH" | tr 'a-f' 'A-F')
-		[ "$hps_hash" = "$exp" ] || die "HPS IO hash $hps_hash is not the expected $exp (DE25_EXPECT_HPS_IO_HASH)"
-		say "HPS IO hash matches DE25_EXPECT_HPS_IO_HASH"
-	fi
+	exp=$(echo "${DE25_EXPECT_HPS_IO_HASH:-$GEN1_HASH}" | tr 'a-z' 'A-Z')
+	case $exp in
+		ANY) say "NOTE: any HPS IO hash is accepted (DE25_EXPECT_HPS_IO_HASH)";;
+		"$hps_hash") say "HPS IO hash: the expected one";;
+		*) die "HPS IO hash $hps_hash is not the expected $exp: the image does not pair with the boot image, and loading it can hang the board's FPGA service. A PLL in bank 3A changes it. DE25_EXPECT_HPS_IO_HASH names another expected value";;
+	esac
 	[ -f "$rbf" ] || die "no $rbf to parse the hash from"
 	parsed=$(python3 -I de25/tools/hps_io_hash.py "$rbf" "$hps_hash") ||
 		die "the HPS IO hash parsed from ${rbf##*/} fails its checks (above)"
@@ -394,6 +512,6 @@ if grep -qs 'NOT SHOWN' "$out/$rev.stage1.txt"; then
 	say "NOTE: $(grep -v '^sof sha256 ' "$out/$rev.stage1.txt") (do not run this image on a board whose BF23 is unmeasured)"
 fi
 if [ "$timing_failed" = 1 ]; then
-	say "DONE with TIMING NOT MET (see $out/$rev.sta.rpt)"; exit 3
+	say "DONE with TIMING NOT MET (see $sta)"; exit 3
 fi
 say "DONE ($from..$to)"

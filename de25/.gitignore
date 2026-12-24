@@ -12,3 +12,5 @@
 /ip/inputs.sha256
 /ip/inputs.sha256.pending
 /ip/de25_emif_b/
+# python run by the check scripts
+__pycache__/

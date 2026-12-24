@@ -1,0 +1,66 @@
+# tb/de25/tools.sh F: NAME|ARM|FILE of de25/tools|sed script. Each planted fault must make its arm FAIL.
+A1_WARNING|A1|sta-verdict.sh|s/^.*(332148..\/ { missed = 1 }$//
+A1_CLOSURE|A1|sta-verdict.sh|s/if (missed || fails != "")/if (missed)/
+A1_INDENT|A1|sta-verdict.sh|s/below = 1/below = 0/
+A1_WHOLE|A1|sta-verdict.sh|s/if (!head || !whole)/if (0)/
+A1_READ|A1|build.sh|s/3) timing_failed=1; say "TIMING: \$timing/3) timing_failed=0; say "TIMING: $timing/
+A1_VERDICT|A1|build.sh|s/"timing NOT MET"\*) timing_failed=1/"timing NOT MET"*) timing_failed=0/
+A1_LATE|A1|build.sh|s/^if \[ "\$nf" -gt "\$(idx compile)" \].*timing_read; fi$/:/
+A1_OLDSTA|A1|build.sh|s/\[ -z "\$(find "\$fit" -prune -newer "\$sta")" \]/true/
+A1_DROP|A1|build.sh|s/^	drop_sof; rm -f "\$sta".*/	:/;s/^	drop_sof$/	:/
+A1_TIE|A1|build.sh|s/\[ "\$(sha "\$sof")" = "\$i_sof" \]/true/
+A1_RBF|A1|build.sh|s/\[ "\$(sha "\$rbf")" = "\$i_rbf" \]/true/
+A1_OTHERSOF|A1|build.sh|s/\[ "\$(sed -n '1s.*= "\$(sha "\$sof")" \]/true/
+A2_OWN|A2|sta-verdict.sh|s/^\/^\[ .t\]\*(Critical Warning|Error)[^/]*\/ || //
+A2_IGNORED|A2|sta-verdict.sh|s/332(049|054|174)/332999/
+A2_PROBLEMS|A2|sta-verdict.sh|s/332(049|054|174)/332(049|174)/
+A2_TCL|A2|sta-verdict.sh|s/332(000|008|012)/332(008|012)/
+A2_READ|A2|sta-verdict.sh|s/332(000|008|012)/332(000|012)/
+A2_GONE|A2|sta-verdict.sh|s/332(000|008|012)/332(000|008)/
+A2_LINENO|A2|sta-verdict.sh|s/sub(\/.\.sdc.([^)]*)\/, "\.sdc", m)/m = m/
+A2_COUNT|A2|sta-verdict.sh|s/if (used\[m\] < ok\[m\]) used/if (m in ok) used/
+A2_TWICE|A2|sta-verdict.sh|s/if (!(site in seen)) {/if (1) {/
+A2_ALLOW|A2|sta-verdict.sh|s/if (used\[m\] < ok\[m\]) used/if (nmsg == 0 \&\& allow != "") used/
+A2_PANEL|A2|sta-verdict.sh|s/if (trim(f\[i\]) != "0") bad/if (0) bad/
+A2_NODE|A2|sta-verdict.sh|s/if (nnode) {/if (0) {/
+A2_ROWS|A2|sta-verdict.sh|s/rows\[k\] = 1/rows["Illegal Clocks"] = rows["Unconstrained Clocks"] = 1/
+A2_STOP|A2|build.sh|s/^		1) printf .*words.*/		1) timing_failed=0;; 9)/
+A2_LATCH|A2|build.sh|s/(335091)/(999999)/
+A3_HASH|A3|build.sh|s/^		\*) die "HPS IO hash .*/		*) ;;/
+A3_ANY|A3|build.sh|s/^		ANY) say/		NONE) say/
+A3_PRELINT|A3|build.sh|s/then lint_sources; fi/then :; fi/
+A3_STALE|A3|build.sh|s/\[ "\$f" = "\$root\/\$out" \] || ln/ln/
+A3_SOURCE|A3|build.sh|s/-e 's.^  LIST .*declared with an initial value inside [^']*'//
+A3_REPORT|A3|build.sh|s/^		-e 's.^  LIST .*Warning 16754 in [^']*'/		/
+A3_POST|A3|build.sh|s/^	core_init "\$out\/\$rev\.lint\.txt"$/	:/
+A3_ALLOW|A3|build.sh|s/if (ok\[\$0\]-- <= 0) print/if (ok[$0] <= 0) print/
+A3_TWICE|A3|build.sh|s/ in \[^:\]\*: \/.*"\$1" | sort -u |$/ in [^:]*: \/\\1|\/p' "$1" |/
+A3_LIST|A3|build.sh|s/{ sub(\/:\[0-9\]\*\[|\]\/, "|"); if/{ if/
+A3_BANK|A3|port-check.py|s/if site in BANK_3A:/if site == BANK_3A[0]:/
+A4_SOURCE|A4|port-check.py|s/visit(e, where)$/pass/
+A4_QIP|A4|port-check.py|s/elif e.kind in ('QIP_FILE', 'SOURCE_TCL_SCRIPT_FILE'):/elif e.kind == 'SOURCE_TCL_SCRIPT_FILE':/
+A4_UNREAD|A4|port-check.py|s/a line this cannot read: %s' % (path, n, line.strip()))/' % () if 0 else '')/;s/^                err('(a) %s:%d: ' % () if 0 else '')/                pass/
+A4_NOSDC|A4|port-check.py|s/if x.kind == 'SDC_FILE' and x.value not in gone and/if False and/
+A4_VALUE|A4|port-check.py|s/'other value' if new\[name\]\[0\] != v else None/None/
+A4_STALE|A4|port-check.py|s/^        err('%s: %s is not a macro of the DE10 project/        print('%s: %s is not a macro of the DE10 project/
+A4_FREQ|A4|port-check.py|s/abs(g - f) <= f \* 1e-6 + 2/abs(g - f) <= f * 1e-2/
+A4_PHASE|A4|port-check.py|s/min(off, period - off) <= 1e12/0 <= 1e12/
+A4_COUNT|A4|port-check.py|s/if len(got) > len(outs) or/if/
+A4_ACCEPT|A4|port-check.py|s/accept\[ip, int(n)\] = float(mhz)/accept[ip, int(n)] = want[ip][int(n)][0]/
+A4_IN|A4|port-check.py|s/regs = {'Input Register': 'input', /regs = {/
+A4_OE|A4|port-check.py|s/, 'Output Enable Register': 'output enable'}/}/
+A4_OUT|A4|port-check.py|s/if p in ('SDRAM_CLK', 'SDRAM_CKE') or p in const:/if p not in dq:/
+A4_CONST|A4|port-check.py|s/^                const.add(m.group(1))/                pass/
+A4_UNUSED|A4|port-check.py|s/if unused and stopped:/if unused:/
+A4_TRI|A4|port-check.py|s/^                off.add(m.group(1)) .*/                pass/
+A4_TRIFIT|A4|port-check.py|s/ and clk.get('TRI Primitive') == 'yes' and$/ and/
+A4_TRIDQ|A4|port-check.py|s/if unused and stopped:/if stopped:/
+A4_DDR|A4|port-check.py|s/if mhz\[c\] > limit + 0.005:/if mhz[c] > 266.67 + 0.005:/
+A4_DDRLL|A4|port-check.py|s/(r'b_ll.|f_ar.|', 'DDRAM2_CLK (ddr_ll)', 266.67)/(r'b_ll.|f_ar.|', 'DDRAM2_CLK (ddr_ll)', 400.0)/
+A4_SWITCH|A4|port-check.py|s/ else f\[2\].split())/ else [])/
+A4_SECOND|A4|port-check.py|s/ else f\[2\].split())/ else f[2].split()[:1])/
+A4_UNKNOWN|A4|port-check.py|s/^                err('(f) %s: %s is %s in the CDC row/                print('(f) %s: %s is %s in the CDC row/
+A4_NOROW|A4|port-check.py|s/if name in built and not clock.get(name):/if False:/
+A4_IPGEN|A4|build.sh|s/^		return \$miss$/		return 0/
+A4_IPACC|A4|build.sh|s/grep -q "^\$o|\[0-9\]"/grep -q "[0-9]"/
+A4_STAMP|A4|build.sh|s/^	mv de25\/ip\/inputs.sha256 de25\/ip\/inputs.sha256.pending$/	cp de25\/ip\/inputs.sha256 de25\/ip\/inputs.sha256.pending/

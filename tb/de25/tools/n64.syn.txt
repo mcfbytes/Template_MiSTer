@@ -1,0 +1,4 @@
+Synthesis report
+    Warning (13410): Pin "SDRAM_CKE" is stuck at VCC File: /w/de25/de25_top.sv Line: 118
+
+Info: Quartus Prime Synthesis was successful. 0 errors, 18 warnings

@@ -1,0 +1,43 @@
+Synthesis report
+    Warning (13010): Node "sys_top|emu|SDRAM_A[0]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_A[1]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_A[2]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_A[3]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_A[4]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_A[5]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_A[6]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_A[7]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_A[8]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_A[9]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_A[10]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_A[11]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_A[12]" File: /w/sys/emu_ports.vh Line: 172
+    Warning (13010): Node "sys_top|emu|SDRAM_BA[0]" File: /w/sys/emu_ports.vh Line: 173
+    Warning (13010): Node "sys_top|emu|SDRAM_BA[1]" File: /w/sys/emu_ports.vh Line: 173
+    Warning (13010): Node "sys_top|emu|SDRAM_DQML" File: /w/Template.sv Line: 30
+    Warning (13010): Node "sys_top|emu|SDRAM_DQMH" File: /w/Template.sv Line: 30
+    Warning (13010): Node "sys_top|emu|SDRAM_nWE" File: /w/Template.sv Line: 30
+    Warning (13010): Node "sys_top|emu|SDRAM_nCAS" File: /w/Template.sv Line: 30
+    Warning (13010): Node "sys_top|emu|SDRAM_nRAS" File: /w/Template.sv Line: 30
+    Warning (13010): Node "sys_top|emu|SDRAM_nCS~synth" File: /w/Template.sv Line: 30
+    Warning (13010): Node "sys_top|emu|SDRAM_CLK" File: /w/Template.sv Line: 30
+    Warning (13010): Node "sys_top|emu|SDRAM_CKE" File: /w/Template.sv Line: 30
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[0]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[1]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[2]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[3]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[4]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[5]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[6]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[7]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[8]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[9]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[10]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[11]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[12]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[13]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[14]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[15]" File: /w/sys/emu_ports.vh Line: 174
+    Warning (13410): Pin "SDRAM_nCS2" is stuck at GND File: /w/de25/de25_top.sv Line: 116
+
+Info: Quartus Prime Synthesis was successful. 0 errors, 55 warnings

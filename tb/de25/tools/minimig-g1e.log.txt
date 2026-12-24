@@ -1,0 +1,51 @@
+Warning (114001): Time value "19.959375 ns" truncated to "19.959 ns"
+Warning: de25_lw.sdc: ddr_axi4 crossings not in this build's netlist, nothing to bound: p_ram1|f_cmd w (first stage only), p_ram1|f_cmd r (swept), p_ram1|f_wr w (swept), p_ram1|f_wr r (swept), p_ram1|f_rd w (swept), p_ram1|f_rd r (first stage only), p_ram1|g_hs c (first stage only), p_ram1|g_hs k (source only), p_ram2|f_cmd r (swept), p_ram2|f_wr w (swept), p_ram2|f_wr r (swept)
+Warning: de25_lw.sdc: lp4b|b_axi crossings not in this build's netlist, nothing to bound: p_ram2|f_cmd w (first stage only), p_ram2|f_cmd r (swept), p_ram2|f_wr w (first stage only), p_ram2|f_wr r (swept), p_ram2|f_rd w (swept), p_ram2|f_rd r (first stage only), p_ram2|g_hs c (first stage only), p_ram2|g_hs k (source only)
+Critical Warning: Minimig_DE25.sdc: 0 clocks match *|emu|pll|pll_core|de25_pll_core_outclk2 (pal SDRAM clock), 1 expected
+Critical Warning: Minimig_DE25.sdc: 0 clocks match *|emu|pll|pll_vid|de25_pll_vid_outclk2 (ntsc SDRAM clock), 1 expected
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|cpu_wrapper|cpu_inst* (CPU to the memory controllers, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|ram* (CPU to the memory controllers, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|amiga_clk|cck* (cck to ram1, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|ram1|* (cck to ram1, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|minimig|* (chipset to ram1, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|ram1|* (chipset to ram1, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|fastchip|akiko|* (Akiko PBX address to ram1, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|ram1|* (Akiko PBX address to ram1, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|chipdma_arb|* (chipdma_arb to ram1, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|ram1|* (chipdma_arb to ram1, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|amiga_clk|c1* (c1 to ram1, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|ram1|* (c1 to ram1, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|amiga_clk|c3* (c3 to ram1, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|ram1|* (c3 to ram1, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|cpu_wrapper|cycles|hold (cycles hold to the memory controllers, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|ram* (cycles hold to the memory controllers, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|cpu_wrapper|inflight (inflight to the memory controllers, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|ram* (inflight to the memory controllers, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *chipdma_arb*dma_ddr_addr_r* (DMA address handshake, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *ddram_ctrl* (DMA address handshake, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *chipdma_arb*dma_ddr_wr_r* (DMA data handshake, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *ddram_ctrl* (DMA data handshake, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *chipdma_arb*dma_ddr_l_r* (DMA lds handshake, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *ddram_ctrl* (DMA lds handshake, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *chipdma_arb*dma_ddr_u_r* (DMA uds handshake, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *ddram_ctrl* (DMA uds handshake, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *chipdma_arb*dma_ddr_cs_r* (DMA cs synchroniser, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *ddram_ctrl*dmaCS_sync* (DMA cs synchroniser, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *ddram_ctrl*dmaACK_r* (DMA ack synchroniser, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *chipdma_arb*ddr_in_ack_sync* (DMA ack synchroniser, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|cpu_wrapper|z3ram_* (Z3 RAM configuration, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|cpu_wrapper|z2ram_* (Z2 RAM configuration, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|minimig|USERIO1|cpu_config* (CPU configuration, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|minimig|USERIO1|ide_config* (IDE configuration, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|minimig|USERIO1|bootrom (boot ROM mode, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|emu|minimig|CPU1|halt (CPU halt, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|cpu_inst_o|Ir[*] (fx68k Ir to microAddr, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|cpu_inst_o|microAddr[*] (fx68k Ir to microAddr, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|cpu_inst_o|Ir[*] (fx68k Ir to nanoAddr, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|cpu_inst_o|nanoAddr[*] (fx68k Ir to nanoAddr, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|nanoLatch[*] (fx68k nanoLatch to pswCcr, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|excUnit|alu|pswCcr[*] (fx68k nanoLatch to pswCcr, to): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|excUnit|alu|oper[*] (fx68k ALU operand to pswCcr, from): its constraint is not applied
+Critical Warning: Minimig_DE25.sdc: no keeper *|excUnit|alu|pswCcr[*] (fx68k ALU operand to pswCcr, to): its constraint is not applied
+Warning (21620): Design Assistant Results: 10 of 34 High severity rules issued violations in snapshot 'final'. Please refer to DRC report '/w/output_files/Minimig_DE25.tq.drc.signoff.rpt' for more information
+Info: Quartus Prime Timing Analyzer was successful. 0 errors, 50 warnings

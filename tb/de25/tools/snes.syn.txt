@@ -1,0 +1,16 @@
+Synthesis report
+
+Warning (16746): Verilog HDL warning at SNES.sv(193): V224_MODE is already implicitly declared on line 58. All attributes, including initial values will be ignored. File: /w/SNES.sv Line: 193
+
+Warning (16746): Verilog HDL warning at SNES.sv(1298): LG_DO is already implicitly declared on line 669. All attributes, including initial values will be ignored. File: /w/SNES.sv Line: 1298
+
+Warning (16746): Verilog HDL warning at SNES.sv(1299): LG_TARGET is already implicitly declared on line 1156. All attributes, including initial values will be ignored. File: /w/SNES.sv Line: 1299
+
+Warning (16746): Verilog HDL warning at SNES.sv(1359): JOY2_DI is already implicitly declared on line 669. All attributes, including initial values will be ignored. File: /w/SNES.sv Line: 1359
+
+Warning (16746): Verilog HDL warning at SNES.sv(1698): ss_status is already implicitly declared on line 400. All attributes, including initial values will be ignored. File: /w/SNES.sv Line: 1698
+    Warning (13410): Pin "SDRAM_CKE" is stuck at VCC File: /w/de25/de25_top.sv Line: 118
+    Warning (13410): Pin "SDRAM_nCS" is stuck at GND File: /w/de25/de25_top.sv Line: 115
+    Warning (13410): Pin "SDRAM_nCS2" is stuck at VCC File: /w/de25/de25_top.sv Line: 116
+
+Info: Quartus Prime Synthesis was successful. 0 errors, 21 warnings
