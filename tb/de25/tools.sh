@@ -5,6 +5,7 @@
 #   A2  an SDC constraint that was not applied, and a clock without one, stop the build
 #   A3  the expected HPS IO hash, a PLL site in bank 3A, lint before the compile, initial values in core files
 #   A4  the DE10 project's SDC files and macros, PLL frequencies, the SDRAM pins' registers, the DDR ports' clocks
+#   A5  Verilog that Quartus Prime Pro refuses in elaboration, against tools/elab.txt, and pll_audio's site
 # The project is made up (scratch); Quartus is a stub that hands out tb/de25/tools/*.txt, cut from real 26.3 reports
 # by tools/cut.py. psx-casc5 is a PSX fit that missed recovery timing; minimig-g1e.log is the last timing run of a
 # Minimig build whose SDC matched nothing (only its log was kept), added to the NES's panels.
@@ -412,13 +413,47 @@ a4() {
 	want 0 'de25_pll_core\|2 misses its frequency, accepted' "A4 with this one accepted" build --from check --to ipgen
 }
 
-[ $# -gt 0 ] || set -- A1 A2 A3 A4
+# lint LINE FILE...: the real lint-a5.sh on a copy of the Template with LINE added to each FILE
+lint() {
+	D=$O/lint5; copy "$D"; l=$1; shift
+	for f in "$@"; do printf '\n%b\n' "$l" >> "$D/$f"; done
+	"$D/de25/tools/lint-a5.sh" --allow-missing
+}
+a5() {
+	want 0 '^187 modules, 0 wrong$' "A5 the rules against what Quartus said of each module" python3 -I "$FX/elab.py" "$T" "$FX/elab.txt"
+	C='always @(posedge clk) begin x[0] = d; x[1] <= x[0]; x[2] <= x[1]; end'
+	V='module planted #(parameter P = 0) (input clk, input d, input r, output reg [2:0] x);'
+	want 0 'lint-a5: PASS' "A5 the Template" lint '' rtl/lfsr.v
+	want 1 'ERROR rtl/lfsr.v:[0-9]+: \(E\) x has = \(line [0-9]+\) and <= .* 13361$' "A5 a mixed variable in a core file" lint "$V\n$C\nendmodule" rtl/lfsr.v
+	want 1 'ERROR sys/osd.v:[0-9]+: \(E\)' "A5 one in a shared file" lint "$V\n$C\nendmodule" sys/osd.v
+	want 0 'lint-a5: PASS' "A5 one the build does not read" lint "\`ifndef MISTER_DE25\n$V\n$C\nendmodule\n\`endif" rtl/lfsr.v
+	want 1 '\(E\).* 13361$' "A5 one a macro with arguments writes" lint "\`define SHIFT(a,b) a[1] <= b[0]; a[2] <= b[1];\n$V\nalways @(posedge clk) begin x[0] = d; \`SHIFT(x,x) end\nendmodule" rtl/lfsr.v
+	want 0 'LIST rtl/lfsr.v:[0-9]+: \(E\).* 13361, if the parameter' "A5 one under a parameter is listed" \
+		lint "$V\nalways @(posedge clk) begin if (P) x = 0; else x <= d; x[2] <= x[0]; end\nendmodule" rtl/lfsr.v
+	want 1 '\(E\).* 13224$' "A5 an assignment above the reset test" lint "$V\nreg y;\nalways @(posedge clk or negedge r) begin y = d; if (!r) x <= 0; else x <= y; end\nendmodule" rtl/lfsr.v
+	want 1 '\(E\) a net.* 25542$' "A5 a register named NULL" lint "$V\nreg NULL;\nendmodule" rtl/lfsr.v
+	want 0 'LIST rtl/lfsr.v:[0-9]+: an always block it cannot read .*: \(E\) not checked|LIST rtl/lfsr.v: a file it cannot read' "A5 what it cannot read is listed" \
+		lint "$V\nalways @(posedge clk) begin do x <= d; while (r); end\nendmodule" rtl/lfsr.v
+
+	# pll_audio: the Template's site, an HVIO site on CLK_50M, and the same with the fabric memory (its reference is clk_br)
+	S='set_location_assignment IOPLL_X121_Y6_N846 -to'
+	want 1 '\(P\) Template_DE25.qsf places pll_audio at IOPLL_X121_Y6_N846' "A5 pll_audio at an HVIO site" lint "$S \"sys_top|pll_audio|de25_pll_audio|tennm_ph2_iopll\"" Template_DE25.qsf
+	want 1 '\(P\) Template_DE25.qsf places pll_audio' "A5 the same with a wildcard" lint "$S {*pll_audio*}" Template_DE25.qsf
+	want 0 'lint-a5: PASS' "A5 another PLL there" lint "$S \"sys_top|emu|pll2|x\"" Template_DE25.qsf
+	want 0 'lint-a5: PASS' "A5 pll_audio at an IO96B site" lint 'set_location_assignment IOPLL_X63_Y0_N84 -to "sys_top|pll_audio|x"' Template_DE25.qsf
+	for m in DDRAM2 DDRAM2_CPU LP4B_PROBE; do
+		want 0 'lint-a5: PASS' "A5 pll_audio at an HVIO site with MISTER_DE25_$m" lint "$S \"sys_top|pll_audio|x\"\nset_global_assignment -name VERILOG_MACRO \"MISTER_DE25_$m=1\"" Template_DE25.qsf
+	done
+}
+
+[ $# -gt 0 ] || set -- A1 A2 A3 A4 A5
 for arm in "$@"; do
 	case $arm in
 		A1) a1;;
 		A2) a2;;
 		A3) a3;;
 		A4) a4;;
+		A5) a5;;
 		*) echo "usage: tb/de25/tools.sh [A1 ...] | F [NAME ...]" >&2; exit 2;;
 	esac
 done

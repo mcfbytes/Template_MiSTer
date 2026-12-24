@@ -254,6 +254,11 @@ These are the Agilex 5 and Quartus Prime Pro behaviours that break a core that b
 - **No true dual-port RAM on two clocks** [(3)]: the family has none.
 - **A net used before it is declared** becomes a 1-bit or undriven net (Warnings 16746, 16788), above all in
   `generate` blocks. The build lists them in `<rev>.fwdref.txt`; the top bench fails on any implicit net.
+- **Verilog the DE10's Quartus builds is refused** [(E)], one or two sites a run. A variable assigned with both `=` and
+  `<=` in one `always` block is accepted until it is read after both, or assigned with `=` after a `<=` (Error 13361):
+  `p[0] = d; p[1] <= p[0]; p[2] <= p[1];`. Do not only change the `=`: stage 1 would then take `d` a clock later. Give
+  the new value a variable of its own. The others: an assignment above an asynchronous reset's test (13224), and a net
+  named `NULL` (25542). Measured with 187 small modules (`tb/de25/tools/elab.txt`).
 - **Pins in the wrong bank** [(B), (D)]: a pin we add must not sit in an HPS or memory bank, and the baseline's HPS
   and memory pins must stay exactly as Altera made them, or the HPS IO hash changes.
 - **The SDC order** [(S)]: `de25/de25.sdc` must be read before any PLL's own SDC, or the PLL claims the clock pin
@@ -261,6 +266,7 @@ These are the Agilex 5 and Quartus Prime Pro behaviours that break a core that b
 - **The HDMI clock's phase** [(T)]: it must stay inside its timing window (section 8).
 - **A PLL without a site** [(P)]: after a fit, a PLL of ours without a location assignment fails, and so does
   `pll_pix` anywhere but V16's own site.
+- **`pll_audio` at an HVIO site** [(P)] never locks unless the project builds the fabric memory (docs/DE25.md).
 
 ## 6. Building and checking
 
