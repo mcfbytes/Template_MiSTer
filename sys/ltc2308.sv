@@ -21,6 +21,127 @@
 //============================================================================
 
 
+`ifdef MISTER_DE25
+// The DE25-Nano's ADC, a TI TLA2518 (docs/DE25-ADC.md): ADC_BUS is {SCLK, SDO, SDI, CS_n}. The ports, the order of the
+// channels and the delay of a sample are the LTC2308's below; dout is in mV as there, but ends at 3399.
+module ltc2308 #(parameter NUM_CH = 2, ADC_RATE = 96000, CLK_RATE = 50000000)
+(
+	input        reset,
+	input        clk,
+
+	inout  [3:0] ADC_BUS,
+
+	output reg   dout_sync = 0,             // toggle with every ADC round
+	output reg   [(NUM_CH*12)-1:0] dout = 0 // 12 bits per channel (unsigned)
+);
+
+localparam        TCONV = CLK_RATE/1500000 + 2;           // clocks of CS high: a conversion is 600 ns at most
+localparam        HALF  = (CLK_RATE + 49999999)/50000000; // clocks in half an SCLK: 20 ns or more
+localparam        WAIT  = ADC_RATE/160 + 1;               // samples in 6.25 ms: the chip's reset is 5 ms at most
+localparam        LAST  = 2*WAIT + 4;
+localparam        BW    = $clog2(LAST + 1);
+localparam [11:0] MV    = 12'd3400;                       // the chip's supply, which is its full scale
+
+reg          cs = 0;       // high: CS_n low
+reg          sck = 0;
+reg   [23:0] cmd = 0;
+wire         sdi = ADC_BUS[2];
+
+assign ADC_BUS[3] = sck;
+assign ADC_BUS[1] = cmd[23];
+assign ADC_BUS[0] = ~cs;
+
+reg  [31:0] sum = 0;
+wire [31:0] next_sum = sum + ADC_RATE;
+reg         due = 0;
+
+// 0: reset the chip; WAIT+1: calibrate its offset; LAST-2 and LAST-1: two frames to fill the pipeline; LAST: run
+reg  [BW-1:0] boot = 0;
+wire          run  = (boot == LAST);
+wire          conv = (boot >= LAST-2);
+reg           keep = 0;    // this frame's result is wanted
+
+reg   [2:0] pin = 0;       // the channel this frame reads
+reg   [2:0] ch  = 0;       // the channel it selects, for the frame after the next
+wire  [2:0] next_pin = (pin == (NUM_CH-1)) ? 3'd0 : (pin + 1'd1);
+wire  [2:0] next_ch  = (ch  == (NUM_CH-1)) ? 3'd0 : (ch  + 1'd1);
+
+reg   [7:0] tconv  = 0;
+reg   [2:0] half   = 0;
+reg   [4:0] bitcnt = 0;
+
+// code * MV, one bit at a time, first bit first; [23:12] is code * MV / 4096
+reg  [23:0] acc = 0;
+wire [23:0] next_acc = {acc[22:0], 1'b0} + (sdi ? MV : 12'd0);
+
+always @(posedge clk) begin
+	if(tconv) begin
+		tconv <= tconv - 1'd1;
+		half  <= HALF[2:0];
+		if(tconv == 1 && bitcnt) cs <= 1;
+	end
+	else if(bitcnt) begin
+		half <= half - 1'd1;
+		if(half == 1) begin
+			half <= HALF[2:0];
+			sck  <= ~sck;
+			if(sck) begin
+				// SDO's bit has had a whole SCLK since the edge that sent it
+				acc    <= next_acc;
+				cmd    <= cmd<<1;
+				bitcnt <= bitcnt - 1'd1;
+				if(bitcnt == 13 && keep) begin
+					dout[pin*12 +:12] <= next_acc[23:12];
+					pin <= next_pin;
+				end
+			end
+		end
+	end
+	else if(due) begin
+		// CS_n rises: the chip samples the input, and obeys the frame before
+		due   <= 0;
+		cs    <= 0;
+		tconv <= TCONV[7:0];
+		acc   <= 0;
+		keep  <= run;
+		if(!run) boot <= boot + 1'd1;
+
+		if(boot == 0) begin
+			cmd    <= 24'h080101;                 // GENERAL_CFG: RST
+			bitcnt <= 24;
+			pin    <= NUM_CH[2:0] - 1'd1;
+			ch     <= NUM_CH[2:0] - 1'd1;
+		end
+		if(boot == WAIT+1) begin
+			cmd    <= 24'h080102;                 // GENERAL_CFG: CAL
+			bitcnt <= 24;
+		end
+		if(conv) begin
+			cmd    <= {8'h08, 8'h11, 5'd0, ch};   // CHANNEL_SEL
+			bitcnt <= 24;
+			ch     <= next_ch;
+		end
+		if(run && !next_pin) dout_sync <= ~dout_sync;
+	end
+
+	sum <= next_sum;
+	if(next_sum >= CLK_RATE) begin
+		sum <= next_sum - CLK_RATE;
+		due <= 1;
+	end
+
+	// a frame or a start-up that is under way goes on: the chip never sees a cut frame, or one in its own reset
+	if(reset) begin
+		sum  <= 0;
+		due  <= 0;
+		keep <= 0;
+		dout <= 0;
+		if(run) boot <= 0;
+	end
+end
+
+endmodule
+`else
 // NUM_CH 1..8
 // Sampling rate = ADC_RATE/NUM_CH
 // ADC_RATE max is ~500KHz
@@ -101,6 +222,7 @@ always @(posedge clk) begin
 end
 
 endmodule
+`endif
 
 module ltc2308_tape #(parameter HIST_LOW = 16, HIST_HIGH = 64, ADC_RATE = 48000, CLK_RATE = 50000000, NUM_CH = 1)
 (
@@ -142,9 +264,14 @@ always @(posedge clk) begin
 	end
 end
 
+`ifdef MISTER_DE25
+reg [1:0] act;     // Quartus Prime Pro wants the declaration first
+`endif
 assign active = |act;
 
+`ifndef MISTER_DE25
 reg [1:0] act;
+`endif
 always @(posedge clk) begin
 	reg [31:0] onesec;
 	reg old_dout;

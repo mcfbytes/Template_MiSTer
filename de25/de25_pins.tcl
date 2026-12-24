@@ -20,6 +20,8 @@
 #                                                                                         map, high = lit assumed)
 # R11..BL2 SDRAM_*     DRAM_*, 1.8V (golden_top)  - (unused)                          6G/6H locations agree in two golden_top
 #                                                                                         copies; manual table UNCHECKED
+# CH6..CE19 ADC_BUS[3:0]  ADC_*, 3.3-V LVCMOS   - (unused)                          6A/6B manual table 3-17, golden_top and
+#                                                                                         Terasic's ADC_RTL demo agree
 #
 # Route A (docs/DE25-VIDEO-INTERFACE.md): BF23 (CLOCK2_50) is the bridge clock, the core's CLK_50M and the
 # reference of every PLL but pll_pix; V16 (CLOCK1_50) is pll_pix's alone. Not assigned: CLOCK0_50 (DJ35), the GPIO
@@ -183,3 +185,10 @@ set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_*
 set_instance_assignment -name FAST_OUTPUT_ENABLE_REGISTER ON -to SDRAM_DQ[*]
 set_instance_assignment -name FAST_INPUT_REGISTER ON -to SDRAM_DQ[*]
 set_instance_assignment -name ALLOW_SYNCH_CTRL_USAGE OFF -to *|SDRAM_*
+
+# the ADC, a TLA2518 on header J5 (docs/DE25-ADC.md): SCK, SDO (from the chip), SDI (to the chip), CS_n
+set_location_assignment PIN_CH6 -to ADC_BUS[3]
+set_location_assignment PIN_CH19 -to ADC_BUS[2]
+set_location_assignment PIN_CR8 -to ADC_BUS[1]
+set_location_assignment PIN_CE19 -to ADC_BUS[0]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to ADC_BUS[*]
