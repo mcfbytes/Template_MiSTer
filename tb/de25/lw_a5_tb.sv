@@ -683,7 +683,10 @@ always @(posedge clk) begin : shell_model
 		if (lw_hrst) m_run = 0;
 		else if (full && lw_waddr[11:2] == 10'h004) m_run = lw_wdata[0];
 		if (hr) m_gpo = 0;
-		else if (full && lw_waddr[11:2] == 10'h040 && !lw_hrst && !gp.full) m_gpo = lw_wdata;
+		else if (full && lw_waddr[11:2] == 10'h040 && !lw_hrst) begin
+			if (!gp.full) m_gpo = lw_wdata;
+			else if (!lw_wdata[28]) m_gpo[28] = 0;               // a dropped store still clears RUN, and no other bit
+		end
 	end
 	m_hq = rst || lw_hrst;
 end
@@ -994,6 +997,32 @@ initial begin : main
 	end
 	rd(A_PSTAT, r); check(r[31:16] == 16'hFFFF, "P2: W1C cleared the count");
 
+	$display("-- P2d: clk_sys stopped, the queue full, RUN (bit 28) set: a dropped store with bit 28 at 0 clears it alone");
+	sys_run = 0;
+	wait (!clk_sys);
+	cycles(4);
+	for (j = 0; j < DEPTH; j = j + 1) begin
+		last = {4'b1101, j[7:0], 20'h0_4321};
+		gpo(last);
+	end
+	gpo(32'h7000_0F0F);
+	rd(A_GPO, r);   check(r == last && gp_out == last, "P2d: a dropped store with bit 28 at 1 changed GPO");
+	gpo(32'h2000_0F0F);
+	rd(A_GPO, r);   check(r == (last & ~32'h1000_0000), "P2d: GPO is not the last accepted word with bit 28 at 0");
+	check(gp_out == (last & ~32'h1000_0000), "P2d: gp_out is not the last accepted word with bit 28 at 0");
+	gpo(32'hF000_0F0F);
+	cycles(2);
+	check(gp_out == (last & ~32'h1000_0000), "P2d: a dropped store set bit 28 again, or moved another bit");
+	sys_run = 1;
+	quiet("P2d: the queued words never applied");
+	check(gp_out_sys == last, "P2d: clk_sys saw a dropped store: it does not end on the last accepted word");
+	check(gp_out == (last & ~32'h1000_0000), "P2d: gp_out moved as the queue drained");
+	gpo(32'hD000_4322);
+	cycles(2);
+	check(gp_out == 32'hD000_4322, "P2d: the next store taken does not write the whole word");
+	quiet("P2d quiet");
+	wr(A_PSTAT, 1);
+
 	$display("-- P2c: the unacked fast discipline");
 	resp_chk = 1; sq_r = sq_w; link_bad = 0; drops0 = n_drop; t = n_link;
 	rd(A_PSTAT, r); base_ovf = r[31:16];
@@ -1285,7 +1314,8 @@ end
 // RUN, GPO, ovf and ovf_count, TICKS, the read mux (random lw_raddr) and win_write / win_wburst.  On clk_sys,
 // every word presented must be 0 (once per reset) or an accepted store, in store order, never skipping one
 // accepted since the last reset, held 3 cycles or more; after a reset at most the one word in flight is old (F7).
-// A drop is legal only with DEPTH words unpresented (within the reset words' slack).  At the end the queue drains
+// A drop is legal only with DEPTH words unpresented (within the reset words' slack) and clears GPO's bit 28 if its own
+// is 0.  At the end the queue drains
 // to the last accepted word.
 //////////////////////////////////////////////////////////////////////////////
 `ifdef A5_ARM_Q
@@ -1328,8 +1358,13 @@ integer     n_w1c = 0, n_alias = 0, n_part = 0, n_burst = 0, n_rel = 0, n_mdl = 
 reg         m_rel = 0, m_run = 0, m_ovf = 0, m_hq = 1, m_rq = 1, by_rst = 0;
 reg  [31:0] rst_inflight = 0;
 reg  [15:0] m_cnt = 0;
+integer     n_runclr = 0;
 integer     ii;
 initial for (ii = 0; ii < QN; ii = ii + 1) acc_ep[ii] = -1;
+// store number s as GPO's word: RUN (bit 28) from the number, so a drop meets it both ways
+function [31:0] qw(input [31:0] s);
+	qw = {3'd0, s[0] ^ s[2] ^ s[5], s[27:0]};
+endfunction
 
 task qfail(input [8*72-1:0] what);
 	begin
@@ -1391,8 +1426,10 @@ always @(posedge clk) begin : model
 				n_drop = n_drop + 1;
 				if (unp + 3 < DEPTH) begin qfail("a store dropped while the queue had room"); $display("   unpresented %0d", unp); end
 				m_ovf = 1; if (m_cnt != 16'hFFFF) m_cnt = m_cnt + 1;
+				if (m_gpo[28] && !lw_wdata[28]) n_runclr = n_runclr + 1;
+				if (!lw_wdata[28]) m_gpo[28] = 0;                // RUN alone is cleared by a dropped store
 			end
-			else begin acc_ep[lw_wdata] = epoch; unp = unp + 1; n_acc = n_acc + 1; last_acc = lw_wdata; m_gpo = lw_wdata; end
+			else begin acc_ep[lw_wdata[27:0]] = epoch; unp = unp + 1; n_acc = n_acc + 1; last_acc = lw_wdata; m_gpo = lw_wdata; end
 		end
 		if (full && lw_waddr[11:2] == 10'h045 && lw_wdata[0]) begin
 			if (hr && m_ovf) n_coinc = n_coinc + 1;
@@ -1407,7 +1444,7 @@ end
 
 // the clk_sys monitor
 integer run = 100, min_run = 1000000, n_pres = 0, n_zero = 0, zero_ep = -1, seen_ep = 0, n_old = 0, max_old = 0;
-integer n_old1 = 0, last_idx = 0, jj;
+integer n_old1 = 0, last_idx = 0, idx, jj;
 reg [31:0] last_seen = 0;
 always @(posedge clk_sys) begin #0.001;
 	if (gp_out_sys !== last_seen) begin
@@ -1416,25 +1453,27 @@ always @(posedge clk_sys) begin #0.001;
 		if (run < 3) begin qfail("a word held fewer than three clk_sys cycles"); end
 		if (run < min_run) min_run = run;
 		if (seen_ep != epoch) begin seen_ep = epoch; n_old = 0; end
+		idx = gp_out_sys[27:0];
 		if (^gp_out_sys === 1'bx) qfail("an unknown word presented");
 		else if (gp_out_sys == 0) begin
 			n_zero = n_zero + 1;
 			if (epoch == zero_ep) qfail("a 0 presented with no reset since the last 0");
 			zero_ep = epoch;
 		end
-		else if (gp_out_sys >= seq || acc_ep[gp_out_sys] < 0) qfail("a word presented that no accepted store made");
-		else if (gp_out_sys <= last_idx) qfail("a word presented out of order or twice");
+		else if (idx >= seq || gp_out_sys !== qw(idx) || acc_ep[idx] < 0)
+			qfail("a word presented that no accepted store made");
+		else if (idx <= last_idx) qfail("a word presented out of order or twice");
 		else begin
-			for (jj = last_idx + 1; jj < gp_out_sys; jj = jj + 1)
+			for (jj = last_idx + 1; jj < idx; jj = jj + 1)
 				if (acc_ep[jj] == epoch) qfail("an accepted store skipped with no reset after it");
-			if (acc_ep[gp_out_sys] == epoch) unp = unp - 1;
+			if (acc_ep[idx] == epoch) unp = unp - 1;
 			else begin
 				n_old = n_old + 1; if (n_old > max_old) max_old = n_old;
 				if (n_old == 1) n_old1 = n_old1 + 1;
 				if (n_old > 1) qfail("after a reset, a word presented that was not the one in flight");
 				if (by_rst && gp_out_sys !== rst_inflight) qfail("after rst, an old word presented that was not in flight at it");
 			end
-			last_idx = gp_out_sys;
+			last_idx = idx;
 		end
 		last_seen = gp_out_sys;
 		run = 1;
@@ -1477,18 +1516,19 @@ initial begin : stim
 			g = rnd(512); if (g == 9'h010) g = 9'h011;
 			lw_waddr = {g[8:0], o};
 		end
-		else if (k < 70) begin shell_store(12'h100, seq); lw_be = 1 + rnd(14); seq = seq + 1; n_part = n_part + 1; end
-		else if (k < 700) begin shell_store(12'h100, seq); seq = seq + 1; end
+		else if (k < 70) begin shell_store(12'h100, qw(seq)); lw_be = 1 + rnd(14); seq = seq + 1; n_part = n_part + 1; end
+		else if (k < 700) begin shell_store(12'h100, qw(seq)); seq = seq + 1; end
 		else begin g = rnd(100); cycles((g < 90) ? rnd(4) : rnd(200)); end
 		if (seq >= QN - 2) op = `A5_QOPS;
 	end
 	@(negedge clk) begin lw_write = 0; lw_wburst = 0; sys_run = 1; end
 	cycles(20000 + 20 * `A5_SYS_HP_PS / `A5_BR_HP_PS * DEPTH);
 	check(gp.level == 0, "the queue did not drain");
-	check(acc_ep[last_acc] != epoch || gp_out_sys == last_acc, "the last accepted store was not presented");
+	check(acc_ep[last_acc[27:0]] != epoch || gp_out_sys == last_acc, "the last accepted store was not presented");
 `ifdef LW_TB_CDC
 	check(gp.gpo_x.cap.m_n == 0, "a capture took a bit still in flight");
 `endif
+	check(n_runclr > 0, "coverage: no dropped store cleared RUN");
 	check(n_drop > 0 && n_coinc > 0 && n_midrst > 0 && n_old1 > 0 && n_rel > 0 && n_alias > 0,
 	      "coverage: no drop, no W1C at an lw_hrst rise with ovf set, no mid-transfer rst, or no old word after one");
 	$display("Q: stores %0d accepted %0d dropped %0d; W1C %0d (%0d at an lw_hrst rise with ovf set); partial %0d, burst %0d,",

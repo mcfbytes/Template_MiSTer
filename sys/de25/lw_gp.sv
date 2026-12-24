@@ -60,8 +60,10 @@
 //     once the last one's acknowledge has crossed back, and the new toggle needs two clk_sys stages more, so a
 //     word is presented for three clk_sys cycles or more whatever either clock does (MIN_HOLD may not exceed 3).
 //     level counts the words stored and not yet presented
-//     (queued, or in the handshake); a store that finds DEPTH of them is dropped, changes nothing else, sets the
-//     sticky ovf (write-1-to-clear) and counts in ovf_count (saturating at 0xFFFF).  A stopped clk_sys therefore
+//     (queued, or in the handshake); a store that finds DEPTH of them is dropped, sets the
+//     sticky ovf (write-1-to-clear) and counts in ovf_count (saturating at 0xFFFF).  Of a dropped store one thing
+//     is kept: a 0 in bit 28 (the mailbox's RUN) clears gp_out's bit 28, so the host can stop the mailbox with
+//     clk_sys stopped; clk_sys never sees it, and the next store taken writes the whole word.  A stopped clk_sys
 //     holds DEPTH words, which apply in order when it runs again.  The crossing needs two clk_sys periods to
 //     exceed its 8 ns bundle bound: clk_sys up to 220 MHz.
 //   * The HPS reset (lw_hrst) returns GPO to 0 as the hard register is reset with the HPS: gp_out becomes 0, the
@@ -137,6 +139,7 @@ localparam integer PW = $clog2(DEPTH);
 localparam integer DEPTH_I = DEPTH;
 localparam [PW:0]   TWO     = 2;
 localparam [PW+1:0] DEPTH_L = DEPTH_I[PW+1:0];
+localparam integer  RUN_B   = 28;                 // GPO's mailbox RUN bit (sys/hps_ocram_master.sv)
 
 generate
 	if (DEPTH != (1 << PW) || DEPTH < 2 || DEPTH > 16 || MIN_HOLD < 1 || MIN_HOLD > 3) begin : gen_guard
@@ -215,6 +218,8 @@ always @(posedge clk) begin
 			if (full) begin
 				ovf_q <= 1'b1;
 				if (ovf_n != 16'hFFFF) ovf_n <= ovf_n + 16'd1;
+				// bit 31 stays: the view must not change under a word clk_sys never gets
+				if (!lw_wdata[RUN_B]) gpo_q[RUN_B] <= 1'b0;
 			end
 			else begin
 				gpo_q           <= lw_wdata;

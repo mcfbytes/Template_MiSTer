@@ -43,3 +43,7 @@ sh_ovfn_no_reset|C33_100|de25/lw_gp.sv|/^\t\tovf_n  <= 16'd0;$/d
 sh_wp_init|P50|de25/lw_gp.sv|s@^reg  \[PW:0\] wp     = TWO;@reg  [PW:0] wp     = {(PW+1){1'b0}};@
 sh_window_store_early|Q33_100|de25/lw_gp.sv|s@^assign win_write  = lw_write && !wsel && released;@assign win_write  = lw_write \&\& !wsel \&\& (released || fabric_release);@
 gp_ddr_stat_stuck|C33_100|de25/lw_gp.sv|s@word = ddr_stat;@word = 32'd0;@
+q_drop_keeps_run|C33_100|de25/lw_gp.sv|s@if (!lw_wdata\[RUN_B\]) gpo_q@if (1'b0) gpo_q@
+q_drop_keeps_run_q|Q33_100|de25/lw_gp.sv|s@if (!lw_wdata\[RUN_B\]) gpo_q@if (1'b0) gpo_q@
+q_drop_sets_run|C33_100|de25/lw_gp.sv|s@if (!lw_wdata\[RUN_B\]) gpo_q\[RUN_B\] <= 1'b0;@gpo_q[RUN_B] <= lw_wdata[RUN_B];@
+q_drop_clears_view|C33_100|de25/lw_gp.sv|s@gpo_q\[RUN_B\] <= 1'b0;@begin gpo_q[RUN_B] <= 1'b0; gpo_q[31] <= 1'b0; end@
