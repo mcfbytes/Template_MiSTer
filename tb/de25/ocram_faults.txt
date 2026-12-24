@@ -9,3 +9,8 @@ lock_loss_silent|secde25|hps_ocram_master.sv|s@^\tif (hrst_fall && hrst_ran && !
 lock_loss_hps_reset_stores|secde25|hps_ocram_master.sv|s@^\tif (hrst_fall && hrst_ran && !rn_q && !rn_d)@\tif (hrst_fall \&\& hrst_ran)@
 lock_loss_flag_stays|secde25|hps_ocram_master.sv|s@^\tif (hrst_rise) hrst_ran <= (phase@\tif (hrst_rise) hrst_ran <= hrst_ran || (phase@;s@^\telse if (hrst_fall) hrst_ran <= 1'b0;$@@
 lock_loss_store_lost|secde25|hps_ocram_master.sv|s@ || term_pend || (wr_act == W_TERM);@ || term_pend;@
+held_lba_lost|sec|ocram_blk_req.sv|s@^\tmoved <= off & offd & diff & ~sent;$@\tmoved <= 3'd0;@
+held_request_resent|sec|ocram_blk_req.sv|s@^\tmoved <= off & offd & diff & ~sent;$@\tmoved <= off \& offd \& ~sent;@
+request_lba_live|sec|hps_ocram_master.sv|s@^wire \[31:0\] d_wd   = rec_lba_q; @wire [31:0] d_wd   = rq_lba; @
+held_mount_lost|mnt|ocram_blk_req.sv|s@^wire  \[2:0\] diff = {now2 != sent2, now1 != sent1, @wire  [2:0] diff = {2'b00, @
+write_late_record_masked|mnt|ocram_ring_rd.sv|s@!mw_acc) mw_late <= 1'b1;@!mw_acc) mw_late <= 1'b0;@

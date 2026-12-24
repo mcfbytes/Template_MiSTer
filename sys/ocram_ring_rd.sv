@@ -236,6 +236,8 @@ wire  [1:0] sbm    = b_bound[2:1], drop_m = b_drop[2:1];
 
 // the mount WRITE
 wire        mw_job, mw_post, mw_have, mw_go, mw_out, mw_k0, mw_k1, mw_fin;
+reg         mw_acc = 1'b0;             // the WRITE's head was accepted
+reg         mw_late = 1'b0;            // its slot's record landed again before the head's answer
 wire [36:0] mw_d;
 wire  [1:0] w_done;
 // the slot whose record is offered to the master: the WRITE being walked, else a bound read not yet posted
@@ -410,13 +412,26 @@ generate
 	end
 endgenerate
 
+// A record that lands while the WRITE's head crosses is not the one refused: it counts as landing at the refusal, so
+// the WRITE is tried again for it.
+wire  [1:0] mland  = {mq_v && mq[41:40] == 2'd2, mq_v && mq[41:40] == 2'd1};
+wire  [1:0] mw_own = {mfk == 2'd2, mfk == 2'd1};
+wire  [1:0] land   = mland | (mw_own & {2{mw_late && mw_job && !mw_acc}});
+always @(posedge clk) begin
+	if (mw_take) begin mw_acc <= 1'b0; mw_late <= 1'b0; end
+	else begin
+		if (mw_k0) mw_acc <= 1'b1;
+		if (wst == W_MNT && (mland & mw_own) != 2'd0 && !mw_acc) mw_late <= 1'b1;
+	end
+end
+
 ocram_mnt_wr mwr_u
 (
 	.clk(clk), .s_hello(s_hello), .s_live(s_live), .go(mw_take), .slot(mfk),
 	.lba((mfk == 2'd2) ? mr2[31:0] : mr1[31:0]), .mn(mn), .k(k),
 	.fwd_busy(fwd_busy), .done_v(done_v), .done_c(done_q[1:0]), .evt_stop(evt_stop),
 	.m_start(m_start), .m_wtake(m_wtake), .m_pub(m_pub),
-	.land({mq_v && mq[41:40] == 2'd2, mq_v && mq[41:40] == 2'd1}),
+	.land(land),
 	.x_go(mw_go), .x_d(mw_d), .x_out(mw_out), .k_zero(mw_k0), .k_step(mw_k1), .fin(mw_fin),
 	.job(mw_job), .post(mw_post), .have(mw_have), .w_done(w_done)
 );

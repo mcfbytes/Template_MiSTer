@@ -60,9 +60,9 @@
 // reply device on opcode 0x62 for long captures; the osds' video side and, from LE1 on, the twins stand still.
 // With OCRAM_TB_TWIN (arm J, plain only) the frozen pair of tb/golden/ runs beside the live one on the same bench
 // inputs, and every output of the pair (OCRAM_TB_TWIN_OUTS, near the end) is compared with the gold one on every edge
-// (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); cases 30, 31, 32
-// and S18 (P1-5, 3.1.1, 3.1.2 and the feeder's reset fix, which the frozen pair predates) and 22 (the DIAG freeze,
-// whose crossing 3.1.17 moved by clk_sys edges) do not run there.
+// (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); cases 30, 31, 32,
+// S18, S19 and M8 (P1-5, 3.1.1, 3.1.2, the feeder's reset fix and requests that move while held, which the frozen
+// pair predates) and 22 (the DIAG freeze, whose crossing 3.1.17 moved by clk_sys edges) do not run there.
 
 `timescale 1ns/1ps
 `default_nettype none
@@ -3674,6 +3674,66 @@ task sec_case18;
 		check("osd B's buffer equals osd A's", bad, 0);
 	end
 endtask
+
+// S19. a request held from its first cycle to its ack whose LBA moves meanwhile: the new one is asked for, once, and
+// a request that does not move is never asked for twice.
+task sec_case19;
+	integer f0, n0;
+	begin
+		$display("-- SECTOR: the LBA changed under a held request, wrong frames queued ahead: one REQUEST for the new one");
+		sec_session(16'h0C15, 0);
+		n0 = rq_n; f0 = c_frames;
+		core_ask(32'd8900);
+		rq_wait(n0, 3000, ok);
+		check("the first REQUEST", ok && rq_lba_log[n0] == 32'd8900, 1);
+		@(negedge clk_sys); x_lba = 32'd8902;
+		sec_frame(32'd8900, 3); sec_frame(32'd8901, 3); sec_publish;
+		rq_wait(n0 + 1, 5000, ok);
+		check("the changed LBA is asked for", ok && rq_lba_log[n0 + 1] == 32'd8902, 1);
+		wait_word(C_IDX4, {16'd0, sec_head[15:0]}, 3000, ok);
+		check("the wrong frames are skipped", ok, 1);
+		repeat (20 << POLLC) @(posedge clk);
+		rq_drain;
+		check("two REQUESTs in all", rq_n - n0, 2);
+		check("no frame played", c_frames - f0, 0);
+		sec_frame(32'd8902, 3); sec_publish;
+		core_wait(f0, 5000, ok);
+		check("the frame for the changed LBA plays", ok, 1);
+		core_check("its payload", 32'd8902, 3, SFRAME);
+
+		$display("-- SECTOR: a request that does not move, answered by a wrong frame: no second REQUEST");
+		n0 = rq_n; f0 = c_frames;
+		core_ask(32'd8910);
+		rq_wait(n0, 3000, ok);
+		sec_frame(32'd8911, 3); sec_publish;
+		wait_word(C_IDX4, {16'd0, sec_head[15:0]}, 3000, ok);
+		check("the wrong frame is skipped", ok, 1);
+		repeat (20 << POLLC) @(posedge clk);
+		rq_drain;
+		check("one REQUEST in all", rq_n - n0, 1);
+		sec_frame(32'd8910, 3); sec_publish;
+		core_wait(f0, 5000, ok);
+		check("its frame plays", ok, 1);
+
+		$display("-- SECTOR: the LBA changed while its REQUEST is being written: that REQUEST keeps its own, one more follows");
+		n0 = rq_n; f0 = c_frames;
+		stall_wd = REQ_HEADER; stall_n = 3000; stall_w_en = 1;
+		core_ask(32'd8920);
+		i = 0; while (!stall_on && i < 200000) begin @(posedge clk); i = i + 1; end
+		check("the REQUEST's header store is in flight", stall_on, 1);
+		@(negedge clk_sys); x_lba = 32'd8921;
+		rq_wait(n0 + 1, 5000, ok);
+		check("a second REQUEST", ok, 1);
+		check("the first names the LBA it was opened for", rq_lba_log[n0], 32'd8920);
+		check("the second the changed one", rq_lba_log[n0 + 1], 32'd8921);
+		repeat (20 << POLLC) @(posedge clk);
+		rq_drain;
+		check("two REQUESTs in all", rq_n - n0, 2);
+		sec_frame(32'd8921, 3); sec_publish;
+		core_wait(f0, 5000, ok);
+		check("the changed LBA's frame plays", ok, 1);
+	end
+endtask
 `endif
 
 `ifdef MISTER_OCRAM_EVT
@@ -4479,6 +4539,66 @@ task mnt_case5;
 		end
 		check("every REQUEST follows a BIND that shows its bit", bad5, 0);
 		core_drop;
+	end
+endtask
+
+// M8. a mount request that moves while it is held: LBA and length, direction, and a WRITE's LBA while its head crosses
+task mnt_case8;
+	integer n0, m0, f0, ph, j;
+	begin
+		$display("-- mount M8: a held read's LBA and block count change, a wrong frame queued: one REQUEST for the new one");
+		mnt_session(16'h0D80, 2'b11);
+		mc_clear(MK); n0 = mrq_n; f0 = mc_frames(MK);
+		mc_ask(MK, 0, 32'd600, 0);
+		mrq_wait(n0, 3000, ok);
+		check("the first REQUEST", ok && mrq_lba[n0] == 32'd600, 1);
+		@(negedge clk_sys);
+		if (MK == 1) begin mc_lba1 = 32'd601; mc_cnt1 = MCN; end else begin mc_lba2 = 32'd601; mc_cnt2 = MCN; end
+		mnt_frame(MK, 0, 32'd600, 0); mnt_publish;
+		mrq_wait(n0 + 1, 5000, ok);
+		check("the changed read is asked for", ok && mrq_lba[n0 + 1] == 32'd601, 1);
+		check("with its block count", mrq_arg[n0 + 1], {MCN[5:0], MK[1:0]});
+		repeat (20 << POLLC) @(posedge clk);
+		rq_drain;
+		check("two REQUESTs in all", mrq_n - n0, 2);
+		mnt_room(mwords(MCN) + 2, 3000, ok);
+		mnt_frame(MK, MCN, 32'd601, 0); mnt_publish;
+		mc_wait(MK, f0, 20000, ok);
+		check("its block plays", ok, 1);
+		mc_check("the block, as the core holds it", MK, 32'd601, 0, mwords(MCN), mwords(MCN));
+
+		$display("-- mount M8: a held read becomes a WRITE with no gap: the WRITE is served");
+		mc_pattern(MK); n0 = wr_n; m0 = mrq_n; f0 = mc_frames(MK);
+		mc_ask(MK, 0, 32'd610, 0);
+		mrq_wait(m0, 3000, ok);
+		check("the read's REQUEST", ok, 1);
+		@(negedge clk_sys); mc_rd[MK - 1] = 1'b0; mc_wr[MK - 1] = 1'b1;
+		wr_wait(n0, 5000, ok);
+		check("the WRITE is published", ok && wr_lba == 32'd610, 1);
+		mc_wait(MK, f0, 2000, ok);
+		check("its ack falls", ok, 1);
+
+		$display("-- mount M8: a WRITE's LBA changes while its head crosses: the refused WRITE is tried again, published once");
+		for (ph = 0; ph < 3; ph = ph + 1) begin
+			mc_pattern(MK); n0 = wr_n; f0 = mc_frames(MK);
+			mc_ask(MK, 1, 32'd620 + ph, 0);
+			i = 0; @(negedge clk);
+			while (!u_osd.rd.mw_take && i < 200000) begin @(negedge clk); i = i + 1; end
+			repeat (ph + 1) @(negedge clk_sys);
+			check($sformatf("phase %0d: the WRITE is not accepted yet", ph), xm_ack[MK - 1], 1'b0);
+			if (MK == 1) mc_lba1 = 32'd640 + ph; else mc_lba2 = 32'd640 + ph;
+			wr_wait(n0, 5000, ok);
+			check($sformatf("phase %0d: a WRITE is published", ph), ok, 1);
+			check($sformatf("phase %0d: for the changed LBA", ph), wr_lba, 32'd640 + ph);
+			bad = 0;
+			for (j = 0; j < mwords(0); j = j + 1) if (wr_w[j] !== mc_word(MK, j)) bad = bad + 1;
+			check($sformatf("phase %0d: its words are the buffer's", ph), bad, 0);
+			mc_wait(MK, f0, 2000, ok);
+			check($sformatf("phase %0d: its ack falls", ph), ok, 1);
+			repeat (20 << POLLC) @(posedge clk);
+			rq_drain;
+			check($sformatf("phase %0d: one WRITE in all", ph), wr_n - n0, 1);
+		end
 	end
 endtask
 
@@ -6652,6 +6772,7 @@ initial begin
 	sec_case17;
 `ifndef OCRAM_TB_TWIN
 	sec_case18;
+	sec_case19;
 `endif
 `endif
 `endif
@@ -6676,6 +6797,9 @@ initial begin
 	mnt_case5;
 	mnt_case6;
 	mnt_case7;
+`ifndef OCRAM_TB_TWIN
+	mnt_case8;
+`endif
 `endif
 `endif
 `ifdef MISTER_OCRAM_FIO
