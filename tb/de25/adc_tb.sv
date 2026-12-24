@@ -2,7 +2,8 @@
 // sys/ltc2308.sv against its chip (tb/de25/adc_models.sv), run by tb/de25/adc.sh. With MISTER_DE25 the DE25's body and
 // the TLA2518; without it the DE10's body and the LTC2308, the control: the same checks must pass on both.
 //   ADC_TB_TAPE undefined: ltc2308. Every round, each channel's dout is the sample the DE10 gives there, in mV (+-1);
-//     the rate; the first round's zeros; RESETS resets at different points of a frame, and one more in the start-up
+//     the rate; the first round's zeros; RESETS resets at different points of a frame, and one more in the start-up;
+//     then resets that clear only some bits of the DE25 body's start-up count (a reset from another clock)
 //   ADC_TB_TAPE: ltc2308_tape. Silence with 8 mV of noise, a 1200 Hz tone of 1 V on the ground level, silence again
 //   ADC_TB_NORST: the reset port is not connected, as in 11 cores
 `timescale 1ns/1ps
@@ -102,6 +103,20 @@ task pulse;
 	end
 endtask
 
+`ifdef MISTER_DE25
+// a reset whose first clock leaves the bits of keep_bits in the count: the start-up goes on from there
+task part(input integer keep_bits);
+	begin
+		@(posedge clk) reset <= 1;
+		@(posedge clk);
+		#(HP/2.0) if(dut.boot !== 0) fail("the count after a reset", dut.boot, 0);
+		dut.boot = dut.LAST & keep_bits;
+		repeat(4) @(posedge clk);
+		reset <= 0; n = 0;
+	end
+endtask
+`endif
+
 integer r;
 initial begin
 `ifndef ADC_TB_NORST
@@ -121,6 +136,14 @@ initial begin
 		end
 		wait(n == 5);
 	end
+`ifdef MISTER_DE25
+	@(sync);
+	#(200.0) part(1 << (dut.BW-1));          // the top bit alone
+	wait(n == 5);
+	@(sync);
+	#(200.0) part(dut.LAST-1);               // all but the lowest one: LAST-2 itself in arms A, C, D and E
+	wait(n == 5);
+`endif
 `endif
 	if(bad == 0 && chip.errors == 0) $display("PASSED adc_tb: %0d rounds of %0d channel(s)", rounds, NUM);
 	else $display("FAILED adc_tb: %0d values, %0d chip errors", bad, chip.errors);

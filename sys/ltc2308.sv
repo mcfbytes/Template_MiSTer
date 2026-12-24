@@ -40,6 +40,7 @@ localparam        HALF  = (CLK_RATE + 49999999)/50000000; // clocks in half an S
 localparam        WAIT  = ADC_RATE/160 + 1;               // samples in 6.25 ms: the chip's reset is 5 ms at most
 localparam        LAST  = 2*WAIT + 4;
 localparam        BW    = $clog2(LAST + 1);
+localparam  [2:0] TOPCH = NUM_CH - 1;
 localparam [11:0] MV    = 12'd3400;                       // the chip's supply, which is its full scale
 
 reg          cs = 0;       // high: CS_n low
@@ -63,8 +64,11 @@ reg           keep = 0;    // this frame's result is wanted
 
 reg   [2:0] pin = 0;       // the channel this frame reads
 reg   [2:0] ch  = 0;       // the channel it selects, for the frame after the next
-wire  [2:0] next_pin = (pin == (NUM_CH-1)) ? 3'd0 : (pin + 1'd1);
-wire  [2:0] next_ch  = (ch  == (NUM_CH-1)) ? 3'd0 : (ch  + 1'd1);
+wire  [2:0] next_pin = (pin == TOPCH) ? 3'd0 : (pin + 1'd1);
+// the first of the two frames sets the channel order: a reset from another clock can clear only some bits of boot
+wire        first    = (boot == LAST-2);
+wire  [2:0] sel      = first ? TOPCH : ch;
+wire  [2:0] next_sel = (sel == TOPCH) ? 3'd0 : (sel + 1'd1);
 
 reg   [7:0] tconv  = 0;
 reg   [2:0] half   = 0;
@@ -109,18 +113,17 @@ always @(posedge clk) begin
 		if(boot == 0) begin
 			cmd    <= 24'h080101;                 // GENERAL_CFG: RST
 			bitcnt <= 24;
-			pin    <= NUM_CH[2:0] - 1'd1;
-			ch     <= NUM_CH[2:0] - 1'd1;
 		end
 		if(boot == WAIT+1) begin
 			cmd    <= 24'h080102;                 // GENERAL_CFG: CAL
 			bitcnt <= 24;
 		end
 		if(conv) begin
-			cmd    <= {8'h08, 8'h11, 5'd0, ch};   // CHANNEL_SEL
+			cmd    <= {8'h08, 8'h11, 5'd0, sel};  // CHANNEL_SEL
 			bitcnt <= 24;
-			ch     <= next_ch;
+			ch     <= next_sel;
 		end
+		if(first) pin <= TOPCH;
 		if(run && !next_pin) dout_sync <= ~dout_sync;
 	end
 
