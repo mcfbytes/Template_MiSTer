@@ -192,6 +192,8 @@
 #      the link, in four builds: no macro (upstream's text); MISTER_LW with the pad and key tiers; the lean one with
 #      MISTER_DISABLE_SPI_PAD, _KBM and _EVT and MISTER_OCRAM_EVT (0x46 dead, 0x45 alive); MISTER_DE25 with MISTER_LW:
 #      every player, the words of each command, the snapshot, players out of range; then five planted faults in hps_io.sv
+# LW_TB_SHAPES names some of the shapes of arms O, J, U, A and I (sec33 mnt33 ...), LW_TB_XING one of "plain" and
+# "cdc" in O, U, A and I: a long arm in parts, each part's result line naming what it ran.
 # LW_TB_ARMS selects arms (default: all); LW_TB_QUICK=1 runs S, N, E, F, 0 and O. LW_TB_JOBS (8) runs at a time
 # in arms E, T and B. Needs Icarus Verilog >= 12
 # (11 cannot parse hps_io's default-less CONF_STR). Without a local one, set LW_TB_IMAGE to a container image
@@ -207,6 +209,21 @@ DG=${LW_TB_DIAG:+-DMISTER_LW_DIAG}
 OCMF="sys/ocram_axi.sv sys/ocram_arb.sv sys/ocram_evt_wr.sv"
 # the walker, the crossing and the sinks, beside sys/hps_ocram_rx.sv wherever it is built or linted
 OCRF="sys/ocram_xing.sv sys/ocram_ring_rd.sv sys/ocram_bind.sv sys/ocram_mnt_wr.sv sys/ocram_osd_wr.sv sys/ocram_blk_req.sv"
+# PROCASSINIT (recent Verilator releases) names every register that has an initial value and is assigned in a clocked
+# block, as sys/ writes its registers on purpose; an older Verilator refuses the name, so ask first
+VNI=""; verilator -Wno-PROCASSINIT --version >/dev/null 2>&1 && VNI=-Wno-PROCASSINIT
+# shapes NAME..: those of them LW_TB_SHAPES names, or all; PART is what the result line of an arm run in parts says
+shapes() {
+  for q in "$@"; do case " ${LW_TB_SHAPES:-$q} " in *" $q "*) echo "$q";; esac; done
+}
+for q in ${LW_TB_SHAPES:-}; do
+  case " diag osd33 osd20 sec33 sec20 fio33 fio20 mnt33 mnt20 mntlw33 uio33 uio20 uion33 lane33 lane20 lanens33 evt33 evt20 \
+evtns33 yosd ymnt yevt lean33 " in *" $q "*) ;; *) echo "tb/run.sh: no shape $q" >&2; exit 2;; esac
+done
+for q in ${LW_TB_XING:-}; do
+  case $q in plain|cdc) ;; *) echo "tb/run.sh: LW_TB_XING is plain or cdc, not $q" >&2; exit 2;; esac
+done
+PART=""; [ -z "${LW_TB_SHAPES:-}${LW_TB_XING:-}" ] || PART=" (a part: ${LW_TB_SHAPES:-every shape}, ${LW_TB_XING:-plain and cdc})"
 
 # probe LOG: arm H, on the host. The log's first line names this run, so a run in the container reads only its own.
 probe() {
@@ -266,7 +283,7 @@ fi
 if [ -z "$LW_TB_INNER" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]'; then
   if [ -n "$LW_TB_IMAGE" ]; then
     sh tb/offstate.sh --extract   # arm S's upstream tree: the container has no git
-    exec docker run --rm -u "$(id -u):$(id -g)" -e LW_TB_OUT -e LW_TB_ARMS -e LW_TB_QUICK -e LW_TB_SEEDS -e LW_TB_DIAG -e LW_TB_JOBS -e LW_TB_LE_PART -e LW_TB_OCRAM_DEFS -e LW_TB_HRUN -e LW_TB_INNER=1 -v "$PWD:/w" -w /w \
+    exec docker run --rm -u "$(id -u):$(id -g)" -e LW_TB_OUT -e LW_TB_ARMS -e LW_TB_QUICK -e LW_TB_SEEDS -e LW_TB_DIAG -e LW_TB_JOBS -e LW_TB_LE_PART -e LW_TB_OCRAM_DEFS -e LW_TB_SHAPES -e LW_TB_XING -e LW_TB_HRUN -e LW_TB_INNER=1 -v "$PWD:/w" -w /w \
       "$LW_TB_IMAGE" sh tb/run.sh
   fi
   echo "tb/run.sh: needs Icarus Verilog >= 12 on PATH, or LW_TB_IMAGE set to an image with it" >&2; exit 2
@@ -387,8 +404,8 @@ ocram() {
   OCF="$OCE -DMISTER_OCRAM_FIO"
   OCM="$OCS -DMISTER_OCRAM_MOUNT0_SLOT=3 -DMISTER_OCRAM_MOUNT1_SLOT=4 -DMISTER_OCRAM_MOUNT_FRAME=512"
   # shape:macros; diag at the bench's 50 MHz, the others at 33.8688 MHz and the Template's 20 MHz
-  for m in plain cdc; do
-    for c in diag osd33 osd20 sec33 sec20 fio33 fio20 mnt33 mnt20 mntlw33; do
+  for m in ${LW_TB_XING:-plain cdc}; do
+    for c in $(shapes diag osd33 osd20 sec33 sec20 fio33 fio20 mnt33 mnt20 mntlw33); do
       case $c in diag) D=$OCD;; osd33) D="$OCE -DOCRAM_TB_SYS_HP_PS=14762";; osd20) D="$OCE -DOCRAM_TB_SYS_HP_PS=25000";;
         sec33) D="$OCS -DOCRAM_TB_SYS_HP_PS=14762";; sec20) D="$OCS -DOCRAM_TB_SYS_HP_PS=25000";;
         fio33) D="$OCF -DOCRAM_TB_SYS_HP_PS=14762";; fio20) D="$OCF -DOCRAM_TB_SYS_HP_PS=25000";;
@@ -408,8 +425,8 @@ ocram() {
       fi
     done
   done
-  for m in plain cdc; do
-    for c in diag osd33 osd20 sec33 sec20 fio33 fio20 mnt33 mnt20 mntlw33; do
+  for m in ${LW_TB_XING:-plain cdc}; do
+    for c in $(shapes diag osd33 osd20 sec33 sec20 fio33 fio20 mnt33 mnt20 mntlw33); do
       [ -f "$O/ocramO_${c}_$m.vvp" ] || continue
       for s in ${LW_TB_SEEDS:-1 2 3}; do
         vvp -n "$O/ocramO_${c}_$m.vvp" +lw_seed=$s > "$O/ocramO_${c}_$m.$s.log" 2>&1 &
@@ -418,8 +435,8 @@ ocram() {
     done
   done
   for s in ${LW_TB_SEEDS:-1 2 3}; do
-    for c in diag osd33 osd20 sec33 sec20 fio33 fio20 mnt33 mnt20 mntlw33; do
-      for m in plain cdc; do
+    for c in $(shapes diag osd33 osd20 sec33 sec20 fio33 fio20 mnt33 mnt20 mntlw33); do
+      for m in ${LW_TB_XING:-plain cdc}; do
         [ -f "$O/ocramO_${c}_$m.vvp" ] || continue
         echo "== seed $s $c $m" >> "$1"
         cat "$O/ocramO_${c}_$m.$s.log" >> "$1"
@@ -443,7 +460,7 @@ ocram() {
         [ $t = hps_ocram_fplay ] && { case $vn in fio|fioall) fl=hps_ocram_rx;; *) continue;; esac; }
         [ $t = hps_ocram_rx ] && case $vn in sec) G="-GOSD_EN=0 -GSEC_EN=1";; both) G="-GSEC_EN=1";;
           fio) G="-GOSD_EN=0 -GFIO_EN=1";; fioall) G="-GSEC_EN=1 -GFIO_EN=1";; mnt) G="-GOSD_EN=0 -GSEC_EN=1 -GMNT_EN=2'b11";; esac
-        if ! verilator --lint-only --quiet-stats -Wall $VF $G --top-module $t -Isys "sys/$fl.sv" $OCMF $OCRF sys/lw_cdc.sv \
+        if ! verilator --lint-only --quiet-stats -Wall $VNI $VF $G --top-module $t -Isys "sys/$fl.sv" $OCMF $OCRF sys/lw_cdc.sv \
              sys/lw_lane.sv > "$O/ocramV_${t}_$vn.log" 2>&1 || [ -s "$O/ocramV_${t}_$vn.log" ]; then
           vok=0; echo "FAIL verilator: $t ($vn)" >> "$1"; head -20 "$O/ocramV_${t}_$vn.log" | sed 's/^/   /' >> "$1"
         fi
@@ -454,7 +471,7 @@ ocram() {
   else
     echo "SKIPPED verilator: not on PATH" >> "$1"
   fi
-  if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures" >> "$1"
+  if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures$PART" >> "$1"
   else echo "FAILED: $n compiles and runs, $f failures" >> "$1"; fi
 }
 
@@ -540,7 +557,7 @@ kbmk() {
   fi
   echo "-- verilator --lint-only -Wall on lw_pad.sv with MISTER_LW_KBM, which must be silent" >> "$1"
   if command -v verilator >/dev/null 2>&1; then
-    if ! verilator --lint-only --quiet-stats -Wall -DMISTER_LW -DMISTER_LW_PAD -DMISTER_LW_KBM --top-module lw_pad -Isys \
+    if ! verilator --lint-only --quiet-stats -Wall $VNI -DMISTER_LW -DMISTER_LW_PAD -DMISTER_LW_KBM --top-module lw_pad -Isys \
          sys/lw_pad.sv sys/lw_cdc.sv > "$O/kbmV.log" 2>&1 || [ -s "$O/kbmV.log" ]; then
       f=$((f + 1)); echo "FAIL verilator: lw_pad (MISTER_LW_KBM)" >> "$1"; head -20 "$O/kbmV.log" | sed 's/^/   /' >> "$1"
     else echo "pass verilator: no warning" >> "$1"; n=$((n + 1)); fi
@@ -703,8 +720,8 @@ uarm() {
   : > "$1"; n=0; f=0
   UB="tb/ocram_tb.sv sys/hps_ocram_master.sv $OCMF sys/hps_ocram_rx.sv $OCRF sys/lw_cdc.sv sys/osd.v sys/lw_lane.sv sys/hps_io.sv"
   UD="-DMISTER_OCRAM -DMISTER_OCRAM_OSD -DMISTER_OCRAM_POLL=10 -DMISTER_OCRAM_FIO -DMISTER_OCRAM_UIO"
-  for m in plain cdc; do
-    for c in uio33 uio20 uion33; do
+  for m in ${LW_TB_XING:-plain cdc}; do
+    for c in $(shapes uio33 uio20 uion33); do
       case $c in uio33) D="$UD -DOCRAM_TB_SYS_HP_PS=14762";; uio20) D="$UD -DOCRAM_TB_SYS_HP_PS=25000";;
         uion33) D="$UD -DMISTER_DEBUG_NOHDMI -DOCRAM_TB_SYS_HP_PS=14762";; esac
       d=""; [ "$m" = cdc ] && d=-DLW_TB_CDC
@@ -734,7 +751,7 @@ uarm() {
         G=""; fl=$t
         [ $t = hps_ocram_fplay ] && fl=hps_ocram_rx
         [ $t = hps_ocram_rx ] && case $vn in uioall) G="-GSEC_EN=1 -GFIO_EN=1";; *) G="-GOSD_EN=0 -GFIO_EN=1";; esac
-        if ! verilator --lint-only --quiet-stats -Wall $VF $G --top-module $t -Isys "sys/$fl.sv" $OCMF $OCRF sys/lw_cdc.sv \
+        if ! verilator --lint-only --quiet-stats -Wall $VNI $VF $G --top-module $t -Isys "sys/$fl.sv" $OCMF $OCRF sys/lw_cdc.sv \
              sys/lw_lane.sv > "$O/uioV_${t}_$vn.log" 2>&1 || [ -s "$O/uioV_${t}_$vn.log" ]; then
           vok=0; echo "FAIL verilator: $t ($vn)" >> "$1"; head -20 "$O/uioV_${t}_$vn.log" | sed 's/^/   /' >> "$1"
         fi
@@ -745,7 +762,7 @@ uarm() {
   else
     echo "SKIPPED verilator: not on PATH" >> "$1"
   fi
-  if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures" >> "$1"
+  if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures$PART" >> "$1"
   else echo "FAILED: $n compiles and runs, $f failures" >> "$1"; fi
 }
 
@@ -759,8 +776,8 @@ AN="-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_OSD -DMISTER_OCRAM_POLL=10 -DMISTE
 AN="$AN -DMISTER_OCRAM_FIO -DMISTER_OCRAM_UIO -DMISTER_OCRAM_LANE"
 aarm() {
   : > "$1"; n=0; f=0
-  for m in plain cdc; do
-    for c in lane33 lane20 lanens33; do
+  for m in ${LW_TB_XING:-plain cdc}; do
+    for c in $(shapes lane33 lane20 lanens33); do
       case $c in lane33) D="$AD -DOCRAM_TB_SYS_HP_PS=14762";; lane20) D="$AD -DOCRAM_TB_SYS_HP_PS=25000";;
         lanens33) D="$AN -DOCRAM_TB_SYS_HP_PS=14762";; esac
       d=""; [ "$m" = cdc ] && d=-DLW_TB_CDC
@@ -791,7 +808,7 @@ aarm() {
         [ $t = hps_ocram_fplay ] && fl=hps_ocram_rx
         [ $t = hps_ocram_rx ] && case $vn in laneall) G="-GSEC_EN=1 -GFIO_EN=1 -GMNT_EN=2'b01";;
           lanens) G="-GFIO_EN=1";; *) G="-GOSD_EN=0 -GSEC_EN=1 -GFIO_EN=1";; esac
-        if ! verilator --lint-only --quiet-stats -Wall $VF $G --top-module $t -Isys "sys/$fl.sv" $OCMF $OCRF sys/lw_cdc.sv \
+        if ! verilator --lint-only --quiet-stats -Wall $VNI $VF $G --top-module $t -Isys "sys/$fl.sv" $OCMF $OCRF sys/lw_cdc.sv \
              sys/lw_lane.sv > "$O/laneV_${t}_$vn.log" 2>&1 || [ -s "$O/laneV_${t}_$vn.log" ]; then
           vok=0; echo "FAIL verilator: $t ($vn)" >> "$1"; head -20 "$O/laneV_${t}_$vn.log" | sed 's/^/   /' >> "$1"
         fi
@@ -802,7 +819,7 @@ aarm() {
   else
     echo "SKIPPED verilator: not on PATH" >> "$1"
   fi
-  if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures" >> "$1"
+  if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures$PART" >> "$1"
   else echo "FAILED: $n compiles and runs, $f failures" >> "$1"; fi
 }
 
@@ -880,8 +897,8 @@ ID="$ID -DMISTER_OCRAM_SECTOR_FRAME=588 -DMISTER_OCRAM_EVT"
 IN="-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_OSD -DMISTER_OCRAM_POLL=10 -DMISTER_OCRAM_EVT"
 iarm() {
   : > "$1"; n=0; f=0
-  for m in plain cdc; do
-    for c in evt33 evt20 evtns33; do
+  for m in ${LW_TB_XING:-plain cdc}; do
+    for c in $(shapes evt33 evt20 evtns33); do
       case $c in evt33) D="$ID -DOCRAM_TB_SYS_HP_PS=14762";; evt20) D="$ID -DOCRAM_TB_SYS_HP_PS=25000";;
         evtns33) D="$IN -DOCRAM_TB_SYS_HP_PS=14762";; esac
       d=""; [ "$m" = cdc ] && d=-DLW_TB_CDC
@@ -909,7 +926,7 @@ iarm() {
               "evtoff:-DMISTER_LW -DMISTER_OCRAM -DMISTER_OCRAM_SECTOR_SLOT=2 -DMISTER_OCRAM_EVT -DMISTER_DISABLE_SPI_EVT"; do
       vn=${VS%%:*}; VF=${VS#*:}
       for t in hps_ocram_master hps_ocram_evt; do
-        if ! verilator --lint-only --quiet-stats -Wall $VF --top-module $t -Isys sys/hps_ocram_master.sv $OCMF sys/lw_cdc.sv \
+        if ! verilator --lint-only --quiet-stats -Wall $VNI $VF --top-module $t -Isys sys/hps_ocram_master.sv $OCMF sys/lw_cdc.sv \
              > "$O/evtV_${t}_$vn.log" 2>&1 || [ -s "$O/evtV_${t}_$vn.log" ]; then
           vok=0; echo "FAIL verilator: $t ($vn)" >> "$1"; head -20 "$O/evtV_${t}_$vn.log" | sed 's/^/   /' >> "$1"
         fi
@@ -920,7 +937,7 @@ iarm() {
   else
     echo "SKIPPED verilator: not on PATH" >> "$1"
   fi
-  if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures" >> "$1"
+  if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures$PART" >> "$1"
   else echo "FAILED: $n compiles and runs, $f failures" >> "$1"; fi
 }
 
@@ -942,7 +959,7 @@ twinj() {
   JP="$JP -DMISTER_OCRAM_FIO -DMISTER_DISABLE_SPI_OSD -DMISTER_DISABLE_SPI_BLK -DMISTER_DISABLE_SPI_BLK_UNUSED=1"
   H33=-DOCRAM_TB_SYS_HP_PS=14762; H20=-DOCRAM_TB_SYS_HP_PS=25000
   JC="diag osd33 osd20 sec33 sec20 fio33 fio20 mnt33 mnt20 uio33 uio20 uion33 lane33 lane20 evt33 evt20 yosd ymnt yevt"
-  JC="$JC lean33"
+  JC=$(shapes $JC lean33)
   for c in $JC; do
     case $c in
       diag) D="-DMISTER_OCRAM -DMISTER_OCRAM_DIAG -DMISTER_OCRAM_OSD -DMISTER_OCRAM_MARK=14 -DMISTER_OCRAM_POLL=10";;
@@ -981,7 +998,7 @@ twinj() {
       else echo "pass twin $s $c: ${t% *} edges, 0 mismatches" >> "$1"; fi
     done
   done
-  if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures" >> "$1"
+  if [ $f -eq 0 ]; then echo "PASSED: $n compiles and runs, 0 failures$PART" >> "$1"
   else echo "FAILED: $n compiles and runs, $f failures" >> "$1"; fi
 }
 

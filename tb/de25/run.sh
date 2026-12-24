@@ -211,11 +211,13 @@ run() {
 
 lint() {
   : > "$O/V.log"; st=0
+  # PROCASSINIT: see tb/run.sh's VNI
+  VNI=""; verilator -Wno-PROCASSINIT --version >/dev/null 2>&1 && VNI=-Wno-PROCASSINIT
   for t in hps_lw_bridge_a5 axi4_answer_all lw_gp; do
-    verilator --lint-only --quiet-stats -Wall -DMISTER_LW -I"$SRC" -I"$SRC/de25" --top-module $t $RTL >> "$O/V.log" 2>&1 || st=1
+    verilator --lint-only --quiet-stats -Wall $VNI -DMISTER_LW -I"$SRC" -I"$SRC/de25" --top-module $t $RTL >> "$O/V.log" 2>&1 || st=1
   done
   for dp in 2 4 8 16; do for h in 1 2 3; do
-    verilator --lint-only --quiet-stats -Wall -DMISTER_LW -I"$SRC" -I"$SRC/de25" --top-module lw_gp -GDEPTH=$dp -GMIN_HOLD=$h \
+    verilator --lint-only --quiet-stats -Wall $VNI -DMISTER_LW -I"$SRC" -I"$SRC/de25" --top-module lw_gp -GDEPTH=$dp -GMIN_HOLD=$h \
       "$SRC/lw_cdc.sv" "$SRC/de25/lw_gp.sv" >> "$O/V.log" 2>&1 || st=1
   done; done
   if [ $st = 0 ] && [ ! -s "$O/V.log" ]; then echo "arm V: PASSED (verilator -Wall silent, 15 configurations)"

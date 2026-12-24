@@ -10,7 +10,7 @@
 #                             twin must not hide
 #   gold_hps_ocram_rx.sv      sys/hps_ocram_rx.sv with hps_ocram_{rx,sfeed,fplay} renamed gold_*, its build macro
 #                             GOLD_OCRAM_RX_BUILT
-#   gold_lw_sector.sv         sys/lw_sector.sv, lw_sector renamed gold_lw_sector
+#   gold_lw_sector.sv         sys/lw_sector.sv, lw_sector renamed gold_lw_sector; with ENDFIX below, a behaviour fix
 #   gold_lw_lane.sv           the lw_lane module of sys/lw_lane.sv alone (lw_link stays shared), as gold_lw_lane
 # The crossing cells of sys/lw_cdc.sv and lw_link are shared, not frozen: no step changes them.
 cd "$(dirname "$0")/../.." || exit 2
@@ -59,14 +59,26 @@ linefix() {
     { print }
     END { if (n1 != 1 || n2 != 1 || n3 != 1 || n4 != 2) { print "freeze.sh: LINEFIX did not apply once" > "/dev/stderr"; exit 1 } }'
 }
+# ENDFIX: the primary consumer's reset in the cycle a frame's last word ends starts no fill, and a BEGIN popped as a
+# fill begins is rejected, not lost (sys/lw_sector.sv's fend). Each edit must apply exactly once.
+EF1="wire [12:0] flen = (fsel == 2'd0) ? FRAME : (fsel == 2'd1) ? XFRAME0 : XFRAME1;"
+EF2="	if (c_reset && fs == F_STREAM && fsel == 2'd0) begin"
+endfix() {
+  awk -v a="$EF1" -v b="$EF2" '
+    $0 == a { print; print "wire       fend  = wend && fexp >= flen - 1'"'"'d1;"; n1++; next }
+    /^wire       rj     = q_beg && / { n2 += sub(/ \|\| fs == F_STREAM\);$/, " || fs == F_STREAM || fs == F_FILL);") }
+    $0 == b { print "\tif (c_reset && fs == F_STREAM && fsel == 2'"'"'d0 && !fend) begin"; n3++; next }
+    { print }
+    END { if (n1 != 1 || n2 != 1 || n3 != 1) { print "freeze.sh: ENDFIX did not apply once" > "/dev/stderr"; exit 1 } }'
+}
 { echo "$(hdr sys/hps_ocram_master.sv), with EVFIX and LINEFIX"
   git show "$sha:sys/hps_ocram_master.sv" | sed -E "$R" | sed -E '/^`undef MISTER_OCRAM_(MARK|POLL)$/d' | evfix | linefix
 } > $D/gold_hps_ocram_master.sv || exit 1
 { hdr sys/hps_ocram_rx.sv
   git show "$sha:sys/hps_ocram_rx.sv" | sed -E "$R; s/\bLW_OCRAM_RX_BUILT\b/GOLD_OCRAM_RX_BUILT/g"
 } > $D/gold_hps_ocram_rx.sv || exit 1
-{ hdr sys/lw_sector.sv
-  git show "$sha:sys/lw_sector.sv" | sed -E 's/\blw_sector\b/gold_lw_sector/g; s/gold_(lw_sector\.sv)/\1/g'
+{ echo "$(hdr sys/lw_sector.sv), with ENDFIX"
+  git show "$sha:sys/lw_sector.sv" | sed -E 's/\blw_sector\b/gold_lw_sector/g; s/gold_(lw_sector\.sv)/\1/g' | endfix
 } > $D/gold_lw_sector.sv || exit 1
 { hdr sys/lw_lane.sv
   printf '`ifdef MISTER_LW\n`ifdef MISTER_LW_LANE\n`default_nettype none\n\n'

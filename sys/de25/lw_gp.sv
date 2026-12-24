@@ -60,8 +60,10 @@
 //     once the last one's acknowledge has crossed back, and the new toggle needs two clk_sys stages more, so a
 //     word is presented for three clk_sys cycles or more whatever either clock does (MIN_HOLD may not exceed 3).
 //     level counts the words stored and not yet presented
-//     (queued, or in the handshake); a store that finds DEPTH of them is dropped, changes nothing else, sets the
-//     sticky ovf (write-1-to-clear) and counts in ovf_count (saturating at 0xFFFF).  A stopped clk_sys therefore
+//     (queued, or in the handshake); a store that finds DEPTH of them is dropped, sets the
+//     sticky ovf (write-1-to-clear) and counts in ovf_count (saturating at 0xFFFF).  Of a dropped store one thing
+//     is kept: a 0 in bit 28 (the mailbox's RUN) clears gp_out's bit 28, so the host can stop the mailbox with
+//     clk_sys stopped; clk_sys never sees it, and the next store taken writes the whole word.  A stopped clk_sys
 //     holds DEPTH words, which apply in order when it runs again.  The crossing needs two clk_sys periods to
 //     exceed its 8 ns bundle bound: clk_sys up to 220 MHz.
 //   * The HPS reset (lw_hrst) returns GPO to 0 as the hard register is reset with the HPS: gp_out becomes 0, the
@@ -80,9 +82,10 @@
 //     until clk_sys first runs): a handshake cell whose clk_sys half woke inconsistent may lose the first launch,
 //     never the second, so gp_out_sys reaches 0 from any power-up state.  Nothing is launched while rst is high
 //     and lw_xfer has no reset, so after an rst clk_sys sees at most the one word already in flight, then 0.  No
-//     register is on clk_sys: rst_sys is accepted for the top's uniformity and unused.  The queue's storage is
-//     data, read only where level says it holds a word.  No constant here depends on the frequency of either
-//     clock.
+//     register is on clk_sys: rst_sys is accepted for the top's uniformity and unused.  The queue's storage is an
+//     MLAB with one write port and no reset, written by stores alone: the zeros a reset queues are a count (zn) of
+//     the head words that read 0, and any other word is read only where level says it was stored.  It is configured
+//     to 0, so that zn and rp may wake in any order.  No constant here depends on the frequency of either clock.
 //  Every crossing is an lw_cdc.sv cell.  ddr_idle and ddr_run are clk levels (the top crosses them to the DDR
 //  master's clock).
 //============================================================================
@@ -137,6 +140,7 @@ localparam integer PW = $clog2(DEPTH);
 localparam integer DEPTH_I = DEPTH;
 localparam [PW:0]   TWO     = 2;
 localparam [PW+1:0] DEPTH_L = DEPTH_I[PW+1:0];
+localparam integer  RUN_B   = 28;                 // GPO's mailbox RUN bit (sys/hps_ocram_master.sv)
 
 generate
 	if (DEPTH != (1 << PW) || DEPTH < 2 || DEPTH > 16 || MIN_HOLD < 1 || MIN_HOLD > 3) begin : gen_guard
@@ -159,9 +163,11 @@ wire        wsel     = (lw_waddr[20:12] == `DE25_SHELL_PAGE);
 /////////////////////////////// GPO queue ////////////////////////////////
 
 reg  [31:0] gpo_q  = 32'd0;
-reg  [31:0] mem [0:DEPTH-1];
+(* ramstyle = "MLAB, no_rw_check" *)
+reg  [31:0] mem [0:DEPTH-1];                 // one write port, no reset
 reg  [PW:0] wp     = TWO;                    // the reset queue holds two words, 0
 reg  [PW:0] rp     = {(PW+1){1'b0}};
+reg   [1:0] zn     = 2'd2;                   // the first zn words of the queue are 0, whatever mem holds there
 reg         hrst_q = 1'b1;
 reg         ovf_q  = 1'b0;
 reg  [15:0] ovf_n  = 16'd0;
@@ -169,7 +175,9 @@ reg         run_q  = 1'b0;
 reg         rel_q  = 1'b0;
 reg  [31:0] ticks  = 32'd0;
 
-initial begin mem[0] = 32'd0; mem[1] = 32'd0; end
+// configuration's zeros: a zn that wakes before rp, or after it, still finds a 0 at the head
+integer mi;
+initial for (mi = 0; mi < DEPTH; mi = mi + 1) mem[mi] = 32'd0;
 
 wire         busy;
 wire  [PW:0] cnt   = wp - rp;
@@ -178,21 +186,23 @@ wire         full  = level >= DEPTH_L;
 wire         go    = (cnt != 0) && !busy && !rst;
 wire  [PW:0] rp_n  = go ? rp + 1'd1 : rp;
 wire         hrst_rise = lw_hrst && !hrst_q;
+wire  [31:0] head  = (zn != 2'd0) ? 32'd0 : mem[rp[PW-1:0]];
 
 /* verilator lint_off PINCONNECTEMPTY */
 lw_xfer #(.W(32)) gpo_x
 (
-	.s_clk(clk), .s_go(go), .s_d(mem[rp[PW-1:0]]), .s_busy(busy),
+	.s_clk(clk), .s_go(go), .s_d(head), .s_busy(busy),
 	.d_clk(clk_sys), .d_q(gp_out_sys), .d_v()
 );
 /* verilator lint_on PINCONNECTEMPTY */
+
+always @(posedge clk) if (st_gpo && !full) mem[wp[PW-1:0]] <= lw_wdata;
 
 always @(posedge clk) begin
 	hrst_q <= rst || lw_hrst;
 	if (rst) begin
 		gpo_q  <= 32'd0;
-		mem[0] <= 32'd0;
-		mem[1] <= 32'd0;
+		zn     <= 2'd2;
 		wp     <= TWO;
 		rp     <= {(PW+1){1'b0}};
 		ovf_q  <= 1'b0;
@@ -206,20 +216,22 @@ always @(posedge clk) begin
 		if (st_fab && lw_wdata[`DE25_FC_RELEASE]) rel_q <= 1'b1;
 
 		if (go) rp <= rp_n;
+		if (go && zn != 2'd0) zn <= zn - 2'd1;
 		if (hrst_rise) begin
 			gpo_q              <= 32'd0;
-			mem[rp_n[PW-1:0]]  <= 32'd0;
+			zn                 <= 2'd1;
 			wp                 <= rp_n + 1'd1;
 		end
 		else if (st_gpo) begin
 			if (full) begin
 				ovf_q <= 1'b1;
 				if (ovf_n != 16'hFFFF) ovf_n <= ovf_n + 16'd1;
+				// bit 31 stays: the view must not change under a word clk_sys never gets
+				if (!lw_wdata[RUN_B]) gpo_q[RUN_B] <= 1'b0;
 			end
 			else begin
-				gpo_q           <= lw_wdata;
-				mem[wp[PW-1:0]] <= lw_wdata;
-				wp              <= wp + 1'd1;
+				gpo_q <= lw_wdata;
+				wp    <= wp + 1'd1;
 			end
 		end
 		if (st_pstat && lw_wdata[`DE25_PS_OVF]) ovf_q <= 1'b0;       // st_gpo's overflow is another address

@@ -102,7 +102,8 @@
 //    1 + n}, and each of the n words is fetched from the feeder by one DATA token, held in m_wd until the master
 //    takes it; after the head store (m_pub) an end token (d[0] = 1) drops the ack. A fault of ring 3 sends the end
 //    token at the next word. The binds (H_SECTOR bits 1, 2; C_BIND bits 1, 2) follow the disc slot's rules with
-//    no flush: no frame waits in ring 0.
+//    no flush: a frame still in ring 0 at an unbind stays there until the walker skips it, so the host sets a
+//    slot's bit again only once C_IDX[0] = H_IDX[0].
 //  * The enable link (lw_fence) carries the session: hen = s_live, take while idle, drain while no word waits for
 //    its done, fin = 1. c_open (C_BIND bit 11) is the link's open and the OSD bind; c_rest is its idle, so the
 //    hello waits for the clk_sys half to rest. A record the session's end cuts is abandoned; c_mid / c_smid are
@@ -477,6 +478,7 @@ wire  [1:0] slast  = c_wide ? 2'd1 : 2'd3;
 wire        gap_ok = gc >= GAP[3:0];
 wire        nxt_ok = gc >= GAP[3:0] - 4'd1;
 wire        wend   = em && sn >= slast && nxt_ok;
+wire        fend   = wend && fexp >= flast;               // the frame's last word ends in this cycle
 // an entry is popped in the cycle it arrives (w_v) or later, as lw_sector pops a FIFO entry the cycle it is visible
 wire        wplay  = w_v && (head ? fidle : fs == F_STREAM);     // the entry just arrived and can be played
 wire        hv     = have || wplay;
@@ -579,6 +581,10 @@ always @(posedge clk_sys) begin
 				sn    <= 2'd0;
 				gc    <= 4'd1;
 			end
+		F_FILL: begin
+			// popped in the cycle a reset or a cut began the fill: answered unplayed, as an entry arriving in it is
+			a_go <= 1'b1; a_code <= head ? A_NOREQ : A_TOOK;
+		end
 		default: ;
 	endcase
 
@@ -643,8 +649,9 @@ always @(posedge clk_sys) begin
 	end
 
 	if (cut) fs <= F_FILL;
-	// the consumer's reset zero-fills the disc slot's frame; a mount slot's plays out whole
-	if (c_reset && fs == F_STREAM && fsel == 2'd0) fs <= F_FILL;
+	// the consumer's reset zero-fills the disc slot's frame, but not one that ends in this cycle; a mount slot's
+	// plays out whole
+	if (c_reset && fs == F_STREAM && fsel == 2'd0 && !fend) fs <= F_FILL;
 end
 
 endmodule

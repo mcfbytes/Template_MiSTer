@@ -157,6 +157,11 @@ drives it.
   a stock core.
 - **When the run bit or `gp_out[31]` clears the latch** it completes the transaction in flight, stores C_HELLO =
   `0x51540000` as its one last transaction, and issues nothing more until the next rising edge of the run bit.
+  After an HPS reset it stores nothing. The DE25 build has one more case: losing the lock of `pll_ddr` (the HPS DDR
+  port's PLL, in every build), whose clock the master runs on, reaches it as an HPS reset, but leaves the run bit set
+  (a real one clears GPO). The master then makes that last store once the lock is back, so the host does not take the
+  old echo for a live session.
+  A run bit cleared while the lock is lost gets no store.
 - **One arbiter, fixed order:** that last store; an interrupt line's tail re-read and the poll when due; the
   core-to-host ring's words and the fabric's own control words; then the consumers, round robin.
 
@@ -447,6 +452,15 @@ The mirrored danger is **a fabric transaction in flight while the bridge is rese
   stands, the fabric plays the tail frame if it answers it and discards it if it does not, and posts a REQUEST when
   the ring holds no answer. So a host may queue blocks ahead of the core's requests, and a wrong guess costs only
   the stores.
+- **The core's side of a block request:** the LBA, the block count and the direction hold from the request's rise to
+  its ack, as they must on SPI, where the host reads them at a time of its own. If a core moves one of them under a
+  held request, the fabric takes the request as it now stands: frames for the old one are skipped, and one more
+  REQUEST (or the WRITE) names the new one. A host may therefore find two REQUESTs for one request of the core, the
+  last one valid. A move that comes back counts too, even one of a single cycle, because the frame may have been
+  refused in that cycle: the second REQUEST then names the same LBA, and a host answers it as any other. A request
+  that does not move is asked for once, however many wrong frames the host sends. A WRITE always carries the LBA the
+  core showed as its ack rose. One case stays the core's fault: a mount request whose block count moves in the few
+  cycles in which its frame or WRITE is accepted. A read can then hang, and a WRITE goes out with the old count.
 - **The block slot's handover follows the SECTOR block's rules.** The slot's mux moves only between requests, moves
   to the mailbox side only while `hps_io`'s commit mark reads 0, and one request is never shown on both paths
   (`docs/LW_BRIDGE.md`, "One request, one path"). The rules and the parts are reused: the mailbox's feeder drives the
@@ -534,8 +548,11 @@ each slot through `lw_save_mux`, its `core_din` the slot's `sd_buff_din`. The he
 C_RING[0] = `{kind 2, no line, 1,024 words, 0x6000}` (`0x10281800`) and C_K[10, 11]. Every wire item here is
 PROVISIONAL.
 
-- **The binds:** H_SECTOR bit k asks for mount slot k and C_BIND bit k answers, under the SECTOR slot's rules, with
-  no flush: no frame waits in ring 0.
+- **The binds:** H_SECTOR bit k asks for mount slot k and C_BIND bit k answers, under the SECTOR slot's rules, but
+  with no flush of ring 0, which the two mount slots share. A frame published before the bit was cleared can still be
+  in the ring after C_BIND bit k reads 0; the walker skips it when it gets there. **Before the host sets bit k again
+  (a remount), it reads C_BIND bit k as 0, then waits until C_IDX[0] = H_IDX[0].** Otherwise the old image's block can
+  answer the new image's request for the same LBA.
 - **A request** crosses from `clk_sys` as `{k, wr, blk_cnt, offered, lba}`, the two slots' records in turn; a block longer
   than `MISTER_OCRAM_MOUNT_FRAME` is never offered. The save-slot bits of `HPS_BUS` carry no `blk_cnt`, so the
   Template ties it to 0: one block a request.

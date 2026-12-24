@@ -55,6 +55,8 @@ localparam real SYS_HP = `SFEED_TB_SYS_HP_PS / 1000.0;
 localparam real SYS_HP = 14.762;
 `endif
 
+localparam integer PER = WIDE ? 2 : 4;       // strobes a word
+
 integer checks = 0, fails = 0, seed = 1;
 
 task check(input string what, input [31:0] got, input [31:0] exp);
@@ -124,6 +126,14 @@ always @(posedge clk_sys) begin
 	if (w_head) src_kh <= u_sec.q[33:32];
 	if (w_head) src_head <= 1'b0;
 	if (w_word) src_k <= src_k + 1;
+end
+
+// each entry is answered once, and before the next one: the walker holds one word outstanding and waits for its answer
+integer ans_bad = 0;
+reg     owed = 0;
+always @(posedge clk_sys) begin
+	if (a_go) begin if (!owed) ans_bad = ans_bad + 1; owed = 0; end
+	if (w_v) begin if (owed) ans_bad = ans_bad + 1; owed = 1; end
 end
 
 /* verilator lint_off PINCONNECTEMPTY */
@@ -225,7 +235,9 @@ endtask
 // a frame: the request, then BEGIN_S and the words kept ahead of the strobes, at most 400 entries in lw_sector's FIFO
 // (its own count: a reset frame's unplayed words still in it are discarded after the fill, so a frame's played
 // strobes do not bound it, and a dropped store is never resent here);
-// cut_at >= 0: the consumer's reset after that many strobes; part >= 0: only that many words, then the enable falls
+// cut_at >= 0: the consumer's reset after that many strobes and cut_ph cycles more; part >= 0: only that many words,
+// then the enable falls
+integer cut_ph = 0;
 task frame(input [31:0] lba, input integer cut_at, input integer part);
 	integer j, t, sa0, sb0, nw, per;
 	begin
@@ -248,6 +260,7 @@ task frame(input [31:0] lba, input integer cut_at, input integer part);
 		if (cut_at >= 0) begin
 			t = 0;
 			while ((strobes_a - sa0) < cut_at && t < 1000000) begin @(posedge clk_sys); t = t + 1; end
+			repeat (cut_ph) @(posedge clk_sys);
 			@(negedge clk_sys); c_reset = 1; @(negedge clk_sys); c_reset = 0;
 		end
 		if (part >= 0) begin
@@ -262,6 +275,7 @@ task frame(input [31:0] lba, input integer cut_at, input integer part);
 		check($sformatf("the frame for LBA %0d: both strobed every strobe", lba), strobes_b - sb0,
 		      (cut_at >= 0 || part >= 0) ? strobes_a - sa0 : FR * per);
 		check($sformatf("the frame for LBA %0d: lw_sector's count", lba), strobes_a - sa0, FR * per);
+		check($sformatf("the frame for LBA %0d: every entry answered", lba), {owed, src_k[30:0]}, src_n);
 	end
 endtask
 
@@ -308,6 +322,21 @@ initial begin
 	frame(32'd201, (WIDE ? 2 : 4) * FR - 2, -1);
 	check("no cycle differs", cmp_bad - c0, 0);
 
+	// the reset is taken cut_ph + 2 edges after the strobe counted: at PER * GAP + GAP - 3 the feeder pops the next word
+	$display("-- the consumer's reset at every phase of a word, late enough that every store is in: every word answered");
+	c0 = cmp_bad;
+	for (cut_ph = 0; cut_ph < PER * GAP + GAP; cut_ph = cut_ph + 1) frame(32'd210 + cut_ph, PER * (FR - 8), -1);
+	cut_ph = 0;
+	check("no cycle differs", cmp_bad - c0, 0);
+
+	$display("-- the consumer's reset at every phase of the frame's last word and past its end: no strobe after the frame's");
+	c0 = cmp_bad;
+	for (cut_ph = 0; cut_ph < PER * GAP + GAP + 2; cut_ph = cut_ph + 1)
+		frame(32'd240 + cut_ph, PER * (FR - 1), -1);
+	cut_ph = 0;
+	check("no cycle differs", cmp_bad - c0, 0);
+	check("no entry unanswered, none answered twice", ans_bad, 0);
+
 	$display("-- the session ends mid-frame: the enable falls with part of the frame stored; both fill alike");
 	c0 = cmp_bad;
 	frame(32'd300, -1, 1 + (($random(seed) & 32'h7FFF_FFFF) % (FR - 1)));
@@ -329,6 +358,7 @@ initial begin
 	mframe(32'd411);
 	check("no cycle differs", cmp_bad - c0, 0);
 
+	check("every entry of the run answered once", ans_bad, 0);
 	check("edges compared", cmp_n > 10 * FR, 1);
 `ifndef LW_TB_CDC
 	$display("-- the gold twin: lw_sector against tb/golden/gold_lw_sector.sv, every output on every edge");

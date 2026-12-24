@@ -236,6 +236,10 @@ wire  [1:0] sbm    = b_bound[2:1], drop_m = b_drop[2:1];
 
 // the mount WRITE
 wire        mw_job, mw_post, mw_have, mw_go, mw_out, mw_k0, mw_k1, mw_fin;
+reg         mw_acc = 1'b0;             // the WRITE's head was accepted
+reg         mw_late = 1'b0;            // its slot's record landed again before the head's answer
+reg  [37:0] mw_req = 38'd0;            // the WRITE's {blk_cnt, lba} and words as its head was launched: the feeder
+reg  [10:0] mw_n = 11'd0;              // accepts that one, and mr1 or mr2 may hold a later record by then
 wire [36:0] mw_d;
 wire  [1:0] w_done;
 // the slot whose record is offered to the master: the WRITE being walked, else a bound read not yet posted
@@ -246,7 +250,6 @@ wire        pk2   = pk == 2'd2;
 /* verilator lint_off UNUSEDSIGNAL */   // its direction and offered bit are the walker's
 wire [39:0] pr    = pk2 ? mr2 : mr1;
 /* verilator lint_on UNUSEDSIGNAL */
-wire [10:0] mn    = (mfk == 2'd2) ? mn2 : mn1;        // the walked slot's block
 
 // the record's ring's entries
 wire [15:0] av_r    = avail[{ring, 4'd0} +: 16];
@@ -373,9 +376,9 @@ assign rq_post  = SEC_EN != 0 && sb && !drop_s && bind_q[0] && stand && !rq_post
 // a mount read is posted at once; a WRITE once the feeder has raised its ack
 assign m_post   = MNT_EN != 0 && !mq_v && (mw_job ? mw_post : (rd_ok != 2'd0 && !stop[RG_MNT]));
 assign m_write  = mw_job;
-assign m_arg    = {pr[38:33], pk};
-assign m_len    = mw_job ? ((pk2 ? mn2_q : mn1_q) | 11'd1) : 11'd1;
-assign m_lba    = pr[31:0];
+assign m_arg    = {mw_post ? mw_req[37:32] : pr[38:33], pk};
+assign m_len    = mw_post ? (mw_n | 11'd1) : mw_job ? ((pk2 ? mn2 : mn1) | 11'd1) : 11'd1;
+assign m_lba    = mw_post ? mw_req[31:0] : pr[31:0];
 assign m_wv     = mw_have;
 assign m_wd     = done_q[33:2];         // the answer to the last token: held until the next one is launched
 
@@ -410,13 +413,27 @@ generate
 	end
 endgenerate
 
+// A record that lands while the WRITE's head crosses is not the one refused: it counts as landing at the refusal, so
+// the WRITE is tried again for it.
+wire  [1:0] mland  = {mq_v && mq[41:40] == 2'd2, mq_v && mq[41:40] == 2'd1};
+wire  [1:0] mw_own = {mfk == 2'd2, mfk == 2'd1};
+wire  [1:0] land   = mland | (mw_own & {2{mw_late && mw_job && !mw_acc}});
+always @(posedge clk) begin
+	if (mw_take) begin mw_acc <= 1'b0; mw_late <= 1'b0; end
+	else begin
+		if (mw_k0) mw_acc <= 1'b1;
+		if (wst == W_MNT && (mland & mw_own) != 2'd0 && !mw_acc) mw_late <= 1'b1;
+	end
+	if (mw_go && mw_d[36:35] == TG_SHEAD) begin mw_req <= {pr[38:33], pr[31:0]}; mw_n <= pk2 ? mn2 : mn1; end
+end
+
 ocram_mnt_wr mwr_u
 (
 	.clk(clk), .s_hello(s_hello), .s_live(s_live), .go(mw_take), .slot(mfk),
-	.lba((mfk == 2'd2) ? mr2[31:0] : mr1[31:0]), .mn(mn), .k(k),
+	.lba((mfk == 2'd2) ? mr2[31:0] : mr1[31:0]), .mn(mw_n), .k(k),
 	.fwd_busy(fwd_busy), .done_v(done_v), .done_c(done_q[1:0]), .evt_stop(evt_stop),
 	.m_start(m_start), .m_wtake(m_wtake), .m_pub(m_pub),
-	.land({mq_v && mq[41:40] == 2'd2, mq_v && mq[41:40] == 2'd1}),
+	.land(land),
 	.x_go(mw_go), .x_d(mw_d), .x_out(mw_out), .k_zero(mw_k0), .k_step(mw_k1), .fin(mw_fin),
 	.job(mw_job), .post(mw_post), .have(mw_have), .w_done(w_done)
 );
