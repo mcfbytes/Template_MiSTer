@@ -234,6 +234,12 @@ module hps_io #(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, 
 	output reg [31:0] ioctl_file_ext,
 	input             ioctl_wait,
 
+`ifdef MISTER_DE25
+	// 1: no write to the core's save memory (SAVE_STAT, docs/DE25.md) in this clk_sys cycle. Left open it reads
+	// 0, a write in every cycle, and the host is told that nothing is known.
+	input             save_idle,
+`endif
+
 	// [15]: 0 - unset, 1 - set. [1:0]: 0 - none, 1 - 32MB, 2 - 64MB, 3 - 128MB
 	// [14]: debug mode: [8]: 1 - phase up, 0 - phase down. [7:0]: amount of shift.
 	output reg [15:0] sdram_sz,
@@ -314,6 +320,11 @@ assign HPS_BUS[375] = 1'b1;
 wire        lw_pressed  = (lw_dat[15:8] != 8'hf0);
 wire        lw_extended = (~lw_pressed ? (lw_dat[23:16] == 8'he0) : (lw_dat[15:8] == 8'he0));
 `endif
+`endif
+
+`ifdef MISTER_DE25
+// to de25_save_dirty (sys/de25): a mount counts as a write, since the core loads the new image's save after it
+assign HPS_BUS[383] = save_idle & ~|img_mounted;
 `endif
 
 `ifdef LW_UIO_FLAGS_X

@@ -103,3 +103,6 @@ aud_cnt_valued|e|sys/audio_out.sv|s@^reg \[31:0\] cnt = 0;@reg [31:0] cnt = 2000
 osd_site_back|e|sys/osd.v|/^`ifndef MISTER_DE25$/{N;s/^`ifndef MISTER_DE25\n\treg \[21:0\] cnt = 0;/`ifdef MISTER_LW\n\treg [21:0] cnt = 0;/}
 ocram_run_edge_not_held|o50|sys/hps_ocram_master.sv|s%if (~hrst_q \& ~hrst_d) rn_d <= rn_q;%rn_d <= rn_q;%
 f2h_port_reset_not_held|o50|de25/de25_top.sv|s@assign rst_f2h = f2h_hold;@assign rst_f2h = rst_f2s;@
+save_stat_unwired|x50|sys/de25/sys_top_de25.sv|s@\.quiet(lw_bus\[383\]),@.quiet(1'b0),@
+save_cap_bit_off|x50|sys/de25/sys_top_de25.sv|s@ | (32'd1 << `DE25_CAP_SAVE)@@
+save_reset_by_core|x50|sys/de25/sys_top_de25.sv|/de25_save_dirty save_dirty/,/);/s@\.rst(rst_br)@.rst(rst_br | reset)@

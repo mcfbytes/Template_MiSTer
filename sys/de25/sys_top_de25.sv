@@ -1330,7 +1330,7 @@ wire [31:0] sysr_rdata = sysw_rdata;
 `endif
 localparam [31:0] DE25_CAPS = (32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_DDR) | (32'd1 << `DE25_CAP_HDMI) |
                               (32'd1 << `DE25_CAP_AUDIO) | (32'd1 << `DE25_CAP_HDMI_CTL) | DE25_CAP_CRAM |
-                              (32'd1 << `DE25_CAP_PCLK) | DE25_CAP_SI | DE25_CAP_RT;
+                              (32'd1 << `DE25_CAP_PCLK) | DE25_CAP_SI | DE25_CAP_RT | (32'd1 << `DE25_CAP_SAVE);
 // page 0x1_3000 (DE25_PCLK_PAGE): de25_pclk's, read in place of the scan-out block's page
 wire        pclk_rsel = (lw_raddr[20:12] == `DE25_PCLK_PAGE);
 wire        pclk_wsel = (lw_waddr[20:12] == `DE25_PCLK_PAGE);
@@ -1466,11 +1466,13 @@ de25_lp4b_probe lp4b
 );
 `endif
 `else
-localparam [31:0] DE25_CAPS = 32'd1 << `DE25_CAP_PAIR;
+localparam [31:0] DE25_CAPS = (32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_SAVE);
 assign win_rdata   = sysw_rdata;
 assign sysw_write  = win_write;
 assign sysw_wburst = win_wburst;
 `endif
+wire  [1:0] save_stat;               // lw_gp's SAVE_STAT word and its clear, on clk_br
+wire        save_clr;
 wire        ddr_run;
 `ifdef MISTER_DE25_VIDEO
 wire        ddr_run_d, ddr_idle_d;   // ddr_axi4's run and idle (clk_ddr_f) and their clk_br crossings
@@ -1588,7 +1590,21 @@ lw_gp #(.CAPS(DE25_CAPS | DE25_CAP_SER)) lw_gp
 	.ddr_stat(ddr_stat),
 	.cram(cram_st),
 	.cram_stat(cram_stat),
-	.cram_clr(cram_clr)
+	.cram_clr(cram_clr),
+	.save_stat(save_stat),
+	.save_clr(save_clr)
+);
+
+// SAVE_STAT: hps_io's "no write to the save memory in this cycle" on HPS_BUS[383], 0 from an hps_io without it
+de25_save_dirty save_dirty
+(
+	.clk_sys(clk_sys),
+	.rst_sys(rst_sys),
+	.quiet(lw_bus[383]),
+	.clk(clk_br),
+	.rst(rst_br),
+	.clr(save_clr),
+	.stat(save_stat)
 );
 
 // GPO[31] = 0, the ID view or the core reset through GPO, as a clk_lw level: it clears the LW host enable and

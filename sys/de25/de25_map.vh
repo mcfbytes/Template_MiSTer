@@ -80,6 +80,11 @@
 `define DE25_CS_WHY_LSB         10   // 12:10 fail's reason: 1 the status word, 2 a status read unanswered,
                                      // 3 the port or the lock lost, 4 time, 5 the master stopped, 6 pll_ddr given up
 `define DE25_CS_INITS_LSB       13   // 14:13 core_init_n pulses for a port that stayed closed
+// SAVE_STAT (with SHELL_CAPS bit SAVE; else 0): the core's save memory (sys/de25/de25_save_dirty.sv). KNOWN: the core
+// reports its writes. CHANGED: written since a store of 1 to the bit; 1 from reset and while KNOWN is 0.
+`define DE25_SH_SAVE_STAT       12'h024
+`define DE25_SV_CHANGED         0
+`define DE25_SV_KNOWN           1
 // The pair page, LW 0x1_0100: F's words where F defines one. +0x0C and +0x10 read 0 and ignore stores.
 `define DE25_SH_GPO             12'h100
 `define DE25_SH_GPI             12'h104
@@ -109,6 +114,8 @@
 `define DE25_CAP_UART           10
 // RATES: the page DE25_RATE_PAGE, a core's clock rates (sys/de25/de25_rate_shell.sv, docs/DE25-RATES.md)
 `define DE25_CAP_RATES          9
+// SAVE: the shell page's SAVE_STAT
+`define DE25_CAP_SAVE           11
 
 // SHELL_STAT bits: {27'd0, cram_fail, cram_ready, released, ddr_idle, 1'b0}; released is RELEASE as stage 2 sees
 // it, never the gate enable. CRAM_READY: the fabric-side memory serves (calibrated, the fabric released). CRAM_FAIL:

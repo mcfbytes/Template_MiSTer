@@ -33,6 +33,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `sys/de25/sys_top_de25.sv` | the DE25's `sys_top`: the link front, `hps_io`'s `HPS_BUS`, the video chain, `ddr_axi4`, the PLLs, the guards (`de25_needs_MISTER_LW`, `de25_OCRAM_needs_MISTER_DE25_VIDEO`, `MISTER_DUAL_SDRAM`) |
 | `sys/de25/hps_lw_bridge_a5.sv`, `sys/de25/axi4_answer_all.sv` | the LW firewall (fixed-cycle answer to every LW access) and the `hps2fpga` answer-all |
 | `sys/de25/lw_gp.sv` | the register pair (GPO/GPI), the shell page, TICKS, the 16-deep GPO queue |
+| `sys/de25/de25_save_dirty.sv` | SAVE_STAT (LW `0x1_0024`): `hps_io`'s `save_idle` on `HPS_BUS[383]` made a sticky CHANGED and a KNOWN on `clk_br`; `de25_save_wr` for a save memory on another clock (docs/DE25.md, "Telling the host that a save has changed") |
 | `sys/de25/de25_map.vh` | the LW map: shell page `0x1_0000`, pair `0x1_0100`, window `0x4_0000` + `0x8_0000`, magic, caps bits, map generation 1, shell version 2 |
 | `sys/de25/de25_si5332.vh` | the Si5332 trim window's constants (`DE25_SI_INOM` 6400, `_IMIN` 6387, `_IMAX` 6412, `_DEN` 32767: +2035.4 / −2027.1 ppm), shared by `de25_vadj`, `de25_i2c_tguard` and `de25_i2c_host` |
 | `sys/de25/de25_pclk.sv`, `de25_pll_seq.sv`, `de25_vadj.sv`, `de25_i2c_host.sv`, `de25_fcount.sv` | route A's pixel clock: `pll_pix` per `0x20` frame, `vsync_adjust=2` through the Si5332, the PCLK page at `0x1_3000` (docs/DE25-VIDEO-INTERFACE.md) |
@@ -77,6 +78,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `tb/de25/static.sh` | the DE25 top's static checks, no simulator: (1) pins against `de25_pins.tcl` (and the LP4B pins), (2) the `sys_top_de25` instance's connections by width, (3) every mutant line changes its file |
 | `tb/de25/all.sh` | every DE25 bench in turn, one PASS/FAIL line each (`quick`, the default, with `lp4b.sh S D G` and `pclk_HOLD`, or `full`: `run_ddr.sh`, `pclk.sh vadj vadj_SLOW`, `ascal_ddr.sh`, the F arms) |
 | `tb/de25/pclk.sh`, `tb/de25/si5332.sh` | route A: `de25_pll_seq`, `de25_pclk`, `de25_vadj`, the Si5332 master and guard (docs/DE25-VIDEO-INTERFACE.md); both pass `-I sys/de25` |
+| `tb/de25/save_dirty.sh` | SAVE_STAT with the real `hps_io` and `lw_gp`: arms P (a core that reports), U (one that does not), M (`de25_save_wr`), E (lint), F (planted faults) |
 | `tb/de25/run.sh` | `hps_lw_bridge_a5` and the shell under random AXI4 traffic (`lw_a5_tb.sv`, `axi4_m.sv`) |
 | `tb/de25/run_ddr.sh` | `ddr_axi4` alone (`ddr_axi4_tb.sv`), arms `A H1 H4 D1 ... T`, seeds `DDR_TB_SEEDS`; output in `tb/out/ddr_tb` |
 | `tb/de25/f2h_ocram.sh` | `sys/ocram_axi.sv` through `de25_f2h_ocram` onto an ACE5-Lite OCRAM model; `F` = mutants |

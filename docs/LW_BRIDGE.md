@@ -940,7 +940,7 @@ and have no presence bit.
 | `[377]`, `[378]`, `[379]` | from core | presence, constant 1: the primary's mux; save slot 0's; save slot 1's |
 | `[380]`, `[381]` | from core | SECTOR's commit mark (`hps_io`, with `MISTER_LW_SECTOR_SLOT` or `MISTER_OCRAM_SECTOR_SLOT`); presence, constant 1: the mark |
 | `[382]` | to core | the OCRAM events tier's take (`sys_top` drives it, `hps_io` reads it, with `MISTER_OCRAM_EVT`); nothing else drives it |
-| `[383]` | - | reserved: nothing drives it; every reader ignores it |
+| `[383]` | from core | DE25-Nano only (`MISTER_DE25`): 1 in a cycle without a write to the core's save memory (`hps_io`'s `save_idle`, SAVE_STAT in docs/DE25.md). On the DE10 reserved: nothing drives it, every reader ignores it |
 
 A core must not drive constants on `[383:382]`.
 

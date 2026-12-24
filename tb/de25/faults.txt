@@ -52,3 +52,4 @@ q_hrst_no_zero|Q33_100|de25/lw_gp.sv|s@^\t\t\tzn                 <= 2'd1;$@\t\t\
 q_zeros_stay|Q2_100|de25/lw_gp.sv|s@^\t\tif (go && zn != 2'd0) zn <= zn - 2'd1;$@@
 sh_zn_init|P50|de25/lw_gp.sv|s@^reg   \[1:0\] zn     = 2'd2;@reg   [1:0] zn     = 2'd1;@
 sh_mem_not_configured|P50|de25/lw_gp.sv|/^initial for (mi = 0;/d
+gp_save_clear_alias|C33_100|de25/lw_gp.sv|s@^assign      save_clr = wfull && wo == `DE25_SH_SAVE_STAT@assign      save_clr = wfull \&\& wo == `DE25_SH_CRAM_STAT@

@@ -4,7 +4,8 @@
 # is in $DE25_TB_OUT/all/<name>.log. A script that is missing, exits non-zero, or (run_ddr.sh, which has no exit
 # status of its own) prints a FAIL verdict or no PASS one, is a FAIL; exit 2 (a tool or input is missing) shows as
 # DID NOT RUN and fails the whole.
-#   quick  tb/de25/top.sh (its default top_tb runs, hdmi, same16754, lint, legacy), top.sh S, run.sh, lp4b.sh S L D G,
+#   quick  tb/de25/top.sh (its default top_tb runs, hdmi, same16754, lint, legacy), top.sh S SF, disk.sh, run.sh,
+#          save_dirty.sh, lp4b.sh S L D G,
 #          ddr_ll.sh, pll_guard.sh T F, rates.sh T N O V W D E F, pclk.sh's
 #          shorter benches (pll_seq, pclk_A, pclk_TOGGLE, pclk_ABSENT, pclk_OFF, pclk_HOLD), si5332.sh, hdmi.sh,
 #          same16754.sh, f2h_ocram.sh, adc.sh, manifest.sh, powerup.sh, de10_same.sh, de10_same_faults.sh, parity.sh, static.sh
@@ -48,6 +49,7 @@ one top_S tb/de25/top.sh S
 one top_SF tb/de25/top.sh SF
 one disk tb/de25/disk.sh run
 one run tb/de25/run.sh
+one save_dirty tb/de25/save_dirty.sh
 one lp4b tb/de25/lp4b.sh S L D G
 one ddr_ll tb/de25/ddr_ll.sh T
 one pll_guard tb/de25/pll_guard.sh T F

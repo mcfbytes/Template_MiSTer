@@ -578,6 +578,10 @@ reg  [31:0] cstat_tb = 32'd0;
 wire        cram_clr;
 integer     n_cclr = 0;
 always @(posedge clk) if (cram_clr) n_cclr = n_cclr + 1;
+reg   [1:0] sstat_tb = 2'b01;     // SAVE_STAT's two bits
+wire        save_clr;
+integer     n_sclr = 0;
+always @(posedge clk) if (save_clr) n_sclr = n_sclr + 1;
 
 lw_gp #(.CAPS(32'hF), .DEPTH(DEPTH), .MIN_HOLD(MIN_HOLD)) gp
 (
@@ -587,7 +591,7 @@ lw_gp #(.CAPS(32'hF), .DEPTH(DEPTH), .MIN_HOLD(MIN_HOLD)) gp
 	.win_wburst(win_wburst), .released(released), .fabric_release(fabric_release),
 	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(rst_sys), .gp_out_sys(gp_out_sys), .gp_in(gp_in),
 	.gp_in_lw(gp_in_lw), .core_magic(MAGIC), .ddr_run(ddr_run), .ddr_idle(1'b1), .ddr_stat(DSTAT),
-	.cram(cram_tb), .cram_stat(cstat_tb), .cram_clr(cram_clr)
+	.cram(cram_tb), .cram_stat(cstat_tb), .cram_clr(cram_clr), .save_stat(sstat_tb), .save_clr(save_clr)
 );
 
 function [15:0] f_up(input [15:0] w);  f_up = {w[7:0], w[15:8]} ^ 16'h5A3C; endfunction
@@ -873,6 +877,16 @@ initial begin : main
 	cram_tb = 2'b10; cycles(2);
 	rd(A_STAT, r);      check(r == 32'h00000016, "SHELL_STAT: CRAM_FAIL");
 	cram_tb = 2'b00; cstat_tb = 32'd0; cycles(2);
+	// SAVE_STAT, the same way
+	rd(SH + 29'h024, r); check(r == 32'h1, "SAVE_STAT reads save_stat (1)");
+	sstat_tb = 2'b10; cycles(2);
+	rd(SH + 29'h024, r); check(r == 32'h2, "SAVE_STAT reads save_stat (2)");
+	w = n_sclr; k = n_cclr;
+	wr(SH + 29'h024, 32'hFFFF_FFFE); wr(29'h0011_0024, 32'h1); wr(SH + 29'h020, 32'h1); cycles(4);
+	check(n_sclr == w && n_cclr == k + 1, "a store of 0, in another page or to CRAM_STAT raised SAVE_STAT's clear");
+	wr(SH + 29'h024, 32'h0000_0001); cycles(4);
+	check(n_sclr == w + 1 && n_cclr == k + 1, "a store of 1 to SAVE_STAT bit 0: one clear strobe, its own");
+	sstat_tb = 2'b01;
 	rd(A_DDR, r);       check(r == 0 && !ddr_run, "DDR_CTRL starts 0");
 	wr(A_DDR, 1);       rd(A_DDR, r); check(r == 1 && ddr_run, "DDR_CTRL.RUN set");
 	wrp(A_DDR, 0, 4'h3); rd(A_DDR, r); check(r == 1, "a partial store to DDR_CTRL is dropped");
@@ -1187,7 +1201,7 @@ lw_gp gp
 	.released(1'b0), .fabric_release(fabric_release),
 	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(1'b0), .gp_out_sys(gp_out_sys), .gp_in(gp_in),
 	.gp_in_lw(32'd0), .core_magic(32'h5CA6_2301), .ddr_run(ddr_run), .ddr_idle(1'b1), .ddr_stat(32'd0),
-	.cram(2'b00), .cram_stat(32'd0), .cram_clr()
+	.cram(2'b00), .cram_stat(32'd0), .cram_clr(), .save_stat(2'b01), .save_clr()
 );
 
 // every output port of the shell but lw_hrst (and the W payload passed through)
@@ -1347,7 +1361,7 @@ lw_gp #(.CAPS(32'h1), .DEPTH(DEPTH), .MIN_HOLD(2)) gp
 	.win_write(win_write), .win_wburst(win_wburst), .released(released), .fabric_release(fabric_release),
 	.gp_out(gp_out), .clk_sys(clk_sys), .rst_sys(1'b0), .gp_out_sys(gp_out_sys), .gp_in(32'h0123_4567),
 	.gp_in_lw(32'd0), .core_magic(32'h5CA6_23A4), .ddr_run(ddr_run), .ddr_idle(1'b1), .ddr_stat(32'h0005_A5C3),
-	.cram(2'b00), .cram_stat(32'd0), .cram_clr()
+	.cram(2'b00), .cram_stat(32'd0), .cram_clr(), .save_stat(2'b01), .save_clr()
 );
 
 // the model, on clk: compared first (the DUT's state after the last edge), then stepped from this cycle's inputs

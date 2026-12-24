@@ -230,7 +230,7 @@ initial begin
 	force dut.sys_top.emu.hps_io.EXT_BUS[32] = 1'b0;
 end
 
-localparam [28:0] FB = 29'h1_2000, CAPS = 29'h1_0008;
+localparam [28:0] FB = 29'h1_2000, CAPS = 29'h1_0008, SAVE = 29'h1_0024;
 localparam [28:0] SH = 29'h1_0000, STAT = 29'h1_000C, FCTRL = 29'h1_0014, TICKS = 29'h1_0018, GPO = 29'h1_0100, GPI = 29'h1_0104, STATUS = 29'h1_0108, PSTAT = 29'h1_0114,
                   PMAGIC = 29'h1_011C, WIN = 29'h4_0000;
 localparam [31:0] IOVIEW = 32'h8000_0000, UIO = 32'h0010_0000, STROBE = 32'h0002_0000;
@@ -487,7 +487,7 @@ task automatic video_path;
 	integer a0, f0, w, v0, o0;
 	begin
 		$display("top_tb: the video path");
-		rd(CAPS, d);         expect32("SHELL_CAPS with the video macro (pair, DDR, HDMI, audio, HDMI_CTL, PCLK, SI5332)", d, 32'h19F);
+		rd(CAPS, d);         expect32("SHELL_CAPS with the video macro (pair, DDR, HDMI, audio, HDMI_CTL, PCLK, SI5332, SAVE)", d, 32'h99F);
 		expect1("rst_f2s released after the release", dut.rst_f2s, 1'b0);
 		// a small mode on pll_pix's clock (0x20, words 0-7): 64x32 active in 88x40, 23.7 us a frame
 		cmd(16'h0020, 8, {32'd0, 16'd64, 16'd8, 16'd8, 16'd8, 16'd32, 16'd2, 16'd2, 16'd4});
@@ -738,6 +738,28 @@ task automatic video_path;
 	end
 endtask
 `endif
+
+// SAVE_STAT (docs/DE25.md): the Template leaves hps_io's save_idle open, so nothing is known; then the bench drives it
+task save_stat;   // static: a procedural force
+	begin
+		rd(SAVE, d);        expect32("SAVE_STAT with save_idle open: not known, changed", d, 32'd1);
+		wr(SAVE, 32'd1);    #1000000;
+		rd(SAVE, d);        expect32("SAVE_STAT with save_idle open, after a clear", d, 32'd1);
+		force dut.sys_top.emu.hps_io.save_idle = 1'b1;   #1000000;
+		rd(SAVE, d);        expect32("SAVE_STAT of a core that reports: known, changed", d, 32'd3);
+		wr(SAVE, 32'd0);    #1000000;
+		rd(SAVE, d);        expect32("SAVE_STAT after a store of 0", d, 32'd3);
+		wr(SAVE, 32'd1);    #1000000;
+		rd(SAVE, d);        expect32("SAVE_STAT after a store of 1: unchanged", d, 32'd2);
+		force dut.sys_top.reset_req = 1'b1;   #1000000;   release dut.sys_top.reset_req;   dut.sys_top.reset_req = 1'b0;   #1000000;
+		rd(SAVE, d);        expect32("SAVE_STAT through a core reset: unchanged", d, 32'd2);
+		@(negedge dut.sys_top.clk_sys) force dut.sys_top.emu.hps_io.save_idle = 1'b0;
+		@(negedge dut.sys_top.clk_sys) force dut.sys_top.emu.hps_io.save_idle = 1'b1;
+		#1000000;
+		rd(SAVE, d);        expect32("SAVE_STAT after one write of one clk_sys cycle", d, 32'd3);
+		release dut.sys_top.emu.hps_io.save_idle;
+	end
+endtask
 
 // steps 5 and 7: the I/O view, then CONF_STR read whole over the handshake
 // ---- the PAD block (docs/LW_BRIDGE.md; sys/lw_pad.sv): a store at PAD + (opcode << 10) + (index << 2) ----
@@ -1242,7 +1264,9 @@ initial begin
 	else begin $display("FAIL the pre-release reset checks (%0d samples, %0d bad)", pre_checks, pre_bad); fails = fails + 1; end
 	rd(FB + 'h00, d);   expect32("the scan-out page before the release", d, 32'hDEADBEEF);
 	wr(FB + 'h08, 32'd1);            // a store to CTRL before the release: dropped
+	rd(SAVE, d);        expect32("SAVE_STAT before the release: not known, changed", d, 32'd1);
 	rd(CAPS, d);
+	expect1("SHELL_CAPS bit 11 (SAVE_STAT)", d[11], 1'b1);
 `ifdef MISTER_DE25_VIDEO
 	expect1("SHELL_CAPS bit 2 (the scan-out block is built)", d[2], 1'b1);
 `else
@@ -1278,6 +1302,7 @@ initial begin
 	if (xbad) fails = fails + xbad; else $display("  ok every shell register (%0d) left X at its reset", xn);
 
 	uart_page;
+	save_stat;
 
 	// 5, 7
 	io_view_and_conf_str("");
@@ -1448,6 +1473,7 @@ initial begin
 	rd(FCTRL, d);       expect32("after the reboot: FABRIC_CTRL", d, 32'd0);
 	rd(STAT, d);        expect1("after the reboot: SHELL_STAT.released", d[2], 1'b0);
 	expect1("after the reboot: SHELL_STAT.ddr_idle", d[1], 1'b1);
+	rd(SAVE, d);        expect32("after the reboot: SAVE_STAT not known, changed", d, 32'd1);
 	rd(WIN + 'h00, d);  expect32("after the reboot: a window read", d, 32'hDEADBEEF);
 	expect1("after the reboot: rst_lw still asserted", dut.sys_top.rst_lw, 1'b1);
 	n0 = e_lw;
