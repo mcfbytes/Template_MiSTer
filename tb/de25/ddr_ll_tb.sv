@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ddr_ll alone (JOIN 0) or beside ddr_axi4 behind de25_axi_join (JOIN 1), against a slave that reorders as AXI allows.
 // Arms D traffic, R run drops, Q reset requests, X a reset in mid-write, O one-sided resets (docs/DE25-DDR-LATENCY.md).
+// B a client that takes read words only while BUSY is low: 1 to 255 words from every lane and page offset.
+// W AWREADY low for 2,000 clocks while 16 to 29 reads pass a waiting write, then the written lines are read.
 `timescale 1ns/1ps
 `default_nettype none
 module ddr_ll_tb;
@@ -100,6 +102,7 @@ reg [287:0] ws_d [0:255];
 integer ws_h = 0, ws_t = 0, ws_w = 0;             // oldest unanswered, tail, the burst taking W
 reg [31:0] rs_a [0:15]; reg [7:0] rs_n [0:15]; reg rs_id [0:15], rs_v [0:15]; reg [15:0] rs_s [0:15]; reg [255:0] rs_d [0:255];
 integer rs_t = 0, rs_cur = -1, rs_b = 0;
+reg aw_dead = 0; integer nhold = 0;           // arm W: AWREADY held low; clocks ddr_ll held its reads
 integer i, j, k, q, naw = 0, nar = 0, starts = 0, stall = 0;
 reg p_awv = 0, p_arv = 0, p_wv = 0; reg [55:0] p_aw, p_ar; reg [288:0] p_w;
 initial for (i = 0; i < 16; i = i + 1) begin ws_v[i] = 0; rs_v[i] = 0; ws_l[i] = 0; ws_f[i] = 0; rs_s[i] = 0; end
@@ -182,7 +185,7 @@ always @(posedge clk) begin
 			if (rs_b == rs_n[rs_cur]) begin rs_v[rs_cur] = 0; rs_cur = -1; end else rs_b = rs_b + 1;
 		end
 	end
-	m_awr <= rnd(3) != 0 && (ws_t - ws_h) < 14; m_wr <= rnd(4) != 0; m_arr <= rnd(3) != 0 && !rs_v[rs_t % 16] && !rs_v[(rs_t + 1) % 16];
+	m_awr <= rnd(3) != 0 && (ws_t - ws_h) < 14 && !aw_dead; m_wr <= rnd(4) != 0; m_arr <= rnd(3) != 0 && !rs_v[rs_t % 16] && !rs_v[(rs_t + 1) % 16];
 	if (rst) begin
 		for (i = 0; i < 16; i = i + 1) begin if (ws_v[i] && ws_f[i] && !ws_l[i]) land(i); ws_v[i] = 0; rs_v[i] = 0; end
 		ws_h = ws_t; ws_w = ws_t; rs_cur = -1; m_bv <= 0; m_rv <= 0; m_awr <= 0; m_wr <= 0; m_arr <= 0;
@@ -191,7 +194,10 @@ end
 
 // ---- the client: commands on cclk, a queue of expected words
 reg [63:0] eq [0:4095]; reg eqx [0:4095]; reg [28:0] eqa [0:4095]; integer eq_w = 0, eq_r = 0; reg loose = 0; integer nrd = 0, zeros = 0;
+reg strict = 0; integer nblk = 0;      // arm B: no command is up while words are owed, so BUSY may not hide one
 always @(posedge cclk) if (c_dv) begin
+	if (strict && dut.rblk) nblk = nblk + 1;
+	if (strict && c_wait) `ERR("a read word came while BUSY")
 	if (eq_r == eq_w) `ERR("a word nobody asked for")
 	else begin
 		if (c_q !== eq[eq_r % 4096] && !(eqx[eq_r % 4096] && c_q === 64'd0)) begin
@@ -208,6 +214,7 @@ task cyc; begin @(posedge cclk); #0.2; end endtask
 // present the command set up in c_a, c_bc (and c_wd, c_be) until the edge that takes it
 task put(input isrd);
 	begin
+		if (!cclk) `ERR("bench: a command set up past the falling edge is taken twice")
 		c_rd = isrd; c_wr = !isrd;
 		@(negedge cclk);
 		while (c_wait) begin
@@ -254,6 +261,20 @@ task ops(input integer cnt);
 		if (cr(300) == 0) repeat (200) cyc;
 	end end
 endtask
+// arm B: nw one-word writes inside the read's words, then the read, then nothing until its last word
+task strict_rd(input [31:0] ba, input integer len, input integer nw);
+	begin
+		a = ba;
+		for (rr = 0; rr < nw; rr = rr + 1) begin
+			x = cr(len); c_a = ba[31:3] + x; c_bc = 1; c_wd = {$random(cs), $random(cs)}; c_be = (cr(3) == 0) ? $random(cs) : 8'hFF;
+			put(0); model_wr; cyc; c_wr = 0;
+		end
+		n = len; c_a = ba[31:3]; c_bc = len;
+		expect_rd(0); put(1); cyc; c_rd = 0;
+		z = 0; while (eq_r != eq_w && z < 20000) begin cyc; z = z + 1; end
+		if (eq_r != eq_w) begin `ERR("words owed") eq_r = eq_w; end
+	end
+endtask
 task settle;     // every word back, every line out
 	begin z = 0; while (eq_r != eq_w && z < 100000) begin cyc; z = z + 1; end if (eq_r != eq_w) `ERR("words owed") repeat (600) cyc; end
 endtask
@@ -294,6 +315,7 @@ always @(posedge clk) begin
 	if (l_drained && !l_idle) `ERR("drained without idle")
 end
 integer t, rr, oobn = 0;
+always @(posedge clk) if (dut.ar_hold === 1'b1) nhold = nhold + 1;
 always @(posedge clk) if (l_oob) oobn = oobn + 1;
 initial begin
 	if ($value$plusargs("seed=%d", seed)) begin end seed0 = seed; begin cs = seed * 7919 + 1; vs = seed * 104729 + 3; end
@@ -350,6 +372,39 @@ initial begin
 			#0.2 rst = 1; eq_r = eq_w; repeat (12) @(posedge clk); #0.2 rst = 0; cyc; crst = 0;
 			for (x = 0; x < 131072; x = x + 1) refm[x] = mem[x];     // the cut writes may or may not have landed
 			run = 1; repeat (80) cyc; v_on = JOIN;
+		end
+		"B": begin
+			// 255 lengths by 4 lanes; for each lane the line walks all 128 of a 4 KiB page (steps of 37 + 4, odd)
+			cyc; strict = 1;
+			for (t = 0; t < 1020; t = t + 1)
+				strict_rd(pbase(cr(4)) + cr(2) * 4096 + ((t / 4 * 37 + t) % 128) * 32 + (t % 4) * 8, 1 + t / 4, cr(4));
+			strict = 0;
+			if (nblk == 0) `ERR("arm B: no word came with a read part still to be issued")
+		end
+		"W": begin
+			for (t = 0; t < 12; t = t + 1) begin
+				ops(nops / 40); settle;
+				@(posedge clk); #0.2 aw_dead = 1; repeat (4) @(posedge clk); cyc;
+				// two lines, two AWs: the first fills the AW register, the second waits at its FIFO's head
+				for (rr = 0; rr < 2; rr = rr + 1) begin
+					a = pbase(1) + (rr ? 32'h800 : 32'h200); x = 0; c_a = a[31:3]; c_bc = 1; c_be = 8'hFF;
+					c_wd = {$random(cs), $random(cs)}; put(0); model_wr; cyc; c_wr = 0;
+				end
+				repeat (20) cyc;
+				fork
+					begin repeat (2000) @(posedge clk); #0.2 aw_dead = 0; end
+					// one line each, never a written one's place in its page: none waits for a write
+					for (rr = 16 + cr(14); rr > 0; rr = rr - 1) begin
+						a = pbase(0) + (32 + cr(24)) * 32; n = 1 + cr(4); c_a = a[31:3]; c_bc = n; expect_rd(0); put(1); cyc; c_rd = 0;
+					end
+				join
+				cyc;                         // the join may come at any phase of cclk
+				for (rr = 2; rr > 0; rr = rr - 1) begin
+					a = pbase(1) + (rr == 2 ? 32'h800 : 32'h200); n = 4; c_a = a[31:3]; c_bc = n; expect_rd(0); put(1); cyc; c_rd = 0;
+				end
+				settle;
+			end
+			if (nhold == 0) `ERR("arm W: the reads were never held")
 		end
 		default: ops(nops);
 	endcase

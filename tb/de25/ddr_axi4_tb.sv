@@ -41,6 +41,10 @@
 //      a 64-bit and the 128-bit port a burst just below, across, at, and just past each end of the window
 //   W  warm reboot: the reset rises inside a W burst and inside an R burst; VALIDs low a cycle after its edge,
 //      none in reset, the clients held by waitrequest, then served exactly again
+//   B  a client that takes read words only while waitrequest is low: a write, then a read of 1 to 255 words from every
+//      lane, on each port in turn; the write inside the read's words, or apart from them and slow to leave
+//   G  strobe holes: every entry of a port's write FIFO filled with strobes, then short writes from every lane whose
+//      other lanes must stay unwritten; the last word of each has part of its bytes
 //   T  throughput against a fixed-latency slave (prints figures)
 // On every arm: `drained` implies idle and, in the cycle it was taken from, every port's queues empty (no segment,
 // claim or reservation; while the port reads open, no command, split or read word left).
@@ -587,6 +591,23 @@ else if (!chk_off) begin
 	if (pw1 > 5 || pr1 > 5) `ERR($sformatf("ram2 passed over %0d grants while ready", pw1 > pr1 ? pw1 : pr1))
 end
 
+// the read hazard against the text it replaced (its proof: tb/de25/ddr_hz.sh), at every clock a split is offered
+integer hzp, hzk, hze, hz_a, hz_n, hz_s, hz_m, n_hz = 0, n_hzp = 0;
+reg     hz_o;
+always @(negedge clk) if (!rst && !chk_off) begin
+	for (hzp = 0; hzp < 3; hzp = hzp + 1) if (dut.sp_v[hzp]) begin
+		hz_o = 1'b0;
+		hz_s = dut.sp_a[hzp]; hz_m = dut.sp_n[hzp];
+		for (hzk = 0; hzk < dut.wr_out; hzk = hzk + 1) begin
+			hze = (dut.wq_bp + hzk) % 4;
+			hz_a = dut.wq_a[hze * 27 +: 27]; hz_n = dut.wq_n[hze * 8 +: 8];
+			if (dut.wq_c[hze * 2 +: 2] == hzp && hz_a < hz_s + hz_m && hz_s < hz_a + hz_n) hz_o = 1'b1;
+		end
+		if (hz_o && !dut.sp_w[hzp]) n_hz = n_hz + 1;
+		if (dut.hz[hzp] !== hz_o) `ERR($sformatf("hazard: port %0d reads %b, a write in flight overlaps: %b", hzp, dut.hz[hzp], hz_o))
+	end
+end
+
 // slave knobs move every few microseconds; now and then a heavy stall phase
 task knobs;
 	begin
@@ -821,7 +842,7 @@ endtask
 `define DEP_PORT(name, p) \
 task name(input integer k, input [255:0] r); \
 	begin \
-		p.c_readdata = r; p.c_readdatavalid = k; p.wb_left = (k & 4) ? 8'hFF : k * 13; p.wl = k; p.acc_d = r; p.acc_s = r; \
+		p.c_readdata = r; p.c_readdatavalid = k; p.wb_left = (k & 4) ? 8'hFF : k * 13; p.wl = k; p.wmid = k >> 3; \
 		p.term = k >> 2; p.rcur_r = k; p.rmid = k >> 1; \
 		p.sp_open = k; p.sp_w = k >> 1; p.sp_ok = k >> 2; p.hd_a = r; p.hd_left = k * 29; p.hd_first = k; p.hd_lo = k; p.hd_hi = k >> 1; \
 		p.wclaim = k * 5; p.rresv = k * 7; p.ws_n = r; p.ws_r = k; p.ws_wp = k; p.ws_rp = k >> 1; p.ws_b = (k & 8) ? 8'hFF : k; \
@@ -1179,7 +1200,7 @@ endtask
 
 // arm H: the order rule by directed pairs. One pair on port c: a write then a read of the bytes given (op 1),
 // or a read then a write (op 2), back to back; the client checks every word against the reference.
-integer n_pair = 0;
+integer n_pair = 0, n_pask = 0, n_pwok = 0;      // pairs; write beats asked for, and taken by the ports
 task hpair(input integer c, input integer op, input [31:0] wba, input integer wn, input [31:0] rba, input integer rn,
            input integer be);
 	begin
@@ -1189,7 +1210,10 @@ task hpair(input integer c, input integer op, input [31:0] wba, input integer wn
 			default: begin cl3.pr_wba = wba; cl3.pr_wn = wn; cl3.pr_rba = rba; cl3.pr_rn = rn; cl3.pr_be = be; cl3.pr_op = op; end
 		endcase
 		while (cl1.pr_op || cl2.pr_op || cl3.pr_op) @(posedge clk);
-		n_pair = n_pair + 1;
+		n_pair = n_pair + 1; n_pask = n_pask + wn;
+		if (cl1.pr_wok + cl2.pr_wok + cl3.pr_wok - n_pwok != wn)
+			`ERR($sformatf("pair %0d: client %0d wrote %0d of its %0d words", n_pair, c, cl1.pr_wok + cl2.pr_wok + cl3.pr_wok - n_pwok, wn))
+		n_pwok = cl1.pr_wok + cl2.pr_wok + cl3.pr_wok;
 	end
 endtask
 // the slave profiles: 0 random knobs; 1 writes land only at their B, late, and reads are sampled at AR (a read
@@ -1236,6 +1260,54 @@ task hshape(input integer c, input integer op, input integer sh);
 			default: begin kb = a0 + (wn - 1) * b; be = 1 << srnd(b); end
 		endcase
 		hpair(c, op, a0, wn, kb, rn, be);
+	end
+endtask
+
+// arm B: with no command up, waitrequest may not hide a word from a client that looks at both
+reg     strict = 1'b0;
+integer n_strict = 0, n_strictw = 0;      // words that came, and those that came with a write's B still owed
+always @(posedge c1)  if (strict && rv1 && !rd1 && !wr1) begin n_strict = n_strict + 1; if (dut.wr_out != 0) n_strictw = n_strictw + 1; if (wq1) `ERR("B: ram1: a read word came while waitrequest was high") end
+always @(posedge c2)  if (strict && rv2 && !rd2 && !wr2) begin n_strict = n_strict + 1; if (dut.wr_out != 0) n_strictw = n_strictw + 1; if (wq2) `ERR("B: ram2: a read word came while waitrequest was high") end
+always @(posedge clk) if (strict && rv3 && !rd3 && !wr3) begin n_strict = n_strict + 1; if (dut.wr_out != 0) n_strictw = n_strictw + 1; if (wq3) `ERR("B: vbuf: a read word came while waitrequest was high") end
+task strict_all;
+	integer i, c, b, rn, off;
+	reg [31:0] ba;
+	begin
+		knobs_on = 1'b0;
+		strict = 1'b1;
+		for (i = 0; i < 1020; i = i + 1) begin           // the port and the lane walk apart: 3 and 4
+			c = i % 3; b = (c == 2) ? 16 : 8; rn = 1 + i / 4;
+			knobs;
+			if (i & 16) begin p_w = 5; p_aw = 100; p_ar = 100; p_r = 100; p_b = 100; lat_r = 2; end
+			ba = part_base(c, srnd(3)) + (1 + srnd(8)) * 4096 + srnd(128) * 32 + (i % 4) * 8 / b * b;
+			off = srnd(rn) * b;
+			if (i & 16) hpair(c, 1, ba + 8192, 1 + srnd(255), ba, rn, 0);
+			else hpair(c, 1, ba + off, 1 + srnd(40), ba, rn, 0);
+			wait_clients_idle;
+		end
+		strict = 1'b0;
+		knobs_on = 1'b1;
+	end
+endtask
+
+// arm G: a full-strobe write of 32 entries, then 8 short ones (at most 3 entries each) in the FIFO's used places
+integer n_hole = 0;
+task holes;
+	integer c, b, nl, l, n, m;
+	reg [31:0] pb;
+	begin
+		for (c = 0; c < 3; c = c + 1) begin
+			b = (c == 2) ? 16 : 8; nl = 32 / b; pb = part_base(c, c); m = 0;
+			for (l = 0; l < nl; l = l + 1)
+				for (n = 1; n <= 2 * nl; n = n + 1) begin
+					if (m % 8 == 0) hpair(c, 1, pb, 32 * nl, pb, 1, 0);
+					hpair(c, 1, pb + 4096 + (m % 32) * 128 + l * b, n, pb + 4096 + (m % 32) * 128, 3 * nl, 1 << srnd(b));
+					m = m + 1; n_hole = n_hole + 1;
+				end
+			wait_clients_idle;
+			wait_quiet(100);
+			final_compare("strobe holes");
+		end
 	end
 endtask
 
@@ -1566,12 +1638,33 @@ initial begin : main
 			wait_quiet(100);
 			final_compare("directed pairs");
 		end
+		n_hzp = n_hz;
 		lfix = 1'b0; fixed = 1'b0; knobs_on = 1'b1; reuse10 = 7;
 		traffic(nb_target / 2);
 		wait_quiet(300);
 		final_compare("final");
 		check_idle_falls;
 		$display("H: %0d directed pairs over 5 slave profiles (RAW at, across and next to the write's ends, WAR), then reuse 70%%", n_pair);
+		$display("H: the pairs wrote %0d words of %0d; %0d clocks of them with a read's split that overlaps a write in flight", n_pwok, n_pask, n_hzp);
+		if (n_hzp == 0) `ERR("H: no directed read ever met the hazard")
+		$display("H: %0d clocks with a read's split that overlaps a write in flight", n_hz);
+		if (n_hz == 0) `ERR("H: no read ever met the hazard")
+	end
+	else if (arm == "B") begin
+		@(posedge clk) run <= 1'b1;
+		strict_all;
+		wait_quiet(300);
+		final_compare("final");
+		check_idle_falls;
+		$display("B: %0d read words to a client that looks at waitrequest, %0d with a write in flight; %0d words written", n_strict, n_strictw, n_pwok);
+		if (n_strict < 100000) `ERR("B: too few words")
+		if (n_strictw == 0) `ERR("B: no word came with a write in flight")
+	end
+	else if (arm == "G") begin
+		@(posedge clk) run <= 1'b1;
+		repeat (4) holes;
+		check_idle_falls;
+		$display("G: %0d short writes over used FIFO entries, %0d words written", n_hole, n_pwok);
 	end
 	else if (arm == "O") begin
 		@(posedge clk) run <= 1'b1;
@@ -1852,6 +1945,7 @@ integer s = 1;
 integer nbursts = 0, target = 0, oob_n = 0, n_rst = 0, n_rst_mid = 0, n_zero = 0, n_val = 0, n_rzero = 0, n_owed = 0;
 integer en = 1, force_op = 0, last_n = 0, dir_op = 0, dir_n = 1, dir_oob = 0;
 integer pr_op = 0, pr_wn = 1, pr_rn = 1, pr_be = 0;   // arm H: 1 a write then a read, 2 a read then a write
+integer pr_wok = 0;              // write beats of the directed pairs the port has taken
 reg [31:0] pr_wba = 0, pr_rba = 0;
 reg [31:0] dir_ba = 0;
 reg [31:0] last_ba = 0, last_pb = 0;
@@ -2035,6 +2129,7 @@ task do_write(input [31:0] ba, input integer n, input integer oob);
 				writedata <= d; byteenable <= be; write <= 1'b1;
 				@(posedge clk);
 				while (waitrequest && !hrst) @(posedge clk);
+				if (!hrst && pr_op != 0) pr_wok = pr_wok + 1;
 				if (hrst) aborted = 1'b1;
 				else if (!oob) for (j = 0; j < B; j = j + 1) if (be[j]) begin
 					idx = ddr_axi4_tb.idx_core(ba + i * B + j);
@@ -2105,7 +2200,7 @@ initial begin : main
 	wait (ddr_axi4_tb.go);
 	while (!ddr_axi4_tb.stop_all) begin
 		if (pr_op != 0 && !hrst) begin
-			busy = 1'b1; t_op = $time;
+			busy = 1'b1; t_op = $time; op_hrst = 1'b0;
 			if (pr_op == 1) begin do_write(pr_wba, pr_wn, 0); do_read(pr_rba, pr_rn, 0); end
 			else begin do_read(pr_rba, pr_rn, 0); do_write(pr_wba, pr_wn, 0); end
 			nbursts = nbursts + 2;
@@ -2117,7 +2212,7 @@ initial begin : main
 			@(posedge clk);
 		end
 		else if (ddr_axi4_tb.tm_mode[CID] != 0) begin
-			busy = 1'b1; t_op = $time;
+			busy = 1'b1; t_op = $time; op_hrst = 1'b0;
 			tput_op;
 			nbursts = nbursts + 1;
 			busy = 1'b0;
