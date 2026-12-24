@@ -796,6 +796,25 @@ task automatic pad_dropped(input string what, input [31:0] v);
 		end
 	end
 endtask
+// 0x46 (analog triggers) and 0x45 (force feedback: the Template's FFB is 0, so it answers 0) over the pair, as Main
+// sends them; the time is this bench's bus, not a board's
+task automatic joy_cmds;
+	realtime t0, t1;
+	begin
+		t0 = $realtime;
+		spi_w(IOVIEW | UIO, 16'h0046, r); spi_w(IOVIEW | UIO, 16'h0002, r); spi_w(IOVIEW | UIO, 16'hA15E, r);
+		wr(GPO, IOVIEW);
+		t1 = $realtime;
+		repeat (50) @(posedge dut.sys_top.clk_sys);
+		expect32("0x46 player 2 over the pair: {rt, lt} at hps_io", {16'd0, dut.sys_top.emu.hps_io.joystick_rt_analog_2,
+		         dut.sys_top.emu.hps_io.joystick_lt_analog_2}, 32'h0000_A15E);
+		$display("  note 0x46: three words in %0t", t1 - t0);
+		spi_w(IOVIEW | UIO, 16'h0045, r);
+		wr(GPO, IOVIEW);
+		expect32("0x45 over the pair, FFB=0: the header", {16'd0, r}, 32'd0);
+	end
+endtask
+
 // the pads after the enable: two digital values, a stick, and a pad store between a pair word and its strobe
 task automatic pad_path;
 	reg [31:0] g;
@@ -827,6 +846,7 @@ task automatic pad_path;
 			         n, r[7:0], dut.sys_top.emu.hps_io.joystick_0, n_padwe - n0);
 			fails = fails + 1;
 		end
+		joy_cmds;
 		rd(PSTAT, d);
 		expect1("with the pad traffic: PAIR_STAT overflow", d[0], 1'b0);
 		expect32("with the pad traffic: PAIR_STAT overflow count", {16'd0, d[31:16]}, 32'd0);
