@@ -47,8 +47,14 @@
 # a bad magic or type, a parsed value that is not the reported one, or a search that does not find it exactly once
 # at the parsed offset is a failure; the offset is shown against generation 1's 0x6A374. manifest: <image name less
 # .rbf>.json beside the image (DESIGN.md 2.9), with the hash and offset parsed again from the image, which must be
-# the hash step's. Timing is reported after compile and, if any requirement is not met, the script carries on and
-# exits 3 at the end. One build at a time: about 10 minutes and 7 GB; past DE25_BUILD_SLOTS builds at once (default
+# the hash step's.
+# Timing (de25/tools/sta-verdict.sh): the compile's <rev>.sta.rpt is read after compile, and again by every run that
+# starts at asm, pfg, info or reports; one missing or older than the fit report is a failure. Not met: the script
+# carries on and exits 3 at the end. The reports step, once all its checks pass, writes <rev>.verdict (the sof's
+# sha256, the timing verdict); hash and manifest refuse to run without this sof's, and exit 3 on "timing NOT MET".
+# The image is tied to its sof: a compile or an asm first deletes the old sof and everything made from it, pfg
+# records both sha256s in <rev>.image, and info, reports, hash and manifest stop if either file is another now.
+# One build at a time: about 10 minutes and 7 GB; past DE25_BUILD_SLOTS builds at once (default
 # 2), a build waits for a slot.
 set -eu
 
@@ -93,6 +99,7 @@ sof=$out/$rev.sof rbf=$out/$rev.core.rbf
 # the image quartus_pfg wrote, once the pfg step has run (DESIGN.md 2.9: hps=ON may double the token)
 [ -s "$out/$rev.rbf-name" ] && rbf=$out/$(cat "$out/$rev.rbf-name")
 info=$rbf.info
+fit=$out/$rev.fit.rpt sta=$out/$rev.sta.rpt
 # the core's own `pll` frequencies, one per outclk (make-ip.sh's CORE_MHZ): de25/core_mhz if the core has one
 core_mhz=; [ -s de25/core_mhz ] && core_mhz=$(cat de25/core_mhz)
 ref_set=${DE25_REFCLK_MHZ:+1}
@@ -158,6 +165,49 @@ if want reports || want hash || want manifest; then
 fi
 timing_failed=0
 
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+# everything pfg and the steps after it make from a sof
+drop_image() {
+	for f in core.rbf core.rbf.info core.json core.core.rbf core.core.rbf.info core.core.json rbf-name image pfg.log hash; do
+		rm -f "${out:?}/${rev:?}.$f"
+	done
+}
+drop_sof() { drop_image; for f in sof asm.rpt verdict; do rm -f "${out:?}/${rev:?}.$f"; done; }
+# the image is the one pfg made from the sof that is there now
+image_is_sofs() {
+	[ -f "$sof" ] || die "no $sof: run asm (--from asm)"
+	[ -s "$out/$rev.image" ] || die "no $out/$rev.image, so nothing ties an image to $sof: run pfg (--from pfg)"
+	read -r i_sof i_rbf i_name < "$out/$rev.image"
+	rbf=$out/$i_name info=$out/$i_name.info
+	[ -f "$rbf" ] || die "no $rbf: run pfg (--from pfg)"
+	[ "$(sha "$sof")" = "$i_sof" ] || die "$rbf was made from another $sof than the one there now: run pfg (--from pfg)"
+	[ "$(sha "$rbf")" = "$i_rbf" ] || die "$rbf is not the image pfg wrote: run pfg (--from pfg)"
+}
+# this compile's timing verdict, from its timing report: sets timing_failed, or stops the build
+timing_read() {
+	[ -f "$fit" ] || die "no $fit: run from compile (--from compile)"
+	[ -f "$sta" ] || die "no $sta, so the timing of this fit is not known: run from compile (--from compile)"
+	[ -z "$(find "$fit" -prune -newer "$sta")" ] ||
+		die "$sta is older than $fit (another fit since), so the timing of this fit is not known: run from compile (--from compile)"
+	rc=0; timing=$(sh de25/tools/sta-verdict.sh "$sta") || rc=$?
+	case $rc in
+		0) timing_failed=0; say "$timing ($sta)";;
+		3) timing_failed=1; say "TIMING: $timing, see $sta; continuing";;
+		*) die "$timing";;
+	esac
+}
+# the verdict the reports step left for this sof: sets timing_failed, or stops the build
+verdict_read() {
+	v=$out/$rev.verdict
+	[ -s "$v" ] || die "no $v (the reports step writes it when all its checks pass): run reports (--from reports)"
+	[ "$(sed -n '1s/^sof sha256 //p' "$v")" = "$(sha "$sof")" ] || die "$v is another $sof's: run reports (--from reports)"
+	case $(sed -n 2p "$v") in
+		"timing met") timing_failed=0;;
+		"timing NOT MET"*) timing_failed=1; say "TIMING: $(sed -n 2p "$v"); continuing";;
+		*) die "$v has no timing verdict: run reports (--from reports)";;
+	esac
+}
+
 # a build holds one slot's flock (fd 9) until it exits; with every slot held it waits and names the holders
 slot_wait() {
 	n=${DE25_BUILD_SLOTS:-2}
@@ -217,6 +267,9 @@ if want ipgen; then
 	mv de25/ip/inputs.sha256.pending de25/ip/inputs.sha256
 fi
 
+# a run that starts after the compile: the timing of the fit it starts from
+if [ "$nf" -gt "$(idx compile)" ] && [ "$nf" -le "$(idx reports)" ]; then rm -f "$out/$rev.verdict"; timing_read; fi
+
 if want compile; then
 	step compile "quartus_sh --flow compile"
 	# de25.sdc checks de25/ip/refclk_mhz (50, the only reference make-ip.sh accepts): a DE25_REFCLK_MHZ given for a
@@ -234,16 +287,17 @@ if want compile; then
 		die "de25/ip was made from other inputs than the tree's (de25/ip/inputs.sha256 is not $stamp): run ipgen (--from ipgen)"
 	pix_ip_phase de25/ip/de25_pll_pix.ip de25/ip/make-ip.sh >&2 ||
 		die "de25/ip/de25_pll_pix.ip is not what de25/ip/make-ip.sh makes now (a stale IP): run from ipgen (--from ipgen)"
+	# from here the old sof, image and timing report describe nothing: a compile that stops leaves none of them
+	drop_sof; rm -f "$sta" "$out/$rev.sta.summary"
 	q quartus_sh --flow compile "$proj" -c "$rev"
-	if grep -qs 'Critical Warning (332148)\|Warning (332148)' "$out/$rev.sta.rpt"; then
-		timing_failed=1; say "TIMING: requirements not met (332148), see $out/$rev.sta.rpt; continuing"
-	fi
+	timing_read
 	[ -f "$out/$rev.sta.summary" ] && grep -B1 -A2 'Slack' "$out/$rev.sta.summary" | head -40 || true
 fi
 
 
 if want asm; then
 	step asm "quartus_asm"
+	drop_sof
 	q quartus_asm "$proj" -c "$rev"
 	[ -f "$sof" ] || die "the assembler wrote no $sof"
 fi
@@ -251,7 +305,10 @@ fi
 if want pfg; then
 	rbf=$out/$rev.core.rbf
 	step pfg "the HPS-first core image $rbf"
-	for f in core.rbf core.rbf.info core.core.rbf core.core.rbf.info rbf-name; do rm -f "${out:?}/${rev:?}.$f"; done
+	drop_image
+	[ -f "$sof" ] || die "no $sof: run asm (--from asm)"
+	[ -z "$(find "$fit" -prune -newer "$sof")" ] || die "$sof is older than $fit (another fit since its asm): run asm (--from asm)"
+	sof_sha=$(sha "$sof")
 	q quartus_pfg -c "$sof" "$rbf" -o hps=ON -o hps_core_only=ON > "$out/$rev.pfg.log" 2>&1 ||
 		{ cat "$out/$rev.pfg.log" >&2; die "quartus_pfg failed"; }
 	cat "$out/$rev.pfg.log"
@@ -262,11 +319,13 @@ if want pfg; then
 	[ $# -eq 1 ] || die "quartus_pfg wrote ${wrote:-no image} (expected exactly one of $rev.core.rbf, $rev.core.core.rbf)"
 	echo "$1" > "$out/$rev.rbf-name"
 	rbf=$out/$1 info=$out/$1.info
+	echo "$sof_sha $(sha "$rbf") $1" > "$out/$rev.image"
 	if [ "$1" = "$rev.core.rbf" ]; then say "quartus_pfg wrote $1 (the name given)"
 	else say "NOTE: quartus_pfg wrote $1, not $rev.core.rbf (the token doubled): the loader is given $1"; fi
 fi
 
 if want info; then
+	image_is_sofs
 	step info "quartus_pfg -i $rbf"
 	q quartus_pfg -i "$rbf" > "$info" 2>&1 || { cat "$info" >&2; die "quartus_pfg -i failed"; }
 fi
@@ -283,7 +342,8 @@ if want reports; then
 		die "$sof is older than $out/$rev.fit.rpt (another fit since its asm): run asm (--from asm)"
 	[ -z "$(find "$out/$rev.syn.rpt" -prune -newer "$out/$rev.fit.rpt")" ] ||
 		die "$out/$rev.fit.rpt is older than $out/$rev.syn.rpt (a synthesis since that fit): run from compile (--from compile)"
-	sof_sha=$(sha256sum "$sof" | cut -d' ' -f1)
+	image_is_sofs
+	sof_sha=$i_sof
 	bind() { { echo "sof sha256 $sof_sha"; cat "$1"; } > "$1.tmp" && mv "$1.tmp" "$1"; }
 	# Quartus Prime Pro's use-before-declaration warnings (16746 an implicit net, 16749, 16788 an undriven one in a
 	# generate block), every one listed: a shared-file site the lead rules on
@@ -329,6 +389,7 @@ if want reports; then
 		else say "de25/tools/stage1.tcl failed (see $out/stage1.log): the first stage-1 line stands"; fi
 	fi
 	bind "$out/$rev.stage1.txt"
+	printf 'sof sha256 %s\n%s\n' "$sof_sha" "$timing" > "$out/$rev.verdict"
 fi
 
 hash_of() {   # every HPS IO hash a file prints, one per line
@@ -338,6 +399,7 @@ hash_of() {   # every HPS IO hash a file prints, one per line
 }
 hps_hash= hash_off= hash_gen1= hash_count= hash_src=
 [ -s "$out/$rev.hash" ] && read -r hps_hash hash_off hash_gen1 hash_count hash_src < "$out/$rev.hash"
+if want hash || want manifest; then image_is_sofs; verdict_read; fi
 if want hash; then
 	step hash "the HPS IO hash, from every source"
 	all=
@@ -394,6 +456,6 @@ if grep -qs 'NOT SHOWN' "$out/$rev.stage1.txt"; then
 	say "NOTE: $(grep -v '^sof sha256 ' "$out/$rev.stage1.txt") (do not run this image on a board whose BF23 is unmeasured)"
 fi
 if [ "$timing_failed" = 1 ]; then
-	say "DONE with TIMING NOT MET (see $out/$rev.sta.rpt)"; exit 3
+	say "DONE with TIMING NOT MET (see $sta)"; exit 3
 fi
 say "DONE ($from..$to)"

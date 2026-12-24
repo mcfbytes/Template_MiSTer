@@ -1,0 +1,13 @@
+# tb/de25/tools.sh F: NAME|ARM|FILE of de25/tools|sed script. Each planted fault must make its arm FAIL.
+A1_WARNING|A1|sta-verdict.sh|s/^.*(332148..\/ { missed = 1 }$//
+A1_CLOSURE|A1|sta-verdict.sh|s/if (missed || fails != "")/if (missed)/
+A1_INDENT|A1|sta-verdict.sh|s/below = 1/below = 0/
+A1_WHOLE|A1|sta-verdict.sh|s/if (!head || !whole)/if (0)/
+A1_READ|A1|build.sh|s/3) timing_failed=1; say "TIMING: \$timing/3) timing_failed=0; say "TIMING: $timing/
+A1_VERDICT|A1|build.sh|s/"timing NOT MET"\*) timing_failed=1/"timing NOT MET"*) timing_failed=0/
+A1_LATE|A1|build.sh|s/^if \[ "\$nf" -gt "\$(idx compile)" \].*timing_read; fi$/:/
+A1_OLDSTA|A1|build.sh|s/\[ -z "\$(find "\$fit" -prune -newer "\$sta")" \]/true/
+A1_DROP|A1|build.sh|s/^	drop_sof; rm -f "\$sta".*/	:/;s/^	drop_sof$/	:/
+A1_TIE|A1|build.sh|s/\[ "\$(sha "\$sof")" = "\$i_sof" \]/true/
+A1_RBF|A1|build.sh|s/\[ "\$(sha "\$rbf")" = "\$i_rbf" \]/true/
+A1_OTHERSOF|A1|build.sh|s/\[ "\$(sed -n '1s.*= "\$(sha "\$sof")" \]/true/
