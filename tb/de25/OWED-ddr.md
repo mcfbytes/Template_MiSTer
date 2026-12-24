@@ -55,3 +55,28 @@ SDC's data-delay bound covers it by pattern. Compile a core with `_LL` and `_FAS
 **Seen on the way, not changed:** with `MAXB` 4 or less, more than 16 ARs can be out ahead of a write (8 commands of 2 and
 of 6 beats, all across a page), and the same 5-bit window would then let the write pass too early. The shell builds 16
 only, where 16 is the most. Refuse a smaller `MAXB`, or widen the counts, before anyone uses one.
+
+## B11 (C28): `de25_ddram_split` hid the words owed at a core reset
+
+**Change.** `rst` no longer clears the counters. Words owed are counted and passed on through a core reset, as the ports
+deliver them. An open write burst runs out one beat a clock, as the ports end theirs. Only after 4,096 clocks of `rst`
+with no word and no command taken (a warm reboot, which resets the ports too) are the counters cleared.
+
+Ignoring `rst` altogether, as the audit suggested, would have left two faults: a burst cut by the reset would have sent the
+next write to the wrong port, and a warm reboot with words owed would have blocked the other port for good.
+
+**PSX checked** (at 1cb5370; the only port that connects `rst`, to RESET through two registers; N64 and Minimig tie it to 0
+and see no change). Its savestate machine has no reset and waits for each word (`LOAD_RESETSSCHECK`, `LOADMEMORY_READ`): a
+RESET in that time hid the word, and the machine would have waited for ever. The GPU's machine resets and now sees the
+late words during RESET, as it does on the DE10 and at every reset from the OSD, which never reached the split.
+
+**A Python model** of the split and the bench's memories ran the bench's three new phases with 6 seeds: this text passes
+all, the old text fails the first, and the last two faults below fail the second and the third. The Verilog has not run.
+
+| Command | Expected |
+|---|---|
+| `sh tb/de25/lp4b.sh D` | 3 seeds `ok`; each log has a line "resets: ... pulses with words owed, 40 bursts cut, 4 warm reboots ..." (3 or 4) |
+| `sh tb/de25/ddr_faults.sh split-reset-clears split-burst-stays-open split-never-clears` | three `ok`, red |
+| `sh tb/de25/lp4b.sh F` | `no-hold` and `burst-follows-address` still red |
+
+On a board: PSX, 50 resets by the host (not the OSD's) in the first second after a start. Each must boot.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Planted faults for ddr_axi4 (tb/de25/run_ddr.sh). Each row's arms first pass on sys/de25; then each mutant, one file
+# Planted faults for ddr_axi4 (tb/de25/run_ddr.sh) and de25_ddram_split (ddram_split_tb.sv). Each row's arms first pass on sys/de25; then each mutant, one file
 # changed in a scratch copy, must compile and turn an arm red. One ok/FAIL line a row. From the repository root.
 #   tb/de25/ddr_faults.sh [NAME ...]     (default: every row)
 # env: DDR_TB_SEEDS (1 2), DDR_TB_NB (1500), DDR_TB_JOBS (8), DE25_TB_OUT (tb/out/de25), DE25_TB_IMAGE, an image with
@@ -23,9 +23,21 @@ axi() {
 	grep -q ': PASS' "$O/$1.log" || return 2
 }
 
+# split NAME FILE: the splitter's bench on FILE, the seeds one after another
+split() {
+	iverilog -g2012 -s ddram_split_tb -o "$O/$1.vvp" tb/de25/ddram_split_tb.sv "$2" > "$O/$1.log" 2>&1 || return 2
+	for s in $DDR_TB_SEEDS; do
+		vvp -n "$O/$1.vvp" +seed="$s" > "$O/$1.log" 2>&1 < /dev/null || return 1
+		[ "$(grep -v '\$finish called' "$O/$1.log" | tail -n 1)" = PASS ] || return 1
+	done
+}
+
 # name|bench|arms|file|sed script
 cat > "$O/rows" <<'EOF'
 axi-busy-in-read|axi|B|sys/de25/ddr_axi4.sv|s/^assign c_waitrequest = c_rst | ~c_open | /&rq_v | /
+split-reset-clears|split|-|sys/de25/de25_ddram_split.sv|s/^wire        gone  = .*/wire        gone  = rst;/
+split-burst-stays-open|split|-|sys/de25/de25_ddram_split.sv|s/^wire        fill  = .*/wire        fill  = 1'b0;/
+split-never-clears|split|-|sys/de25/de25_ddram_split.sv|s/^wire        gone  = .*/wire        gone  = 1'b0;/
 EOF
 
 n=0 bad=0 seen=" "
@@ -43,7 +55,7 @@ while IFS='|' read -r name bench arms file sedscr; do
 	if cmp -s "$file" "$O/$name.sv"; then echo "FAIL $name: changes nothing"; bad=$((bad + 1)); continue; fi
 	rc=0; $bench "m_$name" "$O/$name.sv" "$arms" < /dev/null || rc=$?
 	case $rc in
-		1) echo "ok   $name: red ($(cat "$O/m_$name.log" "$O/m_$name"/*.log 2>/dev/null | grep -m1 'ERROR\|^FAIL\|^TIMEOUT'))";;
+		1) echo "ok   $name: red ($(cat "$O/m_$name.log" "$O/m_$name"/*.log 2>/dev/null | grep -m1 'ERROR\|^FAIL\|^TIMEOUT\|^read '))";;
 		0) echo "FAIL $name: stays green"; bad=$((bad + 1));;
 		*) echo "FAIL $name: does not compile, or gave no verdict ($O/m_$name.log)"; bad=$((bad + 1));;
 	esac
