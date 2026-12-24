@@ -533,6 +533,8 @@ One store **is** one SPI set-command: a full 32-bit word (all four byte enables)
   word and an SPI word write the same register in the same `clk_sys` cycle, the LW word wins (both are latest-wins
   levels, so this only decides which of two simultaneous values stands). Without `MISTER_LW_KBM`, keys, mouse and analog
   triggers (`0x04`, `0x05`, `0x46`) stay on SPI; every other opcode does in every build.
+- **Force feedback (`0x45`) stays on SPI in every build**, `MISTER_DISABLE_SPI_EVT` included: it is a read of the
+  core, only a core with `hps_io`'s `FFB` = 1 answers it, and the main host reads a player at most once every 8 ms.
 - **Guards:** `MISTER_LW_KBM` without `MISTER_LW_PAD` stops the build at `lw_kbm_needs_MISTER_LW_PAD`, and on a core
   whose `hps_io` has `PS2DIV` set at `lw_kbm_on_a_PS2DIV_core` (its keys are byte streams into its PS/2 devices);
   `MISTER_DISABLE_SPI_KBM` without `MISTER_LW_KBM` at `spi_kbm_off_needs_MISTER_LW_KBM`.
@@ -1058,9 +1060,10 @@ Re-run the testbench after any `sys/` merge.
 
 ## Revision and validation
 
-- **Template base:** MiSTer-devel/Template_MiSTer `e901a9f` (2026-11-03). This branch applies the LW changes to
+- **Template base:** MiSTer-devel/Template_MiSTer `d6324f2` (2026-11-20). This branch applies the LW changes to
   that revision's own `sys/`; its `hps_io` (FFB, analog triggers) is newer than the one the framework was first
-  built on.
+  built on. Menu_MiSTer `8c49b26` (2026-12-03, "Update sys.") and TSConf_MiSTer (2026-12-10) carry the same `sys/`,
+  file for file (checked 2026-12-24).
 - **Register map:** the blocks' registers are those of a build validated on a DE10-Nano on 2026-10-25, which
   covered pads, the OSD image, SECTOR (CD and save slots) and the status line, except where this document
   states otherwise: CAUSE words clear by write-one and carry no class tag, a store is a single-beat write, PAD is
