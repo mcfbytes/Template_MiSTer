@@ -102,7 +102,8 @@
 //    1 + n}, and each of the n words is fetched from the feeder by one DATA token, held in m_wd until the master
 //    takes it; after the head store (m_pub) an end token (d[0] = 1) drops the ack. A fault of ring 3 sends the end
 //    token at the next word. The binds (H_SECTOR bits 1, 2; C_BIND bits 1, 2) follow the disc slot's rules with
-//    no flush: no frame waits in ring 0.
+//    no flush: a frame still in ring 0 at an unbind stays there until the walker skips it, so the host sets a
+//    slot's bit again only once C_IDX[0] = H_IDX[0].
 //  * The enable link (lw_fence) carries the session: hen = s_live, take while idle, drain while no word waits for
 //    its done, fin = 1. c_open (C_BIND bit 11) is the link's open and the OSD bind; c_rest is its idle, so the
 //    hello waits for the clk_sys half to rest. A record the session's end cuts is abandoned; c_mid / c_smid are
