@@ -28,7 +28,7 @@
 # Steps. Before the container steps, on the host: de25/tools/port-check.py --pre, and before a compile lint-a5.sh on the
 # sources (<rev>.prelint.txt); a failure, or no python3, stops the build. In a core's file an initial value that Quartus
 # Prime Pro ignores (lint rule (1), Warning 16754) stops it too, here and after the fit, unless de25/init16754.allow
-# lists it (FILE|TEXT, as the build prints it). check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
+# lists it (FILE|TEXT, as the build prints it, a line for each register). check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
 # build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ (a PLL output
 # that cannot have its frequency is a failure, unless de25/pll_accept lists it), then quartus_ipgenerate. compile: de25/ip must
 # carry make-ip.sh's stamp of the inputs as they are now (de25/ip/inputs.sha256, de25/ip/inputs-stamp.sh), then
@@ -118,13 +118,15 @@ export QUARTUS_IMAGE
 : "${QUARTUS_RUN:=$root/de25/tools/quartus-run.sh}"
 PINNED_BUILD="Version 26.3.0 Build 114"
 
-# core_init LINT_OUTPUT: the initial values in core files that Quartus Prime Pro ignores and init16754.allow does not list
+# core_init LINT_OUTPUT: the initial values in core files that Quartus Prime Pro ignores and init16754.allow does not
+# list. One line of the list accepts one site: a second register with the same text in that file needs its own
 core_init() {
-	left=$(sed -n -e 's/^  LIST \([^:]*\):[0-9]*: (1) declared with an initial value inside [^:]*: /\1|/p' \
-		-e 's/^  LIST \([^:]*\):[0-9]*: (1) Warning 16754 in [^:]*: /\1|/p' "$1" | sort -u)
-	[ ! -f de25/init16754.allow ] || left=$(printf '%s\n' "$left" | grep -vxF -f de25/init16754.allow) || true
+	left=$(sed -n -e 's/^  LIST \([^:]*:[0-9]*\): (1) declared with an initial value inside [^:]*: /\1|/p' \
+		-e 's/^  LIST \([^:]*:[0-9]*\): (1) Warning 16754 in [^:]*: /\1|/p' "$1" | sort -u |
+		awk 'BEGIN { while ((getline l < "de25/init16754.allow") > 0) ok[l]++ }
+			{ sub(/:[0-9]*[|]/, "|"); if (ok[$0]-- <= 0) print }')
 	[ -z "$left" ] || { printf '%s\n' "$left" >&2
-		die "a core file's register loses its initial value (above): Quartus Prime Pro ignores it or applies it on every clock. Fix it, or list the line in de25/init16754.allow"; }
+		die "a core file's register loses its initial value (above): Quartus Prime Pro ignores it or applies it on every clock. Fix it, or list the line in de25/init16754.allow, once for each register ($1 has the line numbers)"; }
 }
 # lint-a5.sh before the compile. It reads output_files/ when there is one, an older build's then, so it is run in a
 # directory of links to everything else

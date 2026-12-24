@@ -153,6 +153,15 @@ a2() {
 	want 2 'no allow file' "A2 an allow file that is not there" $V "$M" "$O/none"
 	cat "$FX/psx-casc5.sta.txt" "$FX/minimig-g1e.log.txt" > "$O/v"
 	want 1 'timing NOT MET' "A2 a miss and messages: the messages decide" $V "$O/v"
+	I='Warning (332049): Ignored set_false_path at X_DE25.sdc(N): Argument <from> is an empty collection'
+	{ cat "$FX/nes.sta.txt"; echo "$I" | sed 's/(N)/(9)/'; echo "$I" | sed 's/(N)/(9)/'; } > "$O/v"
+	want 1 'NOT APPLIED: 1 message' "A2 one SDC line's message twice" $V "$O/v"
+	sed -n 's/^  //p' "$O/log" > "$O/allow1"
+	want 0 '^timing met$' "A2 the same, one line in the allow file" $V "$O/v" "$O/allow1"
+	echo "$I" | sed 's/(N)/(90)/' >> "$O/v"
+	want 1 'NOT APPLIED: 1 message' "A2 another SDC line with the same words" $V "$O/v" "$O/allow1"
+	cat "$O/allow1" >> "$O/allow1.2"; cat "$O/allow1" >> "$O/allow1.2"
+	want 0 '^timing met$' "A2 both, a line each" $V "$O/v" "$O/allow1.2"; rm "$O/allow1.2"
 	# Quartus's own words for a constraint it dropped, and an SDC error
 	one() { { cat "$FX/nes.sta.txt"; echo "$1"; } > "$O/v"; }
 	one 'Warning (332174): Ignored filter at X_DE25.sdc(12): *|emu|gone* could not be matched with a register File: /w/X_DE25.sdc Line: 12'
@@ -225,6 +234,14 @@ a3() {
 	want 0 '' "A3 the same, allowed" build --from reports
 	echo "$W 2" > "$P/lint.txt"
 	want 1 'st 2$' "A3 another one, not allowed" build --from reports
+
+	# two registers with the same text in one file, as many core tops have
+	L=$(echo "$S" | sed 's/:93:/:900:/')
+	printf '%s\n' "$S" "$L" "$S" > "$P/lint.txt"; A=$(echo "$S" | sed 's/^  LIST \([^:]*\):.*block: /\1|/')
+	echo "$A" > "$P/de25/init16754.allow"
+	want 1 '^rtl/cpu\.sv\|reg \[2:0\] st = 3' "A3 two registers with the same text, one line in the allow file" build --from check --to compile
+	echo "$A" >> "$P/de25/init16754.allow"
+	want 0 '' "A3 a line each (one site, listed twice, is one)" build --from check --to compile
 
 	# the real lint-a5.sh's lines have the form build.sh reads them by (its other findings here are the missing baseline's)
 	copy "$O/lint"; mkdir "$O/lint/output_files"
