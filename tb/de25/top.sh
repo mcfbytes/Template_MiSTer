@@ -27,7 +27,7 @@
 #         clock (Warning 16754's sites moved out of their always blocks); Icarus's own warning for the construct is
 #         absent from the DE25 build's text
 #   lint  verilator --lint-only -Wall over the same design, without and with the video macro, with o100's OCRAM
-#         tiers, with MISTER_DE25_UP (pll_up and emu's two ports), and lint only (no top_tb run has them), each on
+#         tiers, with MISTER_DE25_UP (pll_up and emu's two ports), with MISTER_DUAL_SDRAM, and lint only (no top_tb run has them), each on
 #         the video macro: MISTER_DE25_DDRAM2 alone, with _CPU, with _FB (de25_lp4b and its parts on
 #         tb/de25/lp4b_emif_stub.sv), MISTER_DE25_LP4B_PROBE, MISTER_FB, MISTER_DE25_FULL_HRES: any %Error, and any
 #         implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus implicit-net warning
@@ -415,11 +415,12 @@ LSRC="sys/de25/de25_lp4b.sv sys/de25/de25_vbuf_route.sv sys/de25/de25_h2f_ram.sv
  tb/de25/lp4b_emif_stub.sv"
 if command -v verilator >/dev/null; then
 	vsl=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|")
-	for v in plain video ocram up ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fullhres; do
+	for v in plain video ocram up dual ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fullhres; do
 		case $v in
 			plain) vd=; vs=;;
 			video) vd=$VIDEO; vs=$vsl;;
 			up) vd="$VIDEO -DMISTER_DE25_UP=1"; vs=$vsl;;
+			dual) vd="$VIDEO -DMISTER_DUAL_SDRAM=1"; vs=$vsl;;
 			ocram) vd="$VIDEO $OCRAM_ALL"; vs="$vsl $OSRC";;
 			ddram2) vd="$VIDEO -DMISTER_DE25_DDRAM2=1"; vs="$vsl $LSRC";;
 			ddram2cpu) vd="$VIDEO -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_CPU=1"; vs="$vsl $LSRC";;

@@ -42,8 +42,8 @@
 # baseline's line, unchanged, through de25/baseline_hps.tcl) or with another HPS_INITIALIZATION anywhere; (D) the pin
 # delta: de25/baseline_hps.tcl's pin lines not exactly the fetched baseline .qsf's HPS and EMIF lines, or (with a
 # baseline .pin) not its pins and signals (each a port de25_top declares), or (with this build's .pin) an HPS or EMIF
-# row that differs from the baseline's; (B) a pin WE add (de25/de25_pins.tcl) in an HPS or EMIF bank, with an unknown
-# bank, or one the baseline uses for a signal other than the one de25/de25_banks.txt declares our port takes over, or
+# row that differs from the baseline's; (B) a pin WE add (de25/de25_pins.tcl, and de25/de25_sdram2_pins.tcl
+# where the qsf sources it) in an HPS or EMIF bank, with an unknown bank, or one the baseline uses for a signal other than the one de25/de25_banks.txt declares our port takes over, or
 # a .pin whose HPS and EMIF banks lack one de25_banks.txt records (hps-emif-banks: the floor); (S) de25/de25.sdc not
 # listed once in the qsf before its first IP_FILE line, or listed by a qip too (clk_bf23 and clk_v16 must be on their
 # pads before any IOPLL's SDC is read); (T) route A (docs/DE25-VIDEO-INTERFACE.md): de25/ip/make-ip.sh's PIX_TX_PS
@@ -58,6 +58,7 @@
 # MISTER_DE25_UP and the qsf's de25_pll_up.ip line not all three or none, de25/core_casc or MISTER_DE25_CASC (a core
 # clock from pll_pix), or (after a fit) pll_up not at an IO96B site; de25/vid_casc with core_up, vid_mhz or no
 # de25_pll_vid.ip, vid_alt2_mhz without its two IP lines, or (after a fit) vid_casc's two PLLs not at IO96B sites.
+# (G) the macro MISTER_DUAL_SDRAM, the qsf's de25/de25_sdram2_pins.tcl and de25/de25_sdram2.sdc not all three or none.
 # Listed, not errors: (1) in core files (the source and the synthesis report's), (3) in shared and core files, a
 # Warning 16746 (an initial value or attribute dropped from a net declared after an implicit use) in the synthesis
 # report, and (4) every NON-ZERO declaration initial value in the shared sys/ files.
@@ -299,7 +300,14 @@ if not any(re.fullmatch(r'set_global_assignment\s+-name\s+SOURCE_TCL_SCRIPT_FILE
     err('(H) ' + PROJ + '.qsf does not read de25/baseline_hps.tcl (SOURCE_TCL_SCRIPT_FILE)')
 bh = os.path.join(root, 'de25/baseline_hps.tcl')
 tcl = open(bh).read().splitlines() if os.path.exists(bh) else None
-for name, ls in ((PROJ + '.qsf', qsf), ('de25/de25_pins.tcl', open(os.path.join(root, 'de25/de25_pins.tcl')).read().splitlines())):
+# the pin scripts: de25_pins.tcl, and the second SDRAM bus's where the qsf sources it
+S2 = 'de25/de25_sdram2_pins.tcl'
+S2SRC = r'set_global_assignment\s+-name\s+SOURCE_TCL_SCRIPT_FILE\s+de25/de25_sdram2_pins\.tcl'
+s2_n = sum(1 for l in no_comment(qsf) if re.fullmatch(S2SRC, l))
+PIN_TCL = ['de25/de25_pins.tcl'] + ([S2] if s2_n else [])
+pin_tcl = []
+for f in PIN_TCL: pin_tcl += open(os.path.join(root, f)).read().splitlines()
+for name, ls in ((PROJ + '.qsf', qsf), (' '.join(PIN_TCL), pin_tcl)):
     for l in no_comment(ls):
         if 'HPS_INITIALIZATION' in l: err('(H) %s sets HPS_INITIALIZATION itself: %s' % (name, l))
 if tcl is None:
@@ -432,7 +440,7 @@ for x in proved: print('lint-a5: (D) ' + x)
 
 # ---- (B) the pins we add
 pins, stds = {}, {}
-for l in open(os.path.join(root, 'de25/de25_pins.tcl')):
+for l in pin_tcl:
     m = re.match(r'\s*set_location_assignment\s+PIN_(\w+)\s+-to\s+(\S+)', l)
     if m: pins[m.group(2)] = m.group(1)
     m = re.match(r'\s*set_instance_assignment\s+-name\s+IO_STANDARD\s+"([^"]+)"\s+-to\s+(\S+)', l)
@@ -447,7 +455,7 @@ for l in open(os.path.join(root, 'de25/de25_banks.txt')):
     if f[0] == 'hps-emif-banks': recorded.update(f[1:])
     else: table[f[0]] = {'bank': f[1], 'vcc': f[2], 'sig': f[3], 'ours': f[4]}
 # a .pin written before the pin script's last change cannot name a port added since; it still gives each pin's bank
-stale_pin = ours_rows is not None and os.path.getmtime(own) < os.path.getmtime(os.path.join(root, 'de25/de25_pins.tcl'))
+stale_pin = ours_rows is not None and os.path.getmtime(own) < max(os.path.getmtime(os.path.join(root, f)) for f in PIN_TCL)
 # the HPS and EMIF banks from a .pin (this build's, else the baseline's) are a floor of the recorded ones: a .pin that
 # lacks a recorded bank (a stale or partial one) fails, and the set used is both
 forbidden = set(recorded)
@@ -491,6 +499,18 @@ for port, p in sorted(pins.items(), key=lambda x: x[1]):
                 'over' % (port, p, sig, port))
         elif (ours_rows is not None or base is not None) and row['std'] != std_of(port):
             err('(B) %s (PIN_%s): I/O standard %s, the baseline\'s %s' % (port, p, std_of(port), row['std']))
+
+# ---- (G) the second SDRAM bus: the macro, its pin script and its constraints go together, or 36 pins of JP2 are
+# driven with no location, no I/O registers or no timing
+s2 = ['MISTER_DUAL_SDRAM' in DEFS, s2_n == 1, any(e.kind == 'SDC_FILE' and e.value == 'de25/de25_sdram2.sdc' for e in QF)]
+if len(set(s2)) != 1:
+    err('(G) the macro MISTER_DUAL_SDRAM (%s), the qsf\'s one line sourcing %s (%s) and its SDC_FILE '
+        'de25/de25_sdram2.sdc (%s) do not go together' % ((('present' if s2[0] else 'absent'), S2) + tuple(
+        'present' if x else 'absent' for x in s2[1:])))
+elif s2[0]:
+    regs = [l for l in pin_tcl if re.match(r'set_instance_assignment\s+-name\s+FAST_(OUTPUT|INPUT|OUTPUT_ENABLE)_REGISTER\s+ON\s+-to\s+SDRAM2_', l)]
+    if len(regs) != 3: err('(G) %s: %d of the 3 I/O register assignments on SDRAM2_*' % (S2, len(regs)))
+    print('lint-a5: (G) the second SDRAM bus on JP2: macro, pins, I/O registers and constraints')
 
 # ---- (T) HDMI_TX_CLK's phase: pll_pix outclk1 PIX_TX_PS after clk_hdmi, inside route A's window (make-ip.sh)
 TX_HALF_PS, TX_LO_PS, TX_HI_PS = 3367, 5400, 6000
@@ -596,7 +616,7 @@ if os.path.exists(fit):
     # the location assignments of the project (the qsf and the pin script it sources), as (site, target)
     import fnmatch
     plocs = []
-    for l in no_comment(qsf) + no_comment(open(os.path.join(root, 'de25/de25_pins.tcl')).read().splitlines()):
+    for l in no_comment(qsf) + no_comment(pin_tcl):
         m = re.match(r'set_location_assignment\s+(\S+)\s+-to\s+(\S+)', l)
         if m: plocs.append((m.group(1), m.group(2).strip('{}"')))
     def placed(name):

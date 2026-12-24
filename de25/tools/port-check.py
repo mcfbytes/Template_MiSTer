@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # A core's DE25 port (its de25/ files, de25/README.md) against the three things a port gets wrong without a word from
 # Quartus: (a) a DE10 SDC_FILE silently left out, (b) an emu port list copied instead of included, (c) a PLL location
-# assignment whose instance path names nothing, or a placed PLL of ours without one. Run from de25/tools/build.sh.
+# assignment whose instance path names nothing, or a placed PLL of ours without one; and (d) a second SDRAM bus
+# (MISTER_DUAL_SDRAM) whose core never reads SDRAM2_EN. Run from de25/tools/build.sh.
 # usage: python3 -I de25/tools/port-check.py --pre REV | --post REV FIT_RPT STA_RPT
 #   --pre   before the compile: (a), (b), and (c) against the sources (each path segment an instance or generate label
 #           of the module above it, down to the IP_FILE's instance; below it is the IP's, checked after the fit)
@@ -336,6 +337,13 @@ def emu_ports(mods, defs):
         err('(b) no module emu in the DE25 source list (%s)' % DE25_QIP)
         return
     f, _, _, body = mods['emu']
+    if 'MISTER_DUAL_SDRAM' in defs:
+        # (d) the shell lets go of the module's clock, address and command pins; SDRAM2_DQ only the core can release
+        if not re.search(r'\bSDRAM2_EN\b', re.sub(r'\b(?:input|output|inout)\b[^;]*;', ' ', body[body.find(';'):])):
+            err('(d) %s: MISTER_DUAL_SDRAM, and emu never reads SDRAM2_EN: with no module declared (SW[3] down) nothing '
+                'stops the core driving SDRAM2_DQ into JP2' % f)
+        else:
+            print('port-check: info (d) emu (%s) reads SDRAM2_EN' % f)
     i = re.match(r'\s*(#\s*\()?', body)
     j = close(body, i.end() - 1, '(', ')') if i.group(1) else 0
     k = body.find('(', j)

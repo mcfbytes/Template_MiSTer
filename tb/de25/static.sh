@@ -1,9 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The DE25 top level's static checks (no simulator; DE10's checker is tb/static.sh): read from the sources under each
-# macro set the benches build (plain, video, OCRAM, DDRAM2, DDRAM2 with _CPU and _FB, LP4B_PROBE, UP).
+# macro set the benches build (plain, video, OCRAM, DDRAM2, DDRAM2 with _CPU and _FB, LP4B_PROBE, DUAL_SDRAM, UP).
 #   1  pins: every bit of every de25_top fabric port has one set_location_assignment in de25/de25_pins.tcl (and
-#      de25/de25_lp4b_pins.tcl where de25_top has the LPDDR4B ports, DE25_LP4B_PINS), every assignment there names
+#      de25/de25_lp4b_pins.tcl where de25_top has the LPDDR4B ports, DE25_LP4B_PINS; de25/de25_sdram2_pins.tcl with
+#      the SDRAM2 ports), every assignment there names
 #      a port bit, and no pin takes two; the EMIF ports (emif_hps_*) against de25/baseline_hps.tcl when
 #      fetch-baseline.sh has written it (the HPS's own I/O, hps_*, is placed by the HPS IP and in no assignment)
 #   2  connections: the sys_top_de25 instance in de25_top connects every port of sys_top_de25 once, each to an
@@ -184,9 +185,11 @@ CFGS = [('plain', BASE), ('video', VIDEO),
         ('ddrll', VIDEO | {'MISTER_DE25_DDRAM_LL', 'MISTER_DE25_DDRAM2', 'MISTER_DE25_DDRAM2_LL',
                            'MISTER_DE25_DDRAM2_FAST', 'MISTER_DE25_DDRAM2_AP'}),
         ('lp4bprobe', VIDEO | {'MISTER_DE25_LP4B_PROBE'}),
+        ('dual', VIDEO | {'MISTER_DUAL_SDRAM'}),
         ('up', VIDEO | {'MISTER_DE25_UP'})]
 TOP, SYS = 'de25/de25_top.sv', 'sys/de25/sys_top_de25.sv'
 FAB, LP4B, HPS = 'de25/de25_pins.tcl', 'de25/de25_lp4b_pins.tcl', 'de25/baseline_hps.tcl'
+S2 = 'de25/de25_sdram2_pins.tcl'
 top_src = nocomment(open(TOP, encoding='utf-8', errors='replace').read())
 sys_src = nocomment(open(SYS, encoding='utf-8', errors='replace').read())
 if not os.path.exists(HPS):
@@ -200,7 +203,7 @@ for cfg, defs in CFGS:
     want = {}   # a port bit -> its port, for every pin-assigned port
     # de25_top `undef's DE25_LP4B_PINS at its end, so the LPDDR4B ports themselves say whether that file applies
     lp4b = any(n.startswith('LPDDR4B_') for n, w, b in tp)
-    files = [FAB] + ([LP4B] if lp4b else []) + ([HPS] if os.path.exists(HPS) else [])
+    files = [FAB] + ([LP4B] if lp4b else []) + ([S2] if any(n.startswith('SDRAM2_') for n, w, b in tp) else []) + ([HPS] if os.path.exists(HPS) else [])
     for name, w, b in tp:
         if name.startswith('hps_'): continue                                  # the HPS IP places these
         if name.startswith('emif_hps_') and not os.path.exists(HPS): continue

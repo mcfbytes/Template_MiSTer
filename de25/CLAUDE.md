@@ -30,7 +30,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/de25.qip` | the framework: `de25_top.sv`, `sys/de25/*`, the shared `sys/` files this build reads, the SDCs |
 | `de25/files_de25.qip` | the core's files (the Template's, with `de25/rtl/pll.sv` for its Cyclone V PLL) |
 | `de25/de25_top.sv` | the board top: pins, Altera's `hps_subsys`, the clock gates and resets, `sys_top_de25` |
-| `sys/de25/sys_top_de25.sv` | the DE25's `sys_top`: the link front, `hps_io`'s `HPS_BUS`, the video chain, `ddr_axi4`, the PLLs, the guards (`de25_needs_MISTER_LW`, `de25_OCRAM_needs_MISTER_DE25_VIDEO`, `MISTER_DUAL_SDRAM`) |
+| `sys/de25/sys_top_de25.sv` | the DE25's `sys_top`: the link front, `hps_io`'s `HPS_BUS`, the video chain, `ddr_axi4`, the PLLs, the guards (`de25_needs_MISTER_LW`, `de25_OCRAM_needs_MISTER_DE25_VIDEO`), `SDRAM2_EN` and the module's pins (`MISTER_DUAL_SDRAM`) |
 | `sys/de25/hps_lw_bridge_a5.sv`, `sys/de25/axi4_answer_all.sv` | the LW firewall (fixed-cycle answer to every LW access) and the `hps2fpga` answer-all |
 | `sys/de25/lw_gp.sv` | the register pair (GPO/GPI), the shell page, TICKS, the 16-deep GPO queue |
 | `sys/de25/de25_map.vh` | the LW map: shell page `0x1_0000`, pair `0x1_0100`, window `0x4_0000` + `0x8_0000`, magic, caps bits, map generation 1, shell version 2 |
@@ -40,6 +40,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `sys/de25/de25_fb_regs.sv` | the scan-out block's register file (LW `0x1_2000`, 16 words, `HDMI_CTL`/`HDMI_ST`) |
 | `sys/de25/de25_f2h_ocram.sv` | the OCRAM mailbox's AXI3 master onto the fpga2hps port (ACE5-Lite), `MISTER_OCRAM` only (docs/DE25.md) |
 | `de25/de25_pins.tcl` | the fabric pins: BF23, V16, keys, switches, LEDs, the ADV7513's, `CAM_I2C` (each checked against the manual and a .pin) |
+| `de25/de25_sdram2_pins.tcl`, `de25/de25_sdram2.sdc` | the second SDRAM bus: MiSTer's module on JP2, its pins and its timing; in a `MISTER_DUAL_SDRAM` qsf alone (docs/DE25.md) |
 | `de25/de25_banks.txt` | each of those pins' bank and VCCIO and the baseline's signal there (the baseline's .pin; HDMI: ours) |
 | `de25/de25.sdc`, `de25/de25_lw.sdc` | clocks and the shell's constraints; the crossings' bounds are `sys/lw_bridge.sdc`'s |
 | `de25/ip/make-ip.sh`, `de25/ip/inputs-stamp.sh` | writes the shell's IP variants with `ip-deploy` (the clock gate, the IOPLLs); the script is their source. It validates every input first (REF_MHZ 50 only; each frequency token `^[0-9]+(\.[0-9]+)?$` with an optional `@<digits>ps`; `core_up` and `vid_casc` one line each, C 1..510, within an IOPLL's limits; `core_casc`, `core_mhz` with `core_up`, `vid_casc` with `core_up` or `vid_mhz`, `vid_alt_mhz` without `vid_mhz` or `vid_casc`, and `vid_alt2_mhz` without `vid_alt_mhz` refused), removes optional IP whose input is absent, and writes `de25/ip/inputs.sha256` last, as `.pending` until `quartus_ipgenerate` succeeds; build.sh's compile refuses a missing or different stamp |
@@ -75,6 +76,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `tb/de25/parity.sh`, `tb/de25/parity.allow` | the two tops' command decode side by side (`sys_top.v` and `sys_top_de25.sv`, per command byte), four pairs (DE10 stock, `MISTER_DISABLE_YC` and `MISTER_DISABLE_ALSA` against the DE25 with the video macro; `MISTER_DEBUG_NOHDMI` against the DE25 without it); a difference fails unless `parity.allow` (`cmd\|word\|kind\|reason`) lists it. Intended: no `0x41`, the `0x20` PLL words to `de25_pclk`, `0x2F` ignored, `0x40` word 2 `{scan_en, FB_EN, FB_FMT}` |
 | `tb/de25/static.sh` | the DE25 top's static checks, no simulator: (1) pins against `de25_pins.tcl` (and the LP4B pins), (2) the `sys_top_de25` instance's connections by width, (3) every mutant line changes its file |
 | `tb/de25/all.sh` | every DE25 bench in turn, one PASS/FAIL line each (`quick`, the default, with `lp4b.sh S D G` and `pclk_HOLD`, or `full`: `run_ddr.sh`, `pclk.sh vadj vadj_SLOW`, `ascal_ddr.sh`, the F arms) |
+| `tb/de25/sdram2.sh` | the second SDRAM bus: `sys_top_de25` with an `emu` that always drives it, planted faults, lint (G) and port-check (d) |
 | `tb/de25/pclk.sh`, `tb/de25/si5332.sh` | route A: `de25_pll_seq`, `de25_pclk`, `de25_vadj`, the Si5332 master and guard (docs/DE25-VIDEO-INTERFACE.md); both pass `-I sys/de25` |
 | `tb/de25/run.sh` | `hps_lw_bridge_a5` and the shell under random AXI4 traffic (`lw_a5_tb.sv`, `axi4_m.sv`) |
 | `tb/de25/run_ddr.sh` | `ddr_axi4` alone (`ddr_axi4_tb.sv`), arms `A H1 H4 D1 ... T`, seeds `DDR_TB_SEEDS`; output in `tb/out/ddr_tb` |
