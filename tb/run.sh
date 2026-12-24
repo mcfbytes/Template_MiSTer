@@ -216,6 +216,9 @@ for q in ${LW_TB_SHAPES:-}; do
   case " diag osd33 osd20 sec33 sec20 fio33 fio20 mnt33 mnt20 mntlw33 uio33 uio20 uion33 lane33 lane20 lanens33 evt33 evt20 \
 evtns33 yosd ymnt yevt lean33 " in *" $q "*) ;; *) echo "tb/run.sh: no shape $q" >&2; exit 2;; esac
 done
+for q in ${LW_TB_XING:-}; do
+  case $q in plain|cdc) ;; *) echo "tb/run.sh: LW_TB_XING is plain or cdc, not $q" >&2; exit 2;; esac
+done
 PART=""; [ -z "${LW_TB_SHAPES:-}${LW_TB_XING:-}" ] || PART=" (a part: ${LW_TB_SHAPES:-every shape}, ${LW_TB_XING:-plain and cdc})"
 
 # probe LOG: arm H, on the host. The log's first line names this run, so a run in the container reads only its own.
