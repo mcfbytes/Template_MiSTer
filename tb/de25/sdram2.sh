@@ -63,6 +63,9 @@ tree; sed -i '/de25_sdram2.sdc/d' "$O/tree/Template_DE25.qsf"; rule lint_no_sdc 
 tree; sed -i '/MISTER_DUAL_SDRAM=1/d' "$O/tree/Template_DE25.qsf"; rule lint_no_macro fail 'ERROR (G)' $LINT
 tree; sed -i '/FAST_INPUT_REGISTER/d' "$O/tree/de25/de25_sdram2_pins.tcl"; rule lint_no_ioreg fail 'ERROR (G)' $LINT
 tree; sed -i 's/PIN_CV11 /PIN_D8 /' "$O/tree/de25/de25_sdram2_pins.tcl"; rule lint_bad_pin fail 'ERROR (B)' $LINT
+tree; mv "$O/tree/Template_DE25.qsf" "$O/tree/Template_DS_DE25.qsf"; cp Template_DE25.qpf "$O/tree/Template_DS_DE25.qpf"; cp Template_DE25.qsf "$O/tree/"
+rule lint_single fail '' sh -c "$LINT | grep -F '(G) the second'"
+export DE25_PROJECT=Template_DS_DE25; rule lint_by_name pass 'lint-a5: (G) the second SDRAM bus' $LINT; unset DE25_PROJECT
 tree; sed -i 's/SDRAM2_EN/1'"'"'b1/' "$O/tree/Template.sv"; rule port_no_en fail '(d)' $PORT
 rm -rf "$O/tree"
 [ $fail = 0 ] && echo "PASS tb/de25/sdram2.sh" || { echo "FAIL tb/de25/sdram2.sh"; exit 1; }

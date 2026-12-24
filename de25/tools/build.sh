@@ -60,8 +60,9 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root"
 
 STEPS="check prep ipgen compile asm pfg info reports hash manifest"
-# the project: the one *_DE25.qpf in the root (Template_DE25 in the Template, <core>_DE25 in a core)
-proj=$(ls *_DE25.qpf 2>/dev/null | sed -n '1s/\.qpf$//p'); [ "$(ls *_DE25.qpf 2>/dev/null | wc -l)" -eq 1 ] || proj=Template_DE25
+# the project: the one *_DE25.qpf in the root (Template_DE25 in the Template, <core>_DE25 in a core), a dual-SDRAM
+# <core>_DS_DE25.qpf not counted: that one is built by its name, as REVISION
+proj=$(ls *_DE25.qpf 2>/dev/null | grep -v '_DS_DE25\.qpf$' | sed 's/\.qpf$//'); [ "$(echo "$proj" | wc -w)" -eq 1 ] || proj=Template_DE25
 from=check to=manifest to_set='' detached=0 rev=$proj
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -75,6 +76,8 @@ while [ $# -gt 0 ]; do
 		*) rev=$1; shift;;
 	esac
 done
+[ ! -f "$rev.qpf" ] || proj=$rev
+export DE25_PROJECT="$rev"               # lint-a5.sh's
 idx() { i=0; for s in $STEPS; do i=$((i + 1)); [ "$s" = "$1" ] && { echo $i; return; }; done; die "no step '$1' ($STEPS)"; }
 nf=$(idx "$from"); nt=$(idx "$to")
 # --detached always runs the container steps up to info: an end of the caller's, or a host step to start from, is refused

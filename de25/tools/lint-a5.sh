@@ -94,8 +94,9 @@ def note(m): notes.append(m)
 sys.path.insert(0, root + '/de25/tools')
 import qfiles
 import glob as _glob
-_q = sorted(_glob.glob(os.path.join(root, '*_DE25.qpf')))
-PROJ = os.path.basename(_q[0])[:-4] if len(_q) == 1 else 'Template_DE25'   # the one *_DE25.qpf, as build.sh
+_q = [q for q in _glob.glob(os.path.join(root, '*_DE25.qpf')) if not q.endswith('_DS_DE25.qpf')]
+# the one *_DE25.qpf, as build.sh, or the one named (a dual-SDRAM revision, <core>_DS_DE25)
+PROJ = os.environ.get('DE25_PROJECT') or (os.path.basename(_q[0])[:-4] if len(_q) == 1 else 'Template_DE25')
 try:
     QF = qfiles.parse(os.path.join(root, PROJ + '.qsf'), root)
 except (qfiles.QFileError, OSError) as e:
