@@ -5,8 +5,8 @@ Twenty cores read a cassette or another audio source through the DE10-Nano's ADC
 ADC too, a TI TLA2518, with another protocol and another range. `sys/ltc2308.sv` has a second body for it under
 `MISTER_DE25`: the same modules (`ltc2308`, `ltc2308_tape`), the same ports and the same millivolts.
 
-Status: written from the datasheet. The bench (`tb/de25/adc.sh`) has not been run, nothing has been built with Quartus,
-and nothing has run on a board.
+Status: written from the datasheet. It passes its bench (`tb/de25/adc.sh`, against models of both chips). Nothing has been
+built with Quartus, and nothing has run on a board.
 
 ## What to connect
 
