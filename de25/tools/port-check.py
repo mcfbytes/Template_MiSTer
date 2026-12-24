@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # A core's DE25 port (its de25/ files, de25/README.md) against the three things a port gets wrong without a word from
 # Quartus: (a) a DE10 SDC_FILE silently left out, (b) an emu port list copied instead of included, (c) a PLL location
-# assignment whose instance path names nothing, or a placed PLL of ours without one. Run from de25/tools/build.sh.
+# assignment whose instance path names nothing or whose site is in bank 3A, or a placed PLL of ours without one. Run from de25/tools/build.sh.
 # usage: python3 -I de25/tools/port-check.py --pre REV | --post REV FIT_RPT STA_RPT
 #   --pre   before the compile: (a), (b), and (c) against the sources (each path segment an instance or generate label
 #           of the module above it, down to the IP_FILE's instance; below it is the IP's, checked after the fit)
 #   --post  after it, also: each core SDC's get_clocks patterns against the STA report's Clocks panel, and (c) both
-#           ways against the fit report's PLL Usage Summary. The PLL's site is lint-a5's (P) check, not this one.
+#           ways against the fit report's PLL Usage Summary. That a PLL sits where the qsf puts it is lint-a5's (P) check.
 # Exit 1 on any finding, one line each, prefixed "port-check:" ("port-check: info" lines are not). The file
 # lists are de25/tools/qfiles.py's.
 import os
@@ -373,6 +373,10 @@ def emu_ports(mods, defs):
 LOCATION = re.compile(r'^\s*set_location_assignment\s+(\S+)\s+-to\s+("([^"]*)"|\{([^{}]*)\}|(\S+))\s*(?:;\s*#.*)?$')
 
 
+# bank 3A's IOPLLs: the HPS memory's controller has one, and a PLL of ours at the other changes the HPS IO hash
+BANK_3A = ('IOPLL_X63_Y53_N0', 'IOPLL_X63_Y53_N84')
+
+
 def pll_targets(qsf):
     out = []
     for n, line in enumerate(read(qsf).split('\n'), 1):
@@ -479,6 +483,9 @@ def main():
         finish()
     targets = pll_targets(qsf)
     for path, site, at in targets:
+        if site in BANK_3A:
+            err('(c) %s: %s -> %s: a site in bank 3A, the HPS\'s: the image would not pair with the boot image' %
+                (at, site, path))
         r = walk(path, top, mods, ipf, vhdl)
         if r[0] == 'missing':
             err('(c) %s: %s -> %s: no instance or generate label %s in module %s (%s)' %

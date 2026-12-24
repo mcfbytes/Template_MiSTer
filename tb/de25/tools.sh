@@ -3,6 +3,7 @@
 # de25/tools' checks on saved reports, on the host: no Quartus, no container, no simulator (sh, awk, python3).
 #   A1  build.sh's timing verdict and the image tied to its sof, through every --from step
 #   A2  an SDC constraint that was not applied, and a clock without one, stop the build
+#   A3  the expected HPS IO hash, a PLL site in bank 3A, lint before the compile, initial values in core files
 # The project is made up (scratch); Quartus is a stub that hands out tb/de25/tools/*.txt, cut from real 26.3 reports
 # by tools/cut.py. psx-casc5 is a PSX fit that missed recovery timing; minimig-g1e.log is the last timing run of a
 # Minimig build whose SDC matched nothing (only its log was kept), added to the NES's panels.
@@ -180,11 +181,66 @@ a2() {
 	project; fit n64; want 0 '335091' "A2 latches are listed, not a stop" build
 }
 
-[ $# -gt 0 ] || set -- A1 A2
+a3() {
+	project
+	want 0 'HPS IO hash: the expected one' "A3 generation 1's hash" build
+	B=BDC9C0E4${HASH#DF9589F2}
+	H=$B; want 1 'is not the expected DF9589F2' "A3 another hash" build
+	[ ! -e "$U.core.json" ] && ok "A3 and no manifest" || no "A3 a manifest for another hash"
+	export DE25_EXPECT_HPS_IO_HASH="$B"; want 0 '' "A3 another hash, expected by name" build
+	export DE25_EXPECT_HPS_IO_HASH=any; want 0 'any HPS IO hash is accepted' "A3 another hash, any accepted" build
+	export DE25_EXPECT_HPS_IO_HASH="$HASH"; want 1 'is not the expected' "A3 another hash, generation 1's by name" build
+	unset DE25_EXPECT_HPS_IO_HASH; H=$HASH
+
+	# lint before the compile: on the sources, never on the reports of the build before
+	project
+	printf '#!/bin/sh\ncd "${0%%/*}/../.."; [ ! -e output_files ] || echo "lint-a5: read output_files"\ncat lint.txt\n! grep -q ERROR lint.txt\n' > "$P/de25/tools/lint-a5.sh"
+	build --from check --to compile > "$O/log" 2>&1
+	if [ -s "$U.prelint.txt" ] && ! grep -q 'read output_files' "$U.prelint.txt"; then ok "A3 lint runs before the compile, without output_files"
+	else no "A3 lint before the compile: none, or it saw output_files"; fi
+	[ ! -e "$P/output_files/.prelint" ] || no "A3 the directory of links is left"
+	rm "$U.sof" "$U.syn.rpt" 2>/dev/null
+	echo '  ERROR sys/x.sv:1: made up' > "$P/lint.txt"
+	want 1 'lint-a5.sh fails on the sources' "A3 a lint error" build
+	[ ! -e "$U.syn.rpt" ] && ok "A3 it stops before the compile" || no "A3 a compile ran after a lint error"
+	want 0 '' "A3 a run without a compile does not lint" build --from check --to ipgen
+	S='  LIST rtl/cpu.sv:93: (1) declared with an initial value inside an always/initial block: reg [2:0] st = 3'"'"'d4;'
+	echo "$S" > "$P/lint.txt"
+	want 1 '^rtl/cpu\.sv\|reg \[2:0\] st = 3' "A3 an ignored initial value in a core file" build
+	echo '  LIST rtl/cpu.sv:93: (3) array m is written under 2 clocks (a, b)' > "$P/lint.txt"
+	want 0 '' "A3 another listed rule does not stop it" build
+	echo '  LIST rtl/cpu.sv:93: (1) Warning 16746 in output_files/T_DE25.syn.rpt: q is already implicitly declared' > "$P/lint.txt"
+	want 0 '' "A3 nor does 16746" build --from reports
+	W='  LIST rtl/cpu.sv:93: (1) Warning 16754 in output_files/T_DE25.syn.rpt: ignoring initial value of st'
+	echo "$W" > "$P/lint.txt"
+	want 1 '^rtl/cpu\.sv\|ignoring initial value of st$' "A3 a 16754 in a core file after synthesis" build --from reports
+	printf '# why\nrtl/cpu.sv|ignoring initial value of st\n' > "$P/de25/init16754.allow"
+	want 0 '' "A3 the same, allowed" build --from reports
+	echo "$W 2" > "$P/lint.txt"
+	want 1 'st 2$' "A3 another one, not allowed" build --from reports
+
+	# a PLL site in bank 3A: the real port-check.py on the Template
+	copy "$O/tpl"
+	want 0 'passed, 0 findings' "A3 the Template" python3 -I "$O/tpl/de25/tools/port-check.py" --pre Template_DE25
+	for s in N0 N84; do
+		sed "s/IOPLL_X63_Y0_N91 /IOPLL_X63_Y53_$s /" Template_DE25.qsf > "$O/tpl/Template_DE25.qsf"
+		want 1 "IOPLL_X63_Y53_$s -> .*bank 3A" "A3 a PLL at IOPLL_X63_Y53_$s" python3 -I "$O/tpl/de25/tools/port-check.py" --pre Template_DE25
+	done
+}
+# copy DIR: this tree's sources (without tb and docs) with the tools under test
+copy() {
+	rm -rf "$1"; mkdir -p "$1/de25"
+	cp -r sys rtl files.qip Template* "$1/"
+	for f in de25/*; do case $f in de25/tools|de25/baseline) ;; *) cp -r "$f" "$1/de25/";; esac; done
+	cp -r "$T" "$1/de25/tools"
+}
+
+[ $# -gt 0 ] || set -- A1 A2 A3
 for arm in "$@"; do
 	case $arm in
 		A1) a1;;
 		A2) a2;;
+		A3) a3;;
 		*) echo "usage: tb/de25/tools.sh [A1 ...] | F [NAME ...]" >&2; exit 2;;
 	esac
 done

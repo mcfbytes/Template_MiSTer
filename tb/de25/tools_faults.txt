@@ -20,3 +20,12 @@ A2_NODE|A2|sta-verdict.sh|s/if (nnode) {/if (0) {/
 A2_ROWS|A2|sta-verdict.sh|s/rows\[k\] = 1/rows["Illegal Clocks"] = rows["Unconstrained Clocks"] = 1/
 A2_STOP|A2|build.sh|s/^		1) printf .*words.*/		1) timing_failed=0;; 9)/
 A2_LATCH|A2|build.sh|s/(335091)/(999999)/
+A3_HASH|A3|build.sh|s/^		\*) die "HPS IO hash .*/		*) ;;/
+A3_ANY|A3|build.sh|s/^		ANY) say/		NONE) say/
+A3_PRELINT|A3|build.sh|s/then lint_sources; fi/then :; fi/
+A3_STALE|A3|build.sh|s/\[ "\$f" = "\$root\/\$out" \] || ln/ln/
+A3_SOURCE|A3|build.sh|s/-e 's.^  LIST .*declared with an initial value inside [^']*'//
+A3_REPORT|A3|build.sh|s/^		-e 's.^  LIST .*Warning 16754 in [^']*'/		/
+A3_POST|A3|build.sh|s/^	core_init "\$out\/\$rev\.lint\.txt"$/	:/
+A3_ALLOW|A3|build.sh|s/grep -vxF -f/grep -vF -f/
+A3_BANK|A3|port-check.py|s/if site in BANK_3A:/if site == BANK_3A[0]:/

@@ -17,16 +17,18 @@
 #   QUARTUS_LICENSE  licence file(s), colon-separated, as quartus-run.sh takes them (a compile needs them)
 #   QUARTUS_MAC      the NIC ID the licence was issued for, as quartus-run.sh takes it
 #   QUARTUS_RUN      the container runner, default de25/tools/quartus-run.sh (used by the container steps)
-#   DE25_EXPECT_HPS_IO_HASH  if set, the build FAILS when the measured HPS IO hash differs (no default: the
-#                    hash is a measurement until the base generation's value is confirmed)
+#   DE25_EXPECT_HPS_IO_HASH  the HPS IO hash the build must measure, or it FAILS: default generation 1's (GEN1_HASH
+#                    below, the boot image's; every core built so far has it); `any` accepts another
 #   DE25_REFCLK_MHZ  BF23's frequency, make-ip.sh's one parameter: 50, the only value it accepts (default 50);
 #                    recorded as the manifest's refclk_hz (the host measures BF23 with TICKS and refuses a mismatch)
 #   DE25_IN_CONTAINER=1      run the Quartus commands directly (set by the detached form, inside the image)
 #   DE25_BUILD_SLOTS how many builds may run at once on this machine (default 2, 0 = no limit); a build waits for
 #                    a free slot, an flock on a file in DE25_BUILD_SLOT_DIR (default $XDG_RUNTIME_DIR/de25-build-slots)
 #
-# Steps. Before the container steps, on the host: de25/tools/port-check.py --pre (a failure, or no python3, stops the
-# build). check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
+# Steps. Before the container steps, on the host: de25/tools/port-check.py --pre, and before a compile lint-a5.sh on the
+# sources (<rev>.prelint.txt); a failure, or no python3, stops the build. In a core's file an initial value that Quartus
+# Prime Pro ignores (lint rule (1), Warning 16754) stops it too, here and after the fit, unless de25/init16754.allow
+# lists it (FILE|TEXT, as the build prints it). check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
 # build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ, then quartus_ipgenerate. compile: de25/ip must
 # carry make-ip.sh's stamp of the inputs as they are now (de25/ip/inputs.sha256, de25/ip/inputs-stamp.sh), then
 # quartus_sh --flow compile (the qsf disables the assembler). asm: quartus_asm. pfg: the HPS-first core image; the file
@@ -106,6 +108,7 @@ core_mhz=; [ -s de25/core_mhz ] && core_mhz=$(cat de25/core_mhz)
 ref_set=${DE25_REFCLK_MHZ:+1}
 : "${DE25_REFCLK_MHZ:=50}"
 GEN1_OFFSET=0x6A374
+GEN1_HASH=DF9589F2122209AF6D453BEE8BA0DD18F3192FA556B0B6E245CD3CB1A8FE4B1F
 # the SDC messages the core accepts (de25/tools/sta-verdict.sh's ALLOW), if it has any
 sdc_file=de25/sdc_messages.allow sdc_allow=; [ ! -f "$sdc_file" ] || sdc_allow=$sdc_file
 
@@ -114,11 +117,32 @@ export QUARTUS_IMAGE
 : "${QUARTUS_RUN:=$root/de25/tools/quartus-run.sh}"
 PINNED_BUILD="Version 26.3.0 Build 114"
 
+# core_init LINT_OUTPUT: the initial values in core files that Quartus Prime Pro ignores and init16754.allow does not list
+core_init() {
+	left=$(sed -n -e 's/^  LIST \([^:]*\):[0-9]*: (1) declared with an initial value inside [^:]*: /\1|/p' \
+		-e 's/^  LIST \([^:]*\):[0-9]*: (1) Warning 16754 in [^:]*: /\1|/p' "$1" | sort -u)
+	[ ! -f de25/init16754.allow ] || left=$(printf '%s\n' "$left" | grep -vxF -f de25/init16754.allow) || true
+	[ -z "$left" ] || { printf '%s\n' "$left" >&2
+		die "a core file's register loses its initial value (above): Quartus Prime Pro ignores it or applies it on every clock. Fix it, or list the line in de25/init16754.allow"; }
+}
+# lint-a5.sh before the compile. It reads output_files/ when there is one, an older build's then, so it is run in a
+# directory of links to everything else
+lint_sources() {
+	mkdir -p "$out"; links=$root/$out/.prelint; rm -rf "$links"; mkdir "$links"
+	for f in "$root"/*; do [ "$f" = "$root/$out" ] || ln -s "$f" "$links/"; done
+	lint_rc=0; "$links/de25/tools/lint-a5.sh" > "$out/$rev.prelint.txt" 2>&1 || lint_rc=$?
+	rm -rf "$links"
+	[ "$lint_rc" = 0 ] || { cat "$out/$rev.prelint.txt" >&2; die "de25/tools/lint-a5.sh fails on the sources (see $out/$rev.prelint.txt)"; }
+	core_init "$out/$rev.prelint.txt"
+	say "$(tail -1 "$out/$rev.prelint.txt") on the sources"
+}
+
 # porting checks before the container steps, on the host (the image may have no python3): a failure stops the build,
 # and so does a host without python3, which would skip them unseen (the host steps need it too)
 if [ "${DE25_IN_CONTAINER:-0}" != 1 ] && [ "$nf" -le "$(idx info)" ]; then
 	command -v python3 >/dev/null || die "no python3 on the host: de25/tools/port-check.py --pre cannot run"
 	python3 -I de25/tools/port-check.py --pre "$rev" >&2 || die "de25/tools/port-check.py --pre $rev fails (above)"
+	if [ "$nf" -le "$(idx compile)" ] && [ "$nt" -ge "$(idx compile)" ]; then lint_sources; fi
 fi
 
 if [ "$detached" = 1 ]; then
@@ -381,6 +405,7 @@ if want reports; then
 		lint_rc=$?
 	bind "$out/$rev.lint.txt"
 	[ "$lint_rc" = 0 ] || { cat "$out/$rev.lint.txt" >&2; die "lint-a5.sh fails after the fit (see $out/$rev.lint.txt)"; }
+	core_init "$out/$rev.lint.txt"
 	grep '^lint-a5: (1) ' "$out/$rev.lint.txt" || true
 	sed -n '/^lint-a5: (P)/,/^lint-a5: [0-9]* files/p' "$out/$rev.lint.txt" | sed '$d'
 	# the porting checks after the fit (de25/tools/port-check.py): a failure stops the build
@@ -425,11 +450,12 @@ if want hash; then
 	[ "$(printf '%s\n' "$uniq" | wc -l)" -eq 1 ] || { printf '%s\n' "$uniq" >&2; die "the sources disagree on the HPS IO hash"; }
 	hps_hash=$uniq
 	say "HPS IO hash (measured): $hps_hash"
-	if [ -n "${DE25_EXPECT_HPS_IO_HASH:-}" ]; then
-		exp=$(echo "$DE25_EXPECT_HPS_IO_HASH" | tr 'a-f' 'A-F')
-		[ "$hps_hash" = "$exp" ] || die "HPS IO hash $hps_hash is not the expected $exp (DE25_EXPECT_HPS_IO_HASH)"
-		say "HPS IO hash matches DE25_EXPECT_HPS_IO_HASH"
-	fi
+	exp=$(echo "${DE25_EXPECT_HPS_IO_HASH:-$GEN1_HASH}" | tr 'a-z' 'A-Z')
+	case $exp in
+		ANY) say "NOTE: any HPS IO hash is accepted (DE25_EXPECT_HPS_IO_HASH)";;
+		"$hps_hash") say "HPS IO hash: the expected one";;
+		*) die "HPS IO hash $hps_hash is not the expected $exp: the image does not pair with the boot image, and loading it can hang the board's FPGA service. A PLL in bank 3A changes it. DE25_EXPECT_HPS_IO_HASH names another expected value";;
+	esac
 	[ -f "$rbf" ] || die "no $rbf to parse the hash from"
 	parsed=$(python3 -I de25/tools/hps_io_hash.py "$rbf" "$hps_hash") ||
 		die "the HPS IO hash parsed from ${rbf##*/} fails its checks (above)"
