@@ -214,6 +214,7 @@ task cyc; begin @(posedge cclk); #0.2; end endtask
 // present the command set up in c_a, c_bc (and c_wd, c_be) until the edge that takes it
 task put(input isrd);
 	begin
+		if (!cclk) `ERR("bench: a command set up past the falling edge is taken twice")
 		c_rd = isrd; c_wr = !isrd;
 		@(negedge cclk);
 		while (c_wait) begin
@@ -397,6 +398,7 @@ initial begin
 						a = pbase(0) + (32 + cr(24)) * 32; n = 1 + cr(4); c_a = a[31:3]; c_bc = n; expect_rd(0); put(1); cyc; c_rd = 0;
 					end
 				join
+				cyc;                         // the join may come at any phase of cclk
 				for (rr = 2; rr > 0; rr = rr - 1) begin
 					a = pbase(1) + (rr == 2 ? 32'h800 : 32'h200); n = 4; c_a = a[31:3]; c_bc = n; expect_rd(0); put(1); cyc; c_rd = 0;
 				end

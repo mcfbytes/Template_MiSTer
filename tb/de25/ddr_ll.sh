@@ -4,12 +4,14 @@
 #   tb/de25/ddr_ll.sh [T] [F]     T traffic (tb/de25/ddr_ll_tb.sv, its arms D R Q O X B W at five clock pairs, alone and
 #                                 joined); F each mutant below must turn red with a reason, on arms sys/de25 passes (default: T)
 # env: DDR_LL_SEEDS (default 1 2 3), DDR_LL_N commands a run (6000), DE25_TB_JOBS (16), DE25_TB_OUT (tb/out/de25),
+#      to split a long run: DDR_LL_BUILDS (a b c d e) and DDR_LL_ARMS (D R Q O X B W) for T, DDR_LL_FAULTS names for F,
 #      DE25_TB_IMAGE, an image with Icarus Verilog >= 12 when the host has none (r513-vl:local)
 set -u
 O=${DE25_TB_OUT:-tb/out/de25}/ddr_ll
 if [ -z "${DE25_TB_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]'; then
 	mkdir -p "$O"
-	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DDR_LL_SEEDS -e DDR_LL_N -e DE25_TB_JOBS \
+	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DDR_LL_SEEDS -e DDR_LL_N -e DDR_LL_BUILDS \
+		-e DDR_LL_ARMS -e DDR_LL_FAULTS -e DE25_TB_JOBS \
 		-e DE25_TB_OUT -v "$PWD:/w" -w /w "${DE25_TB_IMAGE:-r513-vl:local}" sh tb/de25/ddr_ll.sh "$@"
 fi
 mkdir -p "$O"; J=${DE25_TB_JOBS:-16}; N=${DDR_LL_N:-6000}; rm -f "$O"/*.log
@@ -18,7 +20,7 @@ build() {   # OUT DDR_LL JOIN-MODULE JOIN CP KP [MAXB]
 		-s ddr_ll_tb -o "$O/$1.vvp" tb/de25/ddr_ll_tb.sv "$2" "$3" sys/de25/ddr_axi4.sv sys/lw_cdc.sv > "$O/$1.err" 2>&1
 }
 runs() {    # "build arm seed" lines
-	xargs -P "$J" -L 1 sh -c 'vvp -n "$0/$2.vvp" +arm=$3 +seed=$4 +lw_seed=$4 +n=$1 > "$0/$2.$3.$4.log" 2>&1' "$O" "$N"
+	xargs -P "$J" -n 3 sh -c 'vvp -n "$0/$2.vvp" +arm=$3 +seed=$4 +lw_seed=$4 +n=$1 > "$0/$2.$3.$4.log" 2>&1' "$O" "$N"
 }
 L=sys/de25/ddr_ll.sv; X=sys/de25/de25_axi_join.sv; bad=0
 for a in ${*:-T}; do case $a in
@@ -30,7 +32,7 @@ T)
 		if build "g$m" $L $X 0 8.0 5.0 $m || ! grep -q ddr_ll_bad_parameters "$O/g$m.err"; then echo "FAIL MAXB $m is not refused"; bad=$((bad + 1))
 		else echo "ok   MAXB $m is refused"; fi
 	done
-	for b in a b c d e; do for r in D R Q O X B W; do for s in ${DDR_LL_SEEDS:-1 2 3}; do echo "$b $r $s"; done; done; done | runs
+	for b in ${DDR_LL_BUILDS:-a b c d e}; do for r in ${DDR_LL_ARMS:-D R Q O X B W}; do for s in ${DDR_LL_SEEDS:-1 2 3}; do echo "$b $r $s"; done; done; done | runs
 	for f in "$O"/[a-e].*.log; do
 		if grep -qx PASS "$f"; then echo "ok   $(basename "$f" .log): $(grep '^arm' "$f")"
 		else echo "FAIL $f: $(grep -m1 'ERROR\|TIMEOUT' "$f")"; bad=$((bad + 1)); fi
@@ -41,6 +43,7 @@ F)
 	echo "as-is D X B W" > "$O/mut.lst"      # name|arms|file under sys/de25|sed script
 	while IFS='|' read -r name arms file sedscr; do
 		case $name in ''|'#'*) continue;; esac
+		case " ${DDR_LL_FAULTS:-$name} " in *" $name "*) ;; *) continue;; esac
 		sed -e "$sedscr" "sys/de25/$file" > "$O/m_$name.sv"
 		if cmp -s "sys/de25/$file" "$O/m_$name.sv"; then echo "FAIL F $name: changes nothing"; bad=$((bad + 1)); continue; fi
 		l=$L x=$X; case $file in ddr_ll.sv) l=$O/m_$name.sv;; *) x=$O/m_$name.sv;; esac
