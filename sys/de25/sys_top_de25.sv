@@ -64,6 +64,7 @@
 // MISTER_DE25_DDRAM2_SELF_HOLD (with DDRAM2): RESET does not wait for calibration; the core holds what uses DDRAM2.
 // MISTER_DE25_DDRAM2_LL, MISTER_DE25_DDRAM_LL: that port's core client is ddr_ll (docs/DE25-DDR-LATENCY.md).
 // MISTER_DE25_DDRAM2_FAST (with DDRAM2_LL): the fabric EMIF's port on pll_ddr's second output (de25/ddr_fast_mhz).
+// MISTER_DE25_RATES: a core that reconfigures a PLL of its own; _BENCH: its page can force a row (docs/DE25-RATES.md).
 // MISTER_DE25_DDRAM2_AP (with DDRAM2_LL): the memory closes the row after each read of one line.
 `ifdef MISTER_DE25_DDRAM2
 `define DE25_LP4B
@@ -1169,6 +1170,11 @@ MISTER_DE25_DDRAM2_FB_needs_MISTER_DE25_DDRAM2 de25_ddram2_fb_guard();
 MISTER_DE25_DDRAM2_SELF_HOLD_needs_MISTER_DE25_DDRAM2 de25_ddram2_self_hold_guard();
 `endif
 `endif
+`ifdef MISTER_DE25_RATES
+`ifndef MISTER_DE25_VIDEO
+MISTER_DE25_RATES_needs_MISTER_DE25_VIDEO de25_rates_guard();
+`endif
+`endif
 `ifdef MISTER_DE25_DDRAM2_LL
 `ifndef MISTER_DE25_DDRAM2
 MISTER_DE25_DDRAM2_LL_needs_MISTER_DE25_DDRAM2 de25_ddram2_ll_guard();
@@ -1310,9 +1316,21 @@ localparam [31:0] DE25_CAP_SI = 32'd1 << `DE25_CAP_SI5332;
 `else
 localparam [31:0] DE25_CAP_SI = 32'd0;
 `endif
+// page 0x1_5000 (DE25_RATE_PAGE): a core with several clock rates (de25_rate_shell, docs/DE25-RATES.md)
+`ifdef MISTER_DE25_RATES
+localparam [31:0] DE25_CAP_RT = 32'd1 << `DE25_CAP_RATES;
+wire        rate_rsel = (lw_raddr[20:12] == `DE25_RATE_PAGE);
+wire        rate_wsel = (lw_waddr[20:12] == `DE25_RATE_PAGE);
+wire [31:0] rate_rdata;
+wire [31:0] sysr_rdata = rate_rsel ? rate_rdata : sysw_rdata;
+`else
+localparam [31:0] DE25_CAP_RT = 32'd0;
+wire        rate_wsel = 1'b0;
+wire [31:0] sysr_rdata = sysw_rdata;
+`endif
 localparam [31:0] DE25_CAPS = (32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_DDR) | (32'd1 << `DE25_CAP_HDMI) |
                               (32'd1 << `DE25_CAP_AUDIO) | (32'd1 << `DE25_CAP_HDMI_CTL) | DE25_CAP_CRAM |
-                              (32'd1 << `DE25_CAP_PCLK) | DE25_CAP_SI;
+                              (32'd1 << `DE25_CAP_PCLK) | DE25_CAP_SI | DE25_CAP_RT;
 // page 0x1_3000 (DE25_PCLK_PAGE): de25_pclk's, read in place of the scan-out block's page
 wire        pclk_rsel = (lw_raddr[20:12] == `DE25_PCLK_PAGE);
 wire        pclk_wsel = (lw_waddr[20:12] == `DE25_PCLK_PAGE);
@@ -1330,13 +1348,13 @@ wire [15:0] fbr_stride;
 wire        lp4b_rsel = (lw_raddr[20:12] == `DE25_LP4B_PAGE);
 wire        lp4b_wsel = (lw_waddr[20:12] == `DE25_LP4B_PAGE);
 wire [31:0] lp4b_rdata;
-assign win_rdata   = fbr_rsel ? fbr_rdata : lp4b_rsel ? lp4b_rdata : sysw_rdata;
-assign sysw_write  = win_write  & ~fbr_wsel & ~lp4b_wsel;
-assign sysw_wburst = win_wburst & ~fbr_wsel & ~lp4b_wsel;
+assign win_rdata   = fbr_rsel ? fbr_rdata : lp4b_rsel ? lp4b_rdata : sysr_rdata;
+assign sysw_write  = win_write  & ~fbr_wsel & ~lp4b_wsel & ~rate_wsel;
+assign sysw_wburst = win_wburst & ~fbr_wsel & ~lp4b_wsel & ~rate_wsel;
 `else
-assign win_rdata   = fbr_rsel ? fbr_rdata : sysw_rdata;
-assign sysw_write  = win_write  & ~fbr_wsel;
-assign sysw_wburst = win_wburst & ~fbr_wsel;
+assign win_rdata   = fbr_rsel ? fbr_rdata : sysr_rdata;
+assign sysw_write  = win_write  & ~fbr_wsel & ~rate_wsel;
+assign sysw_wburst = win_wburst & ~fbr_wsel & ~rate_wsel;
 `endif
 
 wire [15:0] scan_frames;
@@ -2360,6 +2378,9 @@ end
 // de25_pll_guard watches pll_ddr's lock and recalibrates it when it does not come (docs/DE25_PLL.md, 2.6); only
 // with DE25_LP4B_PINS, where make-ip.sh gives the IP its reconfiguration port
 wire        ddr_prst, avl_hold_lwx, pix_own;
+`ifdef MISTER_DE25_RATES
+wire        rate_own;                // a core's de25_rate_seq is at work on its PLL
+`endif
 wire  [8:0] ddr_avl_address;
 wire        ddr_avl_read, ddr_avl_write;
 wire  [7:0] ddr_avl_writedata;
@@ -2381,6 +2402,17 @@ reg         pix_own_lwx;             // de25_pll_seq at work on pll_pix; 0 while
 always @(posedge clk_lw or posedge rst_lw)
 	if (rst_lw) pix_own_lwx <= 1'b0;
 	else pix_own_lwx <= pix_own;
+`ifdef MISTER_DE25_RATES
+// a core's sequencer runs on through a warm reboot, so its claim has no reset, and a synchroniser of its own
+reg         rate_own_lwx = 1'b0;
+always @(posedge clk_lw) rate_own_lwx <= rate_own;
+wire  [1:0] own_br;
+lw_sync #(.W(2)) own_br_sync(.clk(clk_br), .d({rate_own_lwx, pix_own_lwx}), .q(own_br));
+reg         guard_own = 1'b0;
+always @(posedge clk_br) guard_own <= |own_br;
+`else
+wire        guard_own = pix_own_lwx;
+`endif
 wire        ddr_lock_s, ddr_lost, avl_hold;
 wire  [1:0] ddr_tries;
 wire  [4:0] ddr_tlock;
@@ -2389,7 +2421,7 @@ lw_sync        avl_hold_sync(.clk(clk_lw), .d(avl_hold_lwx), .q(avl_hold));
 lw_sync #(.W(2)) oth_lock_sync(.clk(clk_br), .d({aud_locked, pix_locked}), .q(oth_lock_s));
 de25_pll_guard #(.RECAL(DDR_RECAL)) ddr_guard
 (
-	.clk(clk_br), .rst(rst_pllddr), .locked(ddr_lock), .ran(ddr_ran_lwx), .hold_lwx(avl_hold_lwx), .own(pix_own_lwx),
+	.clk(clk_br), .rst(rst_pllddr), .locked(ddr_lock), .ran(ddr_ran_lwx), .hold_lwx(avl_hold_lwx), .own(guard_own),
 	.recal(ddr_recal), .dead(ddr_dead), .pll_rst(ddr_prst), .lock_s(ddr_lock_s), .lost(ddr_lost), .tries(ddr_tries),
 	.t_lock(ddr_tlock), .core_avl_address(ddr_avl_address), .core_avl_read(ddr_avl_read),
 	.core_avl_write(ddr_avl_write), .core_avl_writedata(ddr_avl_writedata), .core_avl_readdata(ddr_avl_readdata)
@@ -2444,6 +2476,27 @@ localparam integer PCLK_SI = 1;
 `else
 localparam integer PCLK_SI = 0;
 `endif
+// one HVIO IOPLL is reconfigured at a time: the guard's, pll_pix, or a core's (docs/DE25-RATES.md)
+wire        pix_hold;
+`ifdef MISTER_DE25_RATES
+wire         rate_req, rate_gnt;
+wire [223:0] rate_stat;
+wire  [31:0] rate_ctl;
+`ifdef MISTER_DE25_RATES_BENCH
+localparam integer RATE_BENCH = 1;
+`else
+localparam integer RATE_BENCH = 0;
+`endif
+de25_rate_shell #(.BENCH(RATE_BENCH)) rate_shell
+(
+	.clk(clk_lw), .rst(rst_lw), .req(rate_req), .gnt(rate_gnt), .stat(rate_stat), .ctl(rate_ctl),
+	.guard_hold(avl_hold), .pix_own(pix_own), .pix_hold(pix_hold), .own(rate_own),
+	.rword(lw_raddr[11:2]), .rdata(rate_rdata), .wr(win_write & rate_wsel), .wword(lw_waddr[11:2]), .wdata(lw_wdata),
+	.be(lw_be)
+);
+`else
+assign pix_hold = avl_hold;
+`endif
 de25_pclk #(.SI(PCLK_SI), .TX_PS(`DE25_PIX_TX_PS)) pclk
 (
 	.clk(clk_lw), .rst(rst_lw),
@@ -2452,7 +2505,7 @@ de25_pclk #(.SI(PCLK_SI), .TX_PS(`DE25_PIX_TX_PS)) pclk
 	.be(lw_be),
 	.core_avl_address(pix_avl_address), .core_avl_read(pix_avl_read), .core_avl_write(pix_avl_write),
 	.core_avl_writedata(pix_avl_writedata), .core_avl_readdata(pix_avl_readdata), .pix_locked(pix_locked),
-	.pll_hold(avl_hold), .pll_own(pix_own),
+	.pll_hold(pix_hold), .pll_own(pix_own),
 	.clk_pix(clk_hdmi), .locks({ddr_locked, aud_locked, pix_locked}), .i_clk(clk_ihdmi), .lltune(lltune),
 	.scl_pin(CAM_I2C_SCL), .sda_pin(CAM_I2C_SDA), .scl_oe(cam_scl_oe), .sda_oe(cam_sda_oe),
 	.lowlat(lowlat_lw), .rewalk(pclk_rewalk), .led_locked(pclk_led)
@@ -3508,6 +3561,12 @@ emu emu
 `ifdef MISTER_DE25_UP
 	.PLL_UPCLK(clk_up),
 	.PLL_UPLOCKED(up_locked),
+`endif
+`ifdef MISTER_DE25_RATES
+	.RATE_REQ(rate_req),
+	.RATE_GNT(rate_gnt),
+	.RATE_STAT(rate_stat),
+	.RATE_CTL(rate_ctl),
 `endif
 	.RESET(reset),
 	// HPS_BUS[383:46]: the LW window's clk_sys lines (lw_sys_window's hps_lw; bit map: docs/LW_BRIDGE.md)

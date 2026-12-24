@@ -30,6 +30,13 @@ input         PLL_CASCLOCKED,
 input         PLL_UPCLK,
 input         PLL_UPLOCKED,
 `endif
+`ifdef MISTER_DE25_RATES
+// de25_rates' four shell signals, all on CLK_50M: the turn to reconfigure a PLL, its status page, the bench's word
+output        RATE_REQ,
+input         RATE_GNT,
+output [223:0] RATE_STAT,
+input  [31:0] RATE_CTL,
+`endif
 `endif
 
 //Async reset from top-level module.

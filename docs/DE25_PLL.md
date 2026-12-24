@@ -345,8 +345,8 @@ bit 25 shows `pll_audio`'s lock.
 
 ### 2.7 What is not offered
 
-No fractional PLL, no run-time retune of a core's PLL, no dynamic phase shift, no fourth rate, no second cascade.
-`pll_pix` alone is retuned, by the shell (DE25-VIDEO-INTERFACE.md).
+No fractional PLL, no dynamic phase shift, no second cascade. A core's running PLL is never retuned: a core with several
+rates has a second one that is rewritten while nothing uses it ([DE25-RATES.md](DE25-RATES.md), not built or run yet).
 
 ## 3. How close the clocks get
 

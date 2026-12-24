@@ -538,6 +538,16 @@ alt2 = [os.path.exists(os.path.join(root, 'de25/vid_alt2_mhz')), 'de25/ip/de25_p
 if len(set(alt2)) != 1:
     err('(U) de25/vid_alt2_mhz (%s), the qsf\'s de25/ip/de25_pll_vid_alt2.ip (%s) and de25/ip/de25_clkmux4.ip (%s) '
         'lines do not go together' % tuple('present' if x else 'absent' for x in alt2))
+# a core with several clock rates (docs/DE25-RATES.md): the file, the IP, the qip and, with more than one row, the macro
+rate = [os.path.exists(os.path.join(root, 'de25/rate_rows')), 'de25/ip/de25_pll_rate.ip' in IPS, 'de25/ip/de25_clksel.ip' in IPS,
+        re.search(r'^\s*set_global_assignment\s+-name\s+QIP_FILE\s+"?(\./)?de25/de25_rates\.qip', '\n'.join(no_comment(qsf)), re.M) is not None]
+if len(set(rate)) != 1:
+    err('(U) de25/rate_rows (%s) and the qsf\'s lines for de25_pll_rate.ip (%s), de25_clksel.ip (%s) and de25_rates.qip (%s) '
+        'do not go together' % tuple('present' if x else 'absent' for x in rate))
+rate_n = sum(l.split('#')[0].split()[:1] in (['-'], ['T']) for l in open(os.path.join(root, 'de25/rate_rows'))) if rate[0] else 0
+if (rate_n > 1) != ('MISTER_DE25_RATES' in DEFS):
+    err('(U) de25/rate_rows has %d rows and MISTER_DE25_RATES is %s: the macro goes with more than one row' % (
+        rate_n, 'set' if 'MISTER_DE25_RATES' in DEFS else 'not set'))
 
 # ---- (P) after a fit: every PLL and clock-control cell, its site and bank; BR's hash-preservation rule
 fit = fit_report or os.path.join(root, 'output_files', PROJ + '.fit.rpt')
@@ -626,6 +636,9 @@ if os.path.exists(fit):
         if (mine and re.search(r'(^|\|)pll_ddr\|', q['name']) and not q.get('type', '').startswith('HVIO')
                 and DEFS & {'MISTER_DE25_DDRAM2', 'MISTER_DE25_DDRAM2_CPU', 'MISTER_DE25_LP4B_PROBE'}):
             err('(P) PLL %s fitted at %s (%s): with the fabric memory it needs an HVIO site (its reconfiguration port)' % (
+                q['name'], q.get('site', '?'), q.get('type', '?')))
+        if mine and rate_n > 1 and re.search(r'\|de25_pll_rate(\||$)', q['name']) and not q.get('type', '').startswith('HVIO'):
+            err('(P) %s fitted at %s (%s): only an HVIO IOPLL has the reconfiguration port' % (
                 q['name'], q.get('site', '?'), q.get('type', '?')))
         if mine and re.search(r'(^|\|)pll_up\|', q['name']) and not q.get('type', '').startswith('IO96B'):
             err('(U) pll_up fitted at %s (%s): a cascade\'s upstream needs an IO96B site' % (q.get('site', '?'), q.get('type', '?')))

@@ -182,7 +182,7 @@ A video mode set by Main meanwhile is kept and applied after the row (at most ab
 
 ## Registers
 
-With `MISTER_DE25_RATES`, LW page `0x1_5000` and `SHELL_CAPS` bit 10. Read only, except CTL. Codes of rows: 0 and on; `0xFF` home; `0xFE` none.
+With `MISTER_DE25_RATES`, LW page `0x1_5000` and `SHELL_CAPS` bit 9. Read only, except CTL. Codes of rows: 0 and on; `0xFF` home; `0xFE` none.
 
 | Offset | Name | Contents |
 |---|---|---|
@@ -207,8 +207,8 @@ the rate from its own status bits or registers, as on the DE10. Main never write
 
 | State | Main sees | Main does | Next |
 |---|---|---|---|
-| M0 loaded | `SHELL_CAPS` bit 10 is 0, or MAGIC or the version is unknown | never reads the page | - |
-| M1 idle | bit 10 set, MAGIC, version 1, BUSY 0 | may show ROW, HZ, RESULT and COUNT in its debug output | M2, M4 |
+| M0 loaded | `SHELL_CAPS` bit 9 is 0, or MAGIC or the version is unknown | never reads the page | - |
+| M1 idle | bit 9 set, MAGIC, version 1, BUSY 0 | may show ROW, HZ, RESULT and COUNT in its debug output | M2, M4 |
 | M2 option changed | nothing yet | sends `status` as on the DE10. Sends no `0x20` because of the option | M3 |
 | M3 changing, for up to 1 s | BUSY 1; `ioctl_wait` may be up for some microseconds; a core with a reset resets as on the DE10 | keeps its transfers waiting. No transfer may time out in under 1 s | M1 (BUSY 0, FAIL 0, the frame count is the same), M4, M5, M7 |
 | M4 changed | the core's frame-time count differs, perhaps twice within a few milliseconds | takes the new count after two equal readings, then sends one `0x20` if its video settings ask for it. The pixel page's BUSY may stay up to 65 ms | M1 |

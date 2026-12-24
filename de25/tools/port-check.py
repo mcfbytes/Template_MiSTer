@@ -19,6 +19,7 @@
 # lists are de25/tools/qfiles.py's.
 import os
 import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -621,6 +622,11 @@ def wanted_plls():
         v = numbers('de25/%s_mhz' % name)
         if v:
             w['de25_pll_' + name] = outputs(v, float)
+    if os.path.exists(os.path.join(ROOT, 'de25/rate_rows')):      # the timed row (docs/DE25-RATES.md)
+        rows = [x.split('#')[0].split() for x in read('de25/rate_rows').split('\n')]
+        rows = [x for x in rows if x and x[0] in ('-', 'T')]
+        t = next(x for x in rows if x[0] == 'T' or len(rows) == 1)
+        w['de25_pll_rate'] = outputs(t[5:], lambda c: REF_MHZ * float(t[3]) / float(t[4]) / c)
     w['de25_pll_ddr'] = [(100.0, 0.0)] + outputs(numbers('de25/ddr_fast_mhz') or [], float)
     return w
 
@@ -806,6 +812,11 @@ def main():
         finish()
     defs = qfiles.macros(e25)
 
+    if os.path.exists(os.path.join(ROOT, 'de25/rate_rows')):      # the row table is what the file gives
+        r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'de25/tools/pll-rates.py'), '--check'], cwd=ROOT,
+                           capture_output=True, text=True)
+        if r.returncode:
+            err('(d) de25/rate_rows: %s' % r.stderr.strip())
     e10 = de10_entries()
     core = sdc_disposition([x for x in e10 or [] if x.kind == 'SDC_FILE'], e25, eq) if e10 is not None else []
     if e10 is not None:

@@ -87,6 +87,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/tools/pll-search.py` | the Integer-N counters nearest a core's clocks, their ppm, and the `core_mhz` or `core_up` line (`--up`); docs/DE25_PLL.md, "For a porter" |
 | `de25/core_mhz` (a core's, optional) | the core's `pll` outputs as make-ip.sh's `CORE_MHZ` (`F` or `F@Pps` per outclk); build.sh passes it |
 | `de25/core_up` (a core's, optional, in place of `core_mhz`) | `UM UN UC M N C0 C1 ...`: the core's `pll` cascaded from `pll_up` on BF23 (macro `MISTER_DE25_UP`, emu's `PLL_UPCLK` and `PLL_UPLOCKED`, `de25/ip/de25_pll_up.ip` and an IO96B site for each in the qsf; lint-a5.sh (U)); docs/DE25_PLL.md section 2.4 |
+| `de25/rate_rows`, `de25/rtl/rates_table.vh` (a core's, optional) | the rates of a core with several clock sets, and the table `de25/tools/pll-rates.py` makes of them; `de25_pll_rate`, `de25_clksel`, `de25/de25_rates.qip`, and with more than one row `MISTER_DE25_RATES` (lint-a5.sh (U)); docs/DE25-RATES.md |
 | `de25/core_casc` (a core's, optional, in place of `core_mhz`) | REFUSED on route A: make-ip.sh exits and `MISTER_DE25_CASC` stops elaboration (a core clock may not follow `pll_pix`; docs/DE25-VIDEO-INTERFACE.md section 9 lists the options) |
 
 Nothing of Altera's is committed: `de25/baseline/` and `de25/baseline_hps.tcl` are fetched and generated.

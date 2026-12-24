@@ -931,7 +931,8 @@ an Agilex 5 clock selector feeding DJ24 and its own timing work. It is a separat
 
 The UG allows only one HVIO IOPLL to be reprogrammed at a time (§6.2.1), and Retro25 measured what happens otherwise:
 with two HVIO PLLs reprogrammed together, writes were lost and the HDMI picture stayed black (Retro25
-`sys/de25/README.md:116-120`). So the framework reserves run-time reconfiguration for `pll_pix`; cores keep fixed PLLs.
+`sys/de25/README.md:116-120`). So one PLL is rewritten at a time: `pll_pix`, or a
+core's spare PLL ([DE25-RATES.md](DE25-RATES.md)), which takes turns with it.
 
 COMPILE (2026-12-08): a reconfigurable `pll_pix` at `IOPLL_X1_Y3_N346` fits beside PSX's cascaded core clock if the
 cascade takes its own fixed upstream at `IOPLL_X63_Y0_N0` (arrangement B; `HDMI_TX_CLK` at 5261 ps, +0.130 ns
