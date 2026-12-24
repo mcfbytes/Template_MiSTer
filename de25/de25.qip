@@ -10,6 +10,8 @@ set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) .
 # the SDRAM_CLK forwarder: instantiated by a core that has an SDRAM controller
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_sdram_clk.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_rst_sync.sv ]
+# sys_top.v's sync_fix, for a core that lists sys/arcade_video.v; a core with a sync_fix of its own drops that one
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/sync_fix.sv ]
 # the video, audio and DDR path: instantiated only under MISTER_DE25_VIDEO (Template_DE25.qsf sets it)
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_fb_regs.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_lp4b_probe.sv ]

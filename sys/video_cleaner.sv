@@ -86,11 +86,21 @@ module s_fix
 	output sync_out
 );
 
+`ifdef MISTER_DE25
+// Quartus Prime Pro re-applies a block's initial value on every clock (Warning 16754): at module scope here
+reg pol;
+integer pos = 0, neg = 0, cnt = 0;
+`endif
+
 assign sync_out = sync_in ^ pol;
 
+`ifndef MISTER_DE25
 reg pol;
+`endif
 always @(posedge clk) begin
+`ifndef MISTER_DE25
 	integer pos = 0, neg = 0, cnt = 0;
+`endif
 	reg s1,s2;
 
 	s1 <= sync_in;
