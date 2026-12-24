@@ -43,3 +43,4 @@ sh_ovfn_no_reset|C33_100|de25/lw_gp.sv|/^\t\tovf_n  <= 16'd0;$/d
 sh_wp_init|P50|de25/lw_gp.sv|s@^reg  \[PW:0\] wp     = TWO;@reg  [PW:0] wp     = {(PW+1){1'b0}};@
 sh_window_store_early|Q33_100|de25/lw_gp.sv|s@^assign win_write  = lw_write && !wsel && released;@assign win_write  = lw_write \&\& !wsel \&\& (released || fabric_release);@
 gp_ddr_stat_stuck|C33_100|de25/lw_gp.sv|s@word = ddr_stat;@word = 32'd0;@
+gp_save_clear_alias|C33_100|de25/lw_gp.sv|s@^assign      save_clr = wfull && wo == `DE25_SH_SAVE_STAT@assign      save_clr = wfull \&\& wo == `DE25_SH_CRAM_STAT@

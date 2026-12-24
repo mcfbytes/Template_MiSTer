@@ -30,7 +30,7 @@
 //     {LwMapGeneration, version}, 0x008 SHELL_CAPS (CAPS), 0x00C SHELL_STAT {27'd0, CRAM_FAIL, CRAM_READY,
 //     released, ddr_idle, 1'b0}, 0x010 DDR_CTRL {31'd0, RUN}, 0x014 FABRIC_CTRL {31'd0, RELEASE}, 0x018 TICKS,
 //     0x01C DDR_STAT (ddr_stat, read only, from shell version 2; it read 0 in version 1), 0x020 CRAM_STAT
-//     (cram_stat; a store of 1 to bit 0 clears it, cram_clr); the pair, F's words where F
+//     (cram_stat; a store of 1 to bit 0 clears it, cram_clr), 0x024 SAVE_STAT (save_stat, save_clr, the same way); the pair, F's words where F
 //     defines one: 0x100 GPO, 0x104 GPI, 0x108 STATUS {30'd0, ~gp_in[31], gp_in[17]}, 0x114 PAIR_STAT
 //     {ovf_count[31:16], 3'd0, level[12:8], 7'd0, ovf}, 0x11C PAIR_MAGIC (the core magic).  Every other offset,
 //     0x10C and 0x110 among them, reads 0 and ignores stores.
@@ -126,7 +126,9 @@ module lw_gp #(
 	input wire  [31:0] ddr_stat,     // clk: DDR_STAT's word (the top crosses it from the DDR clock; 0 at idle)
 	input wire   [1:0] cram,         // clk: SHELL_STAT's {CRAM_FAIL, CRAM_READY}; 0 without the fabric-side memory
 	input wire  [31:0] cram_stat,    // clk: CRAM_STAT's word (the top's)
-	output wire        cram_clr      // clk: a store of 1 to CRAM_STAT bit 0
+	output wire        cram_clr,     // clk: a store of 1 to CRAM_STAT bit 0
+	input wire   [1:0] save_stat,    // clk: SAVE_STAT's {KNOWN, CHANGED}
+	output wire        save_clr      // clk: a store of 1 to SAVE_STAT bit 0
 );
 
 `ifndef MISTER_LW
@@ -154,6 +156,7 @@ wire        st_pstat = wfull && wo == `DE25_SH_PAIR_STAT;
 wire        st_ddr   = wfull && wo == `DE25_SH_DDR_CTRL;
 wire        st_fab   = wfull && wo == `DE25_SH_FABRIC_CTRL;
 assign      cram_clr = wfull && wo == `DE25_SH_CRAM_STAT && lw_wdata[`DE25_CS_NOT_READY];
+assign      save_clr = wfull && wo == `DE25_SH_SAVE_STAT && lw_wdata[`DE25_SV_CHANGED];
 wire        wsel     = (lw_waddr[20:12] == `DE25_SHELL_PAGE);
 
 /////////////////////////////// GPO queue ////////////////////////////////
@@ -272,6 +275,7 @@ always @(*) begin
 		`DE25_SH_TICKS:       word = ticks;
 		`DE25_SH_DDR_STAT:    word = ddr_stat;
 		`DE25_SH_CRAM_STAT:   word = cram_stat;
+		`DE25_SH_SAVE_STAT:   word = {30'd0, save_stat};
 		`DE25_SH_GPO:         word = gpo_q;
 		`DE25_SH_GPI:         word = gpi;
 		`DE25_SH_PAIR_STATUS: word = {30'd0, ~gpi_x[31], gpi_x[17]};

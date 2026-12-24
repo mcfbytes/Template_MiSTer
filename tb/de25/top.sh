@@ -72,7 +72,7 @@ if [ -z "${DE25_TB_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1
 		-e DE25_TB_RUNS="${DE25_TB_RUNS:-}" -e DE25_TB_SEED="${DE25_TB_SEED:-}" -v "$PWD:/w" -w /w "$DE25_TB_IMAGE" sh tb/de25/top.sh $ARM
 fi
 
-for f in hps_lw_bridge_a5.sv axi4_answer_all.sv lw_gp.sv de25_map.vh de25_rst_sync.sv de25_fb_regs.sv; do
+for f in hps_lw_bridge_a5.sv axi4_answer_all.sv lw_gp.sv de25_save_dirty.sv de25_map.vh de25_rst_sync.sv de25_fb_regs.sv; do
 	[ -f "sys/de25/$f" ] || { echo "tb/de25/top.sh: no sys/de25/$f" >&2; exit 2; }
 done
 # $O absolute from here on, so a run in a mutant's tree (cd there) names the same files; hdmi.sh and same16754.sh
@@ -197,7 +197,7 @@ PYEOF
 
 SRC="tb/de25/top_tb.sv tb/de25/hps_subsys_bfm.sv tb/de25/de25_stubs.sv de25/de25_top.sv sys/de25/sys_top_de25.sv
  sys/de25/de25_rst_sync.sv sys/de25/de25_fb_regs.sv
- sys/de25/hps_lw_bridge_a5.sv sys/de25/axi4_answer_all.sv sys/de25/lw_gp.sv sys/lw_cdc.sv sys/lw_sys_window.sv
+ sys/de25/hps_lw_bridge_a5.sv sys/de25/axi4_answer_all.sv sys/de25/lw_gp.sv sys/de25/de25_save_dirty.sv sys/lw_cdc.sv sys/lw_sys_window.sv
  sys/lw_pad.sv sys/lw_evt.sv sys/lw_sector.sv sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv
  Template.sv rtl/lfsr.v rtl/mycore.v de25/rtl/pll.sv tb/de25/adv7513_model.sv"
 # HDMI_TX_CLK's phase as de25/ip/make-ip.sh makes pll_pix: the stub delays its outclk_1 by it, the v arms expect it
@@ -438,11 +438,11 @@ if command -v verilator >/dev/null; then
 			-Wno-PINCONNECTEMPTY $DEFS $vd -I. -I"$O" -Isys/de25 -Isys --top-module de25_top \
 			tb/de25/hps_subsys_bfm.sv tb/de25/de25_stubs.sv de25/de25_top.sv sys/de25/sys_top_de25.sv \
 			sys/de25/de25_rst_sync.sv sys/de25/de25_fb_regs.sv sys/de25/hps_lw_bridge_a5.sv sys/de25/axi4_answer_all.sv \
-			sys/de25/lw_gp.sv sys/lw_cdc.sv sys/lw_sys_window.sv sys/lw_pad.sv sys/lw_evt.sv sys/lw_sector.sv \
+			sys/de25/lw_gp.sv sys/de25/de25_save_dirty.sv sys/lw_cdc.sv sys/lw_sys_window.sv sys/lw_pad.sv sys/lw_evt.sv sys/lw_sector.sv \
 			sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv Template.sv rtl/lfsr.v rtl/mycore.v \
 			de25/rtl/pll.sv $vs > "$O/lint_$v.log" 2>&1 || true
 		errs=$(grep -E '^%Error|^%Warning-IMPLICIT' "$O/lint_$v.log" || true)
-		ours=$(grep -E '^%Warning' "$O/lint_$v.log" | grep -E 'de25/de25_top.sv|sys/de25/(sys_top_de25|de25_rst_sync|de25_fb_regs|de25_fb_scan|de25_hdmi_out|de25_f2h_ocram|de25_lp4b|de25_lp4b_probe|de25_vbuf_route|de25_h2f_ram|de25_ddram_split).sv|de25/rtl/pll.sv' || true)
+		ours=$(grep -E '^%Warning' "$O/lint_$v.log" | grep -E 'de25/de25_top.sv|sys/de25/(sys_top_de25|de25_rst_sync|de25_fb_regs|de25_fb_scan|de25_hdmi_out|de25_f2h_ocram|de25_lp4b|de25_lp4b_probe|de25_vbuf_route|de25_h2f_ram|de25_ddram_split|de25_save_dirty).sv|de25/rtl/pll.sv' || true)
 		echo "lint $v: verilator -Wall: $(grep -c '^%Warning' "$O/lint_$v.log" || true) warnings, $(grep -c '^%Error' "$O/lint_$v.log" || true) errors"
 		if [ -n "$errs" ]; then echo "FAIL lint $v: errors or implicit nets:"; echo "$errs" | sed 's/^/  /'; fail=1; fi
 		if [ -n "$ours" ]; then echo "  warnings in the shell's files (listed):"; echo "$ours" | sed 's/^/    /'; fi

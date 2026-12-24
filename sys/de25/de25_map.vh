@@ -60,6 +60,11 @@
 `define DE25_CS_NOT_READY       0
 `define DE25_CS_RERR            1
 `define DE25_CS_CORE_OPEN       2
+// SAVE_STAT (with SHELL_CAPS bit SAVE; else 0): the core's save memory (sys/de25/de25_save_dirty.sv). KNOWN: the core
+// reports its writes. CHANGED: written since a store of 1 to the bit; 1 from reset and while KNOWN is 0.
+`define DE25_SH_SAVE_STAT       12'h024
+`define DE25_SV_CHANGED         0
+`define DE25_SV_KNOWN           1
 // The pair page, LW 0x1_0100: F's words where F defines one. +0x0C and +0x10 read 0 and ignore stores.
 `define DE25_SH_GPO             12'h100
 `define DE25_SH_GPI             12'h104
@@ -85,6 +90,8 @@
 // PCLK: the page DE25_PCLK_PAGE (route A's pll_pix, vsync_adjust=2); SI5332: its Si5332 words (docs/DE25-VIDEO-INTERFACE.md)
 `define DE25_CAP_PCLK           7
 `define DE25_CAP_SI5332         8
+// SAVE: the shell page's SAVE_STAT. 9: free. 10: asked for by the serial port and by the rates page (both unmerged)
+`define DE25_CAP_SAVE           11
 
 // SHELL_STAT bits: {27'd0, cram_fail, cram_ready, released, ddr_idle, 1'b0}; released is RELEASE as stage 2 sees
 // it, never the gate enable. CRAM_READY: the fabric-side memory serves (calibrated, the fabric released). CRAM_FAIL:
