@@ -10,7 +10,7 @@
 #           of the module above it, down to the IP_FILE's instance; below it is the IP's, checked after the fit)
 #   --post  after it, also: each core SDC's get_clocks patterns against the STA report's Clocks panel, (c) both ways
 #           against the fit report's PLL Usage Summary, and (d) to (f). SYN_RPT (default: FIT_RPT's, .syn.rpt) names
-#           the constant pins. That a PLL sits where the qsf puts it is lint-a5's (P) check.
+#           the constant and the disabled pins. That a PLL sits where the qsf puts it is lint-a5's (P) check.
 # The core's files it reads, beside the build's: de25/de10_revision (the DE10 project whose SDC files and macros (a)
 # compares), de25/sdc_disposition, and where they are needed de25/macro_disposition (<MACRO>|not set|<reason>, or
 # <MACRO>|other value|<reason>), de25/pll_accept (<IP>|<output>|<MHz>|<reason>), de25/sdram_io.allow (<pin>|<reason>).
@@ -690,7 +690,7 @@ def sdram_io(fit, syn):
     if not os.path.exists(syn):
         err('(e) %s: no synthesis report, which names the constant pins' % syn)
         return
-    const = set()
+    const, off = set(), set()
     with open(syn, errors='replace') as fh:
         for line in fh:
             m = re.match(r'\s*Warning \(13410\): Pin "(\w+)(?:\[(\d+)(?:\.\.(\d+))?\])?" is stuck at', line)
@@ -699,6 +699,9 @@ def sdram_io(fit, syn):
             elif m:
                 lo, hi = sorted((int(m.group(2)), int(m.group(3) or m.group(2))))
                 const |= set('%s[%d]' % (m.group(1), i) for i in range(lo, hi + 1))
+            m = re.match(r'\s*Warning \(13010\): Node "sys_top\|emu\|(SDRAM_[\w\[\]]+)(?:~synth)?"', line)
+            if m:
+                off.add(m.group(1))              # tied to 'Z: "buffers permanently disabled"
     pins = {}
     for title in ('Input Pins', 'Output Pins', 'Bidir Pins'):
         t = panel(fit, title)
@@ -713,7 +716,11 @@ def sdram_io(fit, syn):
     regs = {'Input Register': 'input', 'Output Register': 'output', 'Output Enable Register': 'output enable'}
     unused = all(not any(pins[p].get(c) == 'yes' for c in regs) and pins[p].get('Output Enable Source', '-') == '-' and
                  pins[p].get('Registered Fan-Out', '0') == pins[p].get('Combinational Fan-Out', '0') == '0' for p in dq)
-    if unused and 'SDRAM_CLK' in const:
+    # no clock: a constant, or 'Z in both reports. While the clock runs, a pin left at 'Z floats and is reported below
+    clk = pins['SDRAM_CLK']
+    stopped = 'SDRAM_CLK' in const or ('SDRAM_CLK' in off and clk.get('TRI Primitive') == 'yes' and
+                                       clk.get('Output Register') == 'no')
+    if unused and stopped:
         print('port-check: info (e) this core does not use the SDRAM')
         return
     n, used = 0, set()

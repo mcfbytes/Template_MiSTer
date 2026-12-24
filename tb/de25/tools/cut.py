@@ -24,7 +24,7 @@ ONLY = {'Output Pins': re.compile(r'; (Name|SDRAM_)'), 'Bidir Pins': re.compile(
 LINES = re.compile({
     'sta': r'\s*(Critical Warning|Error|Warning|Info \(13166\))\b(?! \(3321(25|26)\))|Info: Quartus Prime',
     'fit': r'Info: Quartus Prime Fitter was|Warning \(335091\)|; Total PLLs',
-    'syn': r'\s*(Critical )?Warning \((13410|16754|16746)\)|Info: Quartus Prime Synthesis was'}[kind])
+    'syn': r'\s*(Critical )?Warning \((13410|16754|16746)\)|\s*Warning \(13010\): Node "sys_top\|emu\|SDRAM_|Info: Quartus Prime Synthesis was'}[kind])
 
 
 def tidy(line):

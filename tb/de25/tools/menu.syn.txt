@@ -3,6 +3,22 @@ Synthesis report
 Warning (16746): Verilog HDL warning at menu.sv(123): cfg is already implicitly declared on line 80. All attributes, including initial values will be ignored. File: /w/menu.sv Line: 123
 
 Warning (16746): Verilog HDL warning at menu.sv(233): we is already implicitly declared on line 226. All attributes, including initial values will be ignored. File: /w/menu.sv Line: 233
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[0]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[1]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[2]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[3]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[4]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[5]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[6]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[7]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[8]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[9]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[10]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[11]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[12]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[13]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[14]" File: /w/sys/emu_ports.vh Line: 184
+    Warning (13010): Node "sys_top|emu|SDRAM_DQ[15]" File: /w/sys/emu_ports.vh Line: 184
     Warning (13410): Pin "SDRAM_A[0..12]" is stuck at GND File: /w/de25/de25_top.sv Line: 107
     Warning (13410): Pin "SDRAM_BA[0..1]" is stuck at GND File: /w/de25/de25_top.sv Line: 109
     Warning (13410): Pin "SDRAM_CKE" is stuck at GND File: /w/de25/de25_top.sv Line: 118

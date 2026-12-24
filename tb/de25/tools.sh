@@ -264,6 +264,7 @@ post() {
 		nes) echo "85.909091 42.954545 21.477273 85.909091@6747ps" > "$D/de25/core_mhz";;
 		snes) echo "85.909091 42.954545 21.477273 85.909091@6747ps" > "$D/de25/core_mhz";;
 		menu) echo "100 100" > "$D/de25/core_mhz";;
+		template) ;;
 		memtest) echo "249 4 110 79 1 22 22@4921ps" > "$D/de25/core_up"; echo 27 > "$D/de25/vid_mhz"; ips="up vid";;
 		n64) echo "62.500000 93.750000 125.000000 62.500000@11500ps" > "$D/de25/core_mhz"; echo "0 229 6 49" > "$D/de25/vid_casc"
 			echo 49.655172 > "$D/de25/vid_alt_mhz"; echo 48.627451 > "$D/de25/vid_alt2_mhz"
@@ -310,10 +311,11 @@ a4() {
 	want 1 'a line this cannot read: if ' "A4 a macro inside a one-line if" pre "$Q=if {1} { $G VERILOG_MACRO \"CHEAT=1\" }"
 	want 1 'reads gone.tcl, which is not there' "A4 a sourced file that is not there" pre "$Q=source gone.tcl"
 
-	# (d) to (f) on the five saved builds, then doctored
+	# (d) to (f) on the six saved builds, then doctored
 	E=
 	for c in "nes:5 PLL:36 driven:DDRAM_CLK 21.48" "snes:5 PLL:36 driven:DDRAM_CLK 85.91" "memtest:5 PLL:38 driven:no DDR port" \
-		"n64:9 PLL:38 driven:DDRAM2_CLK \(ddr_ll\) 125.00" "menu:3 PLL:does not use the SDRAM:DDRAM_CLK 100.00"; do
+		"n64:9 PLL:38 driven:DDRAM2_CLK \(ddr_ll\) 125.00" "menu:3 PLL:does not use the SDRAM:DDRAM_CLK 100.00" \
+		"template:2 PLL:does not use the SDRAM:no DDR port"; do
 		core=${c%%:*} l=${c#*:}; want 0 'passed, 0 findings' "A4 $core's fit" post "$core"
 		for t in "${l%%:*}" "$(echo "$l" | cut -d: -f2)" "${l##*:}"; do
 			grep -Eq -- "info \([def]\).*$t" "$O/log" || no "A4 $core: no info line with '$t'"; done
@@ -344,6 +346,12 @@ a4() {
 	want 1 '15 SDRAM_DQ pins' "A4 a pin table without a DQ pin" post nes
 	E='syn:/SDRAM_CLK/d'
 	want 1 'SDRAM_DQ\[0\] has no input' "A4 a running SDRAM_CLK with 16 idle DQ pins" post menu
+	E='syn:/SDRAM_CLK"/d'
+	want 1 'SDRAM_DQ\[0\] has no input' "A4 16 idle DQ pins, and synthesis does not call SDRAM_CLK disabled" post template
+	E='fit:/^; SDRAM_CLK /s/ no ; no ; 2 ; no ; yes ; / no ; no ; 2 ; no ; no ; /'
+	want 1 'SDRAM_DQ\[0\] has no input' "A4 16 idle DQ pins, and an SDRAM_CLK the fit drives" post template
+	E='fit:/^; SDRAM_DQ\[3\] /s/ ; 0 ; 0 ; no ; / ; 1 ; 0 ; no ; /'
+	want 1 'SDRAM_DQ\[3\] has no input and' "A4 a disabled SDRAM_CLK, and a DQ pin the core reads" post template
 	E=''
 	want 1 'a stale line' "A4 an allowed pin that has its registers" post nes "$I=SDRAM_DQ[3]|a test"
 
