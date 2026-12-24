@@ -13,8 +13,9 @@ bench script's own text generator, `sh -n` and `shellcheck`.
 |---|---|
 | `DE25_TB_IMAGE=$IMG tb/de25/shared.sh V` | 8 `ok   V` lines (video_cleaner and arcade_video, four polarities), then `PASS` |
 | `DE25_TB_IMAGE=$IMG tb/de25/shared.sh R` | every `ok   R` line, then `PASS` |
-| `DE25_TB_IMAGE=$IMG tb/de25/shared.sh E` | 12 `arcade_video` lines, `screen_rotate`, `video_cleaner`, the control naming `sync_fix`, then `PASS` |
-| `DE25_TB_IMAGE=$IMG tb/de25/shared.sh F` | one `ok   F ...: red` line a fault, then `PASS` |
+| `DE25_TB_IMAGE=$IMG tb/de25/shared.sh S` | 8 `ok   S` lines (four clock pairs, `WIDE` 0 and 1), each 0 errors, then `PASS` |
+| `DE25_TB_IMAGE=$IMG tb/de25/shared.sh E` | 12 `arcade_video` lines, `screen_rotate`, `video_cleaner`, 3 `sd_card`, the control naming `sync_fix`, then `PASS` |
+| `DE25_TB_IMAGE=$IMG tb/de25/shared.sh F` | 13 `ok   F ...: red` lines, one a fault, then `PASS` |
 | `DE25_TB_IMAGE=$IMG tb/de25/de10_same.sh` | `PASSED`, no new allowlisted delta |
 | `tb/offstate.sh` (after request 1) | `PASSED` |
 | `DE25_TB_IMAGE=$IMG tb/de25/all.sh quick` | as before this branch |
@@ -57,9 +58,31 @@ What the queue can do, by arithmetic from the measured 72 ns a write on DDRAM an
 - Owed in Quartus: `wq` inferred as M20K, and `wq_lost` kept (the attribute has not been tried on 26.3).
 - Owed on a board: a vertical game with HQ2x, without and with `MISTER_DE25_DDRAM_LL`: no specks or stale pixels with it.
 
+## B8: `sd_card`
+
+The DE10's text has one RAM with two write ports on two clocks, which this device does not have. Here there are two
+RAMs, one for each direction: the host writes `h2s` and the SPI side reads it, the SPI side writes `s2h` and the host
+reads it. The read latencies and every other line are the DE10's. It costs 2 M20K (3 with `WIDE=1`).
+
+- **Not built from `a5_dpram_difclk`,** as the audit suggested: that module is in `de25/rtl/ram_a5.sv`, which a core lists
+  itself, so `sd_card` would break in a core that does not. The RAMs are inferred, as `gamma_corr`'s two-clock RAM is in
+  the fitted NES and SNES.
+- **What differs:** a port no longer reads back what it wrote itself. Neither side does that for a sector: after CMD17
+  or CMD18 the card sends only what the host loaded, and after CMD24 or CMD25 the host reads only what the card received.
+  A host that raised the ack and sent no data would show older data, on both boards, but not the same older data.
+- **Byte order with `WIDE=1`** (QL, ZXNext): the low byte of the host's word is the even byte of the sector, which is
+  altsyncram's order for ports of unequal width. The bench's altsyncram model has that order from the documentation;
+  no Cyclone V run was compared.
+- The bench covers `OCTAL=0` only; `OCTAL=1` (no core in the clones sets it) is in arm E.
+- An upstream point, the same on both boards and not changed: an ack still under way when CMD12 stops a read can end
+  after the next command and count as that command's first block. The bench waits for the host between commands.
+- Owed in Quartus: one synthesis of a core that lists it (AcornAtom, or QL for `WIDE=1`): `h2s` and `s2h` as M20K.
+- Owed on a board: a card image that boots, and a file written and read again after a remount, on one core with
+  `WIDE=0`, on QL, and on MSX (two clocks).
+
 ## Requests: files of other groups
 
-1. `tb/offstate.sh`: add `'sys/arcade_video.v'` and `'sys/video_cleaner.sv'` to `STOCK` and to check 1's list in the
+1. `tb/offstate.sh`: add `'sys/arcade_video.v'`, `'sys/video_cleaner.sv'` and `'sys/sd_card.sv'` to `STOCK` and to check 1's list in the
    header. Check 4 fails without it, because it wants every other `sys/` file byte for byte upstream's.
 2. `tb/de25/all.sh`: `one shared tb/de25/shared.sh` in `quick`, `one shared_F tb/de25/shared.sh F` in `full`.
 3. `docs/DE25.md`, "The guarded shared-file sites", and the same list in `de25/CLAUDE.md`:
@@ -68,14 +91,19 @@ What the queue can do, by arithmetic from the measured 72 ns a write on DDRAM an
      `sys/video_cleaner.sv`: `s_fix`'s counters at module scope, the same reason.
    - S: `sys/arcade_video.v`, `screen_rotate`: a queue of 512 pixels between the picture and the DDR port, which can be
      busy for longer than a pixel on this board. The DE10's text drives each pixel for one clock and ignores BUSY.
+   - T: `sys/sd_card.sv`: the sector buffer is two one-way RAMs in place of altsyncram's two write ports on two clocks.
    - `sys/de25/sync_fix.sv` is `sys_top.v`'s `sync_fix`, read by every core. A core with a module of that name drops its own.
    - The sentence "Every such site of the framework's is guarded" is true again for each file a DE25 core may list.
-4. `docs/DE25-PORTING-LESSONS.md`: a core that lists `sys/arcade_video.v` or `sys/video_cleaner.sv` takes them as they are.
+4. `docs/DE25-PORTING-LESSONS.md`: a core that lists `sys/arcade_video.v`, `sys/video_cleaner.sv` or `sys/sd_card.sv` takes them
+   as they are, in its `de25/files_de25.qip`.
    A vertical core with HQ2x sets `MISTER_DE25_DDRAM_LL` (B4 above). `jtframe` has a `screen_rotate` of its own: the
    same two faults, the same cure.
 5. The ports with private copies drop them when they take this framework: AY-3-8500 (`de25/rtl/arcade_video_a5.v`), SMS
    (`de25/rtl/screen_rotate_a5.sv`), jtcores (`hdl/sync_fix.sv` on the de25 target). With both, `sync_fix` or
    `screen_rotate` is defined twice.
+
+No entry for `tb/de25/de10_same.allow` is needed: every edit is under `MISTER_DE25`, and the three files hold no LW or
+OCRAM text. The DE10's `screen_rotate` ignores BUSY too, but that is upstream's text, which stays as it is.
 
 ## Scan of the other optional `sys/` files
 

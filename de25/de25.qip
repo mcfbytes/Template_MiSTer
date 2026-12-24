@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The DE25-Nano framework's files (Quartus Prime Pro). Not the Cyclone V ones: no sysmem.sv, hps_lw_bridge.sv,
-# pll_*, vga_out, yc_out, ltc2308 or sd_card. Only files this build reads are listed: Quartus Prime Pro analyses
-# every listed file, used or not.
+# pll_*, vga_out, yc_out or ltc2308. A core lists the optional ones it uses itself (sd_card, arcade_video, video_mixer
+# and so on). Only files this build reads are listed: Quartus Prime Pro analyses every listed file, used or not.
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) de25_top.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/sys_top_de25.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/hps_lw_bridge_a5.sv ]

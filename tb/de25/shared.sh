@@ -1,13 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The optional shared files a core lists itself, in the text this board's build reads. One ok/FAIL line a run.
-#   tb/de25/shared.sh [V] [R] [E] [F]      (default: V R E)
+#   tb/de25/shared.sh [V] [R] [S] [E] [F]      (default: V R S E)
 #   V  sync polarity: sys/video_cleaner.sv and sys/arcade_video.v (with sys/de25/sync_fix.sv) on tb/de25/sync_tb.sv, both
 #      syncs active high and low; the DE10's text gives the same outputs on every clock
 #   R  sys/arcade_video.v's screen_rotate on tb/de25/rotate_tb.sv: every pixel of a frame at its rotated address, with a
 #      memory that is never busy (both texts), and that takes a write every 72 or 29 ns (DDRAM, and _LL's target)
+#   S  sys/sd_card.sv on tb/de25/sd_card_tb.sv: CMD17, 18, 24, 25, 8 and 16 bits wide, equal and unequal clocks; the
+#      DE10's text (on a model of its altsyncram) gives the same outputs on every clock
 #   E  elaboration with the real video_mixer chain (verilator --lint-only): every DW and GAMMA of arcade_video,
-#      screen_rotate, video_cleaner; without sync_fix.sv it must fail
+#      screen_rotate, video_cleaner, sd_card; without sync_fix.sv it must fail
 #   F  planted faults: each must turn its run red. "pro" is Quartus Prime Pro's reading of an initial value declared in
 #      an always block (Warning 16754: assigned on every clock), written out for Icarus, which assigns it once. The
 #      DE10's text must fail under it; arms V and R also run the DE25's text under it, which must pass
@@ -94,6 +96,12 @@ rot_build() {    # OUT de10|de25 as|pro [FILE]: rotate_tb on that text; sets sit
 	comp "$1" rotate_tb "$rx" tb/de25/rotate_tb.sv "$O/$1.v"
 }
 
+sdc_build() {    # OUT WIDE de10|de25 [FILE]: sd_card_tb on that text (its port list uses localparams of the body: both relaxed)
+	rx=${RELAX#-DDE10_TEXT}; [ "$3" = de10 ] && rx="$RELAX -DSDC_ALTSYNCRAM"
+	text "${4:-sys/sd_card.sv}" "$O/$1.v" "$3" as >/dev/null
+	comp "$1" sd_card_tb "$rx -Psd_card_tb.WIDE=$2" tb/de25/sd_card_tb.sv "$O/$1.v"
+}
+
 arm_V() {
 	for d in CLN ARC; do
 		up=1
@@ -144,6 +152,32 @@ arm_R() {
 	done < "$O/rot.lst"
 }
 
+# name|plusargs: one clock (most cores), MSX's 21.5 and 85.9 MHz, no common phase, a slow SPI side
+sdc_cases() { cat <<'EOF'
+one_clock|+same=1 +sh=3
+spi_4x|+hs=23280 +hp=5820 +sh=2
+unrelated|+hs=10000 +hp=15625 +sh=2
+spi_slow|+hs=10000 +hp=40000 +sh=2
+EOF
+}
+arm_S() {
+	sdc_cases > "$O/sdc.lst"
+	for wd in 0 1; do
+		up=1
+		for b in de10 de25; do sdc_build S_$b$wd $wd $b || { no "S $b WIDE $wd: compile ($O/S_$b$wd.err)"; up=0; }; done
+		[ $up = 1 ] || continue
+		while IFS='|' read -r n a; do
+			ok=1
+			for b in de10 de25; do
+				# shellcheck disable=SC2086
+				go S_$b$wd S_$b$wd.$n $a || { no "S $n $b WIDE $wd: $(grep -m1 '^FAIL' "$O/S_$b$wd.$n.log")"; ok=0; }
+			done
+			cmp -s "$O/S_de10$wd.$n.log" "$O/S_de25$wd.$n.log" || { no "S $n WIDE $wd: the outputs differ from the DE10's text"; ok=0; }
+			[ $ok = 0 ] || echo "ok   S $n: $(grep '^sd_card_tb' "$O/S_de25$wd.$n.log")"
+		done < "$O/sdc.lst"
+	done
+}
+
 arm_E() {
 	command -v verilator >/dev/null || { echo "tb/de25/shared.sh: arm E: no verilator" >&2; exit 2; }
 	SEEN='^%Error|^%Warning-(IMPLICIT|MULTIDRIVEN).*(arcade_video|sync_fix|video_cleaner|sd_card)'
@@ -161,6 +195,10 @@ arm_E() {
 	done; done
 	if lint E_rot screen_rotate "" sys/arcade_video.v; then echo "ok   E screen_rotate"; else no "E screen_rotate ($O/E_rot.log)"; fi
 	if lint E_cln video_cleaner "" sys/video_cleaner.sv; then echo "ok   E video_cleaner"; else no "E video_cleaner ($O/E_cln.log)"; fi
+	for p in "0 0" "1 0" "0 1"; do
+		if lint "E_sdc_${p% *}${p#* }" sd_card "-GWIDE=${p% *} -GOCTAL=${p#* }" sys/sd_card.sv; then echo "ok   E sd_card WIDE OCTAL $p"
+		else no "E sd_card WIDE OCTAL $p: $(grep -m1 -E "$SEEN" "$O/E_sdc_${p% *}${p#* }.log")"; fi
+	done
 	# the control: the fault as it was, no sync_fix in the build
 	# shellcheck disable=SC2086
 	if lint E_nosf arcade_video "" sys/arcade_video.v $MIX || ! grep -q "'sync_fix'" "$O/E_nosf.log"; then no "E control: arcade_video without sync_fix.sv did not fail on sync_fix"
@@ -193,6 +231,16 @@ wq_buffer_now|$slow|s/{MEM_BASE, wq_q\[46:25\]}/{MEM_BASE, i_fb, wq_q[44:25]}/
 wq_never_full|$hq|s/wq_full = wq_wp == .*/wq_full = 1'b0;/
 wq_no_flag|$hq|s/if(ram_wr &  wq_full) wq_lost <= 1;//
 EOF
+	# sd_card's two RAMs: the byte lanes, the buffer number, the other drive's strobes
+	while IFS='|' read -r n wd s; do
+		if mutant sys/sd_card.sv "$s" "$O/F_$n.src" && sdc_build "F_$n" "$wd" de25 "$O/F_$n.src"; then red "$n" "F_$n" +same=1
+		else no "F $n: not built"; fi
+	done <<'EOF'
+sdc_read_lane|1|s/(WIDE && h2s_hi)/(WIDE \&\& ~h2s_hi)/
+sdc_write_lane|1|s/if(buffer_wr && (!WIDE || buffer_ptr\[0\] == n))/if(buffer_wr)/
+sdc_host_buffer|0|s/host_addr = {sd_buf,/host_addr = {spi_buf,/
+sdc_any_ack|0|s/if(sd_ack & sd_buff_wr) h2s/if(sd_buff_wr) h2s/
+EOF
 	m=$O/F_sf.sv
 	if mutant sys/de25/sync_fix.sv "s/^\t\tpol <= cnt\[31\];/\t\tpol <= 1'b0;/" "$m" && sync_build F_sf_pol ARC de25 as "$m"; then red sync_fix_pol F_sf_pol +hlow=1
 	else no "F sync_fix_pol: not built"; fi
@@ -201,7 +249,7 @@ EOF
 	else no "F sync_fix_ports: not built"; fi
 }
 
-for a in ${*:-V R E}; do
-	case $a in V|R|E|F) "arm_$a";; *) echo "tb/de25/shared.sh: no arm $a" >&2; exit 2;; esac
+for a in ${*:-V R S E}; do
+	case $a in V|R|S|E|F) "arm_$a";; *) echo "tb/de25/shared.sh: no arm $a" >&2; exit 2;; esac
 done
-if [ $bad -eq 0 ]; then echo "PASS tb/de25/shared.sh (${*:-V R E})"; else echo "FAIL tb/de25/shared.sh: $bad"; exit 1; fi
+if [ $bad -eq 0 ]; then echo "PASS tb/de25/shared.sh (${*:-V R S E})"; else echo "FAIL tb/de25/shared.sh: $bad"; exit 1; fi
