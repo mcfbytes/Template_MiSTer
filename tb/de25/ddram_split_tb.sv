@@ -21,7 +21,8 @@
 // order of the reads; a write burst whose later beats carry the other side's address must stay where it began; both
 // memories must end equal to the model. Then the resets, each with a coverage check:
 //  P  2,000 more with rst pulsed under a master that has no reset: no word may be lost and no burst change its port
-//  C  a master reset inside a write burst: the memories end it with empty beats, the next commands go to their own port
+//  C  a master reset inside a write burst: the memories end it with empty beats, which wait at random as in
+//     a port with a full write FIFO; the reset ends in the clock they are done, and the next commands go to their own port
 //  L  a warm reboot: the memories lose the words they owe; after a long rst the other port must serve
 // +seed=N. The verdict is the last line: PASS, FAIL or TIMEOUT.
 `timescale 1ns/1ps
@@ -30,13 +31,13 @@ module split_mem #(parameter SEED = 1)(input clk, input req, input kill, input [
 	reg [63:0] mem [0:4095];
 	reg [63:0] q [0:8191]; integer qh = 0, qt = 0, lat = 0, i, s = SEED;
 	reg [28:0] wa; reg [7:0] wl = 0;
-	integer cmds = 0;
+	integer cmds = 0, waits = 0;      // commands taken; clocks an empty beat waited
 	reg term = 0;      // req, the client's reset request, ends an open burst with empty beats; kill, the port's own reset
 	initial begin for (i = 0; i < 4096; i = i + 1) mem[i] = 0; busy = 0; dout_ready = 0; dout = 0; end
 	wire [11:0] ix = addr[11:0];
 	always @(posedge clk) begin
 		if ((rd | we) & ~busy) cmds = cmds + 1;
-		if ((req | term) && wl != 0) begin if (!(we & busy)) begin wl = wl - 1; wa = wa + 1; end end
+		if ((req | term) && wl != 0) begin if (we ? ~busy : ($random(s) & 3) != 0) begin wl = wl - 1; wa = wa + 1; end else if (!we) waits = waits + 1; end
 		else if (we & ~busy) begin
 			if (wl == 0) begin wa = addr; wl = burstcnt; end
 			for (i = 0; i < 8; i = i + 1) if (be[i]) mem[wa[11:0]][i*8 +: 8] = din[i*8 +: 8];
@@ -162,10 +163,11 @@ module ddram_split_tb;
 			m_we <= 0; rst <= 1; req <= 1; ncut = ncut + 1;
 			repeat (2 + ($random(s) & 3)) @(posedge clk);
 			if (c & 2) begin rst <= 0; req <= 0; end      // a short one: both go on to the burst's end by themselves
-			repeat (150) @(posedge clk);
+			while (sa.wl != 0 || sb.wl != 0) @(posedge clk);
 			rst <= 0; req <= 0; @(posedge clk);
 			traffic(4); drain;
 		end
+		if (sa.waits + sb.waits < 200) fail_now("C: too few empty beats waited");
 		// L
 		for (c = 0; c < 4; c = c + 1) begin
 			drain; cmd_rd(c & 1, 100 * c, 16); cmd_rd(c & 1, 200 * c, 16);
@@ -180,7 +182,7 @@ module ddram_split_tb;
 			cmd_rd(~c & 1, 300 * c, 8); traffic(20); drain;
 		end
 		if (nlost < 3) fail_now("L: too few resets with words owed");
-		$display("resets: %0d pulses with words owed, %0d bursts cut, %0d warm reboots with words lost", npulse, ncut, nlost);
+		$display("resets: %0d pulses with words owed, %0d bursts cut (%0d clocks waited), %0d warm reboots with words lost", npulse, ncut, sa.waits + sb.waits, nlost);
 		$display("ops %0d, read words %0d, errors %0d, commands A %0d B %0d", ops, got, errors, sa.cmds, sb.cmds);
 		// the two memories against the model
 		for (i = 0; i < 4096; i = i + 1) begin if (sa.mem[i] !== ma[i]) errors = errors + 1; if (sb.mem[i] !== mb[i]) errors = errors + 1; end

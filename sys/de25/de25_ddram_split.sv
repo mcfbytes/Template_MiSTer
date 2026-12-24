@@ -5,10 +5,12 @@
 //    A write burst stays on the port of its first beat.
 //  - Read data comes back in the order of the reads: a read for the other port waits (BUSY) until every word
 //    owed by the first has come. A write never waits for that.
-//  - All three ports are on clk. rst is the shell's RESET, or 0. The ports see it as a reset request: they still deliver
-//    every word owed and end an open write burst with empty beats. So the words are counted and passed on through it.
+//  - All three ports are on clk. rst is the shell's RESET, synchronised to clk. The ports see it as a reset request: they
+//    still deliver every word owed and end an open write burst with empty beats. So the words are counted and passed on
+//    through it. RESET must last until the ports have ended that burst: one with a full write FIFO ends it later than
+//    the counter here does, and would take the first beats of a new write as the old burst's.
 //  - A warm reboot resets the ports as well and loses those words: after 4096 clocks of rst with nothing moving, the
-//    counters are cleared.
+//    counters are cleared. With rst tied to 0 nothing clears them, and such a reboot blocks the other port for good.
 
 `default_nettype none
 
@@ -66,7 +68,7 @@ wire        hold  = m_rd & (((|owed) & (side != rside)) | owed[11]);
 wire        busy  = hold | (side ? b_busy : a_busy);
 wire        din_v = rside ? b_dout_ready : a_dout_ready;
 
-// under rst an open burst loses a beat every clock: the client's when it gives one, else an empty one
+// under rst an open burst loses a beat every clock: the client's when it gives one, else an empty one (the port's may wait)
 wire        fill  = (rst | wterm) & (|wleft);
 wire        wbeat = fill ? ~(m_we & busy) : (m_we & ~busy);
 wire        gone  = still[12] & rst & ~din_v;

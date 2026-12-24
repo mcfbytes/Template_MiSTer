@@ -49,6 +49,7 @@ axi-first-beat-always|axi|G|sys/de25/ddr_axi4.sv|s/beat \& (~wmid | ln == GL)/be
 axi-empty-beat-writes|axi|D1 S|sys/de25/ddr_axi4.sv|s/(ln == GL \&\& !s_beat) ?/(ln == GL) ?/
 split-reset-clears|split|-|sys/de25/de25_ddram_split.sv|s/^wire        gone  = .*/wire        gone  = rst;/
 split-burst-stays-open|split|-|sys/de25/de25_ddram_split.sv|s/^wire        fill  = .*/wire        fill  = 1'b0;/
+split-burst-ends-late|split|-|sys/de25/de25_ddram_split.sv|s/^wire        wbeat = fill ? ~(m_we \& busy)/& \& ~|still[2:0]/
 split-never-clears|split|-|sys/de25/de25_ddram_split.sv|s/^wire        gone  = .*/wire        gone  = 1'b0;/
 EOF
 
