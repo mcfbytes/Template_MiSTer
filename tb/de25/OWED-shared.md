@@ -54,7 +54,20 @@ What the queue can do, by arithmetic from the measured 72 ns a write on DDRAM an
 - A cheaper cure for later: the scandoubler sends every line pair to neighbouring pixels of one 64-bit word. Keeping one
   line and writing pairs would halve the writes (8 million a second on average for 6 MHz HQ2x), without `_LL`. Not done.
 - `wq_lost` has no way out: the ports are the DE10's, and many cores connect them with `.*`. It is kept for Signal Tap.
-- Arm F's `rotate_busy` is the DE10's text on this board's memory; the four `wq_` faults are the queue's own.
+- Arm F's `rotate_busy` is the DE10's text on this board's memory, in the 8 MHz 2x picture: a pixel every 6 clocks, a
+  write every 7, so it must lose every second pixel (`6144 of 12288 pixels missing`). At 6 MHz 2x a pixel comes every 8
+  clocks, that text loses nothing here, and the fault would stay green. The four `wq_` faults are the queue's own.
+- What each case of arm R shows, from a cycle model in Python of the port and the queue (no simulator):
+
+  | Case | A pixel, a write (clocks) | Shows |
+  |---|---|---|
+  | `6MHz_1x`, `6MHz_2x` | 16 or 8, 7 | whole, and nothing ever waits |
+  | `8MHz_2x`, `_ccw`, `_flip` | 6, 7 | whole with a backlog that crosses VSync (about 52 pixels), in all three modes |
+  | `6MHz_hq2x_29ns`, `8MHz_hq2x_29ns` | 4 or 3, 3 | `_LL`'s rate is enough and nothing waits; the 8 MHz one is exactly at the limit |
+  | `8MHz_hq2x_40ns` | 3, 4 | HQ2x whole with a backlog (about 190 at VSync): the queue at a rate a little below `_LL`'s |
+  | `6MHz_hq2x_72ns` | 4, 7 | the queue full: pixels lost, `wq_lost` set, whole again after the load |
+
+  `+wait=1` in the four cases with a backlog fails a run in which nothing waits at VSync. The `ok` line prints the count.
 - Owed in Quartus: `wq` inferred as M20K, and `wq_lost` kept (the attribute has not been tried on 26.3).
 - Owed on a board: a vertical game with HQ2x, without and with `MISTER_DE25_DDRAM_LL`: no specks or stale pixels with it.
 

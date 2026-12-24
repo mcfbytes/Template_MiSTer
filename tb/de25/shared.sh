@@ -5,7 +5,7 @@
 #   V  sync polarity: sys/video_cleaner.sv and sys/arcade_video.v (with sys/de25/sync_fix.sv) on tb/de25/sync_tb.sv, both
 #      syncs active high and low; the DE10's text gives the same outputs on every clock
 #   R  sys/arcade_video.v's screen_rotate on tb/de25/rotate_tb.sv: every pixel of a frame at its rotated address, with a
-#      memory that is never busy (both texts), and that takes a write every 72 or 29 ns (DDRAM, and _LL's target)
+#      memory that is never busy (both texts), and that takes a write every 72, 40 or 29 ns (DDRAM; between; _LL's target)
 #   S  sys/sd_card.sv on tb/de25/sd_card_tb.sv: CMD17, 18, 24, 25, 8 and 16 bits wide, equal and unequal clocks; the
 #      DE10's text (on a model of its altsyncram) gives the same outputs on every clock
 #   E  elaboration with the real video_mixer chain (verilator --lint-only): every DW and GAMMA of arcade_video,
@@ -120,7 +120,8 @@ arm_V() {
 	done
 }
 
-# name|builds|plusargs
+# name|builds|plusargs. The bench's port takes a write every 7 clocks at 72 ns, 4 at 40 ns and 3 at 29 ns: a write waits only
+# where a pixel (+ce) comes faster, and +wait=1 checks that it does
 rot_cases() { cat <<'EOF'
 cw|de10 de25 pro|+mode=0
 ccw|de10 de25 pro|+mode=1
@@ -129,10 +130,12 @@ two_buffers|de10 de25|+mode=0 +ll=1
 odd_height|de10 de25|+mode=1 +h=30 +ce=4
 6MHz_1x|de25|+mode=0 +ce=16 +tw=72
 6MHz_2x|de25|+mode=0 +ce=8 +tw=72
-6MHz_2x_ccw|de25|+mode=1 +ce=8 +tw=72
-6MHz_2x_flip|de25|+mode=2 +ce=8 +tw=72
-8MHz_2x|de25|+mode=0 +w=384 +ce=6 +tw=72
+8MHz_2x|de25|+mode=0 +w=384 +ce=6 +tw=72 +wait=1
+8MHz_2x_ccw|de25|+mode=1 +w=384 +ce=6 +tw=72 +wait=1
+8MHz_2x_flip|de25|+mode=2 +w=384 +ce=6 +tw=72 +wait=1
 6MHz_hq2x_29ns|de25|+mode=0 +w=512 +hb=256 +ce=4 +tw=29
+8MHz_hq2x_29ns|de25|+mode=0 +w=768 +hb=256 +ce=3 +tw=29
+8MHz_hq2x_40ns|de25|+mode=0 +w=768 +hb=256 +ce=3 +tw=40 +wait=1
 6MHz_hq2x_72ns|de25|+mode=0 +w=512 +hb=256 +ce=4 +tw=72 +heavy=7 +lose=1
 random_busy|de25|+mode=1 +ce=4 +rnd=1 +ll=1
 EOF
@@ -218,9 +221,10 @@ arm_F() {
 	# the DE10's text as Quartus Prime Pro reads it: the picture black (C16's active-low sync), the rotation wrong
 	if sync_build F_cln CLN de10 pro && [ "$sites" = 3 ]; then red cleaner_pro F_cln +hlow=1; else no "F cleaner_pro: not built, or not the 3 sites ($sites)"; fi
 	if rot_build F_rot de10 pro && [ "$sites" = 3 ]; then red rotate_pro F_rot +mode=0; else no "F rotate_pro: not built, or not the 3 sites ($sites)"; fi
-	# the DE10's text on this board's memory, and the queue's own faults
-	if rot_build F_busy de10 as; then red rotate_busy F_busy +mode=0 +ce=8 +tw=72; else no "F rotate_busy: not built"; fi
+	# the DE10's text on this board's memory (a pixel every 6 clocks, a write every 7), and the queue's own faults
 	slow="+mode=0 +w=384 +ce=6 +tw=72" hq="+mode=0 +w=512 +hb=256 +ce=4 +tw=72 +heavy=7 +lose=1"
+	# shellcheck disable=SC2086
+	if rot_build F_busy de10 as; then red rotate_busy F_busy $slow; else no "F rotate_busy: not built"; fi
 	while IFS='|' read -r n p s; do
 		# shellcheck disable=SC2086
 		if mutant sys/arcade_video.v "$s" "$O/F_$n.src" && rot_build "F_$n" de25 as "$O/F_$n.src"; then red "$n" "F_$n" $p

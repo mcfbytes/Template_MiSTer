@@ -5,6 +5,7 @@
 // VSync rises 2 pixels after the last one, so what still waits then must go to the old buffer.
 // +w +h picture, +hb blank pixels a line, +ce clocks a pixel, +tw ns a write (0: never busy), +rnd=1 BUSY at random
 // too, +mode 0 cw, 1 ccw, 2 flip, +ll=1 the two-buffer mode; +heavy=N: +tw holds for frames below N, then 0
+// +wait=1: pixels must still wait in the queue at every VSync, or the case tests nothing (shared.sh's DE25 text only)
 // +lose=1: the heavy frames must lose pixels and set wq_lost, and the frames after them must be whole again
 `timescale 1ns/1ps
 module rotate_tb;
@@ -13,7 +14,7 @@ localparam VB = 8;                      // blank lines
 localparam FIRST = 4, LAST = 9;         // the frames checked (the module shows from the third VSync on)
 localparam real PER = 10.416;           // CLK_VIDEO 96 MHz
 
-integer w = 256, h = 32, hb = 128, ced = 8, mode = 0, tw = 0, rnd = 0, ll = 0, heavy = 0, lose = 0, seed = 5;
+integer w = 256, h = 32, hb = 128, ced = 8, mode = 0, tw = 0, rnd = 0, ll = 0, heavy = 0, lose = 0, must = 0, seed = 5;
 initial begin
 	if ($value$plusargs("w=%d", w)) ;
 	if ($value$plusargs("h=%d", h)) ;
@@ -25,6 +26,7 @@ initial begin
 	if ($value$plusargs("ll=%d", ll)) ;
 	if ($value$plusargs("heavy=%d", heavy)) ;
 	if ($value$plusargs("lose=%d", lose)) ;
+	if ($value$plusargs("wait=%d", must)) ;
 	$display("rotate_tb w %0d h %0d hb %0d ce %0d tw %0d rnd %0d mode %0d ll %0d heavy %0d", w, h, hb, ced, tw, rnd,
 		mode, ll, heavy);
 end
@@ -103,10 +105,16 @@ always @(posedge clk) begin
 end
 
 // the check: a finished buffer, read just before the next frame's first pixel
-integer     cx, cy, st, at, miss, cur = 0, whole = 0, lossy = 0;
+integer     cx, cy, st, at, miss, cur = 0, whole = 0, lossy = 0, left = 0;
 reg  [23:0] want;
 always @(posedge clk) if (ce) begin
 	if (x == w / 2 && y == h / 2) cur = dut.i_fb;   // the buffer this frame is written to
+`ifdef ROTATE_WQ
+	if (x == w + 2 && y == h - 1 && f >= FIRST) begin   // VSync's edge
+		left = (dut.wq_wp - dut.wq_rp) & 1023;
+		if (must != 0 && left == 0) say("nothing waits at VSync: the case tests nothing");
+	end
+`endif
 	if (x == w + hb - 1 && y == h + VB - 1 && f >= FIRST) begin
 		miss = 0;
 		st = (mode == 2) ? w : (h + 3) / 4 * 4;      // pixels from one buffer line to the next
@@ -133,7 +141,8 @@ always @(posedge clk) if (ce) begin
 `ifdef ROTATE_WQ
 			if ((dut.wq_lost !== 1'b0) != (lose != 0)) say("wq_lost is wrong");
 `endif
-			$display("rotate_tb: %0d frames whole, %0d not, %0d writes, %0d errors", whole, lossy, taken, errs);
+			$display("rotate_tb: %0d frames whole, %0d not, %0d writes, %0d waiting at VSync, %0d errors", whole, lossy, taken,
+				left, errs);
 			if (errs == 0) $display("PASS rotate_tb"); else $display("FAIL rotate_tb: %0d errors", errs);
 			$finish;
 		end
