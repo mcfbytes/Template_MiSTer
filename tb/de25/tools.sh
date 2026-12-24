@@ -220,6 +220,25 @@ a3() {
 	echo "$W 2" > "$P/lint.txt"
 	want 1 'st 2$' "A3 another one, not allowed" build --from reports
 
+	# the real lint-a5.sh's lines have the form build.sh reads them by (its other findings here are the missing baseline's)
+	copy "$O/lint"; mkdir "$O/lint/output_files"
+	sed -n '/^core_init() {/,/^}/p' "$O/lint/de25/tools/build.sh" > "$O/fn"
+	cat >> "$O/lint/rtl/lfsr.v" <<'EOV'
+module planted(input c, output reg q);
+always @(posedge c) begin : b
+	reg [2:0] st = 3'd4;
+	st <= st + 1'd1; q <= st[2];
+end
+endmodule
+EOV
+	{ echo "Synthesis report"; echo "; Synthesis Messages ;"
+		echo 'Warning (16754): Verilog HDL warning at lfsr.v(99): ignoring initial value of st File: /w/rtl/lfsr.v Line: 99'
+		echo "Info: Quartus Prime Synthesis was successful. 0 errors, 1 warning"; } > "$O/lint/s.rpt"
+	( cd "$O/lint" && de25/tools/lint-a5.sh --allow-missing --syn-report s.rpt > lint.out 2>&1 )
+	want 1 '^rtl/lfsr\.v\|reg \[2:0\] st = 3.d4;?$' "A3 the real lint's line for a source" \
+		sh -c 'die() { exit 1; }; . "$1"; cd "$2" && core_init lint.out' - "$O/fn" "$O/lint"
+	grep -q '^rtl/lfsr\.v|ignoring initial value of st$' "$O/log" && ok "A3 the real lint's line for a 16754" || no "A3 the real lint's line for a 16754: $(cat "$O/log")"
+
 	# a PLL site in bank 3A: the real port-check.py on the Template
 	copy "$O/tpl"
 	want 0 'passed, 0 findings' "A3 the Template" python3 -I "$O/tpl/de25/tools/port-check.py" --pre Template_DE25
