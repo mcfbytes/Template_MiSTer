@@ -5,12 +5,42 @@
 #         T the tape comparator), and the DE10's body on the LTC2308 under the same checks (arms ending in 10)
 #   F     each mutant of tb/de25/adc_faults.txt must turn its arm red; one that does not compile, or that does not
 #         change the file, is a failure of its own
-# usage: tb/de25/adc.sh [run|F] [ARM...]
+#   pins  no simulator: each ADC_BUS bit on its pin of the chip (manual table 3-17), the bus passed on whole by
+#         de25_top and sys_top_de25, and four planted faults of its own. run and F start with it
+# usage: tb/de25/adc.sh [run|F] [ARM...], tb/de25/adc.sh pins
 # env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE, an image with Icarus Verilog >= 12 when the host has none
 set -eu
 cd "$(dirname "$0")/../.."
 O=${DE25_TB_OUT:-tb/out/de25}/adc
 MODE=${1:-run}; [ $# -eq 0 ] || shift
+pins() {   # PINS TOP SYS: one line for each fault found
+	for p in 3:CH6:SCK 2:CH19:SDO 1:CR8:SDI 0:CE19:CS_n; do
+		bit=${p%%:*} pin=${p#*:}; pin=${pin%:*}
+		got=$(sed -n "s/^[[:space:]]*set_location_assignment[[:space:]]*PIN_\([A-Z0-9]*\)[[:space:]]*-to[[:space:]]*\"*ADC_BUS\[$bit\].*/\1/p" "$1")
+		[ "$got" = "$pin" ] || echo "ADC_BUS[$bit] is on '$got', the chip's ${p##*:} on $pin"
+	done
+	for f in "$2" "$3"; do
+		n=$(sed 's@//.*@@' "$f" | grep -c '\.ADC_BUS *( *ADC_BUS *)' || true)
+		[ "$n" = 1 ] || echo "$f: .ADC_BUS(ADC_BUS) $n times, not once"
+	done
+}
+pins_all() {
+	d=$(mktemp -d) t=de25/de25_top.sv s=sys/de25/sys_top_de25.sv q=de25/de25_pins.tcl bad=0
+	pins $q $t $s > "$d/0"
+	if [ -s "$d/0" ]; then sed 's/^/FAIL adc pins: /' "$d/0"; bad=1; fi
+	sed 's/CH19 -to ADC_BUS\[2\]/CR8 -to ADC_BUS[2]/;s/CR8 -to ADC_BUS\[1\]/CH19 -to ADC_BUS[1]/' $q > "$d/swap"
+	sed '/-to ADC_BUS\[0\]/d' $q > "$d/lost"
+	r='s/\.ADC_BUS(ADC_BUS)/.ADC_BUS({ADC_BUS[3],ADC_BUS[1],ADC_BUS[2],ADC_BUS[0]})/'
+	sed "$r" $t > "$d/top"; sed "$r" $s > "$d/sys"
+	red() {  # NAME FILE PINS TOP SYS
+		if cmp -s "$2" "$d/$1"; then echo "FAIL adc pins, fault $1: changes nothing"; bad=1
+		elif [ "$(pins "$3" "$4" "$5")" = "$(cat "$d/0")" ]; then echo "FAIL adc pins, fault $1: stays green"; bad=1; fi
+	}
+	red swap $q "$d/swap" $t $s; red lost $q "$d/lost" $t $s; red top $t $q "$d/top" $s; red sys $s $q $t "$d/sys"
+	rm -rf "$d"
+	[ $bad -eq 0 ] && echo "ok   adc pins: 4 pins, 2 connections, 4 faults red"
+}
+if [ "$MODE" = pins ]; then pins_all; exit; fi
 if [ -z "${DE25_TB_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1[2-9]'; then
 	[ -n "${DE25_TB_IMAGE:-}" ] || { echo "tb/de25/adc.sh: needs Icarus Verilog >= 12, or DE25_TB_IMAGE" >&2; exit 2; }
 	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="${DE25_TB_OUT:-tb/out/de25}" \
@@ -54,6 +84,7 @@ build() {  # OUT ARM RTL
 }
 
 if [ "$MODE" = F ]; then
+	pins_all || exit 1
 	n=0 bad=0
 	while IFS='|' read -r name a sedscr; do
 		case $name in ''|'#'*) continue;; esac
@@ -72,9 +103,10 @@ if [ "$MODE" = F ]; then
 	[ $bad -eq 0 ] && echo "PASS tb/de25/adc.sh F: $n mutants, every one red" || { echo "FAIL tb/de25/adc.sh F: $bad of $n"; exit 1; }
 	exit 0
 fi
-[ "$MODE" = run ] || { echo "usage: tb/de25/adc.sh [run|F] [ARM...]" >&2; exit 2; }
+[ "$MODE" = run ] || { echo "usage: tb/de25/adc.sh [run|F] [ARM...], tb/de25/adc.sh pins" >&2; exit 2; }
 
-bad=0
+fail=0; pins_all || fail=1
+bad=$fail
 zero sys/ltc2308.sv "$O/ltc2308.v"
 for a in ${*:-A B C D E H N T A10 C10 D10 T10}; do
 	if ! build "$a" "$a" "$O/ltc2308.v"; then echo "FAIL adc $a: compile ($O/$a.err)"; tail -5 "$O/$a.err"; bad=1; continue; fi
