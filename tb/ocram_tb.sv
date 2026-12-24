@@ -780,6 +780,12 @@ task zero_page;
 	end
 endtask
 
+`ifdef MISTER_DE25
+// lw_gp returns GPO to 0 with the HPS reset; a lost DDR clock lock (lock_loss) reaches hps_rst_n and leaves GPO
+reg lock_loss = 1'b0;
+always @(negedge hps_rst_n) if (!lock_loss) gpo_reg = 32'd0;
+`endif
+
 task reset_floor;
 	begin
 		mode = M_NORMAL;
@@ -791,6 +797,7 @@ task reset_floor;
 		hps_rst_n = 0;
 		repeat (12) @(posedge clk);
 		hps_rst_n = 1;
+		gpo_reg = GPO_IO;
 		repeat (16) @(posedge clk);
 		zero_page;
 		exp_ns = 0; exp_flood = 0;
@@ -2268,6 +2275,65 @@ task case30;
 		end
 	end
 endtask
+
+`ifdef MISTER_DE25
+// 33. the DE25's lock loss: hps_rst_n falls and rises with RUN still 1. The run ends, and one terminal store tells
+// the host; an HPS reset, which clears GPO, is followed by no store.
+task hrst_pulse(input integer n);
+	begin
+		@(negedge clk); hps_rst_n = 0;
+		wait (dut.hrst_q === 1'b1);
+		repeat (n) @(negedge clk);
+		hps_rst_n = 1;
+		wait (dut.hrst_q === 1'b0);
+	end
+endtask
+task case33;
+	begin
+		$display("-- lock loss (MISTER_DE25): RUN outlives the reset: one terminal store after it, and none after an HPS reset");
+		reset_floor;
+		start_session(0, 0, 0, 16'h0C21, ok);
+		lock_loss = 1'b1; term0 = m_term;
+		@(negedge clk); hps_rst_n = 0;
+		wait (dut.hrst_q === 1'b1);
+		repeat (4) @(posedge clk);
+		txn0 = txn_starts;
+		repeat (60) @(posedge clk);
+		check("lock loss: nothing starts while it lasts", txn_starts - txn0, 0);
+		hps_rst_n = 1;
+		wait_stopped(1000, ok);
+		check("lock loss: C_HELLO reads stopped after it", ok, 1);
+		repeat (4000) @(posedge clk);
+		check("lock loss: exactly one terminal store", m_term - term0, 1);
+		check("lock loss: nothing else starts", txn_starts - txn0, 1);
+		hrst_pulse(8);
+		repeat (4000) @(posedge clk);
+		check("lock loss again with the run over: no store", txn_starts - txn0, 1);
+		zero_page;
+		run_edge(0, 0); wait_armed(1000, ok);
+		check("lock loss: a new RUN edge arms", ok, 1);
+
+		term0 = m_term;
+		hold_w = 1;                                  // the terminal store waits, untaken, when the lock is lost again
+		hrst_pulse(8);
+		ok = 0; i = 0;
+		while (!ok && i < 2000) begin @(posedge clk); i = i + 1; if (awvalid === 1'b1) ok = 1; end
+		check("lock loss: the terminal store is offered", ok && awaddr[15:0] == C_HELLO && wdata == C_HELLO_STOP, 1);
+		hrst_pulse(8);
+		hold_w = 0;
+		repeat (4000) @(posedge clk);
+		check("lock lost again under the terminal store: it is made once", m_term - term0, 1);
+		lock_loss = 1'b0;
+
+		reset_floor;
+		start_session(0, 0, 0, 16'h0C22, ok);
+		hrst_pulse(60);
+		txn0 = txn_starts;
+		repeat (4000) @(posedge clk);
+		check("an HPS reset (GPO cleared): no store after it", txn_starts - txn0, 0);
+	end
+endtask
+`endif
 
 ////////////////////////////  the OSD tier cases  ///////////////////////////
 
@@ -6543,6 +6609,9 @@ initial begin
 	case14;
 `ifndef OCRAM_TB_TWIN
 	case30;
+`ifdef MISTER_DE25
+	case33;
+`endif
 `endif
 	case15;
 	case16;

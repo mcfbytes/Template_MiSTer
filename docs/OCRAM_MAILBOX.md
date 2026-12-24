@@ -157,6 +157,10 @@ drives it.
   a stock core.
 - **When the run bit or `gp_out[31]` clears the latch** it completes the transaction in flight, stores C_HELLO =
   `0x51540000` as its one last transaction, and issues nothing more until the next rising edge of the run bit.
+  After an HPS reset it stores nothing. The DE25 build has one more case: losing the lock of the fabric memory's PLL,
+  whose clock the master runs on, reaches it as an HPS reset, but leaves the run bit set (a real one clears GPO). The
+  master then makes that last store once the lock is back, so the host does not take the old echo for a live session.
+  A run bit cleared while the lock is lost gets no store.
 - **One arbiter, fixed order:** that last store; an interrupt line's tail re-read and the poll when due; the
   core-to-host ring's words and the fabric's own control words; then the consumers, round robin.
 

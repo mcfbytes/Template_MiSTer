@@ -41,7 +41,8 @@
 //    GPO bit 31 is 1 and no HPS reset is seen (with MISTER_DE25, an edge inside the reset is taken when it ends); it
 //    clears on RUN low, bit 31 low or an HPS reset, and bit 31's return never sets it. Every GPO bit and hps_rst_n enters through an lw_arst cell, never raw.
 //  * On a stop: the transaction in flight completes, a record being written is abandoned (its head is not
-//    stored), then one terminal store C_HELLO = 0x51540000. An HPS reset ends a run with no terminal store.
+//    stored), then one terminal store C_HELLO = 0x51540000. An HPS reset ends a run with no terminal store; with
+//    MISTER_DE25 a reset RUN outlives (the DDR clock's lock lost) is followed by that store once it ends.
 //  * An HPS reset makes the master start nothing; a transaction in flight keeps its valids and readies as AXI
 //    requires and takes its response if one comes; in the cycle the reset level falls, one still unanswered is
 //    dropped.
@@ -485,6 +486,9 @@ reg         poll_pend = 1'b0;          // a poll period has passed
 reg         boot_pend = 1'b0;          // the run's first H_HELLO read is not taken yet
 reg         boot_first = 1'b1;         // it is tried at once; a failed one waits for the next poll
 reg         term_pend = 1'b0;          // the terminal store of a stopped run is owed
+`ifdef MISTER_DE25
+reg         hrst_ran = 1'b0;           // the HPS reset seen now ended a run, or its terminal store
+`endif
 reg         sto_pend = 1'b0;           // one C_HELLO state store is owed
 reg  [31:0] sto_data = 32'd0;
 reg         fault_pend = 1'b0;         // C_STATE's fault bits are owed "at once"
@@ -1131,6 +1135,14 @@ always @(posedge clk) begin
 		phase  <= P_REST;
 		echo_q <= rdata;
 	end
+
+`ifdef MISTER_DE25
+	// a lost DDR clock lock comes in as an HPS reset but leaves RUN at 1: the host is owed the terminal store. A real
+	// one cleared GPO, and nothing is stored then: the boot code has the RAM.
+	if (hrst_rise) hrst_ran <= (phase != P_OFF) || term_pend || (wr_act == W_TERM);
+	else if (hrst_fall) hrst_ran <= 1'b0;
+	if (hrst_fall && hrst_ran && !rn_q && !rn_d) term_pend <= 1'b1;
+`endif
 
 	if (hrst_rise) begin
 		// an HPS reset ends the run: nothing starts, no terminal store, the engine drops what is unanswered
