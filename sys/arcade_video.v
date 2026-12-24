@@ -111,8 +111,13 @@ generate
 	end
 endgenerate
 
+`ifdef MISTER_DE25
+wire [2:0] sl = fx ? fx - 1'd1 : 3'd0;   // above its first use
+assign VGA_SL  = sl[1:0];
+`else
 assign VGA_SL  = sl[1:0];
 wire [2:0] sl = fx ? fx - 1'd1 : 3'd0;
+`endif
 wire scandoubler = fx || forced_scandoubler;
 
 video_mixer #(.LINE_LENGTH(WIDTH+4), .HALF_DEPTH(DW!=24), .GAMMA(GAMMA)) video_mixer
@@ -133,6 +138,11 @@ video_mixer #(.LINE_LENGTH(WIDTH+4), .HALF_DEPTH(DW!=24), .GAMMA(GAMMA)) video_m
 	.VSync (VS),
 	.HBlank(HBL),
 	.VBlank(VBL),
+
+`ifdef MISTER_DE25
+	.HDMI_FREEZE(1'b0),   // the DE10's text leaves this input open
+	.freeze_sync(),
+`endif
 
 	.VGA_R(VGA_R),
 	.VGA_G(VGA_G),
@@ -203,14 +213,59 @@ module screen_rotate
 
 parameter MEM_BASE    = 7'b0010010; // buffer at 0x24000000, 3x8MB
 
+`ifdef MISTER_DE25
+// Quartus Prime Pro re-applies a block's initial value on every clock (Warning 16754): the counters are at module
+// scope here, and what the DE10's text uses above its declaration is declared first
+reg  [2:0] fb_en = 0;
+reg [11:0] hsz = 320, vsz = 240;
+reg [11:0] bwidth;
+reg [22:0] bufsize;
+reg [11:0] hcnt = 0, vcnt = 0;
+wire [13:0] stride = {bwidth[11:2], 4'd0};
+reg  [1:0] i_fb,o_fb;
+reg [22:0] ram_addr, next_addr;
+reg [31:0] ram_data;
+reg        ram_wr;
+
+// This board's DDR can stay busy for longer than a pixel lasts: pixels wait in a queue until BUSY is low. A pixel that
+// finds the queue full is lost and sets wq_lost, which stays set (for a debugger: the ports are the DE10's)
+localparam WQB = 9;                                    // 512 pixels, two M20K
+(* ramstyle = "M20K, no_rw_check" *) reg [46:0] wq [0:2**WQB-1];
+reg  [WQB:0] wq_wp = 0, wq_rp = 0;
+reg   [46:0] wq_q;                                     // the pixel on the port: {buffer, pixel address, B, G, R}
+reg          wq_v = 0;
+(* noprune *) reg wq_lost = 0;
+wire         wq_full = wq_wp == {~wq_rp[WQB], wq_rp[WQB-1:0]};
+wire         wq_get  = (wq_wp != wq_rp) & (~wq_v | ~DDRAM_BUSY);
+
+always @(posedge CLK_VIDEO) begin
+	if(ram_wr & ~wq_full) wq[wq_wp[WQB-1:0]] <= {i_fb, ram_addr[22:2], ram_data[23:0]};
+	if(wq_get) wq_q <= wq[wq_rp[WQB-1:0]];
+end
+
+always @(posedge CLK_VIDEO) begin
+	if(ram_wr & ~wq_full) wq_wp <= wq_wp + 1'd1;
+	if(ram_wr &  wq_full) wq_lost <= 1;
+	if(wq_get) wq_rp <= wq_rp + 1'd1;
+	if(~wq_v | ~DDRAM_BUSY) wq_v <= wq_get;
+end
+`endif
+
 reg  do_flip;
 
 assign DDRAM_CLK      = CLK_VIDEO;
 assign DDRAM_BURSTCNT = 1;
+`ifdef MISTER_DE25
+assign DDRAM_ADDR     = {MEM_BASE, wq_q[46:25]};
+assign DDRAM_BE       = wq_q[24] ? 8'hF0 : 8'h0F;
+assign DDRAM_DIN      = {8'd0,wq_q[23:0],8'd0,wq_q[23:0]};
+assign DDRAM_WE       = wq_v;
+`else
 assign DDRAM_ADDR     = {MEM_BASE, i_fb, ram_addr[22:3]};
 assign DDRAM_BE       = ram_addr[2] ? 8'hF0 : 8'h0F;
 assign DDRAM_DIN      = {ram_data,ram_data};
 assign DDRAM_WE       = ram_wr;
+`endif
 assign DDRAM_RD       = 0;
 
 assign FB_EN     = fb_en[2];
@@ -240,7 +295,9 @@ always @(posedge CLK_VIDEO) begin
 	end
 end
 
+`ifndef MISTER_DE25
 reg [1:0] i_fb,o_fb;
+`endif
 always @(posedge CLK_VIDEO) begin
 	reg old_vbl,old_vs,ready;
 	old_vbl <= FB_VBL;
@@ -267,12 +324,16 @@ initial begin
 	fb_en = 0;
 end
 
+`ifndef MISTER_DE25
 reg  [2:0] fb_en = 0;
 reg [11:0] hsz = 320, vsz = 240;
 reg [11:0] bwidth;
 reg [22:0] bufsize;
+`endif
 always @(posedge CLK_VIDEO) begin
+`ifndef MISTER_DE25
 	reg [11:0] hcnt = 0, vcnt = 0;
+`endif
 	reg old_vs, old_de;
 
 	if(CE_PIXEL) begin
@@ -298,13 +359,19 @@ always @(posedge CLK_VIDEO) begin
 	end
 end
 
+`ifndef MISTER_DE25
 wire [13:0] stride = {bwidth[11:2], 4'd0};
 
 reg [22:0] ram_addr, next_addr;
 reg [31:0] ram_data;
 reg        ram_wr;
+`endif
 always @(posedge CLK_VIDEO) begin
+`ifdef MISTER_DE25
+	reg [13:0] hcnt;   // set at the frame's VSync, before its first use
+`else
 	reg [13:0] hcnt = 0;
+`endif
 	reg old_vs, old_de;
 
 	ram_wr <= 0;

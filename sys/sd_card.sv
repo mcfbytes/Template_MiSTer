@@ -85,6 +85,7 @@ localparam PREF_STATE_IDLE     = 0;
 localparam PREF_STATE_RD       = 1;
 localparam PREF_STATE_FINISH   = 2;
 
+`ifndef MISTER_DE25
 altsyncram sdbuf
 (
 	.clock0    (clk_sys),
@@ -139,6 +140,7 @@ defparam
 	sdbuf.width_byteena_a = 1,
 	sdbuf.width_byteena_b = 1,
 	sdbuf.wrcontrol_wraddress_reg_b = "CLOCK1";
+`endif
 
 reg [26:0] csd_size;
 reg        csd_sdhc;
@@ -167,6 +169,32 @@ wire [7:0] buffer_dout;
 reg        buffer_wr;
 
 reg  [1:0] sd_buf, spi_buf;
+
+`ifdef MISTER_DE25
+// This device has no RAM with two write ports on two clocks: one RAM for each direction. Neither side reads back what
+// it wrote itself. In a 16-bit word (WIDE) the low byte comes first, as altsyncram has it
+wire [AW+2:0] host_addr = {sd_buf,sd_buff_addr};
+wire [AW+2:0] spi_addr  = {spi_buf,buffer_ptr} >> (WIDE ? 1 : 0);
+
+(* ramstyle = "M20K, no_rw_check" *) reg [DW:0] h2s [0:(1<<(AW+3))-1];
+reg [DW:0] h2s_q;
+reg        h2s_hi;
+always @(posedge clk_sys) if(sd_ack & sd_buff_wr) h2s[host_addr] <= sd_buff_dout;
+always @(posedge clk_spi) h2s_q  <= h2s[spi_addr];
+always @(posedge clk_spi) h2s_hi <= buffer_ptr[0];
+assign buffer_dout = (WIDE && h2s_hi) ? h2s_q[DW -:8] : h2s_q[7:0];
+
+genvar n;
+generate
+	for(n = 0; n < (WIDE ? 2 : 1); n = n + 1) begin : s2h
+		(* ramstyle = "M20K, no_rw_check" *) reg [7:0] ram [0:(1<<(AW+3))-1];
+		reg [7:0] q;
+		always @(posedge clk_spi) if(buffer_wr && (!WIDE || buffer_ptr[0] == n)) ram[spi_addr] <= buffer_din;
+		always @(posedge clk_sys) q <= ram[host_addr];
+		assign sd_buff_din[n*8 +:8] = q;
+	end
+endgenerate
+`endif
 
 reg  [6:0] sbuf;
 reg  [2:0] bit_cnt;
