@@ -283,7 +283,7 @@ wire  [26:0] sp_a  [0:2];
 wire [287:0] w_q   [0:2];
 reg    [2:0] take, w_pop, r_push;
 wire   [2:0] real_c;
-wire [255:0] r_data = (m_rresp == 2'b00) ? m_rdata : 256'd0;
+wire         r_bad = m_rresp != 2'b00;   // the port hands such a beat over as zeros
 
 ddr_axi4_port #(.CW(64), .AWID(29), .XCLK(1), .CA(CA), .DA(DA), .MAXB(MAXB), .LO(DDR_LO), .HI(DDR_HI)) p_ram1
 (
@@ -293,7 +293,7 @@ ddr_axi4_port #(.CW(64), .AWID(29), .XCLK(1), .CA(CA), .DA(DA), .MAXB(MAXB), .LO
 	.c_byteenable(ram1_byteenable), .c_write(ram1_write),
 	.clk(clk), .rst(rst), .sp_v(sp_v[0]), .sp_w(sp_w[0]), .sp_n(sp_n[0]), .sp_a(sp_a[0]), .sp_ok(sp_ok[0]),
 	.sp_rdy(sp_rdy[0]), .opened(port_open[0]), .quiet(p_quiet[0]), .take(take[0]), .take_real(real_c[0]), .oob_p(oob_p[0]),
-	.w_q(w_q[0]), .w_rdy(w_rdy[0]), .w_pop(w_pop[0]), .r_rdy(r_rdy[0]), .r_push(r_push[0]), .r_data(r_data)
+	.w_q(w_q[0]), .w_rdy(w_rdy[0]), .w_pop(w_pop[0]), .r_rdy(r_rdy[0]), .r_push(r_push[0]), .r_data(m_rdata), .r_bad(r_bad)
 );
 
 ddr_axi4_port #(.CW(64), .AWID(29), .XCLK(1), .CA(CA), .DA(DA), .MAXB(MAXB), .LO(DDR_LO), .HI(DDR_HI)) p_ram2
@@ -304,7 +304,7 @@ ddr_axi4_port #(.CW(64), .AWID(29), .XCLK(1), .CA(CA), .DA(DA), .MAXB(MAXB), .LO
 	.c_byteenable(ram2_byteenable), .c_write(ram2_write),
 	.clk(clk), .rst(rst), .sp_v(sp_v[1]), .sp_w(sp_w[1]), .sp_n(sp_n[1]), .sp_a(sp_a[1]), .sp_ok(sp_ok[1]),
 	.sp_rdy(sp_rdy[1]), .opened(port_open[1]), .quiet(p_quiet[1]), .take(take[1]), .take_real(real_c[1]), .oob_p(oob_p[1]),
-	.w_q(w_q[1]), .w_rdy(w_rdy[1]), .w_pop(w_pop[1]), .r_rdy(r_rdy[1]), .r_push(r_push[1]), .r_data(r_data)
+	.w_q(w_q[1]), .w_rdy(w_rdy[1]), .w_pop(w_pop[1]), .r_rdy(r_rdy[1]), .r_push(r_push[1]), .r_data(m_rdata), .r_bad(r_bad)
 );
 
 ddr_axi4_port #(.CW(128), .AWID(28), .XCLK(0), .CA(CA), .DA(DA), .MAXB(MAXB), .LO(DDR_LO), .HI(DDR_HI)) p_vbuf
@@ -315,7 +315,7 @@ ddr_axi4_port #(.CW(128), .AWID(28), .XCLK(0), .CA(CA), .DA(DA), .MAXB(MAXB), .L
 	.c_byteenable(vbuf_byteenable), .c_write(vbuf_write),
 	.clk(clk), .rst(rst), .sp_v(sp_v[2]), .sp_w(sp_w[2]), .sp_n(sp_n[2]), .sp_a(sp_a[2]), .sp_ok(sp_ok[2]),
 	.sp_rdy(sp_rdy[2]), .opened(), .quiet(p_quiet[2]), .take(take[2]), .take_real(real_c[2]), .oob_p(oob_p[2]),
-	.w_q(w_q[2]), .w_rdy(w_rdy[2]), .w_pop(w_pop[2]), .r_rdy(r_rdy[2]), .r_push(r_push[2]), .r_data(r_data)
+	.w_q(w_q[2]), .w_rdy(w_rdy[2]), .w_pop(w_pop[2]), .r_rdy(r_rdy[2]), .r_push(r_push[2]), .r_data(m_rdata), .r_bad(r_bad)
 );
 
 // The second compare, on the address an AXI burst is issued with: constants only.
@@ -541,7 +541,7 @@ endmodule
 
 // One client port: the Avalon slave on c_clk, its three FIFOs, the open command's splitter on clk, and the
 // port's segment queues. Command FIFO {write, burstcount, byte address}; write FIFO {strobes, beat}, one entry
-// per 32-byte beat of a burst; read FIFO {first, last, lo, hi, beat}, the lanes lo..hi of each entry being client
+// per 32-byte beat of a burst; read FIFO {zero, first, last, lo, hi, beat}, the lanes lo..hi of each entry being client
 // words in order (lo applies at a segment's first beat, hi at its last). The splitter offers the open command's
 // next split: sp_rdy once its write data is all visible here and unclaimed, or its read beats' room is free and
 // unreserved, and its segment queue has room. A granted split becomes a segment, in command order: a real one is
@@ -591,7 +591,8 @@ module ddr_axi4_port #(
 	input wire             w_pop,
 	output wire            r_rdy,         // the head read segment is real
 	input wire             r_push,
-	input wire     [255:0] r_data
+	input wire     [255:0] r_data,
+	input wire             r_bad          // the beat's words read as zeros
 );
 
 localparam B   = CW / 8;
@@ -643,7 +644,7 @@ always @(*) begin
 end
 
 // read words back: lanes lo..hi of each entry, one a cycle
-wire  [261:0] rq;
+wire  [262:0] rq;
 wire          rq_f;
 wire          rq_v = rq_f & c_open;
 reg  [LB-1:0] rcur_r `DDR_IV;
@@ -668,7 +669,7 @@ always @(posedge c_clk) begin
 		term <= (beat ? !last : in_b) & tq;
 
 		c_readdatavalid <= rq_v;
-		c_readdata      <= rq[rcur * CW +: CW];
+		c_readdata      <= rq[262] ? {CW{1'b0}} : rq[rcur * CW +: CW];   // zero: outside the window, run 0, a bad RRESP
 		if (rq_v) begin
 			rmid   <= ~rpop;
 			rcur_r <= rcur + 1'd1;
@@ -681,7 +682,7 @@ end
 wire  [41:0] cq;
 wire         cq_v, ld, w_v, wpop_all, rpush_all;
 wire [DA:0]  w_cnt, r_used;
-wire [261:0] r_d;
+wire [262:0] r_d;
 
 ddr_afifo #(.W(42), .A(CA), .XCLK(XCLK)) f_cmd
 (
@@ -695,7 +696,7 @@ ddr_afifo #(.W(288), .A(DA), .XCLK(XCLK)) f_wr
 	.r_clk(clk), .r_rst(rst), .r_pub(k_pub), .r_trust(k_trust), .r_pop(wpop_all), .r_q(w_q), .r_v(w_v), .r_count(w_cnt)
 );
 
-ddr_afifo #(.W(262), .A(DA), .XCLK(XCLK)) f_rd
+ddr_afifo #(.W(263), .A(DA), .XCLK(XCLK)) f_rd
 (
 	.w_clk(clk), .w_rst(rst), .w_pub(k_pub), .w_push(rpush_all), .w_d(r_d), .w_full(), .w_used(r_used),
 	.r_clk(c_clk), .r_rst(c_rst), .r_pub(c_pub), .r_trust(c_trust), .r_pop(rpop), .r_q(rq), .r_v(rq_f), .r_count()
@@ -767,8 +768,7 @@ assign        r_rdy = rsh_v & rsh_r;
 wire          r_zero = rsh_v & ~rsh_r;
 assign        rpush_all = r_zero | (r_rdy & r_push);
 wire          rs_end = rs_b == rsh_n - 8'd1;
-assign        r_d = {rs_b == 8'd0, rs_end, rs_lo[rs_rp[1:0] * 2 +: 2], rs_hi[rs_rp[1:0] * 2 +: 2],
-                     r_zero ? 256'd0 : r_data};
+assign        r_d = {r_zero | r_bad, rs_b == 8'd0, rs_end, rs_lo[rs_rp[1:0] * 2 +: 2], rs_hi[rs_rp[1:0] * 2 +: 2], r_data};
 
 always @(posedge clk) begin
 	if (rst) begin

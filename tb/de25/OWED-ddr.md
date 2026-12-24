@@ -100,3 +100,20 @@ a page of 32 beats and page distances 0 to 2 (1.7 million cases); and 2 million 
 
 **Owed in Quartus:** one synthesis of a core before and after. The audit's estimate is 200 to 350 ALMs an instance with
 `WR_OUT` 4, which is what the shell builds. With `WR_OUT` 1 the change could cost a little: 12 compares, not 3.
+
+## C-2, first half (S3): reads carry one flag for "zeros"
+
+**Change.** The read FIFO stores a flag beside each beat, set for a read outside the window or with `run` 0 and for a beat with
+a bad RRESP. The client's side gives zeros for it. Before, 256 AND gates sat before the FIFO in each port and 256 more on
+the bus. The FIFO is 263 bits wide, not 262: still 7 M20K.
+
+**Trace.** The flag travels in the beat's own entry, so it cannot meet another beat. Every word of an entry is handed over
+from `rq` in the same expression, so no path to `c_readdata` goes round it. The words, their count and their clock are the same.
+
+| Command | Expected |
+|---|---|
+| `sh tb/de25/run_ddr.sh D1 D4 R1 E ER N X S` | all `PASS`: zeros outside the window, with `run` 0, for bad RRESP, and for a reset request |
+| `sh tb/de25/ddr_faults.sh axi-zero-not-for-rresp axi-zero-not-for-window axi-zero-not-read` | three `ok`, red |
+
+**Owed in Quartus:** the saving (120 to 130 ALMs a port by the audit's estimate) and that the zero gate, now on the client's
+clock before `c_readdata`, is no worse than the lane multiplexer it follows.
