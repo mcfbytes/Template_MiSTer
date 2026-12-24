@@ -1,0 +1,6 @@
+# bench: X68000's four video clocks, parked on CLK_50M
+home clk50
+- low   69.55199  217 4 39
+- mid   38.86363  171 4 55
+- vga   50.35     287 5 57
+T high  75.24864  301 5 40

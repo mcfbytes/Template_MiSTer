@@ -1,0 +1,6 @@
+# bench: three clocks a set, Minimig's and VIC20's shape; the numbers are n4's without the last output
+home other 114.693109
+- ntsc  114.54544  252 5 22 88  22@6000ps
+- pal   113.50064  227 4 25 100 25@6000ps
+T n5994 114.578432 55  1 24 96  24@6000ps
+- pal50 113.8176   173 4 19 76  19@6000ps
