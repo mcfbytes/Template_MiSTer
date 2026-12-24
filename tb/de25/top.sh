@@ -291,9 +291,19 @@ run() {   # root name half_ps extra-defines [quiet]: 0 when the run passes, 1 wh
 	r=$1 n=$2
 	if [ "$r" = . ]; then o=$O; else o=$r/out; fi
 	mkdir -p "$o"
+	SS="$SRC ${XSRC:-}"
+	case $n in d*)   # Icarus 12 refuses a one-element array port: the lane's copy gets a spare slot nothing drives
+		sed -E 's/^(.*(sd_lba|sd_blk_cnt|sd_buff_din) *\[VDNUM)\]/\1+1]/' "$r/sys/de25/de25_disk_sys.sv" > "$o/$n.disk_sys.sv"
+		sed -E -e '/^de25_disk_sys #/i wire [31:0] one_lba[VDNUM+1]; wire [5:0] one_cnt[VDNUM+1]; wire [DW:0] one_din[VDNUM+1]; assign one_lba[0] = sd_lba[0], one_cnt[0] = sd_blk_cnt[0], one_din[0] = sd_buff_din[0];' \
+			-e '/^de25_disk_sys #/,/^\);/{s/\.sd_lba\(sd_lba\)/.sd_lba(one_lba)/;s/\.sd_blk_cnt\(sd_blk_cnt\)/.sd_blk_cnt(one_cnt)/;s/\.sd_buff_din\(sd_buff_din\)/.sd_buff_din(one_din)/}' \
+			"$r/sys/hps_io.sv" > "$o/$n.hps_io.sv"
+		[ "$(grep -c 'one_lba' "$o/$n.hps_io.sv")" = 2 ] && [ "$(grep -c 'VDNUM+1\]' "$o/$n.disk_sys.sv")" = 3 ] ||
+			{ echo "FAIL top $n: the spare slot does not fit the sources" >&2; return 3; }
+		SS=$(printf '%s' "$SS" | sed "s@sys/hps_io.sv@$o/$n.hps_io.sv@; s@sys/de25/de25_disk_sys.sv@$o/$n.disk_sys.sv@");;
+	esac
 	# shellcheck disable=SC2086
 	if ! (cd "$r" && iverilog -g2012 -Wimplicit $DEFS $4 -I . -I "$O" -I sys/de25 -I sys -s top_tb \
-			-Ptop_tb.BR_HALF_PS=$3 -o "$o/top_$n.vvp" $SRC ${XSRC:-}) > "$o/top_$n.err" 2>&1; then
+			-Ptop_tb.BR_HALF_PS=$3 -o "$o/top_$n.vvp" $SS) > "$o/top_$n.err" 2>&1; then
 		[ -n "${5:-}" ] || { echo "FAIL top $n: compile ($o/top_$n.err)"; tail -20 "$o/top_$n.err"; }
 		return 3
 	fi
