@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# tb/de25/uart.sh arm F: name|test number of uart_tb.sv|sed script on sys/de25/de25_uart.sv. Each must turn that test red.
+bit-one-clock-long|3|s/^\(wire \[18:0\] bit_n .*\) - 19'd1;/\1;/
+half-bit-of-d0-whole|3|s/^wire \[18:0\] half_n .*/wire [18:0] half_n  = {1'b0, div, 2'b00} - 19'd1;/
+half-stop-whole|3|s/^wire \[18:0\] half_n .*/wire [18:0] half_n  = bit_n;/
+parity-inverted|4|s/(^d ^ ~l\[4\])/(^d ^ l[4])/
+stick-inverted|4|s/l\[5\] ? ~l\[4\]/l[5] ? l[4]/
+short-byte-not-masked|4|s/^wire \[7:0\] rx_d .*/wire [7:0] rx_d    = rx_d8;/
+glitch-is-a-byte|5|s/if (rx_in) rx_run <= 1'b0; /if (1'b0) rx_run <= 1'b0; /
+break-repeats|6|s/if (rx_z \& ~rx_in) begin/if (~rx_in) begin/
+pop-in-burst|2|s/ \& (arlen == 8'd0)//
+pop-above-2m|2|s/(araddr\[28:12\] == {8'd0, PAGE})/(araddr[20:12] == PAGE)/
+pop-any-page|2|s/ \& (araddr\[28:12\] == {8'd0, PAGE})//
+pop-before-release|2|s/^\(always @(posedge clk) rd_q <= ~rst\) \& released/\1/
+pop-one-clock-late|7|s/^wire       rx_pop  = rd_q \&/reg rd_z = 0; always @(posedge clk) rd_z <= rd_q; wire rx_pop = rd_z \&/
+error-not-cleared|6|s/(rx_some \& ~rx_msk) ?/rx_some ?/
+error-of-old-byte|7|s/if (rx_pop_q) rx_msk/if (rx_pop) rx_msk/
+byte-seen-too-early|12|s/{7'd0, rx_push_q}/{7'd0, rx_push}/
+overrun-overwrites|8|s/^wire       rx_push = rx_done \& ~rx_full;/wire       rx_push = rx_done;/
+oe-not-cleared|8|s/else if (lsr_rd \& lsr_q\[1\]) rx_oe/else if (1'b0) rx_oe/
+oe-lost|12|s/else if (lsr_rd \& lsr_q\[1\]) rx_oe/else if (lsr_rd) rx_oe/
+delta-lost|12|s/(msr_rd ? msr_q\[3:0\] : 4'd0)/{4{msr_rd}}/
+thre-lost|9|s/(iir_rd \& (iir_q == 4'h2))/iir_rd/
+thre-not-cleared-by-iir|9|s/ | (iir_rd \& (iir_q == 4'h2))//
+thre-not-cleared-by-store|9|s/^wire       th_clr = tx_push | /wire       th_clr = /
+thre-not-on-enable|9|s/ | (wr_ier \& wdata\[1\] \& ~ier\[1\])//
+temt-is-thre|9|s/~tx_busy \& (tx_cnt == 8'd0), (tx_cnt/(tx_cnt == 8'd0), (tx_cnt/
+trigger-64-is-128|10|s/rx_trg = |rx_cnt\[7:6\];/rx_trg = rx_cnt[7];/
+timeout-half|11|s/{to_char, 2'b00} - 6'd1/{1'b0, to_char, 1'b0} - 6'd1/
+timeout-not-restarted|11|s/^\telse if (rx_push) to_cnt <= 6'd0;/\telse if (1'b0) to_cnt <= 6'd0;/
+dcd-missing|13|s/{~dtr_s, 1'b0, ~dtr_s, ~rts_s}/{1'b0, 1'b0, ~dtr_s, ~rts_s}/
+rts-ignores-level|14|s/^wire rts_on .*/wire rts_on  = mcr[1];/
+cts-ignored|14|s/ \& (~mcr\[5\] | cts_i)//
+one-byte-mode-is-deep|15|s/^wire       tx_full = .*/wire       tx_full = tx_cnt[7];/
+reset-keeps-pins|16|s/^\t\tcore_cts <= 1'b1;/\t\tcore_cts <= core_cts;/
