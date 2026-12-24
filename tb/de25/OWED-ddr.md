@@ -1,31 +1,35 @@
 # Owed runs: the DDR ports (`ddr_ll`, `ddr_axi4`, `de25_ddram_split`)
 
-Written without a simulator, Quartus or a board. Every fix and every bench case below was traced by hand only: **nothing
-here has been compiled or run**, except where a line says so. Item numbers are the framework audit's of 2026-12-24.
+Written without a simulator, Quartus or a board. The benches ran for the first time on 2026-12-24, at f022605; the rows
+that passed there are gone from the tables below. **Nothing here has been compiled by Quartus or run on a board.** Item
+numbers are the framework audit's of 2026-12-24.
+
+**That first run in short.** All 31 arms of `run_ddr.sh`, the 14 faults of `ddr_faults.sh`, `lp4b.sh` S L D F G,
+`top.sh` and `top.sh vl100` passed. Three jobs were red, each a fault of the test, none of the design:
+
+- `ddr_ll.sh T`, build e, arm W: "wrong data at 2abc0200". Arm W's fork ended on an edge of `clk`, and in build e that
+  fell in `cclk`'s low half. The bench set RD there, the next edge took it, and `put`, which waits for a falling edge
+  first, held it for one edge more: the read of 2abc0800 was taken twice, and its words were compared with the next
+  read's. A trace shows the port take 2abc0800 twice and 2abc0200 once, then four words too many; with that bench
+  152b982 (1 to 11 reads, so that it does not lock, see B5) gives the same wrong words. No read passes a write. The arm now returns to `cclk` first, and `put` reports a
+  command set up in the low half. `ddr_ll.sh F` was red only through its first step, which wants the unmodified files
+  green. Both pass now: all 105 runs of T, all 15 faults of F.
+- `ddr_hz.sh`, WR_OUT 4: no counterexample, yosys's `sat` ran out of its 1,800 s. The proof now goes through abc, which
+  merges the parts both sides share, and takes about 40 s with everything.
+- `ascal_ddr.sh`: it took Verilator from a docker image only. It now takes the host's when PATH has one. Its table is
+  the same, digit for digit, with 152b982's `sys/` in the seven arms run so far (last section of C-2).
 
 Run from the repository root. The simulations need Icarus Verilog 12 or later, or docker and `DE25_TB_IMAGE`. On a shared
 machine put each command behind its job limiter. No file the DE10 build reads is changed, so `tb/de25/de10_same.allow`
 needs no entry and no sign-off for this group.
 
-## First: arm H's directed pairs are new runs
+## Arm H's directed pairs
 
 In 152b982 a flag that the start-up reset sets (`op_hrst`) made `do_write` leave at once until the random traffic cleared
-it. So the directed pairs of arms H1 and H4 only ever read, arms B and G as first written here would have failed on good
-RTL with no write at all, and arm T's write figures would have hung. The flag is now cleared for each pair and each
-operation of arm T.
-
-- **H1 and H4 have never passed with their writes going out.** Read their first run as the first run of a new arm: a red
-  one may be a fault in the bench, or a real one in 152b982. To tell which, run `DDR_TB_RTL=<152b982's ddr_axi4.sv>`:
-  that needs this bench's hierarchical names removed first (the `hz` compare and `wmid` in `DEP_PORT`).
-- Every pair now checks that the port took all its write beats; "client N wrote 0 of its M words" is a hollow bench. H
-  also fails when no directed read met the hazard, B when no word came with a write in flight.
-- `ddr_faults.sh` counts a mutant as red only with an ERROR line in its log, and only after the unmodified file passed
-  the same arms ("not judged" otherwise).
-
-| Command | Expected |
-|---|---|
-| `sh tb/de25/run_ddr.sh H1 H4` | 6 `PASS` lines; each log has "the pairs wrote N words of N" and a count of hazard clocks above 0 |
-| `sh tb/de25/run_ddr.sh T` | 2 `PASS` lines, and the write figures in MB/s above 0 |
+it, so the directed pairs of arms H1 and H4 only ever read. The flag is now cleared for each pair and each operation of
+arm T, and H1 and H4 pass with their writes going out. Every pair checks that the port took all its write beats. H also
+fails when no directed read met the hazard, B when no word came with a write in flight. `ddr_faults.sh` counts a mutant as
+red only with an ERROR line in its log, and only after the unmodified file passed the same arms.
 
 ## A7 (C13): `ddr_ll` held BUSY high while it delivered a long read
 
@@ -39,14 +43,6 @@ client lost them; now RD is 0, so BUSY is 0. In the old text the bench's arm B s
 **`ddr_axi4` does not have the fault** for a client with one operation up at a time. Its waitrequest without a command
 is `cf_full | wf_full`. The read was taken with both 0, nothing is pushed after it, and both counts only fall. No change
 there.
-
-| Command | Expected |
-|---|---|
-| `sh tb/de25/ddr_ll.sh T` | 4 lines "MAXB N is refused", `ok` for 105 runs (5 builds, 7 arms, 3 seeds), then `PASS`. New: the 15 runs of arm B (and of W, below) |
-| `sh tb/de25/ddr_ll.sh F` | `ok` for each mutant, after 12 runs of the unmodified files (a line only if one fails). New: `busy-in-read`, red in 3 of 3 with "a read word came while BUSY" |
-| `sh tb/de25/run_ddr.sh B` | 3 `PASS` lines; each log has "130560 read words", more than 0 of them with a write in flight, and more than 60,000 words written |
-| `sh tb/de25/ddr_faults.sh axi-busy-in-read` | `ok`, red |
-| `sh tb/de25/lp4b.sh L` and `sh tb/de25/top.sh vl100` | as before: `PASS` |
 
 **Check in each core that sets `_LL`:** BUSY now depends on RD and WE in every state, so RD or WE made from BUSY without a
 register is a combinational loop. And BUSY low with no command up is no promise that the next command is taken at once:
@@ -64,10 +60,9 @@ for each of 6 cases) agreed: at most 13 with this rule, and a locked port in eve
 **It cannot lock.** The hold is on only when more reads were issued than the write waits for, so all of those are already
 on the bus and will be answered. The head AW then needs only AWREADY and a B, and no read takes part in either.
 
-| Command | Expected |
-|---|---|
-| `sh tb/de25/ddr_ll.sh T` | the 15 runs of arm W are `ok` (AWREADY low for 2,000 clocks, 12 times a run) |
-| `sh tb/de25/ddr_ll.sh F` | new: `no-read-hold` and `hold-on-answers`, each red with "words owed" or "TIMEOUT" |
+**152b982 does lock:** with AWREADY low for 2,000 clocks and 16 to 29 one-line reads in that time, its `ddr_ll` never
+takes another command (arm W on its files, builds a and e, 2 seeds each: "words owed", then "client held"). With 1 to 11
+reads it passes. Only a core with `_LL` has this port.
 
 **Owed in Quartus:** `ar_ok` has one more input, and `ar_i - awq` is a new path from `f_aw`'s entries to a register. The
 SDC's data-delay bound covers it by pattern. Compile a core with `_LL` and `_FAST` and read `ddr_ll`'s worst paths at
@@ -99,19 +94,12 @@ The GPU's machine resets and now sees the late words during RESET, as it does on
 OSD, which never reached the split.
 
 **A Python model** of the split and the bench's memories ran the bench's three new phases with 6 seeds: this text passes
-all, the old text fails the first, `split-burst-stays-open` the second and `split-never-clears` the third. The Verilog
-has not run.
+all, the old text fails the first, `split-burst-stays-open` the second and `split-never-clears` the third.
 
 **Phase C changed after that:** the memories' empty beats now wait at random, and RESET ends in the clock they are done.
 A second Python model of this phase alone (200 seeds, writes only) ended with both memories right in every run, the
 split done first in 37 to 40 of the 40 bursts; with `split-burst-stays-open` and `split-burst-ends-late` they were wrong
 in every run.
-
-| Command | Expected |
-|---|---|
-| `sh tb/de25/lp4b.sh D` | 3 seeds `ok`; each log has a line "resets: ... pulses with words owed, 40 bursts cut (at least 200 clocks waited), 4 warm reboots ..." (3 or 4) |
-| `sh tb/de25/ddr_faults.sh split-reset-clears split-burst-stays-open split-burst-ends-late split-never-clears` | four `ok`, red |
-| `sh tb/de25/lp4b.sh F` | `no-hold` and `burst-follows-address` still red |
 
 On a board: PSX, 50 resets by the host (not the OSD's) in the first second after a start. Each must boot.
 
@@ -126,13 +114,6 @@ splits meet only inside one page.
 with a page of 32 beats and page distances 0 to 2 (1.7 million cases); and 2 million random cases with the real page of
 128.
 
-| Command | Expected |
-|---|---|
-| `PATH=<oss-cad-suite>/bin:$PATH sh tb/de25/ddr_hz.sh` | the proof: `ok` for WR_OUT 1 to 4, four states that show it is not empty, 5 faults with a counterexample each, `PASS` |
-| `sh tb/de25/run_ddr.sh` | all arms `PASS`; each now also compares `hz` with the old form at every clock a split is offered |
-| `sh tb/de25/ddr_faults.sh axi-hz-never axi-hz-any-page axi-hz-short-end` | three `ok`, red |
-| `sh tb/de25/top.sh` | as before (its X check lists `wq_e` by name, so the width may change) |
-
 **Owed in Quartus:** one synthesis of a core before and after. The audit's estimate is 200 to 350 ALMs an instance with
 `WR_OUT` 4, which is what the shell builds. With `WR_OUT` 1 the change could cost a little: 12 compares, not 3.
 
@@ -144,11 +125,6 @@ more on the bus. The FIFO is 263 bits wide, not 262: still 7 M20K.
 
 **Trace.** The flag travels in the beat's own entry, so it cannot meet another beat. `c_readdata` has one source, and the
 flag is in it. The words, their count and their clock are the same.
-
-| Command | Expected |
-|---|---|
-| `sh tb/de25/run_ddr.sh D1 D4 R1 E ER N X S` | all `PASS`: zeros outside the window, with `run` 0, for bad RRESP, and for a reset request |
-| `sh tb/de25/ddr_faults.sh axi-zero-not-for-rresp axi-zero-not-for-window axi-zero-not-read` | three `ok`, red |
 
 **Owed in Quartus:** the saving (120 to 130 ALMs a port by the audit's estimate) and that the zero gate, now on the
 client's clock before `c_readdata`, is no worse than the lane multiplexer it follows.
@@ -167,26 +143,29 @@ reader sees no part of an entry before all of it is written. "Full" cannot rise 
 still. A burst always ends with a push, so the next one starts on a clean entry; a reset clears `wmid`.
 
 **A Python model** of the old and the new packing agreed on every entry of 30,000 random bursts, cut ones included, for
-2 and 4 lanes, and told each of the three faults below apart. The Verilog has not run.
+2 and 4 lanes, and told each of the three faults below apart.
 
 | Command | Expected |
 |---|---|
-| `sh tb/de25/run_ddr.sh` | all arms `PASS`, new arm G ("288 short writes over used FIFO entries", 5584 words written) among them |
-| `sh tb/de25/ddr_faults.sh axi-lane-keeps-strobes axi-first-beat-always axi-empty-beat-writes` | three `ok`, red |
-| `sh tb/de25/ddr_ll.sh T`, `sh tb/de25/lp4b.sh S L`, `sh tb/de25/top.sh`, `sh tb/de25/ascal_ddr.sh` | as before |
+| `PATH=$PATH:<oss-cad-suite>/bin sh tb/de25/ascal_ddr.sh fbd-2048 fb-poly-2048 poly3-2048 nn1-256 fb-s8192-2048 fb640-s4096-2048 full-poly3-2048 hd-poly3-2048 hd-nn1-256 hd-poly3-256` | the same table with 152b982's `sys/` |
+
+`fb-2048`, `fb-256`, `nn1-2048`, `poly3-256`, `fbj-2048`, `fb640-2048` and `hd-nn1-2048` have run and gave 152b982's table.
+**The script ends with exit code 1 when `fb-256` is among its arms, in 152b982 too:** at a latency of 64 `ascal` falls
+behind and reads past the framebuffer, and the script counts any such read as a failure. So `all.sh full` cannot be
+green as it is. The limit is a known one (`docs/DE25.md`: at most 16 clocks for a 1080p framebuffer in 256-byte bursts).
 
 **Owed in Quartus:** the fit report's RAM summary must show each `f_wr` as 4 (vbuf: 2) simple dual-port M20K RAMs, 8 M20K
 in all, with no lane in registers; then the saving (120 to 145 ALMs a writing port by the audit's estimate).
 
 ## Everything at once
 
-After the single items: `sh tb/de25/all.sh full`, then `sh tb/de25/ddr_faults.sh` (14 faults) and `sh tb/de25/ddr_hz.sh`.
+After the single items: `sh tb/de25/all.sh full`.
 Then one build of NES or SNES (both `ddr_axi4` changes) and one of a core with `_LL`, and a DDR soak on a board.
 
 ## Requests to the owners of other files
 
 1. `tb/de25/all.sh`: in `full`, add `one ddr_faults tb/de25/ddr_faults.sh`, and `one ddr_hz tb/de25/ddr_hz.sh` where
-   yosys is on PATH (it exits 2 without). `ddr_ll.sh T` and `lp4b.sh D` in `quick` pick up the new arms by themselves.
+   yosys and yosys-abc are on PATH (it exits 2 without). `ddr_ll.sh T` and `lp4b.sh D` in `quick` pick up the new arms by themselves.
 2. `docs/DE25.md`, the splitter's bullet, add: "Connect `rst` to the shell's RESET, synchronised to `clk`. With 0, a
    warm reboot that loses words blocks the other port for good. A core reset does not cancel reads: every word owed
    still comes, so a master with no reset of its own does not hang."

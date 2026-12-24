@@ -9,8 +9,8 @@
 # burst is LAT plus 0..32. A latency's picture is "ok" when every output line of the last frame equals the reference's; else the count of
 # lines that differ. Prints one table, writes $O/table.txt.
 # env: ASCAL_DDR_OUT (default tb/out/ascal_ddr), ASCAL_DDR_JOBS (8), ASCAL_DDR_LATS ("8 16 32 64"),
-#      GHDL (ghdl on the host: the container has none), ASCAL_DDR_IMAGE (verilator, default r513-vl:local; the
-#      C++ is compiled and run on the host, whose g++ the container lacks),
+#      GHDL (ghdl on the host: the container has none), ASCAL_DDR_IMAGE (verilator with docker, when the host's PATH
+#      has none; default r513-vl:local). The C++ is compiled and run on the host, whose g++ the container lacks,
 #      TB_RD_OUT TB_WR_OUT TB_MAXB (ddr_axi4's parameters, default 4 4 16)
 set -eu
 cd "$(dirname "$0")/../.."
@@ -43,24 +43,30 @@ want=${*:-$(echo "$ARMS_ALL" | cut -d'|' -f1)}
 mkdir -p "$O"
 
 command -v "$GHDL" >/dev/null || { echo "ascal_ddr.sh: needs GHDL with synthesis on the host (GHDL=...)" >&2; exit 2; }
+HOSTVL=$(command -v verilator || true)
+if [ -n "$HOSTVL" ]; then VLROOT=$(verilator --getenv VERILATOR_ROOT)
+elif command -v docker > /dev/null; then VLROOT=$PWD/$O/vlroot
+else echo "ascal_ddr.sh: needs verilator on PATH, or docker with ASCAL_DDR_IMAGE" >&2; exit 2; fi
 for nb in 2048 256; do
-	echo "$want" | tr ' ' '\n' | while read -r a; do echo "$ARMS_ALL" | grep "^$a|$nb|"; done | grep -q . || continue
+	echo "$want" | tr ' ' '\n' | while read -r a; do echo "$ARMS_ALL" | grep "^$a|$nb|"; done | grep -c . > /dev/null || continue
 	# RAMBASE 0x1E00_0000 and RAMSIZE 0x0080_0000 (DESIGN 2.5), the generics sys_top_de25 gives it
 	"$GHDL" --synth --std=08 -frelaxed -Wno-hide --out=verilog -gRAMBASE=00011110000000000000000000000000 \
 		-gRAMSIZE=00000000100000000000000000000000 -gN_BURST=$nb -gN_AW=28 -gN_DW=128 -gFRAC=8 -gPALETTE2=false \
 		sys/ascal.vhd -e ascal > "$O/ascal_nb$nb.v" 2> "$O/synth_nb$nb.log" ||
 		{ echo "ascal_ddr.sh: GHDL synthesis failed (N_BURST $nb)"; tail -5 "$O/synth_nb$nb.log"; exit 1; }
-	# verilator writes the C++ in the container (which has no compiler); the host compiles it against the
-	# container's own verilator runtime, copied once into $O/vlroot
 	rm -rf "${O:?}/obj_nb$nb"
-	docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/w" -w /w "$IMG" sh -c "
+	VA="--cc --exe --main --timing -O3 --x-assign 0 --x-initial 0 -Wno-fatal -Wno-lint -Wno-style
+		-Wno-MULTIDRIVEN -Wno-COMBDLY -Wno-TIMESCALEMOD -Wno-INITIALDLY -DMISTER_LW
+		-DTB_RD_OUT=$RO -DTB_WR_OUT=$WO -DTB_MAXB=$MB --top-module ascal_ddr_tb -Mdir $O/obj_nb$nb -o vsim
+		sys/lw_cdc.sv sys/de25/ddr_axi4.sv $O/ascal_nb$nb.v tb/de25/ascal_ddr_tb.sv"
+	# the container's verilator has no compiler: its own runtime is copied once into $O/vlroot for the host's
+	if [ -n "$HOSTVL" ]; then verilator $VA > "$O/build_nb$nb.log" 2>&1
+	else docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/w" -w /w "$IMG" sh -c "
 		[ -d $O/vlroot/include ] || { mkdir -p $O/vlroot && cp -r /usr/share/verilator/* $O/vlroot/; }
-		verilator --cc --exe --main --timing -O3 --x-assign 0 --x-initial 0 -Wno-fatal -Wno-lint -Wno-style \
-			-Wno-MULTIDRIVEN -Wno-COMBDLY -Wno-TIMESCALEMOD -Wno-INITIALDLY -DMISTER_LW \
-			-DTB_RD_OUT=$RO -DTB_WR_OUT=$WO -DTB_MAXB=$MB --top-module ascal_ddr_tb -Mdir $O/obj_nb$nb -o vsim \
-			sys/lw_cdc.sv sys/de25/ddr_axi4.sv $O/ascal_nb$nb.v tb/de25/ascal_ddr_tb.sv" > "$O/build_nb$nb.log" 2>&1 ||
+		verilator $(echo $VA)" > "$O/build_nb$nb.log" 2>&1
+	fi ||
 		{ echo "ascal_ddr.sh: verilator failed (N_BURST $nb, $O/build_nb$nb.log)"; grep -m5 '%Error' "$O/build_nb$nb.log"; exit 1; }
-	nice make -s -C "$O/obj_nb$nb" -f Vascal_ddr_tb.mk -j "$JOBS" VERILATOR_ROOT="$PWD/$O/vlroot" OPT_FAST=-O2 \
+	nice make -s -C "$O/obj_nb$nb" -f Vascal_ddr_tb.mk -j "$JOBS" VERILATOR_ROOT="$VLROOT" OPT_FAST=-O2 \
 		>> "$O/build_nb$nb.log" 2>&1 || { echo "ascal_ddr.sh: the C++ build failed (N_BURST $nb)"; exit 1; }
 done
 
