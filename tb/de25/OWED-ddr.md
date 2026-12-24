@@ -7,8 +7,8 @@ numbers are the framework audit's of 2026-12-24.
 **That first run in short.** All 31 arms of `run_ddr.sh`, the 14 faults of `ddr_faults.sh`, `lp4b.sh` S L D F G,
 `top.sh` and `top.sh vl100` passed. Three jobs were red, each a fault of the test, none of the design:
 
-- `ddr_ll.sh T`, build e, arm W: "wrong data at 2abc0200". Arm W's fork ended on an edge of `clk`, and in build e that
-  fell in `cclk`'s low half. The bench set RD there, the next edge took it, and `put`, which waits for a falling edge
+- `ddr_ll.sh T`, arm W in all five builds: "wrong data at 2abc0200". Arm W's fork ended on an edge of `clk`, in
+  `cclk`'s low half. The bench set RD there, the next edge took it, and `put`, which waits for a falling edge
   first, held it for one edge more: the read of 2abc0800 was taken twice, and its words were compared with the next
   read's. A trace shows the port take 2abc0800 twice and 2abc0200 once, then four words too many; with that bench
   152b982 (1 to 11 reads, so that it does not lock, see B5) gives the same wrong words. No read passes a write. The arm now returns to `cclk` first, and `put` reports a

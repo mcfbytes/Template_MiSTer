@@ -66,6 +66,9 @@ hold-on-answers|W|ddr_ll.sv|s/aw_e  = ar_i - /aw_e  = rcnt - /
 join-w-order|D X|de25_axi_join.sv|s/^wire       wo_s    = .*/wire       wo_s    = aw_last;/
 join-no-hold|D X|de25_axi_join.sv|s/^wire ar_s = ar_hold ? ar_h : /wire ar_s = /
 EOF
+	for name in ${DDR_LL_FAULTS:-}; do   # a name with no fault behind it must not pass
+		grep -q "^$name " "$O/mut.lst" || { echo "FAIL F: no fault $name was built"; bad=$((bad + 1)); }
+	done
 	while read -r n arms; do for r in $arms; do for s in 1 2 3; do echo "m_$n $r $s"; done; done; done < "$O/mut.lst" | runs
 	for n in $(cut -d' ' -f1 "$O/mut.lst"); do
 		if [ "$n" = as-is ]; then
