@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A core with several clock rates (docs/DE25-RATES.md). Its qsf lists this after de25.qip, its IP_FILE lines, and with
+# more than one away row the macro MISTER_DE25_RATES. No other project reads these files.
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_rates.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_rate_seq.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_rate_shell.sv ]
+set_global_assignment -name SDC_FILE           [file join $::quartus(qip_path) de25_rates.sdc ]
