@@ -111,9 +111,23 @@ reads it. The read latencies and every other line are the DE10's. It costs 2 M20
    as they are, in its `de25/files_de25.qip`.
    A vertical core with HQ2x sets `MISTER_DE25_DDRAM_LL` (B4 above). `jtframe` has a `screen_rotate` of its own: the
    same two faults, the same cure.
-5. The ports with private copies drop them when they take this framework: AY-3-8500 (`de25/rtl/arcade_video_a5.v`), SMS
-   (`de25/rtl/screen_rotate_a5.sv`), jtcores (`hdl/sync_fix.sv` on the de25 target). With both, `sync_fix` or
-   `screen_rotate` is defined twice.
+5. The ports with private copies drop them when they take this framework. There are two cases:
+   - **A private `sync_fix` stops the build,** because `de25.qip` now lists that module for every core: AY-3-8500
+     (`de25/rtl/arcade_video_a5.v`, which holds `arcade_video` too: list `sys/arcade_video.v` in its place) and jtcores
+     (`hdl/sync_fix.sv`, for its de25 target; the DE10's target keeps it).
+   - **A private copy of the others gives no error,** because `de25.qip` does not list the shared files: the port keeps its
+     old text until `files_de25.qip` names the `sys/` file in the copy's place.
+
+     | Port | Remove | List | Kept silently if not done |
+     |---|---|---|---|
+     | SMS | `de25/rtl/screen_rotate_a5.sv` | `sys/arcade_video.v` | a rotation without the write queue (C14) |
+     | BBCMicro, MSX | `de25/rtl/sd_card_a5.sv` | `sys/sd_card.sv` | a copy that later fixes miss |
+     | NeoGeo | `de25/rtl/video_cleaner_a5.sv` | `sys/video_cleaner.sv` | the same |
+     | jtcores | `jtframe_de25_rotate` in `hdl/jtframe_de25_video.v` (its `arcade_video` copy stays: it carries `JTFRAME_NOHQ2X`) | `sys/arcade_video.v`, for `screen_rotate` | a rotation without the write queue (C14) |
+
+   Each port's own checks that name the copy (`sd_card_copy.sh` in BBCMicro and MSX, `ay_text.py` in AY-3-8500) go with
+   it. The list is from a search of the clones on 2026-12-24 for the four module names outside `sys/`; other ports were
+   still being written, so search again before the framework update.
 
 No entry for `tb/de25/de10_same.allow` is needed: every edit is under `MISTER_DE25`, and the three files hold no LW or
 OCRAM text. The DE10's `screen_rotate` ignores BUSY too, but that is upstream's text, which stays as it is.
