@@ -40,6 +40,8 @@ module de25_pll_seq #(
 	input  wire [17:0] req_m,
 	input  wire [17:0] req_n,
 	input  wire [17:0] req_c,
+	input  wire        hold,         // start nothing: de25_pll_guard has (or wants) the device's other HVIO IOPLL
+	output reg         own = 1'b0,   // the port is in use: hold is granted 32 cycles on, with this 0
 	output wire        busy,         // a request is pending or being written, or the shadow copy is not read yet
 	output reg         done = 1'b0,  // one cycle: a setting was written, verified and locked
 	output wire [31:0] w_stat,
@@ -202,6 +204,7 @@ always @(posedge clk) begin
 	eng_busy_q <= eng_busy;
 	eng_go <= 1'b0;
 	done <= 1'b0;
+	own <= ~rst && state != S_INIT && state != S_IDLE;
 	if (rst) begin
 		state <= S_INIT; wcnt <= 24'd0; init_k <= 4'd0; pend <= 1'b0; a_v <= 1'b0; rej <= 10'd0; res <= 3'd0;
 		n_req <= 8'd0; n_done <= 8'd0; n_rej <= 8'd0; n_retry <= 8'd0; tmo <= 1'b0; vfail <= 1'b0; c1 <= 1'b0;
@@ -211,7 +214,7 @@ always @(posedge clk) begin
 		case (state)
 			S_INIT: begin   // locked for INIT_DELAY, then each register read twice until two reads agree
 				wcnt <= locked_s ? wcnt + 1'd1 : 24'd0;
-				if (locked_s && wcnt >= INIT_DELAY) begin eng_addr <= reg_addr(init_k); eng_wr <= 1'b0; eng_go <= 1'b1; state <= S_INIT_A; end
+				if (locked_s && wcnt >= INIT_DELAY && !hold) begin eng_addr <= reg_addr(init_k); eng_wr <= 1'b0; eng_go <= 1'b1; state <= S_INIT_A; end
 			end
 			S_INIT_A: if (eng_done) begin init_a <= eng_rdata; eng_go <= 1'b1; state <= S_INIT_B; end
 			S_INIT_B: if (eng_done) begin
@@ -223,7 +226,7 @@ always @(posedge clk) begin
 				end
 				else begin eng_go <= 1'b1; state <= S_INIT_A; end
 			end
-			S_IDLE: if (pend && !req) begin
+			S_IDLE: if (pend && !req && !hold) begin
 				pend <= 1'b0; q_m <= p_m; q_n <= p_n; q_c <= p_c;
 				q_mt <= total(p_m); q_nt <= total(p_n); q_ct <= total(p_c);
 				state <= S_CHK;

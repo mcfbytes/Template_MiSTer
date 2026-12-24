@@ -193,6 +193,7 @@ set_false_path -from [get_ports -nowarn {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_TX_INT}]
 set_false_path -to   [get_ports -nowarn {CAM_I2C_SCL CAM_I2C_SDA}]
 set_false_path -from [get_ports -nowarn {CAM_I2C_SCL CAM_I2C_SDA}]
 set_false_path -to [get_keepers -nowarn {*sys_top|pclk|*lk_sync|lws0_q* *sys_top|pclk|seq|lock_sync|lws0_q*}]
+set_false_path -to [get_keepers -nowarn {*sys_top|ddr_guard|lock_sync|lws0_q* *sys_top|oth_lock_sync|lws0_q*}]
 
 # sys_top.sdc's same-clock rules for the shared video blocks (the cross-clock reads they also list are cut by the
 # groups below)

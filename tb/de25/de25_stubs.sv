@@ -91,14 +91,41 @@ end
 `endif
 endmodule
 
+// pll_ddr: with the fabric memory (DE25_LP4B_PINS in the shell) it has the reconfiguration port, and then a bench may
+// give it a start of its own: tb/de25/pll_guard_model.sv (DE25_TB_GUARD_MODEL)
+`ifdef MISTER_DE25_DDRAM2
+`define DE25_TB_DDR_AVL
+`elsif MISTER_DE25_DDRAM2_CPU
+`define DE25_TB_DDR_AVL
+`elsif MISTER_DE25_LP4B_PROBE
+`define DE25_TB_DDR_AVL
+`endif
+module de25_pll_ddr
+(
+	input  wire refclk, input wire rst, output wire outclk_0,
 `ifdef MISTER_DE25_DDRAM2_FAST
-module de25_pll_ddr(input wire refclk, input wire rst, output wire outclk_0, output wire outclk_1, output wire locked);
+	output wire outclk_1,
+`endif
+`ifdef DE25_TB_DDR_AVL
+	input  wire core_avl_clk, input wire [8:0] core_avl_address, input wire core_avl_read, input wire core_avl_write,
+	input  wire [7:0] core_avl_writedata, output wire [7:0] core_avl_readdata,
+`endif
+	output wire locked
+);
+`ifdef MISTER_DE25_DDRAM2_FAST
 wire locked_1;
 de25_iopll_model #(.HALF_NS(2.5)) m1(.refclk(refclk), .rst(rst), .outclk_0(outclk_1), .locked(locked_1));
+`endif
+`ifdef DE25_TB_GUARD_MODEL
+pll_guard_model #(.HALF_NS(5.0)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked), .clk(core_avl_clk),
+	.address(core_avl_address), .read(core_avl_read), .write(core_avl_write), .writedata(core_avl_writedata),
+	.readdata(core_avl_readdata));
 `else
-module de25_pll_ddr(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
+`ifdef DE25_TB_DDR_AVL
+assign core_avl_readdata = 8'h00;
 `endif
 de25_iopll_model #(.HALF_NS(5.0)) m(.refclk(refclk), .rst(rst), .outclk_0(outclk_0), .locked(locked));
+`endif
 endmodule
 // outclk_1 is outclk_0 delayed by DE25_PIX_TX_PS ps (top.sh takes it from de25/ip/make-ip.sh's PIX_TX_PS)
 module de25_pll_pix(input wire refclk, input wire rst, output wire outclk_0, output wire outclk_1, output wire locked,

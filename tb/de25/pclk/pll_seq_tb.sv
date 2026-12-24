@@ -10,9 +10,11 @@ reg [17:0] rm = 0, rn = 0, rc = 0;
 wire       busy, done;
 wire [31:0] w_stat, w_cnt, w_req, w_app, w_phase, w_r40, w_r44, w_r5c, w_r60;
 wire [8:0] aa; wire ar, aw; wire [7:0] awd, ard; wire lk;
+reg  hold = 0;
+wire own;
 de25_pll_seq #(.LOCK_WAIT(500), .LOCK_TMO(100_000), .INIT_DELAY(1000), .RETRY_PAUSE(1000)) dut
 (
-	.clk(clk), .rst(rst), .req(req), .req_m(rm), .req_n(rn), .req_c(rc), .busy(busy), .done(done),
+	.clk(clk), .rst(rst), .req(req), .req_m(rm), .req_n(rn), .req_c(rc), .hold(hold), .own(own), .busy(busy), .done(done),
 	.w_stat(w_stat), .w_cnt(w_cnt), .w_req(w_req), .w_app(w_app), .w_phase(w_phase), .w_r40(w_r40), .w_r44(w_r44),
 	.w_r5c(w_r5c), .w_r60(w_r60), .core_avl_address(aa), .core_avl_read(ar), .core_avl_write(aw),
 	.core_avl_writedata(awd), .core_avl_readdata(ard), .pll_locked(lk)
@@ -124,6 +126,13 @@ initial begin
 	rd_fault = 1; request(297, 5, 40); idle;
 	check(w_stat[31:29] == 5 && w_stat[5] && w_cnt[31:24] == 7, $sformatf("read-back fault: STAT 0x%h CNT 0x%h", w_stat, w_cnt));
 	rd_fault = 0; good(297, 5, 20);
+	// held (de25_pll_guard): the request waits, no access; one under way when hold rises ends first
+	hold = 1; w0 = pll.writes + pll.reads; request(297, 5, 40); repeat (3000) @(negedge clk);
+	check(busy && !own && pll.writes + pll.reads == w0, "held: the request waits, the port untouched");
+	hold = 0; repeat (100) @(negedge clk); hold = 1; repeat (4) @(negedge clk);
+	check(own, "hold during a run: own stays up"); idle; repeat (4) @(negedge clk);
+	check(w_stat[31:29] == 1 && !own && w_app[8:0] == 297, $sformatf("the held request applied: STAT 0x%h", w_stat));
+	hold = 0; good(297, 5, 20);
 	if (fails == 0) $display("PASS pll_seq_tb: %0d checks", checks);
 	else $display("FAIL pll_seq_tb: %0d of %0d checks failed", fails, checks);
 	$finish;

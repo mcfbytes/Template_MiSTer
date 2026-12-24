@@ -40,12 +40,16 @@
 #         is KILLED when it compiles and its run fails (a ^FAIL line, FAILED: timeout, or no PASS verdict); one that
 #         does not compile or elaborate is COMPILE, reported and not a kill, and fails the arm, as do a SURVIVED
 #         mutant and a mutation that does not change its file; DE25_TB_JOBS (default 4, at most 8) run at a time
+#   S     (tb/de25/top.sh S) tb/de25/start_tb.sv: a load whose pll_ddr or fabric EMIF does not start, as a host sees it
+#         (MISTER_DE25_DDRAM2; cases DE25_TB_CASES, default 0 to 9)
 # rtl/cos.sv is replaced by de25_stubs.sv's constant (Icarus cannot read its table), as arm E of tb/run.sh does.
-# usage: tb/de25/top.sh [F]
+#   SF    a few mutants, each of which must turn the arm S case it names red
+# usage: tb/de25/top.sh [F|S|SF]
 # env:   DE25_TB_OUT    logs and build products (default tb/out/de25), relative to the repository or absolute; a
 #                       directory outside the repository is mounted into the container as itself
 #        DE25_TB_RUNS   which top_tb runs (default: x50 x100 z50 i50 v50 v100 o50 o100). It selects top_tb runs
 #                       only: the hdmi, same16754, lint and legacy steps still run, and need iverilog and verilator
+#        DE25_TB_MUT    arm F: only the mutants whose name matches this extended regular expression
 #        DE25_TB_SEED   the seed of the bench HPS's random waits (+bfm_seed, default 1)
 #        DE25_TB_IMAGE  an image with Icarus Verilog >= 12 and verilator, when the host has none (docker run)
 # The video arms need sys/ascal.vhd as Verilog: GHDL (>= 4, on the host, outside the image) synthesises it to
@@ -69,7 +73,7 @@ if [ -z "${DE25_TB_INNER:-}" ] && ! iverilog -V 2>/dev/null | grep -q 'version 1
 	case $OA in "$PWD") V=""; OI=/w;; "$PWD"/*) V=""; OI=/w/${OA#"$PWD"/};; *) V="-v $OA:$OA"; OI=$OA;; esac
 	# shellcheck disable=SC2086
 	exec docker run --rm -u "$(id -u):$(id -g)" $V -e DE25_TB_INNER=1 -e DE25_TB_OUT="$OI" -e DE25_TB_JOBS="${DE25_TB_JOBS:-4}" \
-		-e DE25_TB_RUNS="${DE25_TB_RUNS:-}" -e DE25_TB_SEED="${DE25_TB_SEED:-}" -v "$PWD:/w" -w /w "$DE25_TB_IMAGE" sh tb/de25/top.sh $ARM
+		-e DE25_TB_RUNS="${DE25_TB_RUNS:-}" -e DE25_TB_SEED="${DE25_TB_SEED:-}" -e DE25_TB_CASES="${DE25_TB_CASES:-}" -e DE25_TB_MUT="${DE25_TB_MUT:-}" -v "$PWD:/w" -w /w "$DE25_TB_IMAGE" sh tb/de25/top.sh $ARM
 fi
 
 for f in hps_lw_bridge_a5.sv axi4_answer_all.sv lw_gp.sv de25_map.vh de25_rst_sync.sv de25_fb_regs.sv; do
@@ -213,7 +217,7 @@ OSRC="sys/de25/de25_f2h_ocram.sv sys/hps_ocram_master.sv sys/ocram_axi.sv sys/oc
  sys/hps_ocram_rx.sv sys/ocram_xing.sv sys/ocram_ring_rd.sv sys/ocram_bind.sv sys/ocram_mnt_wr.sv sys/ocram_osd_wr.sv
  sys/ocram_blk_req.sv"
 VSRC="sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/de25/ddr_ll.sv sys/de25/de25_axi_join.sv sys/scanlines.v sys/shadowmask.sv
- sys/de25/de25_pclk.sv sys/de25/de25_pll_seq.sv sys/de25/de25_vadj.sv sys/de25/de25_i2c_host.sv
+ sys/de25/de25_pclk.sv sys/de25/de25_pll_seq.sv sys/de25/de25_pll_guard.sv sys/de25/de25_vadj.sv sys/de25/de25_i2c_host.sv
  sys/de25/de25_i2c_guard.sv sys/de25/de25_i2c_tguard.sv sys/de25/de25_fcount.sv
  $O/osd_tb.v sys/math.sv $O/ddr_svc_tb.sv tb/de25/audio_out_stub.sv
  $O/ascal_wrap.sv $O/ascal_nl.v"
@@ -314,6 +318,46 @@ arg() {   # the run of a name: half_ps defines
 }
 
 fail=0
+# the fabric-side LPDDR4's shell on the bench's EMIF (ddr_axi4.sv is in VSRC): arm S, and the lint-only arms
+LSRC="sys/de25/de25_lp4b.sv sys/de25/de25_vbuf_route.sv sys/de25/de25_h2f_ram.sv sys/de25/de25_ddram_split.sv
+ tb/de25/lp4b_emif_stub.sv"
+if [ "$ARM" = S ] || [ "$ARM" = SF ]; then
+	start() {   # NAME [OLD NEW]: start_tb's build, with source file OLD replaced by NEW
+		so=$1; ss="${SRC#tb/de25/top_tb.sv} $VSRC $LSRC"
+		[ $# -lt 3 ] || ss=$(printf '%s' "$ss" | sed "s@$2@$3@")
+		# shellcheck disable=SC2086
+		iverilog -g2012 -Wimplicit $DEFS $VIDEO -DMISTER_DE25_DDRAM2=1 -DDE25_TB_GUARD_MODEL -I . -I "$O" -I sys/de25 -I sys \
+			-s start_tb -o "$O/$so.vvp" tb/de25/start_tb.sv tb/de25/pll_guard_model.sv $ss > "$O/$so.err" 2>&1 &&
+			! grep -q 'implicit definition' "$O/$so.err"
+	}
+	startok() { grep -q '^PASS start_tb' "$1" && ! grep -q FAIL "$1"; }
+	if [ "$ARM" = S ]; then
+		start start || { echo "FAIL top S: compile ($O/start.err)"; tail -20 "$O/start.err"; exit 1; }
+		for c in ${DE25_TB_CASES:-0 1 2 3 4 5 6 7 8 9}; do
+			vvp -n "$O/start.vvp" +c="$c" > "$O/start_$c.log" 2>&1 < /dev/null || true
+			if startok "$O/start_$c.log"; then grep '^PASS' "$O/start_$c.log"
+			else echo "FAIL top S case $c ($O/start_$c.log)"; grep FAIL "$O/start_$c.log" | head -10; fail=1; fi
+		done
+	else
+		while IFS='|' read -r name c file sedscr; do
+			sed -e "$sedscr" "$file" > "$O/sf_$name.sv"
+			if cmp -s "$file" "$O/sf_$name.sv"; then echo "FAIL SF $name: the mutation does not change $file"; fail=1; continue; fi
+			if ! start "sf_$name" "$file" "$O/sf_$name.sv" < /dev/null; then echo "FAIL SF $name: does not compile"; fail=1; continue; fi
+			vvp -n "$O/sf_$name.vvp" +c="$c" > "$O/sf_$name.log" 2>&1 < /dev/null || true
+			if startok "$O/sf_$name.log"; then echo "FAIL SF $name: case $c stays green"; fail=1
+			else echo "ok   SF $name: case $c red ($(grep -m1 FAIL "$O/sf_$name.log"))"; fi
+			rm -f "$O/sf_$name.vvp"
+		done <<'LIST'
+idle_of_a_dead_master|2|sys/de25/sys_top_de25.sv|s@ddr_idle_s | (run0_n\[6\] & ~ddr_ran_s)@ddr_idle_s@
+idle_after_it_ran|4|sys/de25/sys_top_de25.sv|s@(run0_n\[6\] & ~ddr_ran_s)@run0_n[6]@
+pll_dead_unread|2|sys/de25/de25_lp4b.sv|s@pll_dead ? 3'd6 : @@
+idle_unmasked_after_a_reboot|9|sys/de25/sys_top_de25.sv|s@\.ddr_idle(ddr_idle | ~released),@.ddr_idle(ddr_idle),@
+no_port_pulse|6|sys/de25/de25_lp4b.sv|s@noport & n_init != 2'd3@1'b0@
+LIST
+	fi
+	[ $fail -eq 0 ] && echo "PASS tb/de25/top.sh $ARM" || echo "FAIL tb/de25/top.sh $ARM"
+	exit $fail
+fi
 if [ "$ARM" = F ]; then
 	# arm F: each run a mutant names is first run clean and must PASS (else its mutants are not judged); then each
 	# mutant must be KILLED; DE25_TB_JOBS (default 4, at most 8) runs at a time
@@ -338,7 +382,8 @@ if [ "$ARM" = F ]; then
 		return $rc
 	}
 	# the baselines: every run the list names, once, on this tree; their exit codes in $O/mut/base.<run>
-	runs=$(grep -v '^#' tb/de25/top_faults.txt | grep -v '^$' | cut -d'|' -f2 | sort -u | tr '\n' ' ')
+	FL=$O/mut/list; grep -v '^#' tb/de25/top_faults.txt | grep -E "^(${DE25_TB_MUT:-.*})[|]" > "$FL" || true
+	runs=$(grep -v '^#' "$FL" | grep -v '^$' | cut -d'|' -f2 | sort -u | tr '\n' ' ')
 	nj=0
 	for rn in $runs; do
 		{ rc=0; one . "$rn" > "$O/mut/base_$rn.out" 2>&1 || rc=$?; echo $rc > "$O/mut/base.$rn"; } &
@@ -381,7 +426,7 @@ if [ "$ARM" = F ]; then
 		mut_one "$name" "$rn" "$file" "$sedscr" &
 		nj=$((nj + 1))
 		[ $nj -lt "$J" ] || { wait; nj=0; }
-	done < tb/de25/top_faults.txt
+	done < "$FL"
 	wait
 	nk=0 nc=0 ns=0 nx=0
 	while IFS='|' read -r name rn file sedscr; do
@@ -395,7 +440,7 @@ if [ "$ARM" = F ]; then
 				*) nx=$((nx + 1));;
 			esac
 		else echo "FAIL F $name: no verdict"; nx=$((nx + 1)); fi
-	done < tb/de25/top_faults.txt
+	done < "$FL"
 	if [ $nk -eq "$nm" ] && [ "$nm" -gt 0 ]; then echo "PASS tb/de25/top.sh F: $nm mutants, every one KILLED (baselines green: ${runs% })"
 	else echo "FAIL tb/de25/top.sh F: of $nm mutants $nk KILLED, $nc COMPILE, $ns SURVIVED, $nx not applied or not judged"; exit 1; fi
 	exit 0
@@ -410,9 +455,6 @@ done
 DE25_TB_INNER=1 sh tb/de25/hdmi.sh || fail=1
 DE25_TB_INNER=1 sh tb/de25/same16754.sh || fail=1
 
-# the lint-only arms' extra files: the fabric-side LPDDR4's shell on the bench's EMIF (ddr_axi4.sv is in VSRC)
-LSRC="sys/de25/de25_lp4b.sv sys/de25/de25_vbuf_route.sv sys/de25/de25_h2f_ram.sv sys/de25/de25_ddram_split.sv
- tb/de25/lp4b_emif_stub.sv"
 if command -v verilator >/dev/null; then
 	vsl=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|")
 	for v in plain video ocram up ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fullhres; do
@@ -442,7 +484,7 @@ if command -v verilator >/dev/null; then
 			sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv Template.sv rtl/lfsr.v rtl/mycore.v \
 			de25/rtl/pll.sv $vs > "$O/lint_$v.log" 2>&1 || true
 		errs=$(grep -E '^%Error|^%Warning-IMPLICIT' "$O/lint_$v.log" || true)
-		ours=$(grep -E '^%Warning' "$O/lint_$v.log" | grep -E 'de25/de25_top.sv|sys/de25/(sys_top_de25|de25_rst_sync|de25_fb_regs|de25_fb_scan|de25_hdmi_out|de25_f2h_ocram|de25_lp4b|de25_lp4b_probe|de25_vbuf_route|de25_h2f_ram|de25_ddram_split).sv|de25/rtl/pll.sv' || true)
+		ours=$(grep -E '^%Warning' "$O/lint_$v.log" | grep -E 'de25/de25_top.sv|sys/de25/(sys_top_de25|de25_rst_sync|de25_fb_regs|de25_fb_scan|de25_hdmi_out|de25_f2h_ocram|de25_lp4b|de25_lp4b_probe|de25_vbuf_route|de25_h2f_ram|de25_ddram_split|de25_pll_guard).sv|de25/rtl/pll.sv' || true)
 		echo "lint $v: verilator -Wall: $(grep -c '^%Warning' "$O/lint_$v.log" || true) warnings, $(grep -c '^%Error' "$O/lint_$v.log" || true) errors"
 		if [ -n "$errs" ]; then echo "FAIL lint $v: errors or implicit nets:"; echo "$errs" | sed 's/^/  /'; fail=1; fi
 		if [ -n "$ours" ]; then echo "  warnings in the shell's files (listed):"; echo "$ours" | sed 's/^/    /'; fi

@@ -21,7 +21,8 @@
 // AXI4-Lite port (bit 0 calibrated, bit 1 failed: fail_inject). It counts protocol violations (viol): a VALID
 // withdrawn before its READY, a WLAST that does not close its burst. Bench knobs: rdy_drop holds the port's
 // s0_axi4_reset_n low (its open bursts still end); lite_mode 1 answers the status read SLVERR (with both bits
-// set), 2 never takes its address, 3 takes it and never answers.
+// set), 2 never takes its address, 3 takes it and never answers. hw_cal 1 calibrates on the AXI4-Lite clock whatever
+// core_init_n does, as the device does; its port then opens at the port_need-th release of core_init_n (0: never).
 `timescale 1ns/1ps
 module de25_emif_b #(parameter MB = 9, parameter CAL_CYCLES = 200, parameter FLIP_AT = -1)
 (
@@ -54,12 +55,16 @@ module de25_emif_b #(parameter MB = 9, parameter CAL_CYCLES = 200, parameter FLI
 wire clk = s0_axi4_clock_in;
 reg [255:0] mem [0:(1<<MB)-1];
 integer calc = 0; reg rdy_drop = 0; reg [1:0] lite_mode = 0;
+reg hw_cal = 0, hw_never = 0, hw_done = 0; integer port_need = 1, n_rel = 0, hwc = 0;
+always @(posedge core_init_n) n_rel = n_rel + 1;
+always @(posedge s0_axi4lite_clock) if (hw_cal && s0_axi4lite_reset_n && !hw_never) begin if (hwc < CAL_CYCLES) hwc <= hwc + 1; else hw_done <= 1; end
 initial begin s0_axi4_reset_n = 0; s0_axi4_bvalid = 0; s0_axi4_rvalid = 0; s0_axi4_rlast = 0; s0_axi4lite_rvalid = 0; end
 always @(posedge clk) if (!core_init_n) begin calc <= 0; s0_axi4_reset_n <= 0; end
+	else if (hw_cal) s0_axi4_reset_n <= hw_done & (port_need != 0) & (n_rel >= port_need) & ~rdy_drop;
 	else begin if (calc <= CAL_CYCLES) calc <= calc + 1; s0_axi4_reset_n <= (calc >= CAL_CYCLES) & ~rdy_drop; end
 // AXI4-Lite: the status word, bit 0 once calibrated
 assign s0_axi4lite_arready = (lite_mode != 2); reg fail_inject = 0;
-assign s0_axi4lite_rdata = (lite_mode == 1) ? 32'h103 : {30'd0, fail_inject, s0_axi4_reset_n & ~fail_inject} | 32'h100;
+assign s0_axi4lite_rdata = (lite_mode == 1) ? 32'h103 : {30'd0, fail_inject, (hw_cal ? hw_done : s0_axi4_reset_n) & ~fail_inject} | 32'h100;
 assign s0_axi4lite_rresp = (lite_mode == 1) ? 2'b10 : 2'b00;
 assign s0_axi4lite_awready = 0; assign s0_axi4lite_wready = 0; assign s0_axi4lite_bvalid = 0; assign s0_axi4lite_bresp = 0;
 always @(posedge s0_axi4lite_clock) begin

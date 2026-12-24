@@ -49,6 +49,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `sys/de25/de25_fb_scan.sv` | the scan-out block's words to `ascal`'s framebuffer nets at a frame boundary; STATUS's inputs |
 | `sys/de25/de25_hdmi_out.sv` | the ADV7513: its init table over I2C (re-walks, the host's `0xBA`, the readback), the pixel bus registers, the forwarded clock |
 | `sys/de25/ddr_axi4.sv` | the one fabric master into HPS DDR: ram1, ram2, vbuf onto F2SDRAM (FB's) |
+| `sys/de25/de25_pll_guard.sv` | `pll_ddr`'s lock watched from user mode, and recalibrated when it does not come (fabric-memory builds; docs/DE25_PLL.md 2.6) |
 | `sys/de25/de25_lp4b.sv` | the fabric-side LPDDR4 (`MISTER_DE25_DDRAM2*`): its EMIF (`de25_emif_b`) and a second `ddr_axi4` on it; ready, fail, the calibration time, the warm-reboot drain |
 | `sys/de25/ddr_ll.sv`, `sys/de25/de25_axi_join.sv` | the low-latency core port and the join that puts it beside `ddr_axi4` (`MISTER_DE25_DDRAM2_LL`, `_DDRAM2_FAST`, `_DDRAM2_AP`, `_DDRAM_LL`; docs/DE25-DDR-LATENCY.md) |
 | `sys/de25/de25_h2f_ram.sv` | the HPS-to-FPGA bridge window as that memory (`MISTER_DE25_DDRAM2_CPU`); answers by itself while the memory does not serve |
@@ -79,7 +80,8 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `tb/de25/run.sh` | `hps_lw_bridge_a5` and the shell under random AXI4 traffic (`lw_a5_tb.sv`, `axi4_m.sv`) |
 | `tb/de25/run_ddr.sh` | `ddr_axi4` alone (`ddr_axi4_tb.sv`), arms `A H1 H4 D1 ... T`, seeds `DDR_TB_SEEDS`; output in `tb/out/ddr_tb` |
 | `tb/de25/f2h_ocram.sh` | `sys/ocram_axi.sv` through `de25_f2h_ocram` onto an ACE5-Lite OCRAM model; `F` = mutants |
-| `tb/de25/lp4b.sh` | arms S (`de25_lp4b` on a stand-in EMIF with `de25_h2f_ram` and `de25_vbuf_route`; variants 0-7: 4 the router alone, 5 a port dropped mid-burst, 6 PLL lock loss, 7 SLVERR and the poll timeout), D (`de25_ddram_split`), F (mutants), G (the parameter guards, compile only) |
+| `tb/de25/pll_guard.sh`, `tb/de25/top.sh S` | `de25_pll_guard` on a PLL model that locks late, after n recalibrations or never; the same starts and the EMIF's faults through `de25_top`, as a host sees them (`start_tb.sv`) |
+| `tb/de25/lp4b.sh` | arms S (`de25_lp4b` on a stand-in EMIF with `de25_h2f_ram` and `de25_vbuf_route`; variants 0-10: 4 the router alone, 5 a port dropped mid-burst, 6 PLL lock loss, 7 SLVERR and the poll timeout), D (`de25_ddram_split`), F (mutants), G (the parameter guards, compile only) |
 | `tb/offstate.sh` | arm S of `tb/run.sh`: a build without `MISTER_LW` (and `MISTER_DE25`) reads upstream's text, sites J, K, L, N, O included |
 | `de25/tools/pixclk/{pll_cascade,pll_precision}.py` | the integer-N IOPLL precision study behind docs/DE25-PIXEL-CLOCK.md section 4 |
 | `de25/tools/pll-search.py` | the Integer-N counters nearest a core's clocks, their ppm, and the `core_mhz` or `core_up` line (`--up`); docs/DE25_PLL.md, "For a porter" |
@@ -414,9 +416,9 @@ its PLL's reference), and the key debouncer (a sample every 100,002 cycles, `btn
   compile 2); ram1 is the core's `DDRAM_*` on `DDRAM_CLK`, ram2 `ddr_svc` on `clk_audio` (the framebuffer palette; ALSA
   is not built: the DE10's rides the HPS SPI master this HPS subsystem does not export), vbuf `ascal`. `DDR_CTRL.RUN`
   and `SHELL_STAT.ddr_idle` cross between `clk_br` and `clk_ddr` through `lw_cdc` cells. `SHELL_STAT.ddr_idle` reads 1
-  while stage 2 is held (not released: RUN 0, the master in reset) and otherwise follows `ddr_axi4`'s idle, so it reads
-  0 from the release until `rst_ddr` ends (a few cycles after the window's domain leaves reset; `pll_ddr` has locked
-  since user mode). Its client clocks (`DDRAM_CLK`, `clk_audio`) must stay at or below 160 MHz: its Gray buses' 5 ns
+  while stage 2 is held (not released: RUN 0, the master in reset), follows `ddr_axi4`'s idle, and also reads 1 when RUN
+  has been 0 for 64 `clk_br` cycles and the master has never been out of reset with RUN since the configuration
+  (`ddr_ran_lwx`, cleared by `ninit_done` alone): it issued nothing, and a later lock lets it start only at RUN. Its client clocks (`DDRAM_CLK`, `clk_audio`) must stay at or below 160 MHz: its Gray buses' 5 ns
   skew groups. `de25_lw.sdc` binds each bus whose two ends are in the netlist; a bus a build sweeps (a pointer that
   never moves, or a side on a constant clock: ram1's whole client side when a core ties `DDRAM_CLK` to 0, as the
   Template does) is listed in one warning, with the handshake codes, and a critical warning is kept for what sweeping
@@ -424,7 +426,8 @@ its PLL's reference), and the key debouncer (a sample every 100,002 cycles, `btn
 - `DDR_STAT` (shell word `0x01C`, from shell version 2, `SHELL_GEN` `0x0001_0002`; version 1 reads 0 there): read
   only, stores dropped, 0 at reset and without the video macro. Bits 15:0 `ddr_axi4`'s `oob` count (saturating),
   16 its sticky `rerr`, 17 ram1's cross-clock port open, 18 ram2's (`port_open`; the Template ties `DDRAM_CLK` to
-  0, so its ram1 stays closed). The bits cross from `dstat_lwx` (`clk_ddr`) through `lw_sync`, the count through one
+  0, so its ram1 stays closed), 31:19 the PLLs' state on `clk_br` alone (`pll_st`, `de25_pll_guard`; docs/DE25.md,
+  "When a core does not start"). `pll_ddr`'s users see `ddr_locked`, the lock masked during a recalibration. The bits cross from `dstat_lwx` (`clk_ddr`) through `lw_sync`, the count through one
   `lw_xfer` (`doob_xfer`); while `clk_ddr` is stopped the word holds its last value. The timing analyser's CDC-50007
   (a multi-bit bus through synchronizer chains with no skew bound) on `dstat_lwx` and on `lw_evt`'s `lvl_lwx` is
   expected: each bit is an independent level, meaningful alone, so no skew bound applies.

@@ -524,7 +524,11 @@ wire [13:0] fb_stride;
 `ifdef MISTER_DE25_VIDEO
 // the video, audio and DDR path (DESIGN.md 2.5, 2.6): declared here, used from the command arms on
 wire        clk_hdmi, clk_hdmi_tx, clk_audio;   // clk_hdmi_tx: pll_pix's outclk1 (PIX_TX_PS), HDMI_TX_CLK
-wire        ddr_locked, pix_locked, aud_locked;
+wire        ddr_lock, pix_locked, aud_locked;
+wire        ddr_recal;           // de25_pll_guard (clk_br): pll_ddr is being recalibrated, or is given up
+wire        ddr_locked = ddr_lock & ~ddr_recal;   // pll_ddr's lock as every reset below sees it
+wire        ddr_dead;            // clk_br: pll_ddr will not lock in this configuration
+wire        ddr_ran_s;           // clk_br: the DDR master has been out of reset with RUN since configuration
 wire        rst_ddr, rst_hdmi, rst_aud;
 wire        scan_en;             // the scan-out block's framebuffer, as clk_sys holds it
 wire [31:0] scan_base;
@@ -1193,6 +1197,7 @@ wire        cram_nr_ev = 1'b0;
 `endif
 wire        cram_ready, cram_fail, cram_rerr, cram_core_open;
 wire [15:0] cram_tcal;
+wire [12:0] cram_diag;
 reg         cram_nr_q      `DE25_I(1'b0);   // CRAM_STAT bit 0
 reg         cram_ready_lwx `DE25_I(1'b0);   // cram_ready, registered for its crossing to clk_lw
 always @(posedge clk_br) begin
@@ -1206,7 +1211,7 @@ always @(posedge clk_br) begin
 	end
 end
 wire  [1:0] cram_st   = {cram_fail, cram_ready};
-wire [31:0] cram_stat = {cram_tcal, 13'd0, cram_core_open, cram_rerr, cram_nr_q};
+wire [31:0] cram_stat = {cram_tcal, cram_diag, cram_core_open, cram_rerr, cram_nr_q};
 `else
 wire  [1:0] cram_st   = 2'd0;
 wire [31:0] cram_stat = 32'd0;
@@ -1434,12 +1439,20 @@ assign sysw_wburst = win_wburst;
 wire        ddr_run;
 `ifdef MISTER_DE25_VIDEO
 wire        ddr_run_d, ddr_idle_d;   // ddr_axi4's run and idle (clk_ddr_f) and their clk_br crossings
-wire        ddr_idle;
+wire        ddr_idle_s;
 lw_sync #(.W(1)) ddr_run_sync(.clk(clk_ddr_f), .d(ddr_run), .q(ddr_run_d));
-lw_sync #(.W(1)) ddr_idle_sync(.clk(clk_br), .d(ddr_idle_d), .q(ddr_idle));
+lw_sync #(.W(1)) ddr_idle_sync(.clk(clk_br), .d(ddr_idle_d), .q(ddr_idle_s));
+// Idle too: a master never out of reset with RUN issued nothing, and with RUN 0 for 64 cycles it cannot start
+// (ddr_idle_d is 0 in its reset, which does not end without pll_ddr's lock; docs/DE25.md, "Run and idle").
+reg   [6:0] run0_n    `DE25_I(7'd0);
+wire        ddr_idle  = ddr_idle_s | (run0_n[6] & ~ddr_ran_s);
+always @(posedge clk_br) begin
+	if (rst_br | ddr_run) run0_n <= 7'd0;
+	else if (~run0_n[6])  run0_n <= run0_n + 1'd1;
+end
 // DDR_STAT (shell word 0x01C, from shell version 2) on clk_br: the three bits cross from their clk_ddr_f register
 // dstat_lwx through lw_sync, the oob count through one lw_xfer (its hold register lwsrc_d), so its 16 bits arrive
-// together. Before the release rst_ddr holds them at 0.
+// together. Before the release rst_ddr holds them at 0. Bits 31:19, the PLLs' (pll_st), need no clock but clk_br.
 reg   [2:0] dstat_lwx `DE25_I(3'd0);   // {ram2 open, ram1 open, rerr}: clk_ddr_f
 wire  [2:0] dstat_br;
 wire [15:0] doob_br;
@@ -1447,7 +1460,8 @@ always @(posedge clk_ddr_f) dstat_lwx <= rst_ddr ? 3'd0 : {ddr_port_open, ddr_re
 lw_sync #(.W(3)) dstat_sync(.clk(clk_br), .d(dstat_lwx), .q(dstat_br));
 lw_xfer #(.W(16)) doob_xfer(.s_clk(clk_ddr_f), .s_go(1'b1), .s_d(ddr_oob), .s_busy(), .d_clk(clk_br), .d_q(doob_br),
                             .d_v());
-wire [31:0] ddr_stat = {13'd0, dstat_br, doob_br};
+wire [12:0] pll_st;
+wire [31:0] ddr_stat = {pll_st, dstat_br, doob_br};
 `else
 wire        ddr_idle = 1'b1;     // no DDR master without the video macro
 wire [31:0] ddr_stat = 32'd0;    // nor its status
@@ -2240,13 +2254,59 @@ end
 // pll_ddr, pll_pix, pll_audio: our IOPLLs (de25/ip/make-ip.sh). Route A: pll_ddr on clk_br (BF23, open from user
 // mode, so the F2SDRAM port runs before the release), pll_audio on clk50 (BF23, gated), pll_pix alone on V16's pad.
 // gate_ddr (de25_clkgate) gives the shared text clk_ddr with no edge before the release, as gate_fab does for stage 2.
+
+// de25_pll_guard watches pll_ddr's lock and recalibrates it when it does not come (docs/DE25_PLL.md, 2.6); only
+// with DE25_LP4B_PINS, where make-ip.sh gives the IP its reconfiguration port
+wire        ddr_prst, avl_hold_lwx, pix_own;
+wire  [8:0] ddr_avl_address;
+wire        ddr_avl_read, ddr_avl_write;
+wire  [7:0] ddr_avl_writedata;
+`ifdef DE25_LP4B_PINS
+localparam integer DDR_RECAL = 1;
+wire  [7:0] ddr_avl_readdata;
+`else
+localparam integer DDR_RECAL = 0;
+wire  [7:0] ddr_avl_readdata = 8'd0;
+`endif
+wire        rst_dini;                // clk_ddr_f, from ninit_done alone
+de25_rst_sync  rstdini_sync(.clk(clk_ddr_f), .src(ninit_done), .q(rst_dini));
+reg         ddr_ran_lwx;             // set in the cycle the master could first see RUN out of its reset
+always @(posedge clk_ddr_f or posedge rst_dini)
+	if (rst_dini) ddr_ran_lwx <= 1'b0;
+	else if (~rst_ddr & ddr_run_d) ddr_ran_lwx <= 1'b1;
+lw_sync        ddr_ran_sync(.clk(clk_br), .d(ddr_ran_lwx), .q(ddr_ran_s));
+reg         pix_own_lwx;             // de25_pll_seq at work on pll_pix; 0 while its domain is in reset
+always @(posedge clk_lw or posedge rst_lw)
+	if (rst_lw) pix_own_lwx <= 1'b0;
+	else pix_own_lwx <= pix_own;
+wire        ddr_lock_s, ddr_lost, avl_hold;
+wire  [1:0] ddr_tries;
+wire  [4:0] ddr_tlock;
+wire  [1:0] oth_lock_s;
+lw_sync        avl_hold_sync(.clk(clk_lw), .d(avl_hold_lwx), .q(avl_hold));
+lw_sync #(.W(2)) oth_lock_sync(.clk(clk_br), .d({aud_locked, pix_locked}), .q(oth_lock_s));
+de25_pll_guard #(.RECAL(DDR_RECAL)) ddr_guard
+(
+	.clk(clk_br), .rst(rst_pllddr), .locked(ddr_lock), .ran(ddr_ran_lwx), .hold_lwx(avl_hold_lwx), .own(pix_own_lwx),
+	.recal(ddr_recal), .dead(ddr_dead), .pll_rst(ddr_prst), .lock_s(ddr_lock_s), .lost(ddr_lost), .tries(ddr_tries),
+	.t_lock(ddr_tlock), .core_avl_address(ddr_avl_address), .core_avl_read(ddr_avl_read),
+	.core_avl_write(ddr_avl_write), .core_avl_writedata(ddr_avl_writedata), .core_avl_readdata(ddr_avl_readdata)
+);
+assign pll_st = {ddr_tlock, ddr_ran_s, oth_lock_s, ddr_tries, ddr_dead, ddr_lost, ddr_lock_s};   // DDR_STAT 31:19
 `ifdef MISTER_DE25_DDRAM2_FAST
 wire        clk_dd2x, rst_dd2x;      // the fabric EMIF's port alone, and the shell's DDR reset on it
-de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr), .outclk_0(clk_ddr_f), .outclk_1(clk_dd2x), .locked(ddr_locked));
 de25_rst_sync  rstdd2x_sync(.clk(clk_dd2x), .src(fab_src | rst_lw | ~ddr_locked), .q(rst_dd2x));
-`else
-de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr), .outclk_0(clk_ddr_f), .locked(ddr_locked));
 `endif
+de25_pll_ddr   pll_ddr  (.refclk(clk_br), .rst(rst_pllddr | ddr_prst), .outclk_0(clk_ddr_f),
+`ifdef MISTER_DE25_DDRAM2_FAST
+                         .outclk_1(clk_dd2x),
+`endif
+`ifdef DE25_LP4B_PINS
+                         .core_avl_clk(clk_br), .core_avl_address(ddr_avl_address), .core_avl_read(ddr_avl_read),
+                         .core_avl_write(ddr_avl_write), .core_avl_writedata(ddr_avl_writedata),
+                         .core_avl_readdata(ddr_avl_readdata),
+`endif
+                         .locked(ddr_lock));
 de25_clkgate   gate_ddr (.inclk(clk_ddr_f), .ena(~pll_rst), .outclk(clk_ddr));
 `ifdef MISTER_DE25_CASC
 // a core clock cascaded from pll_pix would move with every mode change and Si5332 trim (docs/DE25-VIDEO-INTERFACE.md)
@@ -2290,6 +2350,7 @@ de25_pclk #(.SI(PCLK_SI), .TX_PS(`DE25_PIX_TX_PS)) pclk
 	.be(lw_be),
 	.core_avl_address(pix_avl_address), .core_avl_read(pix_avl_read), .core_avl_write(pix_avl_write),
 	.core_avl_writedata(pix_avl_writedata), .core_avl_readdata(pix_avl_readdata), .pix_locked(pix_locked),
+	.pll_hold(avl_hold), .pll_own(pix_own),
 	.clk_pix(clk_hdmi), .locks({ddr_locked, aud_locked, pix_locked}), .i_clk(clk_ihdmi), .lltune(lltune),
 	.scl_pin(CAM_I2C_SCL), .sda_pin(CAM_I2C_SDA), .scl_oe(cam_scl_oe), .sda_oe(cam_sda_oe),
 	.lowlat(lowlat_lw), .rewalk(pclk_rewalk), .led_locked(pclk_led)
@@ -2890,6 +2951,8 @@ de25_lp4b #(.CPU(0)) lp4b
 	.rerr(cram_rerr),
 	.t_cal(cram_tcal),
 	.core_open(cram_core_open),
+	.pll_dead(ddr_dead),
+	.diag(cram_diag),
 `ifdef MISTER_DE25_DDRAM2
 	.ram1_clk(dd2_clk),
 	.rst_ram1(rst_dd2),

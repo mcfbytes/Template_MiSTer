@@ -51,6 +51,16 @@
 `define DE25_DS_RERR            16
 `define DE25_DS_RAM1_OPEN       17
 `define DE25_DS_RAM2_OPEN       18
+// DDR_STAT 31:19 (0 in shells before 2026-12-24): the PLLs, on the bridge clock alone (docs/DE25.md, "When a core
+// does not start")
+`define DE25_DS_DDR_LOCK        19   // pll_ddr locked now
+`define DE25_DS_DDR_LOST        20   // its lock fell after it was seen; sticky
+`define DE25_DS_DDR_DEAD        21   // three recalibrations did not bring it
+`define DE25_DS_DDR_TRIES_LSB   22   // 23:22 recalibrations started
+`define DE25_DS_PIX_LOCK        24   // pll_pix locked now
+`define DE25_DS_AUD_LOCK        25   // pll_audio locked now
+`define DE25_DS_DDR_RAN         26   // the DDR master has been out of reset with RUN
+`define DE25_DS_TLOCK_LSB       27   // 31:27 user mode to pll_ddr's first lock, 2^16 cycles; 31: later or never
 // CRAM_STAT (with SHELL_CAPS bit CORE_RAM; else 0): the fabric-side memory, the core's DDRAM2. Bit 0 (with CAPS bit
 // CORE_RAM_CPU): an access through the HPS-to-FPGA bridge was answered without the memory (zeros read, a write
 // dropped) since the bit was last cleared; a store of 1 clears it, and a new event in the same cycle wins. Bit 1: a
@@ -60,6 +70,16 @@
 `define DE25_CS_NOT_READY       0
 `define DE25_CS_RERR            1
 `define DE25_CS_CORE_OPEN       2
+// CRAM_STAT 14:3 (0 in shells before 2026-12-24): why the memory does not serve, on the bridge clock alone
+`define DE25_CS_PORT            3    // the EMIF's AXI4 port is usable now
+`define DE25_CS_LOCK            4    // pll_ddr's lock as the memory's side sees it
+`define DE25_CS_CAL             5    // a status word said calibrated; sticky
+`define DE25_CS_CALFAIL         6    // a status word said failed; sticky
+`define DE25_CS_RRESP_LSB       7    // 8:7 the last status read's response
+`define DE25_CS_ANSWERED        9    // a status read was answered
+`define DE25_CS_WHY_LSB         10   // 12:10 fail's reason: 1 the status word, 2 a status read unanswered,
+                                     // 3 the port or the lock lost, 4 time, 5 the master stopped, 6 pll_ddr given up
+`define DE25_CS_INITS_LSB       13   // 14:13 core_init_n pulses for a port that stayed closed
 // The pair page, LW 0x1_0100: F's words where F defines one. +0x0C and +0x10 read 0 and ignore stores.
 `define DE25_SH_GPO             12'h100
 `define DE25_SH_GPI             12'h104
@@ -88,7 +108,7 @@
 
 // SHELL_STAT bits: {27'd0, cram_fail, cram_ready, released, ddr_idle, 1'b0}; released is RELEASE as stage 2 sees
 // it, never the gate enable. CRAM_READY: the fabric-side memory serves (calibrated, the fabric released). CRAM_FAIL:
-// it will not, until the next configuration; one of the two is 1 within 2^29 bridge-clock cycles of user mode.
+// it will not, until the next configuration; one of the two is 1 within 2^28 bridge-clock cycles of user mode.
 `define DE25_ST_DDR_IDLE        1
 `define DE25_ST_RELEASED        2
 `define DE25_ST_CRAM_READY      3

@@ -509,7 +509,8 @@ task automatic video_path;
 		expect1("DDR_STAT after release: ram1 closed (the Template ties DDRAM_CLK to 0)", d[17], 1'b0);
 `endif
 		expect1("DDR_STAT after release: ram2 open", d[18], 1'b1);
-		expect32("DDR_STAT: bits 31:19", {19'd0, d[31:19]}, 32'd0);
+		// the PLLs: locked, never lost, given up or recalibrated; the master has run (pll_audio's and pll_pix's lock too)
+		expect32("DDR_STAT: bits 31:19", {19'd0, d[31:19]}, 32'h0000_00E1);
 		// CTRL 0: the core's picture (the small frame) through ascal's scratch reaches the pins
 		w = 0; hd_clear;
 		while (!(hd_other > 0 && dut.hps.n_aw_scr > 0) && w < 120) begin hd_clear; frames(1); w = w + 1; end

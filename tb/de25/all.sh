@@ -4,7 +4,8 @@
 # is in $DE25_TB_OUT/all/<name>.log. A script that is missing, exits non-zero, or (run_ddr.sh, which has no exit
 # status of its own) prints a FAIL verdict or no PASS one, is a FAIL; exit 2 (a tool or input is missing) shows as
 # DID NOT RUN and fails the whole.
-#   quick  tb/de25/top.sh (its default top_tb runs, hdmi, same16754, lint, legacy), run.sh, lp4b.sh S L D G, ddr_ll.sh, pclk.sh's
+#   quick  tb/de25/top.sh (its default top_tb runs, hdmi, same16754, lint, legacy), top.sh S, run.sh, lp4b.sh S L D G,
+#          ddr_ll.sh, pll_guard.sh T F, pclk.sh's
 #          shorter benches (pll_seq, pclk_A, pclk_TOGGLE, pclk_ABSENT, pclk_OFF, pclk_HOLD), si5332.sh, hdmi.sh,
 #          same16754.sh, f2h_ocram.sh, manifest.sh, powerup.sh, de10_same.sh, de10_same_faults.sh, parity.sh, static.sh
 #   full   quick, then run_ddr.sh, pclk.sh vadj vadj_SLOW (about 45 minutes each), ascal_ddr.sh (GHDL), and the
@@ -43,9 +44,12 @@ one() {   # label script [args]: the script's verdict line
 }
 
 one top tb/de25/top.sh
+one top_S tb/de25/top.sh S
+one top_SF tb/de25/top.sh SF
 one run tb/de25/run.sh
 one lp4b tb/de25/lp4b.sh S L D G
 one ddr_ll tb/de25/ddr_ll.sh T
+one pll_guard tb/de25/pll_guard.sh T F
 one pclk tb/de25/pclk.sh pll_seq pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF pclk_HOLD
 one si5332 tb/de25/si5332.sh
 one hdmi tb/de25/hdmi.sh
