@@ -64,6 +64,14 @@
 `endif
 `endif
 
+// LW_SD(a, b): a block signal as the link's code below uses it. b with the disk lane (MISTER_OCRAM_DISK), whose
+// de25_disk_sys stands between the link and the core's sd_* ports; else a, the port itself.
+`ifdef MISTER_OCRAM_DISK
+`define LW_SD(a, b) b
+`else
+`define LW_SD(a, b) a
+`endif
+
 //
 module hps_io #(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, BLKSZ=2, PS2WE=0, STRLEN=$size(CONF_STR)>>3, F12KEYMOD=0, FFB=0)
 (
@@ -196,6 +204,13 @@ module hps_io #(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, 
 	input       [5:0] sd_blk_cnt[VDNUM], // number of blocks-1, total size ((sd_blk_cnt+1)*(1<<(BLKSZ+7))) must be <= 16384!
 	input      [VD:0] sd_rd,
 	input      [VD:0] sd_wr,
+`ifdef MISTER_OCRAM_DISK
+	output     [VD:0] sd_ack,
+	output     [AW:0] sd_buff_addr,
+	output     [DW:0] sd_buff_dout,
+	input      [DW:0] sd_buff_din[VDNUM],
+	output            sd_buff_wr,
+`else
 	output reg [VD:0] sd_ack,
 
 	// SD byte level access. Signals for 2-PORT altsyncram.
@@ -203,6 +218,7 @@ module hps_io #(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, 
 	output reg [DW:0] sd_buff_dout,
 	input      [DW:0] sd_buff_din[VDNUM],
 	output reg        sd_buff_wr,
+`endif
 
 	// ARM -> FPGA download
 	output reg        ioctl_download = 0, // signal indicating an active download
@@ -250,6 +266,39 @@ wire        io_wide  = (WIDE) ? 1'b1 : 1'b0;
 wire [15:0] io_din   = HPS_BUS[31:16];
 reg  [15:0] io_dout;
 
+`ifdef MISTER_OCRAM_DISK
+// The disk lane (docs/DE25-DISK.md). sd_*_l: the block signals on the link's side of it. HPS_BUS[131:95] and
+// [218:132], the LW and OCRAM block slots' bits, carry it to and from de25_disk in sys_top_de25.
+wire [VD:0] sd_rd_l, sd_wr_l;
+reg  [VD:0] sd_ack_l = 0;
+reg  [AW:0] sd_buff_addr_l;
+reg  [DW:0] sd_buff_dout_l;
+reg         sd_buff_wr_l = 0;
+wire        disk_reply_v;              // GET_SDSTAT's answer while a cut transfer waits
+wire [15:0] disk_reply;
+`ifdef MISTER_OCRAM_DISK_GAP
+localparam [31:0] DISK_GAP  = `MISTER_OCRAM_DISK_GAP;
+`else
+localparam [31:0] DISK_GAP  = 32'd4;
+`endif
+`ifdef MISTER_OCRAM_DISK_WGAP
+localparam [31:0] DISK_WGAP = `MISTER_OCRAM_DISK_WGAP;
+`else
+localparam [31:0] DISK_WGAP = 32'd8;
+`endif
+localparam integer DISK_BLKSZ = BLKSZ;
+de25_disk_sys #(.VDNUM(VDNUM), .WIDE(WIDE), .BLKSZ(DISK_BLKSZ[2:0]), .GAP(DISK_GAP), .WGAP(DISK_WGAP)) disk_lane
+(
+	.clk_sys(clk_sys),
+	.sd_lba(sd_lba), .sd_blk_cnt(sd_blk_cnt), .sd_rd(sd_rd), .sd_wr(sd_wr), .sd_ack(sd_ack),
+	.sd_buff_addr(sd_buff_addr), .sd_buff_dout(sd_buff_dout), .sd_buff_din(sd_buff_din), .sd_buff_wr(sd_buff_wr),
+	.l_rd(sd_rd_l), .l_wr(sd_wr_l), .l_ack(sd_ack_l),
+	.l_addr(sd_buff_addr_l), .l_dout(sd_buff_dout_l), .l_buff_wr(sd_buff_wr_l), .l_mounted(img_mounted),
+	.io_enable(io_enable), .io_strobe(io_strobe), .io_din(io_din), .reply_v(disk_reply_v), .reply(disk_reply),
+	.t_lane(HPS_BUS[131:95]), .f_lane(HPS_BUS[218:132])
+);
+`endif
+
 `ifdef MISTER_LW
 // LW tiers (docs/LW_BRIDGE.md): each piece below, and SECTOR's commit mark before uio_block, drives a constant 1
 // on its own presence bit of HPS_BUS, so the window lists its block only when the wide bus reaches this instance.
@@ -281,14 +330,14 @@ reg   [7:0] info_n = 0;
 // {upload, info, blk} from the edges uio_block uses, [371:240] the 0x29 flag and snapshot {status_req, stflg},
 // [374:372] the levels {upload pending, info pending, a block request stands}, [376] the exports are present.
 // blk: a rise of a slot's request, or a fall of its SPI ack that leaves the request raised
-wire [VD:0] ev_rq = sd_rd | sd_wr;
+wire [VD:0] ev_rq = `LW_SD(sd_rd, sd_rd_l) | `LW_SD(sd_wr, sd_wr_l);
 reg  [VD:0] ev_rq_d = 0, ev_ack_d = 0;
 always @(posedge clk_sys) begin
 	ev_rq_d  <= ev_rq;
-	ev_ack_d <= sd_ack;
+	ev_ack_d <= `LW_SD(sd_ack, sd_ack_l);
 end
 assign HPS_BUS[239:237] = {~old_upload_req & ioctl_upload_req, ~old_info & info_req,
-                           |((ev_rq & ~ev_rq_d) | (ev_ack_d & ~sd_ack & ev_rq))};
+                           |((ev_rq & ~ev_rq_d) | (ev_ack_d & ~`LW_SD(sd_ack, sd_ack_l) & ev_rq))};
 assign HPS_BUS[371:240] = {status_req, stflg};
 assign HPS_BUS[374:372] = {upload_req, info_n != 8'd0, |ev_rq};
 assign HPS_BUS[376] = 1'b1;
@@ -401,6 +450,18 @@ endgenerate
 `ifdef MISTER_DE25
 `ifndef MISTER_LW
 de25_needs_MISTER_LW de25_lw_guard();
+`endif
+`endif
+// The disk lane's files are the DE25's alone.
+`ifdef MISTER_OCRAM_DISK
+`ifndef MISTER_DE25
+ocram_disk_needs_MISTER_DE25 ocram_disk_guard();
+`endif
+`ifndef MISTER_OCRAM
+ocram_disk_needs_MISTER_OCRAM ocram_disk_floor_guard();
+`endif
+`ifdef MISTER_DISABLE_SPI_BLK
+ocram_disk_needs_the_link_block_commands ocram_disk_blk_guard();   // a cut transfer ends over the link
 `endif
 `endif
 // The OCRAM mount slots share the SECTOR tier's feeder and EVT writer, and take the LW save-slot bits.
@@ -576,7 +637,11 @@ ocram_lane_needs_MISTER_OCRAM_FIO ocram_lane_guard();
 assign HPS_BUS[37]   = ioctl_wait;
 assign HPS_BUS[36]   = clk_sys;
 assign HPS_BUS[32]   = io_wide;
-assign HPS_BUS[15:0] = EXT_BUS[32] ? EXT_BUS[15:0] : fp_enable ? fp_dout : io_dout;
+assign HPS_BUS[15:0] =
+`ifdef MISTER_OCRAM_DISK
+                       disk_reply_v ? disk_reply :
+`endif
+                       EXT_BUS[32] ? EXT_BUS[15:0] : fp_enable ? fp_dout : io_dout;
 
 reg [15:0] cfg;
 assign buttons = cfg[1:0];
@@ -595,7 +660,7 @@ always_comb begin
    for(i = VDNUM - 1; i >= 0; i = i - 1) begin
 		n = i + sd_rrb;
 		if(n >= VDNUM) n = n - VDNUM;
-		if(sd_wr[n] | sd_rd[n]) sdn = n[3:0];
+		if(`LW_SD(sd_wr, sd_wr_l)[n] | `LW_SD(sd_rd, sd_rd_l)[n]) sdn = n[3:0];
    end
 end
 
@@ -822,8 +887,8 @@ always@(posedge clk_sys) begin : uio_block
 	old_info <= info_req;
 	if(~old_info & info_req) info_n <= info;
 
-	sd_buff_wr <= b_wr[0];
-	if(b_wr[2] && (~&sd_buff_addr)) sd_buff_addr <= sd_buff_addr + 1'b1;
+	`LW_SD(sd_buff_wr, sd_buff_wr_l) <= b_wr[0];
+	if(b_wr[2] && (~&`LW_SD(sd_buff_addr, sd_buff_addr_l))) `LW_SD(sd_buff_addr, sd_buff_addr_l) <= `LW_SD(sd_buff_addr, sd_buff_addr_l) + 1'b1;
 	b_wr <= (b_wr<<1);
 
 	if(PS2DIV) {kbd_rd,kbd_we,mouse_rd,mouse_we} <= 0;
@@ -844,7 +909,7 @@ always@(posedge clk_sys) begin : uio_block
 		if(cmd == 'h24) TIMESTAMP[32] <= ~TIMESTAMP[32];
 		cmd <= 0;
 		byte_cnt <= 0;
-		sd_ack <= 0;
+		`LW_SD(sd_ack, sd_ack_l) <= 0;
 		io_dout <= 0;
 `ifndef MISTER_DISABLE_SPI_KBM
 		ps2skip <= 0;
@@ -861,9 +926,9 @@ always@(posedge clk_sys) begin : uio_block
 
 			casex(io_din)
 `ifndef MISTER_DISABLE_SPI_BLK
-				  'h16: begin io_dout <= {1'b1, sd_blk_cnt[sdn], BLKSZ[2:0], sdn, sd_wr[sdn], sd_rd[sdn]}; sdn_r <= sdn; end
+				  'h16: begin io_dout <= {1'b1, sd_blk_cnt[sdn], BLKSZ[2:0], sdn, `LW_SD(sd_wr, sd_wr_l)[sdn], `LW_SD(sd_rd, sd_rd_l)[sdn]}; sdn_r <= sdn; end
 				'h0X17,
-				'h0X18: begin sd_ack <= disk[VD:0]; sdn_ack <= io_din[11:8]; end
+				'h0X18: begin `LW_SD(sd_ack, sd_ack_l) <= disk[VD:0]; sdn_ack <= io_din[11:8]; end
 `endif
 `ifndef MISTER_DISABLE_SPI_EVT
 				  'h29: io_dout <= {4'hA, stflg};
@@ -890,7 +955,7 @@ always@(posedge clk_sys) begin : uio_block
 				'h0545: if(FFB) begin io_dout <= {8'hFB, joystick_5_ffb[55:48]}; ffb_data <= joystick_5_ffb[47:0]; end
 			endcase
 
-			sd_buff_addr <= 0;
+			`LW_SD(sd_buff_addr, sd_buff_addr_l) <= 0;
 `ifndef MISTER_DISABLE_SPI_KBM
 			if(io_din == 5) ps2_key_raw <= 0;
 `endif
@@ -964,13 +1029,13 @@ always@(posedge clk_sys) begin : uio_block
 				// send sector IO -> FPGA
 				// flag that download begins
 				'h0X17: begin
-							sd_buff_dout <= io_din[DW:0];
+							`LW_SD(sd_buff_dout, sd_buff_dout_l) <= io_din[DW:0];
 							b_wr <= 1;
 						end
 
 				// reading sd card write data
 				'h0X18: begin
-							if(~&sd_buff_addr) sd_buff_addr <= sd_buff_addr + 1'b1;
+							if(~&`LW_SD(sd_buff_addr, sd_buff_addr_l)) `LW_SD(sd_buff_addr, sd_buff_addr_l) <= `LW_SD(sd_buff_addr, sd_buff_addr_l) + 1'b1;
 							io_dout <= sd_buff_din[sdn_ack];
 						end
 `endif
@@ -1363,6 +1428,7 @@ end
 
 endmodule
 
+`undef LW_SD
 `ifdef LW_EVT_X
 `undef LW_EVT_X
 `endif
