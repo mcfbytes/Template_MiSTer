@@ -4,6 +4,8 @@
 #   x50   the bridge clock at 50 MHz, the shell's registers and every reset cell starting at X (DE25_TB_XSTART)
 #   x100  the same at 100 MHz (the clocks are 50 MHz by the board manual; Altera's baseline says 100)
 #   u50   x50 with MISTER_DE25_UART: the page, CAPS bit 10, f2h_irq[22] and a byte in loopback (docs/DE25-UART.md)
+#   r50   v50 with MISTER_DE25_RATES and its bench word: the page, CAPS bit 9, the grant (docs/DE25-RATES.md)
+#   d50   o50 with MISTER_OCRAM_DISK: the mailbox's session with the disk lane built and no disk (docs/DE25-DISK.md)
 #   z50   50 MHz with the reset cells and the stage-2 gate's enable starting at 0 (DE25_TB_RS0), the rest at X:
 #         with x50, no reset rests on a flop's power-up value while its clock is stopped
 #   i50   50 MHz with the declaration initial values, as Quartus builds it
@@ -28,7 +30,8 @@
 #         clock (Warning 16754's sites moved out of their always blocks); Icarus's own warning for the construct is
 #         absent from the DE25 build's text
 #   lint  verilator --lint-only -Wall over the same design, without and with the video macro, with o100's OCRAM
-#         tiers, with MISTER_DE25_UP (pll_up and emu's two ports), with MISTER_DUAL_SDRAM, and lint only (no top_tb run has them), each on
+#         tiers, with MISTER_DE25_UP (pll_up and emu's two ports), with MISTER_DUAL_SDRAM, with the clock-rate block, with the disk
+#         lane, with every lane at once (lanes), and lint only (no top_tb run has them), each on
 #         the video macro: MISTER_DE25_DDRAM2 alone, with _CPU, with _FB (de25_lp4b and its parts on
 #         tb/de25/lp4b_emif_stub.sv), MISTER_DE25_LP4B_PROBE, MISTER_FB, MISTER_DE25_FULL_HRES: any %Error, and any
 #         implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus implicit-net warning
@@ -48,7 +51,7 @@
 # usage: tb/de25/top.sh [F|S|SF]
 # env:   DE25_TB_OUT    logs and build products (default tb/out/de25), relative to the repository or absolute; a
 #                       directory outside the repository is mounted into the container as itself
-#        DE25_TB_RUNS   which top_tb runs (default: x50 x100 z50 i50 u50 v50 v100 o50 o100). It selects top_tb runs
+#        DE25_TB_RUNS   which top_tb runs (default: x50 x100 z50 i50 u50 v50 r50 v100 o50 d50 o100). It selects top_tb runs
 #                       only: the hdmi, same16754, lint and legacy steps still run, and need iverilog and verilator
 #        DE25_TB_MUT    arm F: only the mutants whose name matches this extended regular expression
 #        DE25_TB_SEED   the seed of the bench HPS's random waits (+bfm_seed, default 1)
@@ -217,6 +220,8 @@ OCRAM_ALL="$OCRAM -DMISTER_OCRAM_SECTOR_SLOT=2 -DMISTER_OCRAM_FIO=1 -DMISTER_OCR
 OSRC="sys/de25/de25_f2h_ocram.sv sys/hps_ocram_master.sv sys/ocram_axi.sv sys/ocram_arb.sv sys/ocram_evt_wr.sv
  sys/hps_ocram_rx.sv sys/ocram_xing.sv sys/ocram_ring_rd.sv sys/ocram_bind.sv sys/ocram_mnt_wr.sv sys/ocram_osd_wr.sv
  sys/ocram_blk_req.sv"
+DISK="-DMISTER_OCRAM_DISK=1 -DMISTER_OCRAM_FIO=1 -DMISTER_OCRAM_UIO=1"
+DSRC="sys/de25/de25_disk.sv sys/de25/de25_disk_ring.sv sys/de25/de25_disk_sys.sv"
 VSRC="sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/de25/ddr_ll.sv sys/de25/de25_axi_join.sv sys/scanlines.v sys/shadowmask.sv
  sys/de25/de25_pclk.sv sys/de25/de25_pll_seq.sv sys/de25/de25_pll_guard.sv sys/de25/de25_vadj.sv sys/de25/de25_i2c_host.sv
  sys/de25/de25_i2c_guard.sv sys/de25/de25_i2c_tguard.sv sys/de25/de25_fcount.sv
@@ -313,6 +318,8 @@ arg() {   # the run of a name: half_ps defines
 		i50) echo "10000";;
 		v50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO";;
 		v100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO";;
+		r50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO -DMISTER_DE25_RATES=1 -DMISTER_DE25_RATES_BENCH=1";;
+		d50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO $OCRAM $DISK";;
 		vl100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO -DMISTER_DE25_DDRAM_LL=1";;
 		o50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO $OCRAM";;
 		o100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO $OCRAM_ALL";;
@@ -379,7 +386,7 @@ if [ "$ARM" = F ]; then
 		set -- "$1" "$2" "${3:-}" $(arg "$2")
 		[ $# -ge 4 ] || { echo "FAIL F: no run $2" >&2; return 3; }
 		r=$1 rn=$2 qt=$3 hp=$4; shift 4
-		XSRC=; case $rn in v*) XSRC=$VSRC;; o*) XSRC="$VSRC $OSRC";; esac
+		XSRC=; case $rn in v*) XSRC=$VSRC;; r*) XSRC="$VSRC sys/de25/de25_rate_shell.sv";; o*) XSRC="$VSRC $OSRC";; d*) XSRC="$VSRC $OSRC $DSRC";; esac
 		rc=0; run "$r" "$rn" "$hp" "$*" "$qt" || rc=$?
 		return $rc
 	}
@@ -448,10 +455,10 @@ if [ "$ARM" = F ]; then
 	exit 0
 fi
 
-for rn in ${DE25_TB_RUNS:-x50 x100 z50 i50 u50 v50 v100 o50 o100}; do
+for rn in ${DE25_TB_RUNS:-x50 x100 z50 i50 u50 v50 r50 v100 o50 d50 o100}; do
 	set -- $(arg "$rn")
 	hp=$1; shift
-	XSRC=; case $rn in v*) XSRC=$VSRC;; o*) XSRC="$VSRC $OSRC";; esac
+	XSRC=; case $rn in v*) XSRC=$VSRC;; r*) XSRC="$VSRC sys/de25/de25_rate_shell.sv";; o*) XSRC="$VSRC $OSRC";; d*) XSRC="$VSRC $OSRC $DSRC";; esac
 	run . "$rn" "$hp" "$*" || fail=1
 done
 DE25_TB_INNER=1 sh tb/de25/hdmi.sh || fail=1
@@ -459,14 +466,18 @@ DE25_TB_INNER=1 sh tb/de25/same16754.sh || fail=1
 
 if command -v verilator >/dev/null; then
 	vsl=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|")
-	for v in plain uart video ocram up dual ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fullhres; do
+	for v in plain uart video rates ocram disk lanes up dual ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fullhres; do
 		case $v in
 			plain) vd=; vs=;;
 			uart) vd=-DMISTER_DE25_UART=1; vs=sys/de25/de25_uart.sv;;
 			video) vd=$VIDEO; vs=$vsl;;
 			up) vd="$VIDEO -DMISTER_DE25_UP=1"; vs=$vsl;;
 			dual) vd="$VIDEO -DMISTER_DUAL_SDRAM=1"; vs=$vsl;;
+			rates) vd="$VIDEO -DMISTER_DE25_RATES=1"; vs="$vsl sys/de25/de25_rate_shell.sv";;
 			ocram) vd="$VIDEO $OCRAM_ALL"; vs="$vsl $OSRC";;
+			disk) vd="$VIDEO $OCRAM $DISK"; vs="$vsl $OSRC $DSRC";;
+			lanes) vd="$VIDEO $OCRAM $DISK -DMISTER_DE25_UART=1 -DMISTER_DE25_RATES=1 -DMISTER_DUAL_SDRAM=1 -DMISTER_DE25_DDRAM2=1"
+				vs="$vsl $OSRC $DSRC $LSRC sys/de25/de25_uart.sv sys/de25/de25_rate_shell.sv";;
 			ddram2) vd="$VIDEO -DMISTER_DE25_DDRAM2=1"; vs="$vsl $LSRC";;
 			ddram2cpu) vd="$VIDEO -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_CPU=1"; vs="$vsl $LSRC";;
 			ddram2fb) vd="$VIDEO -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_FB=1"; vs="$vsl $LSRC";;

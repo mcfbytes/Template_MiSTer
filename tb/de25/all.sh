@@ -4,13 +4,10 @@
 # is in $DE25_TB_OUT/all/<name>.log. A script that is missing, exits non-zero, or (run_ddr.sh, which has no exit
 # status of its own) prints a FAIL verdict or no PASS one, is a FAIL; exit 2 (a tool or input is missing) shows as
 # DID NOT RUN and fails the whole.
-#   quick  tb/de25/top.sh (its default top_tb runs, hdmi, same16754, lint, legacy), top.sh S SF, disk.sh, run.sh,
-#          save_dirty.sh, lp4b.sh S L D G,
-#          ddr_ll.sh, pll_guard.sh T F, rates.sh T N O V W D E F, pclk.sh's
-#          shorter benches (pll_seq, pclk_A, pclk_TOGGLE, pclk_ABSENT, pclk_OFF, pclk_HOLD), si5332.sh, sdram2.sh, hdmi.sh,
-#          same16754.sh, f2h_ocram.sh, adc.sh, manifest.sh, powerup.sh, de10_same.sh, de10_same_faults.sh, parity.sh, static.sh
-#   full   quick, then run_ddr.sh, pclk.sh vadj vadj_SLOW (about 45 minutes each), ascal_ddr.sh (GHDL), and the
-#          fault-injection arms: top.sh F, run.sh F, lp4b.sh F, ddr_ll.sh F, f2h_ocram.sh F, adc.sh F
+#   quick  every script below the function one(), one line each
+#   full   quick, then the scripts of the last part: the long benches (run_ddr.sh; pclk.sh vadj vadj_SLOW, about 45
+#          minutes each; ascal_ddr.sh, which needs GHDL; ddr_hz.sh, which needs yosys and yosys-abc) and the planted
+#          faults. ascal_ddr.sh ends red for its arm fb-256, a known limit (tb/de25/OWED-ddr.md)
 # usage: tb/de25/all.sh [quick|full]   (default quick)
 # env:   each script's own (DE25_TB_IMAGE, DE25_TB_OUT, ...); DE25_TB_OUT also names this runner's log directory
 set -u
@@ -47,37 +44,48 @@ one() {   # label script [args]: the script's verdict line
 one top tb/de25/top.sh
 one top_S tb/de25/top.sh S
 one top_SF tb/de25/top.sh SF
-one disk tb/de25/disk.sh run
 one run tb/de25/run.sh
 one save_dirty tb/de25/save_dirty.sh
+one uart tb/de25/uart.sh T
+one disk tb/de25/disk.sh run
+one rates tb/de25/rates.sh T N O V W D E F
+one sdram2 tb/de25/sdram2.sh
+one shared tb/de25/shared.sh
+one sdstat tb/de25/sdstat.sh
 one lp4b tb/de25/lp4b.sh S L D G
 one ddr_ll tb/de25/ddr_ll.sh T
 one pll_guard tb/de25/pll_guard.sh T F
-one rates tb/de25/rates.sh T N O V W D E F
 one pclk tb/de25/pclk.sh pll_seq pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF pclk_HOLD
 one si5332 tb/de25/si5332.sh
-one sdram2 tb/de25/sdram2.sh
 one hdmi tb/de25/hdmi.sh
 one same16754 tb/de25/same16754.sh
 one f2h_ocram tb/de25/f2h_ocram.sh
+one ocram_faults_list tb/de25/ocram_faults.sh --list-only
 one adc tb/de25/adc.sh run
 one manifest tb/de25/manifest.sh
 one powerup tb/de25/powerup.sh
+one tools tb/de25/tools.sh
 one de10_same tb/de25/de10_same.sh
 one de10_same_faults tb/de25/de10_same_faults.sh
 one parity tb/de25/parity.sh
 one static tb/de25/static.sh
 if [ "$MODE" = full ]; then
 	one run_ddr tb/de25/run_ddr.sh
-	one disk_F tb/de25/disk.sh F
 	one pclk_vadj tb/de25/pclk.sh vadj vadj_SLOW
 	one ascal_ddr tb/de25/ascal_ddr.sh
+	one ddr_hz tb/de25/ddr_hz.sh
 	one top_F tb/de25/top.sh F
 	one run_F tb/de25/run.sh F
+	one uart_F tb/de25/uart.sh F
+	one disk_F tb/de25/disk.sh F
+	one shared_F tb/de25/shared.sh F
 	one lp4b_F tb/de25/lp4b.sh F
 	one ddr_ll_F tb/de25/ddr_ll.sh F
+	one ddr_faults tb/de25/ddr_faults.sh
 	one f2h_ocram_F tb/de25/f2h_ocram.sh F
+	one ocram_faults tb/de25/ocram_faults.sh
 	one adc_F tb/de25/adc.sh F
+	one tools_F tb/de25/tools.sh F
 fi
 
 echo "== tb/de25/all.sh $MODE"

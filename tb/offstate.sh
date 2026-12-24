@@ -4,10 +4,10 @@
 #   1. sys_top.v, hps_io.sv, osd.v, sysmem.sv, emu_ports.vh, ddr_svc.sv (the DE25's site J, under MISTER_DE25),
 #      audio_out.sv and mt32pi.sv (their Warning 16754 sites, under MISTER_DE25) and the DE25's legality sites
 #      under MISTER_DE25 (gamma_corr.sv, hq2x.sv, iir_filter.v, scandoubler.v, video_mixer.sv: docs/DE25.md sites
-#      L, N, O),
+#      L, N, O; arcade_video.v, video_cleaner.sv, sd_card.sv, ltc2308.sv: sites R, S, T, V),
 #      preprocessed with MISTER_LW, MISTER_DE25 and every tier macro undefined, give upstream's token stream
 #      (comments and whitespace aside) with no macro, with each macro upstream's own text tests (read from those
-#      thirteen files at upstream), alone, and with all of them.
+#      seventeen files at upstream), alone, and with all of them.
 #   1b. osd.v with MISTER_LW and MISTER_LW_OSD, under each of those macro sets, gives upstream's token stream
 #      from its clk_video half (the pixel path, from ce_pix's declaration) to the end: the OSDBUF tier changes
 #      only its clk_sys write side.
@@ -76,7 +76,8 @@ import collections, difflib, os, re, subprocess, sys
 UP, O = sys.argv[1], sys.argv[2]
 STOCK = ['sys/sys_top.v', 'sys/hps_io.sv', 'sys/osd.v', 'sys/sysmem.sv', 'sys/emu_ports.vh', 'sys/ddr_svc.sv',
          'sys/audio_out.sv', 'sys/gamma_corr.sv', 'sys/hq2x.sv', 'sys/iir_filter.v', 'sys/scandoubler.v',
-         'sys/video_mixer.sv', 'sys/mt32pi.sv']
+         'sys/video_mixer.sv', 'sys/mt32pi.sv', 'sys/arcade_video.v', 'sys/video_cleaner.sv', 'sys/sd_card.sv',
+         'sys/ltc2308.sv']
 TIER = {'lw_pad.sv': 'MISTER_LW_PAD', 'lw_evt.sv': 'MISTER_LW_EVT', 'lw_sector.sv': 'MISTER_LW_SECTOR_SLOT',
         'lw_blk_mux.sv': 'MISTER_LW_SECTOR_SLOT', 'lw_lane.sv': 'MISTER_LW_LANE', 'lw_osd.sv': 'MISTER_LW_OSD',
         'lw_words.sv': 'MISTER_LW_WORDS'}

@@ -487,7 +487,8 @@ task automatic video_path;
 	integer a0, f0, w, v0, o0;
 	begin
 		$display("top_tb: the video path");
-		rd(CAPS, d);         expect32("SHELL_CAPS with the video macro (pair, DDR, HDMI, audio, HDMI_CTL, PCLK, SI5332, SAVE)", d, 32'h99F);
+		rd(CAPS, d);         expect32("SHELL_CAPS with the video macro (pair, DDR, HDMI, audio, HDMI_CTL, PCLK, SI5332, SAVE)",
+		                                       d & ~32'h0000_0600, 32'h99F);   // 9 and 10: rate_page, uart_page
 		expect1("rst_f2s released after the release", dut.rst_f2s, 1'b0);
 		// a small mode on pll_pix's clock (0x20, words 0-7): 64x32 active in 88x40, 23.7 us a frame
 		cmd(16'h0020, 8, {32'd0, 16'd64, 16'd8, 16'd8, 16'd8, 16'd32, 16'd2, 16'd2, 16'd4});
@@ -1006,6 +1007,56 @@ task automatic uart_page;
 	end
 endtask
 
+// the clock-rate page (docs/DE25-RATES.md): absent, or with MISTER_DE25_RATES (_BENCH) its words, its bench word, the
+// one-PLL-at-a-time grant and the guard's sight of the core's claim. The Template's emu drives no RATE_*: forced here.
+localparam [28:0] RATE = 29'h1_5000;
+`ifdef MISTER_DE25_RATES
+integer rate_lost = 0;                 // cycles a standing claim was not seen by pll_ddr's guard
+reg     rate_watch = 1'b0;
+initial begin
+	force dut.sys_top.rate_req  = 1'b0;
+	force dut.sys_top.rate_stat = {32'h7070_0007, 32'h6060_0006, 32'h5050_0005, 32'h4040_0004, 32'h3030_0003, 32'h2020_0002, 32'h1010_0001};
+end
+always @(posedge dut.clk_br) if (rate_watch && dut.sys_top.guard_own !== 1'b1) rate_lost = rate_lost + 1;
+`endif
+task rate_page;   // static: it forces
+	reg [31:0] d, w0;
+	integer    k, bad;
+	begin
+		rd(CAPS, d);
+`ifdef MISTER_DE25_RATES
+		expect1("SHELL_CAPS bit 9 (the clock rates)", d[9], 1'b1);
+		rd(RATE, d); expect32("the rate page's MAGIC", d, 32'h5241_5445);
+		bad = 0;
+		for (k = 1; k < 8; k = k + 1) begin rd(RATE + 29'(4 * k), d); if (d !== k * 32'h1010_0000 + k) bad = bad + 1; end
+		expect32("the rate page's words 1 to 7, wrong", bad, 32'd0);
+		rd(WIN, w0);
+		wr(RATE + 'h20, 32'hC0DE_1234); rd(RATE + 'h20, d); expect32("the bench word", d, 32'hC0DE_1234);
+		expect32("the bench word at emu", dut.sys_top.rate_ctl, 32'hC0DE_1234);
+		for (k = 0; k < 16; k = k + 1) if (k != 8) wr(RATE + 29'(4 * k), 32'hFFFF_FFFF);
+		rd(FB + 'h14, d); expect32("FB WIDTH after stores to the rate page", d, 32'd640);
+		rd(FB + 'h08, d); expect32("FB CTRL after stores to the rate page", d, 32'd0);
+		rd(WIN + 'h18, d); expect1("the window's ENABLE after them", d[31], 1'b0);
+		rd(RATE + (29'd1 << 21), d); expect32("2 MiB above the rate page", d, 32'hDEADBEEF);
+		wr(RATE + 'h20, 32'd0);
+		k = 0; while (dut.sys_top.pix_own !== 1'b0 && k < 20000) begin @(posedge CLOCK2_50); k = k + 1; end
+		force dut.sys_top.rate_req = 1'b1;
+		k = 0; while (dut.sys_top.rate_gnt !== 1'b1 && k < 200) begin @(posedge CLOCK2_50); k = k + 1; end
+		expect1("the grant to a core's request", dut.sys_top.rate_gnt, 1'b1);
+		expect1("pll_pix's sequencer held meanwhile", dut.sys_top.pix_hold, 1'b1);
+		repeat (20) @(posedge CLOCK2_50);
+		expect1("the claim at pll_ddr's guard", dut.sys_top.guard_own, 1'b1);
+		force dut.sys_top.rate_req = 1'b0;
+		repeat (20) @(posedge CLOCK2_50);
+		expect1("the grant after it", dut.sys_top.rate_gnt, 1'b0);
+		expect1("the guard's sight after it", dut.sys_top.guard_own, 1'b0);
+`else
+		expect1("SHELL_CAPS bit 9 (no clock rates)", d[9], 1'b0);
+		rd(RATE, d); expect32("the clock-rate page, not built", d, 32'hDEADBEEF);
+`endif
+	end
+endtask
+
 // the f2h_irq map, the DE10's: bit 0 the HDMI vsync, bit 1 video_sync, bits 8..10 the LW lines
 task irq_map;   // static: a procedural force may not name an automatic variable
 	begin
@@ -1302,6 +1353,7 @@ initial begin
 	if (xbad) fails = fails + xbad; else $display("  ok every shell register (%0d) left X at its reset", xn);
 
 	uart_page;
+	rate_page;
 	save_stat;
 
 	// 5, 7
@@ -1517,6 +1569,11 @@ initial begin
 
 `ifdef MISTER_DE25_VIDEO
 	// a warm reboot returns the scan-out block to its reset state (CTRL 0)
+`ifdef MISTER_DE25_RATES
+	force dut.sys_top.rate_req = 1'b1;   // during a row's write: the claim must stand through the reset
+	repeat (100) @(posedge CLOCK2_50);
+	rate_watch = 1'b1;
+`endif
 	dut.hps.hrst = 1'b1;
 	repeat (20) @(posedge CLOCK2_50);
 	dut.hps.hrst = 1'b0;
@@ -1524,6 +1581,12 @@ initial begin
 	rd(FB + 'h00, d);   expect32("after a second reboot: the scan-out page", d, 32'hDEADBEEF);
 	release_fabric("third ");
 	rd(FB + 'h08, d);   expect32("after a warm reboot: FB CTRL back to 0", d, 32'd0);
+`ifdef MISTER_DE25_RATES
+	rate_watch = 1'b0;
+	expect32("cycles pll_ddr's guard lost a core's claim over a warm reboot", rate_lost, 32'd0);
+	expect1("the grant over it", dut.sys_top.rate_gnt, 1'b1);
+	force dut.sys_top.rate_req = 1'b0;
+`endif
 `endif
 
 	$display("top_tb: %0d LW reads, %0d LW writes, worst response %0d bridge cycles", dut.hps.n_rd, dut.hps.n_wr,

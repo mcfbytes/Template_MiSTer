@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The DE25 top level's static checks (no simulator; DE10's checker is tb/static.sh): read from the sources under each
-# macro set the benches build (plain, video, OCRAM, DDRAM2, DDRAM2 with _CPU and _FB, LP4B_PROBE, DUAL_SDRAM, UP).
+# macro set the benches build (plain, video, OCRAM, DDRAM2, DDRAM2 with _CPU and _FB, LP4B_PROBE, DUAL_SDRAM, UART, the lanes together, UP).
 #   1  pins: every bit of every de25_top fabric port has one set_location_assignment in de25/de25_pins.tcl (and
 #      de25/de25_lp4b_pins.tcl where de25_top has the LPDDR4B ports, DE25_LP4B_PINS; de25/de25_sdram2_pins.tcl with
 #      the SDRAM2 ports), every assignment there names
@@ -186,6 +186,9 @@ CFGS = [('plain', BASE), ('video', VIDEO),
                            'MISTER_DE25_DDRAM2_FAST', 'MISTER_DE25_DDRAM2_AP'}),
         ('lp4bprobe', VIDEO | {'MISTER_DE25_LP4B_PROBE'}),
         ('dual', VIDEO | {'MISTER_DUAL_SDRAM'}),
+        ('uart', VIDEO | {'MISTER_DE25_UART'}),
+        ('lanes', VIDEO | {'MISTER_DE25_UART', 'MISTER_DE25_RATES', 'MISTER_DUAL_SDRAM', 'MISTER_DE25_DDRAM2',
+                           'MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_FIO', 'MISTER_OCRAM_UIO', 'MISTER_OCRAM_DISK'}),
         ('up', VIDEO | {'MISTER_DE25_UP'})]
 TOP, SYS = 'de25/de25_top.sv', 'sys/de25/sys_top_de25.sv'
 FAB, LP4B, HPS = 'de25/de25_pins.tcl', 'de25/de25_lp4b_pins.tcl', 'de25/baseline_hps.tcl'

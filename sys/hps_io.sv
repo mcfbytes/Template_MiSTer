@@ -1114,8 +1114,20 @@ always@(posedge clk_sys) begin : uio_block
 
 				// notify image selection
 				'h1c: begin
+`ifdef MISTER_DE25
+							// bit 7 is the read-only flag: slot k above 6 comes as bit k+1, or cut to 8 bits by the host (docs/DE25.md, site U)
+							if (VD >= 7) begin
+								if (io_din[15:8] != 8'd0) img_mounted <= {io_din[15:8], 7'd0};
+								else if (io_din[6:0] != 7'd0) img_mounted <= io_din[6:0];
+								else if (io_din[7]) img_mounted <= 8'h80;
+								else img_mounted <= (VD >= 8) ? 9'h100 : 1'b1;
+							end
+							else img_mounted <= io_din[VD:0] ? io_din[VD:0] : 1'b1;
+							img_readonly <= io_din[7];
+`else
 							img_mounted  <= io_din[VD:0] ? io_din[VD:0] : 1'b1;
 							img_readonly <= io_din[7];
+`endif
 						end
 
 				// send image info

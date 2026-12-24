@@ -1,13 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The disk lane (tb/de25/disk_tb.sv; docs/DE25-DISK.md). It works on a scratch copy of sys/, with the patch of
-# tb/de25/OWED-disk.md applied when the tree does not have it yet.
+# The disk lane (tb/de25/disk_tb.sv; docs/DE25-DISK.md). It works on a scratch copy of sys/.
 #   run    every arm, or those named: A 8-bit, 2 slots; B 16-bit, 14.3 MHz, the shortest gaps; C 10 slots, 106 MHz;
 #          D, H, I 8,192-byte blocks, the cases in three parts; E the longest gaps; G the crossings' delay models and
 #          a slow on-chip RAM. Not in the default list: K, arm A's cases 6 (half) and 7 alone, for the faults seen there
 #   F      each fault of tb/de25/disk_faults.txt, or those named, must turn its arm red; the run ends at the first
 #          failure. One that does not compile or changes nothing fails
-#   ports  no simulator: the patch applies; every fault changes its files. run and F start with it
+#   ports  no simulator: every fault changes its files. run and F start with it
 # usage: tb/de25/disk.sh [run] [ARM...], tb/de25/disk.sh F [FAULT...], tb/de25/disk.sh ports
 # env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE, an image with Icarus Verilog >= 12 when the host has none
 set -eu
@@ -26,12 +25,6 @@ mutate() {   # DIR FILES SCRIPT: 1 when a file does not change
 if [ -z "${DE25_TB_INNER:-}" ]; then
 	rm -rf "$O/tree"; mkdir -p "$O/tree/tb/de25"
 	cp -r sys "$O/tree/"; cp tb/de25/disk_tb.sv "$O/tree/tb/de25/"
-	if ! grep -q MISTER_OCRAM_DISK sys/hps_ocram_master.sv; then
-		mkdir -p "$O/tree/de25" "$O/tree/docs"; cp de25/de25.qip "$O/tree/de25/"
-		cp tb/de25/parity.allow tb/de25/all.sh "$O/tree/tb/de25/"; cp docs/OCRAM_MAILBOX.md "$O/tree/docs/"
-		sed -n '/^```diff/,/^```/p' tb/de25/OWED-disk.md | sed '1d;$d' > "$O/disk.patch"
-		(cd "$O/tree" && GIT_CEILING_DIRECTORIES=$(dirname "$PWD") git apply ../disk.patch) || { echo "FAIL disk ports: the patch does not apply"; exit 1; }
-	fi
 	n=0
 	while IFS='|' read -r name a files scr; do
 		case $name in ''|'#'*) continue;; esac
