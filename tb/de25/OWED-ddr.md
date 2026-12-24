@@ -80,3 +80,23 @@ all, the old text fails the first, and the last two faults below fail the second
 | `sh tb/de25/lp4b.sh F` | `no-hold` and `burst-follows-address` still red |
 
 On a board: PSX, 50 resets by the host (not the OSD's) in the first second after a start. Each must boot.
+
+## C-1 (S2): the read hazard's compares
+
+**Change.** The compares are over the write queue's four places, each with a page equality and two 7-bit ranges, in a
+module of its own (`ddr_axi4_hz`). Before, a multiplexer turned the queue so that the oldest came first, and the compares
+were 28 bits wide. `wq_e` keeps 8 bits a write, not 28 (80 registers fewer). No AXI burst crosses 4 KiB, so writes and
+splits meet only inside one page.
+
+**Checked by a Python script**: the window of places for every pair of pointers; the ranges for every start and length with
+a page of 32 beats and page distances 0 to 2 (1.7 million cases); and 2 million random cases with the real page of 128.
+
+| Command | Expected |
+|---|---|
+| `PATH=<oss-cad-suite>/bin:$PATH sh tb/de25/ddr_hz.sh` | the proof: `ok` for WR_OUT 1 to 4, four states that show it is not empty, 5 faults with a counterexample each, `PASS` |
+| `sh tb/de25/run_ddr.sh` | all arms `PASS`; each now also compares `hz` with the old form at every clock a split is offered |
+| `sh tb/de25/ddr_faults.sh axi-hz-never axi-hz-any-page axi-hz-short-end` | three `ok`, red |
+| `sh tb/de25/top.sh` | as before (its X check lists `wq_e` by name, so the width may change) |
+
+**Owed in Quartus:** one synthesis of a core before and after. The audit's estimate is 200 to 350 ALMs an instance with
+`WR_OUT` 4, which is what the shell builds. With `WR_OUT` 1 the change could cost a little: 12 compares, not 3.

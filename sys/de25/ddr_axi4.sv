@@ -74,8 +74,8 @@
 //    are packed into 32-byte beats within a burst and placed by WSTRB; reads pick the lanes. Order per client is
 //    the Avalon order for every byte: a client's read waits only for its earlier writes it could overtake, those
 //    whose 32-byte beats overlap its own and whose B has not come (at most WR_OUT; the `hazard` block says why
-//    that set is complete; 3 x WR_OUT overlap compares, each two 28-bit magnitude compares against a write's end
-//    registered at its grant, 3 at the default WR_OUT 1, combinational on the grant path); its write waits for
+//    that set is complete; ddr_axi4_hz holds the 3 x 4 compares, each a page equality and two 8-bit magnitudes
+//    against a write's end registered at its grant, combinational on the grant path); its write waits for
 //    all its earlier reads' last R (AXI orders neither way between the channels, and the scaler reads its words
 //    before it writes). Clients are not ordered against each other.
 //    Up to WR_OUT writes and RD_OUT reads (each 1..4) are in flight at once.
@@ -356,7 +356,7 @@ reg [31:0] wq_n `DDR_IV;            // 4 x 8 bits
 reg  [2:0] wq_wp `DDR_IV, wq_wr `DDR_IV, wq_bp `DDR_IV;
 reg  [7:0] wbeat `DDR_IV;
 reg [107:0] wq_a `DDR_IV;           // 4 x 27 bits: each write's first beat, core byte address [31:5]
-reg [111:0] wq_e `DDR_IV;           // 4 x 28 bits: its end beat, wq_a + beats
+reg  [31:0] wq_e `DDR_IV;           // 4 x 8 bits: its end beat in its 4 KiB page, 1..128
 reg  [2:0] wage0 `DDR_IV, wage1 `DDR_IV;
 
 // real reads in grant order, {port, beats}
@@ -378,21 +378,10 @@ wire [2:0] rd_out = rq_wp - rq_rp;
 // byte with such a write shares its beat; it errs only toward waiting.
 // Each write's end beat is registered at its grant (wq_e). hz itself is not registered: a read loaded on the
 // edge that grants an earlier write's last split must see that entry at once.
-function automatic ovl(input [26:0] a1, input [27:0] e1, input [26:0] a2, input [7:0] n2);
-	ovl = {1'b0, a1} < {1'b0, a2} + {20'd0, n2} && {1'b0, a2} < e1;
-endfunction
-reg [2:0] hz;
-always @(*) begin : hazard
-	integer p, k;
-	reg [1:0] e;
-	hz = 3'd0;
-	for (p = 0; p < 3; p = p + 1)
-		for (k = 0; k < WR_OUT; k = k + 1) begin   // wr_out never exceeds WR_OUT: a real grant needs wr_out < WR_OUT
-			e = wq_bp[1:0] + k[1:0];
-			if (k < wr_out && wq_c[e * 2 +: 2] == p[1:0] && ovl(wq_a[e * 27 +: 27], wq_e[e * 28 +: 28], sp_a[p], sp_n[p]))
-				hz[p] = 1'b1;
-		end
-end
+// Neither a write nor a split crosses 4 KiB, so two overlap only in one page, by their 7-bit places in it.
+wire [2:0] hz;
+ddr_axi4_hz hazard (.wp(wq_wp), .bp(wq_bp), .wq_c(wq_c), .wq_a(wq_a), .wq_e(wq_e),
+                    .sp_a({sp_a[2], sp_a[1], sp_a[0]}), .sp_n({sp_n[2], sp_n[1], sp_n[0]}), .hz(hz));
 wire [2:0] rcnt_z = {rcnt2 == 3'd0, rcnt1 == 3'd0, rcnt0 == 3'd0};
 
 wire       aw_ok   = !m_awvalid && wr_out < WR_OUT;
@@ -451,7 +440,7 @@ always @(posedge clk) begin
 		m_awvalid <= 1'b0; m_awaddr <= 40'd0; m_awlen <= 8'd0;
 		m_arvalid <= 1'b0; m_araddr <= 40'd0; m_arlen <= 8'd0;
 		wq_c <= 8'd0; wq_n <= 32'd0; wq_wp <= 3'd0; wq_wr <= 3'd0; wq_bp <= 3'd0; wbeat <= 8'd0;
-		wq_a <= 108'd0; wq_e <= 112'd0; wage0 <= 3'd0; wage1 <= 3'd0;
+		wq_a <= 108'd0; wq_e <= 32'd0; wage0 <= 3'd0; wage1 <= 3'd0;
 		rq_c <= 8'd0; rq_n <= 32'd0; rq_wp <= 3'd0; rq_rp <= 3'd0; rbeat <= 8'd0;
 		rcnt0 <= 3'd0; rcnt1 <= 3'd0; rcnt2 <= 3'd0; rage0 <= 3'd0; rage1 <= 3'd0;
 	end
@@ -463,7 +452,7 @@ always @(posedge clk) begin
 			wq_c[wq_wp[1:0] * 2 +: 2] <= gwi;
 			wq_n[wq_wp[1:0] * 8 +: 8] <= sp_n[gwi];
 			wq_a[wq_wp[1:0] * 27 +: 27] <= sp_a[gwi];
-			wq_e[wq_wp[1:0] * 28 +: 28] <= {1'b0, sp_a[gwi]} + {20'd0, sp_n[gwi]};
+			wq_e[wq_wp[1:0] * 8 +: 8] <= {1'b0, sp_a[gwi][6:0]} + sp_n[gwi];
 			wq_wp     <= wq_wp + 3'd1;
 			m_awvalid <= 1'b1;
 			m_awaddr  <= {8'd0, DDR_OFS + {sp_a[gwi], 5'd0}};
@@ -515,6 +504,39 @@ wire tb_x = (^{run_r, idle, drained, oob, rerr, m_awvalid, m_awaddr, m_awlen, m_
                rcnt0, rcnt1, rcnt2, rage0, rage1} === 1'bx) || p_ram1.tb_x || p_ram2.tb_x || p_vbuf.tb_x;
 `endif
 
+endmodule
+
+// The read hazard's compares, over the four places of the write queue and not from its oldest on: hz[p] when a write of
+// port p at a place in [bp, wp) shares a beat with port p's split. tb/de25/ddr_hz.sh proves it against the older form.
+module ddr_axi4_hz
+(
+	input wire    [2:0] wp,
+	input wire    [2:0] bp,
+	input wire    [7:0] wq_c,           // 4 x 2 bits: port
+	input wire  [107:0] wq_a,           // 4 x 27: first beat
+	input wire   [31:0] wq_e,           // 4 x 8: end beat in its page
+	input wire   [80:0] sp_a,           // 3 x 27: the split's first beat
+	input wire   [23:0] sp_n,           // 3 x 8: its beats
+	output reg    [2:0] hz
+);
+wire [2:0] used = wp - bp;
+integer p, e;
+reg [1:0] age;
+reg [7:0] sp_e;
+always @(*) begin
+	hz   = 3'd0;
+	age  = 2'd0;
+	sp_e = 8'd0;
+	for (p = 0; p < 3; p = p + 1) begin
+		sp_e = {1'b0, sp_a[p * 27 +: 7]} + sp_n[p * 8 +: 8];
+		for (e = 0; e < 4; e = e + 1) begin
+			age = e[1:0] - bp[1:0];
+			if ({1'b0, age} < used && wq_c[e * 2 +: 2] == p[1:0] && wq_a[e * 27 + 7 +: 20] == sp_a[p * 27 + 7 +: 20] &&
+			    {1'b0, wq_a[e * 27 +: 7]} < sp_e && {1'b0, sp_a[p * 27 +: 7]} < wq_e[e * 8 +: 8])
+				hz[p] = 1'b1;
+		end
+	end
+end
 endmodule
 
 // One client port: the Avalon slave on c_clk, its three FIFOs, the open command's splitter on clk, and the

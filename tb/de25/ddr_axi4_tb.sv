@@ -589,6 +589,23 @@ else if (!chk_off) begin
 	if (pw1 > 5 || pr1 > 5) `ERR($sformatf("ram2 passed over %0d grants while ready", pw1 > pr1 ? pw1 : pr1))
 end
 
+// the read hazard against the text it replaced (its proof: tb/de25/ddr_hz.sh), at every clock a split is offered
+integer hzp, hzk, hze, hz_a, hz_n, hz_s, hz_m, n_hz = 0;
+reg     hz_o;
+always @(negedge clk) if (!rst && !chk_off) begin
+	for (hzp = 0; hzp < 3; hzp = hzp + 1) if (dut.sp_v[hzp]) begin
+		hz_o = 1'b0;
+		hz_s = dut.sp_a[hzp]; hz_m = dut.sp_n[hzp];
+		for (hzk = 0; hzk < dut.wr_out; hzk = hzk + 1) begin
+			hze = (dut.wq_bp + hzk) % 4;
+			hz_a = dut.wq_a[hze * 27 +: 27]; hz_n = dut.wq_n[hze * 8 +: 8];
+			if (dut.wq_c[hze * 2 +: 2] == hzp && hz_a < hz_s + hz_m && hz_s < hz_a + hz_n) hz_o = 1'b1;
+		end
+		if (hz_o && !dut.sp_w[hzp]) n_hz = n_hz + 1;
+		if (dut.hz[hzp] !== hz_o) `ERR($sformatf("hazard: port %0d reads %b, a write in flight overlaps: %b", hzp, dut.hz[hzp], hz_o))
+	end
+end
+
 // slave knobs move every few microseconds; now and then a heavy stall phase
 task knobs;
 	begin
@@ -1601,6 +1618,8 @@ initial begin : main
 		final_compare("final");
 		check_idle_falls;
 		$display("H: %0d directed pairs over 5 slave profiles (RAW at, across and next to the write's ends, WAR), then reuse 70%%", n_pair);
+		$display("H: %0d clocks with a read's split that overlaps a write in flight", n_hz);
+		if (n_hz == 0) `ERR("H: no read ever met the hazard")
 	end
 	else if (arm == "B") begin
 		@(posedge clk) run <= 1'b1;
