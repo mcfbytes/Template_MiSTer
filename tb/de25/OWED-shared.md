@@ -33,6 +33,30 @@ built them with Quartus.
   Warning 16754, 16746 or 16788 may name `arcade_video.v`, `video_cleaner.sv` or `sync_fix.sv`.
 - Owed on a board: C16 (active-low syncs through `video_cleaner`) shows a picture.
 
+## B4: `screen_rotate` waits for the DDR
+
+Pixels go through a queue of 512 (two M20K, about 60 ALMs, an estimate) that holds a write while BUSY is high. The
+buffer number travels with the pixel, so what waits at VSync still goes to the finished frame. A pixel that finds the
+queue full is lost, as every pixel that met BUSY was before, and sets `wq_lost`.
+
+What the queue can do, by arithmetic from the measured 72 ns a write on DDRAM and 256 of 384 pixels shown a line:
+
+| Picture | Offered in a line, then on average | On DDRAM (13.8 million a second) | With `MISTER_DE25_DDRAM_LL` (29 ns, 34 million) |
+|---|---|---|---|
+| 6 MHz, 2x | 12, 8 million | whole | whole |
+| 8 MHz, 2x, 384 of 512 | 16, 12 million | whole; 55 pixels wait at most | whole |
+| 6 MHz, HQ2x | 24, 16 million | about 13 % lost (it was 40 % or more) | whole |
+| 8 MHz, HQ2x, 384 of 512 | 32, 24 million | about 42 % lost | whole, if 29 ns holds on the board |
+
+- **The queue alone does not cure HQ2x.** A vertical core that offers HQ2x sets `MISTER_DE25_DDRAM_LL`. The fault C13
+  is about reads: `screen_rotate` never reads, so it can use `_LL` before that fix. The core's other DDR clients cannot.
+- A cheaper cure for later: the scandoubler sends every line pair to neighbouring pixels of one 64-bit word. Keeping one
+  line and writing pairs would halve the writes (8 million a second on average for 6 MHz HQ2x), without `_LL`. Not done.
+- `wq_lost` has no way out: the ports are the DE10's, and many cores connect them with `.*`. It is kept for Signal Tap.
+- Arm F's `rotate_busy` is the DE10's text on this board's memory; the four `wq_` faults are the queue's own.
+- Owed in Quartus: `wq` inferred as M20K, and `wq_lost` kept (the attribute has not been tried on 26.3).
+- Owed on a board: a vertical game with HQ2x, without and with `MISTER_DE25_DDRAM_LL`: no specks or stale pixels with it.
+
 ## Requests: files of other groups
 
 1. `tb/offstate.sh`: add `'sys/arcade_video.v'` and `'sys/video_cleaner.sv'` to `STOCK` and to check 1's list in the
@@ -42,9 +66,13 @@ built them with Quartus.
    - R: `sys/arcade_video.v`. `screen_rotate`'s counters move to module scope (Warning 16754) and its nets above their
      first use; `arcade_video` ties `video_mixer`'s `HDMI_FREEZE`, which the DE10's text leaves open.
      `sys/video_cleaner.sv`: `s_fix`'s counters at module scope, the same reason.
+   - S: `sys/arcade_video.v`, `screen_rotate`: a queue of 512 pixels between the picture and the DDR port, which can be
+     busy for longer than a pixel on this board. The DE10's text drives each pixel for one clock and ignores BUSY.
    - `sys/de25/sync_fix.sv` is `sys_top.v`'s `sync_fix`, read by every core. A core with a module of that name drops its own.
    - The sentence "Every such site of the framework's is guarded" is true again for each file a DE25 core may list.
 4. `docs/DE25-PORTING-LESSONS.md`: a core that lists `sys/arcade_video.v` or `sys/video_cleaner.sv` takes them as they are.
+   A vertical core with HQ2x sets `MISTER_DE25_DDRAM_LL` (B4 above). `jtframe` has a `screen_rotate` of its own: the
+   same two faults, the same cure.
 5. The ports with private copies drop them when they take this framework: AY-3-8500 (`de25/rtl/arcade_video_a5.v`), SMS
    (`de25/rtl/screen_rotate_a5.sv`), jtcores (`hdl/sync_fix.sv` on the de25 target). With both, `sync_fix` or
    `screen_rotate` is defined twice.

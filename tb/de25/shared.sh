@@ -4,7 +4,8 @@
 #   tb/de25/shared.sh [V] [R] [E] [F]      (default: V R E)
 #   V  sync polarity: sys/video_cleaner.sv and sys/arcade_video.v (with sys/de25/sync_fix.sv) on tb/de25/sync_tb.sv, both
 #      syncs active high and low; the DE10's text gives the same outputs on every clock
-#   R  sys/arcade_video.v's screen_rotate on tb/de25/rotate_tb.sv: every pixel of a frame at its rotated address
+#   R  sys/arcade_video.v's screen_rotate on tb/de25/rotate_tb.sv: every pixel of a frame at its rotated address, with a
+#      memory that is never busy (both texts), and that takes a write every 72 or 29 ns (DDRAM, and _LL's target)
 #   E  elaboration with the real video_mixer chain (verilator --lint-only): every DW and GAMMA of arcade_video,
 #      screen_rotate, video_cleaner; without sync_fix.sv it must fail
 #   F  planted faults: each must turn its run red. "pro" is Quartus Prime Pro's reading of an initial value declared in
@@ -88,7 +89,7 @@ sync_build() {   # OUT CLN|ARC de10|de25 as|pro [SYNC_FIX]: sync_tb on that text
 	comp "$1" sync_tb "-DDUT_$2 $rx" tb/de25/sync_tb.sv "$O/$1.v" $sf
 }
 rot_build() {    # OUT de10|de25 as|pro [FILE]: rotate_tb on that text; sets sites
-	rx=; [ "$2" = de10 ] && rx=$RELAX
+	rx=-DROTATE_WQ; [ "$2" = de10 ] && rx=$RELAX
 	sites=$(text "${4:-sys/arcade_video.v}" "$O/$1.v" "$2" "$3" screen_rotate)
 	comp "$1" rotate_tb "$rx" tb/de25/rotate_tb.sv "$O/$1.v"
 }
@@ -118,6 +119,14 @@ ccw|de10 de25 pro|+mode=1
 flip|de10 de25 pro|+mode=2
 two_buffers|de10 de25|+mode=0 +ll=1
 odd_height|de10 de25|+mode=1 +h=30 +ce=4
+6MHz_1x|de25|+mode=0 +ce=16 +tw=72
+6MHz_2x|de25|+mode=0 +ce=8 +tw=72
+6MHz_2x_ccw|de25|+mode=1 +ce=8 +tw=72
+6MHz_2x_flip|de25|+mode=2 +ce=8 +tw=72
+8MHz_2x|de25|+mode=0 +w=384 +ce=6 +tw=72
+6MHz_hq2x_29ns|de25|+mode=0 +w=512 +hb=256 +ce=4 +tw=29
+6MHz_hq2x_72ns|de25|+mode=0 +w=512 +hb=256 +ce=4 +tw=72 +heavy=7 +lose=1
+random_busy|de25|+mode=1 +ce=4 +rnd=1 +ll=1
 EOF
 }
 arm_R() {
@@ -171,6 +180,19 @@ arm_F() {
 	# the DE10's text as Quartus Prime Pro reads it: the picture black (C16's active-low sync), the rotation wrong
 	if sync_build F_cln CLN de10 pro && [ "$sites" = 3 ]; then red cleaner_pro F_cln +hlow=1; else no "F cleaner_pro: not built, or not the 3 sites ($sites)"; fi
 	if rot_build F_rot de10 pro && [ "$sites" = 3 ]; then red rotate_pro F_rot +mode=0; else no "F rotate_pro: not built, or not the 3 sites ($sites)"; fi
+	# the DE10's text on this board's memory, and the queue's own faults
+	if rot_build F_busy de10 as; then red rotate_busy F_busy +mode=0 +ce=8 +tw=72; else no "F rotate_busy: not built"; fi
+	slow="+mode=0 +w=384 +ce=6 +tw=72" hq="+mode=0 +w=512 +hb=256 +ce=4 +tw=72 +heavy=7 +lose=1"
+	while IFS='|' read -r n p s; do
+		# shellcheck disable=SC2086
+		if mutant sys/arcade_video.v "$s" "$O/F_$n.src" && rot_build "F_$n" de25 as "$O/F_$n.src"; then red "$n" "F_$n" $p
+		else no "F $n: not built"; fi
+	done <<EOF
+wq_ignores_busy|$slow|s/ & (~wq_v | ~DDRAM_BUSY);/;/
+wq_buffer_now|$slow|s/{MEM_BASE, wq_q\[46:25\]}/{MEM_BASE, i_fb, wq_q[44:25]}/
+wq_never_full|$hq|s/wq_full = wq_wp == .*/wq_full = 1'b0;/
+wq_no_flag|$hq|s/if(ram_wr &  wq_full) wq_lost <= 1;//
+EOF
 	m=$O/F_sf.sv
 	if mutant sys/de25/sync_fix.sv "s/^\t\tpol <= cnt\[31\];/\t\tpol <= 1'b0;/" "$m" && sync_build F_sf_pol ARC de25 as "$m"; then red sync_fix_pol F_sf_pol +hlow=1
 	else no "F sync_fix_pol: not built"; fi
