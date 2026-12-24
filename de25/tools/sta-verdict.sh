@@ -9,7 +9,8 @@
 # Timing is not met: Warning 332148, or Fail on "Timing Closure" or a row indented below it in the Design Closure
 # Summary. That panel's other rows (Design Closure, Design Assistant, Unconstrained Paths) read Fail on good cores.
 # A constraint is not applied: a Critical Warning or Error an SDC file posts itself ("<name>.sdc: ..."), or Quartus's
-# "Ignored ... at <name>.sdc(LINE)" (332049, 332174). A clock has none: Illegal or Unconstrained Clocks not 0; the
+# "Ignored ..." or "... accepted but has some problems at <name>.sdc(LINE)" (332049, 332174; 332054), or an SDC file it
+# did not read to its end: a Tcl error (332000), Read_sdc failed (332008), no such file (332012). A clock has none: Illegal or Unconstrained Clocks not 0; the
 # nodes are Warning 332060's.
 set -eu
 [ $# -eq 1 ] || [ $# -eq 2 ] || { echo "usage: sta-verdict.sh STA_RPT [ALLOW]" >&2; exit 2; }
@@ -24,7 +25,8 @@ BEGIN {
 NR == 1 && /^Timing Analyzer report for / { head = 1 }
 /^Info: Quartus Prime Timing Analyzer was successful\./ { whole = 1 }
 /^[ \t]*(Critical )?Warning \(332148\)/ { missed = 1 }
-/^[ \t]*(Critical Warning|Error)( \([0-9]+\))?: [^ ]+\.sdc: / || /^[ \t]*(Critical )?Warning \(332(049|174)\): .*\.sdc\([0-9]+\)/ {
+/^[ \t]*(Critical Warning|Error)( \([0-9]+\))?: [^ ]+\.sdc: / || /^[ \t]*(Critical )?Warning \(332(049|054|174)\): .*\.sdc\([0-9]+\)/ ||
+/^[ \t]*(Error|(Critical )?Warning) \(332(000|008|012)\): / {
 	m = trim($0); sub(/^[A-Z][A-Za-z ]*(\([0-9]+\))?: /, "", m)
 	sub(/ File: [^ ]+ Line: [0-9]+$/, "", m); sub(/\.sdc\([0-9]+\)/, ".sdc", m)
 	if (m in ok) used[m] = 1; else if (!(m in seen)) { seen[m] = 1; msg[++nmsg] = m }

@@ -160,6 +160,12 @@ a2() {
 	sed -n 's/^  //p' "$O/log" > "$O/allow1"; want 0 '' "A2 332174, allowed" $V "$O/v" "$O/allow1"
 	one 'Warning (332049): Ignored set_false_path at X_DE25.sdc(9): Argument <from> is an empty collection File: /w/X_DE25.sdc Line: 9'
 	want 1 'Ignored set_false_path' "A2 332049" $V "$O/v"
+	one 'Warning (332054): Assignment set_clock_groups is accepted but has some problems at X_DE25.sdc(13): Argument -group with value [get_clocks { spi_sck}] contains zero elements File: /w/X_DE25.sdc Line: 13'
+	want 1 '^  Assignment set_clock_groups is accepted .* at X_DE25\.sdc: Argument -group with value .* zero elements$' "A2 332054" $V "$O/v"
+	# an SDC file not read to its end (these three texts are from memory: no saved 26.3 log has one)
+	one 'Error (332000): ERROR: invalid command name "gone"'; want 1 '^  ERROR: invalid command' "A2 332000, a Tcl error" $V "$O/v"
+	one 'Critical Warning (332008): Read_sdc failed due to errors in the SDC file'; want 1 '^  Read_sdc failed' "A2 332008" $V "$O/v"
+	one "Critical Warning (332012): Synopsys Design Constraints File file not found: 'X_DE25.sdc'."; want 1 '^  .*file not found' "A2 332012" $V "$O/v"
 	one 'Error: de25.sdc: made up'; want 1 'de25.sdc: made up' "A2 an error an SDC posts" $V "$O/v"
 	# clocks
 	for k in Illegal Unconstrained; do
@@ -299,6 +305,7 @@ a4() {
 	want 1 'extra.sdc is not an SDC_FILE of the DE10 project' "A4 a stale SDC line" pre "de25/sdc_disposition=extra.sdc|dropped|a test"
 	want 1 'more/c.sdc \(more.qip:' "A4 an SDC file of a qip the qsf lists" pre "$Q=$G QIP_FILE more.qip" "more.qip=$G SDC_FILE [file join \$::quartus(qip_path) more c.sdc ]"
 	want 0 'Template.sdc dropped' "A4 a DE10 source file under Quartus's own directory (Jaguar's case)" pre "$Q=$G VERILOG_FILE [file join \$::quartus(quartus_rootpath) .. ip x.v]"
+	want 1 'files_de25.qip:[0-9]+: lists the SDC file de25/gone.sdc, which is not there' "A4 an SDC file the DE25 lists, not there" pre "de25/files_de25.qip=$G SDC_FILE [file join \$::quartus(qip_path) gone.sdc]"
 	want 1 'sets the macro CHEAT=1, the DE25 build does not' "A4 a DE10 macro left out (MegaDrive's case)" pre "$Q=$G VERILOG_MACRO \"CHEAT=1\""
 	want 1 'sets the macro CHEAT=1' "A4 one in a sourced file" pre "$Q=source conf.tcl" "conf.tcl=$G VERILOG_MACRO \"CHEAT=1\""
 	want 0 'CHEAT not set' "A4 a DE10 macro with its line" pre "$Q=$G VERILOG_MACRO \"CHEAT=1\"" "$M=CHEAT|not set|a test"

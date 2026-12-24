@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # A core's DE25 port (its de25/ files, de25/README.md) against the things a port gets wrong without a word from Quartus:
-# (a) a DE10 SDC_FILE or VERILOG_MACRO silently left out, (b) an emu port list copied instead of included, (c) a PLL
-# location assignment whose instance path names nothing or whose site is in bank 3A, or a placed PLL of ours without
-# one; and after the fit (d) a PLL output that is not the frequency or phase asked for, (e) an SDRAM pin without its
-# registers in the I/O cell, (f) a DDRAM_CLK or DDRAM2_CLK above what the port's clock crossings are bounded for.
+# (a) a DE10 SDC_FILE or VERILOG_MACRO silently left out, or a listed SDC file that is not there, (b) an emu port list
+# copied instead of included, (c) a PLL location assignment whose instance path names nothing or whose site is in bank
+# 3A, or a placed PLL of ours without one; and after the fit (d) a PLL output that is not the frequency or phase asked
+# for, (e) an SDRAM pin without its registers in the I/O cell, (f) a DDRAM_CLK or DDRAM2_CLK above what the port's
+# clock crossings are bounded for.
 # Run from de25/tools/build.sh.
 # usage: python3 -I de25/tools/port-check.py --pre REV | --post REV FIT_RPT STA_RPT [SYN_RPT]
 #   --pre   before the compile: (a), (b), and (c) against the sources (each path segment an instance or generate label
@@ -316,6 +317,12 @@ def sdc_disposition(e10, e25, eq):
             err('%s (%s): a DE10 SDC_FILE the DE25 build does not list and %s does not name: list it in %s after '
                 'de25.sdc, or add "%s|dropped|<reason>" or "%s|ported as <de25 path>"' %
                 (path, at, DISPOSITION, DE25_QIP, path, path))
+    gone = set()
+    for x in e25 + eq:
+        if x.kind == 'SDC_FILE' and x.value not in gone and not os.path.isfile(os.path.join(ROOT, x.value)):
+            gone.add(x.value)
+            err('(a) %s:%d: lists the SDC file %s, which is not there: Quartus builds on without its constraints' %
+                (x.src, x.line, x.value))
     framework = {FRAMEWORK_SDC} | set(x.value for x in parse('de25/de25.qip') or [] if x.kind == 'SDC_FILE')
     core = [x.value for x in e25 + eq if x.kind == 'SDC_FILE' and x.value not in framework]
     core = [x for i, x in enumerate(core) if x not in core[:i]]
@@ -375,8 +382,7 @@ def sdc_clocks(core, sta):
     n = 0
     for sdc in core:
         if not os.path.exists(os.path.join(ROOT, sdc)):
-            err('%s: listed for the DE25, and not there' % sdc)
-            continue
+            continue                             # sdc_disposition() has said so
         # comments out line by line, then the whole file: a braced pattern list may run over lines
         text = '\n'.join(re.sub(r'(^|;)\s*#.*$', r'\1', x) for x in read(sdc).split('\n'))
         for m in GET_CLOCKS.finditer(text):

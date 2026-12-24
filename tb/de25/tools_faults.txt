@@ -12,7 +12,11 @@ A1_TIE|A1|build.sh|s/\[ "\$(sha "\$sof")" = "\$i_sof" \]/true/
 A1_RBF|A1|build.sh|s/\[ "\$(sha "\$rbf")" = "\$i_rbf" \]/true/
 A1_OTHERSOF|A1|build.sh|s/\[ "\$(sed -n '1s.*= "\$(sha "\$sof")" \]/true/
 A2_OWN|A2|sta-verdict.sh|s/^\/^\[ .t\]\*(Critical Warning|Error)[^/]*\/ || //
-A2_IGNORED|A2|sta-verdict.sh|s/332(049|174)/332999/
+A2_IGNORED|A2|sta-verdict.sh|s/332(049|054|174)/332999/
+A2_PROBLEMS|A2|sta-verdict.sh|s/332(049|054|174)/332(049|174)/
+A2_TCL|A2|sta-verdict.sh|s/332(000|008|012)/332(008|012)/
+A2_READ|A2|sta-verdict.sh|s/332(000|008|012)/332(000|012)/
+A2_GONE|A2|sta-verdict.sh|s/332(000|008|012)/332(000|008)/
 A2_LINENO|A2|sta-verdict.sh|s/sub(\/.\.sdc.([^)]*)\/, "\.sdc", m)/m = m/
 A2_ALLOW|A2|sta-verdict.sh|s/if (m in ok) used/if (nmsg == 0 \&\& allow != "") used/
 A2_PANEL|A2|sta-verdict.sh|s/if (trim(f\[i\]) != "0") bad/if (0) bad/
@@ -32,6 +36,7 @@ A3_BANK|A3|port-check.py|s/if site in BANK_3A:/if site == BANK_3A[0]:/
 A4_SOURCE|A4|port-check.py|s/visit(e, where)$/pass/
 A4_QIP|A4|port-check.py|s/elif e.kind in ('QIP_FILE', 'SOURCE_TCL_SCRIPT_FILE'):/elif e.kind == 'SOURCE_TCL_SCRIPT_FILE':/
 A4_UNREAD|A4|port-check.py|s/a line this cannot read: %s' % (path, n, line.strip()))/' % () if 0 else '')/;s/^                err('(a) %s:%d: ' % () if 0 else '')/                pass/
+A4_NOSDC|A4|port-check.py|s/if x.kind == 'SDC_FILE' and x.value not in gone and/if False and/
 A4_VALUE|A4|port-check.py|s/'other value' if new\[name\]\[0\] != v else None/None/
 A4_STALE|A4|port-check.py|s/^        err('%s: %s is not a macro of the DE10 project/        print('%s: %s is not a macro of the DE10 project/
 A4_FREQ|A4|port-check.py|s/abs(g - f) <= f \* 1e-6 + 2/abs(g - f) <= f * 1e-2/
