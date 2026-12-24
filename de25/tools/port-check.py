@@ -765,16 +765,20 @@ def ddr_clocks(sta):
             for pat, name, _ in DDR_LIMITS:
                 if re.search(pat, line):
                     # a Design Assistant CDC row: source, synchroniser, its two clocks; else an exception's own row
-                    if re.search(pat + r'(g_x\.)?ddrf_w_lwgray\S*\Z', f[0]) and len(f) > 3 and f[2] in mhz:
-                        clock.setdefault(name, set()).add(f[2])
+                    if re.search(pat + r'(g_x\.)?ddrf_w_lwgray\S*\Z', f[0]) and len(f) > 3:
+                        # a port behind a clock switch has all its clocks in the one cell, blanks between them
+                        clock.setdefault(name, set()).update([f[2]] if f[2] in mhz else f[2].split())
                     built.add(name)
     for _, name, limit in DDR_LIMITS:
         for c in sorted(clock.get(name, ())):
+            if c not in mhz:
+                err('(f) %s: %s is %s in the CDC row, which the Clocks panel does not list' % (sta, name, c))
+                continue
             said.append('%s %.2f MHz' % (name, mhz[c]))
             if mhz[c] > limit + 0.005:
                 err('(f) %s: %s is %s at %.2f MHz: above %g MHz the port\'s clock crossings are not bounded tightly enough' %
                     (sta, name, c, mhz[c], limit))
-        if name in built and name not in clock:
+        if name in built and not clock.get(name):
             err('(f) %s: %s\'s port is built, and no CDC row of the Design Assistant names its clock' % (sta, name))
     print('port-check: info (f) %s' % (', '.join(said) or 'no DDR port of the core is built'))
 

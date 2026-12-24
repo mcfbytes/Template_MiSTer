@@ -1,0 +1,7 @@
+Synthesis report
+    Warning (13410): Pin "SDRAM_BA[1]" is stuck at GND File: /w/de25/de25_top.sv Line: 109
+    Warning (13410): Pin "SDRAM_CKE" is stuck at VCC File: /w/de25/de25_top.sv Line: 118
+    Warning (13410): Pin "SDRAM_nCS" is stuck at GND File: /w/de25/de25_top.sv Line: 115
+    Warning (13410): Pin "SDRAM_nCS2" is stuck at VCC File: /w/de25/de25_top.sv Line: 116
+
+Info: Quartus Prime Synthesis was successful. 0 errors, 40 warnings

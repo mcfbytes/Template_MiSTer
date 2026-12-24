@@ -48,7 +48,10 @@ A4_TRIFIT|A4|port-check.py|s/ and clk.get('TRI Primitive') == 'yes' and$/ and/
 A4_TRIDQ|A4|port-check.py|s/if unused and stopped:/if stopped:/
 A4_DDR|A4|port-check.py|s/if mhz\[c\] > limit + 0.005:/if mhz[c] > 266.67 + 0.005:/
 A4_DDRLL|A4|port-check.py|s/(r'b_ll.|f_ar.|', 'DDRAM2_CLK (ddr_ll)', 266.67)/(r'b_ll.|f_ar.|', 'DDRAM2_CLK (ddr_ll)', 400.0)/
-A4_NOROW|A4|port-check.py|s/if name in built and name not in clock:/if False:/
+A4_SWITCH|A4|port-check.py|s/ else f\[2\].split())/ else [])/
+A4_SECOND|A4|port-check.py|s/ else f\[2\].split())/ else f[2].split()[:1])/
+A4_UNKNOWN|A4|port-check.py|s/^                err('(f) %s: %s is %s in the CDC row/                print('(f) %s: %s is %s in the CDC row/
+A4_NOROW|A4|port-check.py|s/if name in built and not clock.get(name):/if False:/
 A4_IPGEN|A4|build.sh|s/^		return \$miss$/		return 0/
 A4_IPACC|A4|build.sh|s/grep -q "^\$o|\[0-9\]"/grep -q "[0-9]"/
 A4_STAMP|A4|build.sh|s/^	mv de25\/ip\/inputs.sha256 de25\/ip\/inputs.sha256.pending$/	cp de25\/ip\/inputs.sha256 de25\/ip\/inputs.sha256.pending/

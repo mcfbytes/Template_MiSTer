@@ -265,6 +265,8 @@ post() {
 		snes) echo "85.909091 42.954545 21.477273 85.909091@6747ps" > "$D/de25/core_mhz";;
 		menu) echo "100 100" > "$D/de25/core_mhz";;
 		template) ;;
+		minimig) echo "37 1 127 187 1 24 96 24@6000ps" > "$D/de25/core_up"
+			echo "114.545455 28.636364 114.545455@6000ps" > "$D/de25/vid_mhz"; ips="up vid";;
 		memtest) echo "249 4 110 79 1 22 22@4921ps" > "$D/de25/core_up"; echo 27 > "$D/de25/vid_mhz"; ips="up vid";;
 		n64) echo "62.500000 93.750000 125.000000 62.500000@11500ps" > "$D/de25/core_mhz"; echo "0 229 6 49" > "$D/de25/vid_casc"
 			echo 49.655172 > "$D/de25/vid_alt_mhz"; echo 48.627451 > "$D/de25/vid_alt2_mhz"
@@ -311,11 +313,12 @@ a4() {
 	want 1 'a line this cannot read: if ' "A4 a macro inside a one-line if" pre "$Q=if {1} { $G VERILOG_MACRO \"CHEAT=1\" }"
 	want 1 'reads gone.tcl, which is not there' "A4 a sourced file that is not there" pre "$Q=source gone.tcl"
 
-	# (d) to (f) on the six saved builds, then doctored
+	# (d) to (f) on the seven saved builds, then doctored
 	E=
 	for c in "nes:5 PLL:36 driven:DDRAM_CLK 21.48" "snes:5 PLL:36 driven:DDRAM_CLK 85.91" "memtest:5 PLL:38 driven:no DDR port" \
 		"n64:9 PLL:38 driven:DDRAM2_CLK \(ddr_ll\) 125.00" "menu:3 PLL:does not use the SDRAM:DDRAM_CLK 100.00" \
-		"template:2 PLL:does not use the SDRAM:no DDR port"; do
+		"template:2 PLL:does not use the SDRAM:no DDR port" \
+		"minimig:8 PLL:driven:DDRAM_CLK 113.50 MHz, DDRAM_CLK 114.55 MHz, DDRAM2_CLK 113.50 MHz, DDRAM2_CLK 114.55"; do
 		core=${c%%:*} l=${c#*:}; want 0 'passed, 0 findings' "A4 $core's fit" post "$core"
 		for t in "${l%%:*}" "$(echo "$l" | cut -d: -f2)" "${l##*:}"; do
 			grep -Eq -- "info \([def]\).*$t" "$O/log" || no "A4 $core: no info line with '$t'"; done
@@ -364,6 +367,13 @@ a4() {
 	want 1 'DDRAM2_CLK \(ddr_ll\) is .* at 300.00 MHz: above 266' "A4 300 MHz on ddr_ll" post n64
 	E='sta:/p_ram1|f_cmd|g_x.ddrf_w_lwgray/s/ ; sys_top|emu|pll[^ ]* ; / ; ; /'
 	want 1 'no CDC row' "A4 a port whose clock no row names" post snes
+	# Minimig's DDRAM_CLK comes from a clock switch (PAL, NTSC): two clocks in one cell
+	E='sta:/de25_pll_vid_outclk0 ; Generated/s/ 114.55 MHz/ 171.82 MHz/'
+	want 1 ' DDRAM_CLK is .*pll_vid_outclk0 at 171.82 MHz: above 160' "A4 only the second of a switched port's clocks too fast" post minimig
+	E='sta:/de25_pll_core_outclk0 ; Generated/s/ 113.5 MHz/ 171.82 MHz/'
+	want 1 ' DDRAM_CLK is .*pll_core_outclk0 at 171.82 MHz: above 160' "A4 only the first" post minimig
+	E='sta:/p_ram1|f_cmd|g_x.ddrf_w_lwgray/s/de25_pll_vid_outclk0/gone_outclk0/'
+	want 1 'gone_outclk0 in the CDC row, which the Clocks panel does not list' "A4 one of them unknown" post minimig
 	E=''
 
 	# the IP's own message, before the compile
