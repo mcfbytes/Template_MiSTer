@@ -3,11 +3,18 @@
 # panels by title, single table rows and message lines. The cells' trailing blanks and the EMIF IPs' clocks go;
 # nothing else is changed.
 # usage: python3 -I tb/de25/tools/cut.py sta|fit|syn REPORT > FIXTURE   (REPORT may be .xz)
+#        python3 -I tb/de25/tools/cut.py log LOG   the last Timing Analyzer run's messages in a build log
 import lzma
 import re
 import sys
 
 kind, path = sys.argv[1:3]
+if kind == 'log':
+    with open(path, errors='replace') as fh:
+        run = fh.read().split('Info: Running Quartus Prime Timing Analyzer\n')[-1].split('\n')
+    end = next(i for i, x in enumerate(run) if x.startswith('Info: Quartus Prime Timing Analyzer was successful'))
+    print('\n'.join(x for x in run[:end + 1] if re.match(r'\s*(Critical Warning|Error|Warning)\b|Info: Quartus Prime', x)))
+    sys.exit(0)
 PANELS = {'sta': ('Design Closure Summary', 'Clocks', 'Unconstrained Paths Summary'), 'syn': (),
           'fit': ('PLL Usage Summary', 'Output Pins', 'Bidir Pins')}[kind]
 # the rows kept of a panel that is not kept whole, or of a long one
@@ -16,7 +23,7 @@ ONLY = {'Output Pins': re.compile(r'; (Name|SDRAM_)'), 'Bidir Pins': re.compile(
         'Clocks': re.compile(r'; (?!hps\||sys_top\|lp4b\|emif_b\|)')}
 LINES = re.compile({
     'sta': r'\s*(Critical Warning|Error|Warning|Info \(13166\))\b(?! \(3321(25|26)\))|Info: Quartus Prime',
-    'fit': r'Info: Quartus Prime Fitter was|; Total PLLs',
+    'fit': r'Info: Quartus Prime Fitter was|Warning \(335091\)|; Total PLLs',
     'syn': r'\s*(Critical )?Warning \((13410|16754|16746)\)|Info: Quartus Prime Synthesis was'}[kind])
 
 

@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # de25/tools' checks on saved reports, on the host: no Quartus, no container, no simulator (sh, awk, python3).
 #   A1  build.sh's timing verdict and the image tied to its sof, through every --from step
+#   A2  an SDC constraint that was not applied, and a clock without one, stop the build
 # The project is made up (scratch); Quartus is a stub that hands out tb/de25/tools/*.txt, cut from real 26.3 reports
-# by tools/cut.py. psx-casc5 is a PSX fit that missed recovery timing.
+# by tools/cut.py. psx-casc5 is a PSX fit that missed recovery timing; minimig-g1e.log is the last timing run of a
+# Minimig build whose SDC matched nothing (only its log was kept), added to the NES's panels.
 # usage: tb/de25/tools.sh [A1 ...]    the cases (default all)
 #        tb/de25/tools.sh F [NAME ...] each planted fault of tb/de25/tools_faults.txt: its cases must FAIL
 # env:   DE25_TB_OUT (default tb/out/de25), DE25_TOOLS (the tools under test, default de25/tools; F sets it)
@@ -28,6 +30,8 @@ if [ "${1:-}" = F ]; then
 		if cmp -s "$T/$file" "$D/$file"; then echo "FAIL fault $name: the edit changes nothing"; bad=$((bad + 1)); continue; fi
 		if DE25_TOOLS=$D DE25_TB_OUT=$O/f sh tb/de25/tools.sh "$arm" > "$O/fault.$name.log" 2>&1; then
 			echo "FAIL fault $name: $arm still passes"; bad=$((bad + 1))
+		elif grep -Eiq 'syntax error|SyntaxError|unexpected (newline|token|end)|parameter not set|NameError' "$O/fault.$name.log"; then
+			echo "FAIL fault $name: the edit breaks the tool, it plants no fault"; bad=$((bad + 1))
 		else echo "ok   fault $name: $(grep -c '^FAIL ' "$O/fault.$name.log") line(s), $(grep -m1 '^FAIL ' "$O/fault.$name.log" | cut -c6-110)"; fi
 	done < tb/de25/tools_faults.txt
 	[ $bad -eq 0 ] && [ $tried -gt 0 ] && { echo "PASS tb/de25/tools.sh F: $tried faults, each caught"; exit 0; }
@@ -131,10 +135,56 @@ a1() {
 	[ ! -e "$U.core.rbf" ] && [ ! -e "$U.sof" ] && ok "A1 it leaves no sof and no image" || no "A1 it leaves a sof or an image"
 }
 
-[ $# -gt 0 ] || set -- A1
+a2() {
+	V="sh $T/sta-verdict.sh"; M=$O/minimig
+	cat "$FX/nes.sta.txt" "$FX/minimig-g1e.log.txt" > "$M"
+	for c in menu memtest nes snes n64; do
+		$V "$FX/$c.sta.txt" > "$O/log" 2>&1
+		if [ "$(cat "$O/log")" = "timing met" ]; then ok "A2 $c: no message, no clock without a constraint"; else no "A2 $c: $(sed -n 2p "$O/log")"; fi
+	done
+	want 1 'NOT APPLIED: 46 message' "A2 minimig-g1e's 46 lines" $V "$M"
+	cp "$O/log" "$O/mlog"
+	{ echo '# every one of them, with a comment'; sed -n 's/^  //p' "$O/mlog"; } > "$O/allow"
+	want 0 '^timing met$' "A2 all 46 in the allow file" $V "$M" "$O/allow"
+	sed '20d' "$O/allow" > "$O/allow1"; want 1 'NOT APPLIED: 1 message' "A2 45 of them" $V "$M" "$O/allow1"
+	want 0 'note: .* lists a message this report does not have' "A2 an allow file with lines of no use" $V "$FX/nes.sta.txt" "$O/allow"
+	want 2 'no allow file' "A2 an allow file that is not there" $V "$M" "$O/none"
+	cat "$FX/psx-casc5.sta.txt" "$FX/minimig-g1e.log.txt" > "$O/v"
+	want 1 'timing NOT MET' "A2 a miss and messages: the messages decide" $V "$O/v"
+	# Quartus's own words for a constraint it dropped, and an SDC error
+	one() { { cat "$FX/nes.sta.txt"; echo "$1"; } > "$O/v"; }
+	one 'Warning (332174): Ignored filter at X_DE25.sdc(12): *|emu|gone* could not be matched with a register File: /w/X_DE25.sdc Line: 12'
+	want 1 '^  Ignored filter at X_DE25\.sdc: \*\|emu\|gone\* could not be matched with a register$' "A2 332174" $V "$O/v"
+	sed -n 's/^  //p' "$O/log" > "$O/allow1"; want 0 '' "A2 332174, allowed" $V "$O/v" "$O/allow1"
+	one 'Warning (332049): Ignored set_false_path at X_DE25.sdc(9): Argument <from> is an empty collection File: /w/X_DE25.sdc Line: 9'
+	want 1 'Ignored set_false_path' "A2 332049" $V "$O/v"
+	one 'Error: de25.sdc: made up'; want 1 'de25.sdc: made up' "A2 an error an SDC posts" $V "$O/v"
+	# clocks
+	for k in Illegal Unconstrained; do
+		sed "s/^; $k Clocks ; 0 ; 0 ;/; $k Clocks ; 1 ; 1 ;/" "$FX/nes.sta.txt" > "$O/v"
+		want 1 "NOT CONSTRAINED: $k Clocks 1" "A2 one $k clock" $V "$O/v"
+		grep -v "^; $k Clocks" "$FX/nes.sta.txt" > "$O/v"; want 2 'no Illegal Clocks or no' "A2 no $k Clocks row" $V "$O/v"
+	done
+	NODE='Warning (332060): Node: sys_top|emu|ce_pix was determined to be a clock but was found without an associated clock assignment.'
+	one "$NODE"; want 1 '^  Node: sys_top\|emu\|ce_pix was' "A2 a 332060 line" $V "$O/v"
+
+	project; cp "$M" "$P/next.sta"
+	want 1 'a constraint is not applied' "A2 a build with minimig-g1e's messages" build
+	want 1 'a constraint is not applied' "A2 --from asm after it" build --from asm
+	want 1 'no .*T_DE25.sof' "A2 --from hash after it" build --from hash
+	cp "$O/allow" "$P/de25/sdc_messages.allow"
+	want 0 'DONE' "A2 --from asm with de25/sdc_messages.allow" build --from asm
+	project; sed 's/^; Unconstrained Clocks ; 0 ; 0 ;/; Unconstrained Clocks ; 1 ; 1 ;/' "$FX/nes.sta.txt" > "$P/next.sta"
+	echo "$NODE" >> "$P/next.fit"
+	want 1 'Node: sys_top\|emu\|ce_pix was' "A2 a build with a clock that has no constraint" build
+	project; fit n64; want 0 '335091' "A2 latches are listed, not a stop" build
+}
+
+[ $# -gt 0 ] || set -- A1 A2
 for arm in "$@"; do
 	case $arm in
 		A1) a1;;
+		A2) a2;;
 		*) echo "usage: tb/de25/tools.sh [A1 ...] | F [NAME ...]" >&2; exit 2;;
 	esac
 done

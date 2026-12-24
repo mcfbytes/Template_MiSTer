@@ -49,8 +49,9 @@
 # .rbf>.json beside the image (DESIGN.md 2.9), with the hash and offset parsed again from the image, which must be
 # the hash step's.
 # Timing (de25/tools/sta-verdict.sh): the compile's <rev>.sta.rpt is read after compile, and again by every run that
-# starts at asm, pfg, info or reports; one missing or older than the fit report is a failure. Not met: the script
-# carries on and exits 3 at the end. The reports step, once all its checks pass, writes <rev>.verdict (the sof's
+# starts at asm, pfg, info or reports; one missing or older than the fit report is a failure. An SDC constraint that was
+# not applied and that de25/sdc_messages.allow (a core's, optional) does not list, or a clock with no constraint, stops
+# the build: those paths are not timed. Timing not met: the script carries on and exits 3 at the end. The reports step, once all its checks pass, writes <rev>.verdict (the sof's
 # sha256, the timing verdict); hash and manifest refuse to run without this sof's, and exit 3 on "timing NOT MET".
 # The image is tied to its sof: a compile or an asm first deletes the old sof and everything made from it, pfg
 # records both sha256s in <rev>.image, and info, reports, hash and manifest stop if either file is another now.
@@ -105,6 +106,8 @@ core_mhz=; [ -s de25/core_mhz ] && core_mhz=$(cat de25/core_mhz)
 ref_set=${DE25_REFCLK_MHZ:+1}
 : "${DE25_REFCLK_MHZ:=50}"
 GEN1_OFFSET=0x6A374
+# the SDC messages the core accepts (de25/tools/sta-verdict.sh's ALLOW), if it has any
+sdc_file=de25/sdc_messages.allow sdc_allow=; [ ! -f "$sdc_file" ] || sdc_allow=$sdc_file
 
 : "${QUARTUS_IMAGE:=de25/quartus-pro:26.3.0.114-agilex5}"
 export QUARTUS_IMAGE
@@ -163,7 +166,7 @@ pix_ip_phase() {
 if want reports || want hash || want manifest; then
 	command -v python3 >/dev/null || die "no python3: the reports, hash and manifest steps need it (run them on the host: --from reports)"
 fi
-timing_failed=0
+timing_failed=0 timing=''
 
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 # everything pfg and the steps after it make from a sof
@@ -189,11 +192,17 @@ timing_read() {
 	[ -f "$sta" ] || die "no $sta, so the timing of this fit is not known: run from compile (--from compile)"
 	[ -z "$(find "$fit" -prune -newer "$sta")" ] ||
 		die "$sta is older than $fit (another fit since), so the timing of this fit is not known: run from compile (--from compile)"
-	rc=0; timing=$(sh de25/tools/sta-verdict.sh "$sta") || rc=$?
+	rc=0; words=$(sh de25/tools/sta-verdict.sh "$sta" $sdc_allow) || rc=$?
+	timing=$(printf '%s\n' "$words" | sed -n '/^timing /p')
+	printf '%s\n' "$words" | sed -n '/^note: /p'
+	# latches and clocks without a constraint are named in the fit report too
+	grep -h '(335091)' "$fit" "$sta" | sort -u || true
 	case $rc in
 		0) timing_failed=0; say "$timing ($sta)";;
 		3) timing_failed=1; say "TIMING: $timing, see $sta; continuing";;
-		*) die "$timing";;
+		1) printf '%s\n' "$words" >&2; grep -h '(332060)' "$fit" "$sta" | sort -u >&2 || true
+			die "$sta: a constraint is not applied, or a clock has none (above): paths of this fit are not timed. A message the core accepts goes into $sdc_file, then --from asm";;
+		*) die "$words";;
 	esac
 }
 # the verdict the reports step left for this sof: sets timing_failed, or stops the build

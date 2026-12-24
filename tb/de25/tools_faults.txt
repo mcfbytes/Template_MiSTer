@@ -11,3 +11,12 @@ A1_DROP|A1|build.sh|s/^	drop_sof; rm -f "\$sta".*/	:/;s/^	drop_sof$/	:/
 A1_TIE|A1|build.sh|s/\[ "\$(sha "\$sof")" = "\$i_sof" \]/true/
 A1_RBF|A1|build.sh|s/\[ "\$(sha "\$rbf")" = "\$i_rbf" \]/true/
 A1_OTHERSOF|A1|build.sh|s/\[ "\$(sed -n '1s.*= "\$(sha "\$sof")" \]/true/
+A2_OWN|A2|sta-verdict.sh|s/^\/^\[ .t\]\*(Critical Warning|Error)[^/]*\/ || //
+A2_IGNORED|A2|sta-verdict.sh|s/332(049|174)/332999/
+A2_LINENO|A2|sta-verdict.sh|s/sub(\/.\.sdc.([^)]*)\/, "\.sdc", m)/m = m/
+A2_ALLOW|A2|sta-verdict.sh|s/if (m in ok) used/if (nmsg == 0 \&\& allow != "") used/
+A2_PANEL|A2|sta-verdict.sh|s/if (trim(f\[i\]) != "0") bad/if (0) bad/
+A2_NODE|A2|sta-verdict.sh|s/if (nnode) {/if (0) {/
+A2_ROWS|A2|sta-verdict.sh|s/rows\[k\] = 1/rows["Illegal Clocks"] = rows["Unconstrained Clocks"] = 1/
+A2_STOP|A2|build.sh|s/^		1) printf .*words.*/		1) timing_failed=0;; 9)/
+A2_LATCH|A2|build.sh|s/(335091)/(999999)/
