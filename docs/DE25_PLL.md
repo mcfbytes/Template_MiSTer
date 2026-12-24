@@ -332,8 +332,14 @@ One HVIO IOPLL may be reconfigured at a time (UG 6.2.1), so the guard first gets
 (`gui_en_hvio_reconf`) when the project lists `de25_emif_b`. Other builds only report. The results are in `DDR_STAT`
 31:19 (DE25.md, "When a core does not start").
 
+BOARD (2026-12-24, one board, an N64 test build): `pll_ddr` was held on its `rst` pin until 1, 2 or 3 recalibrations
+had started. The core started in 4 of 4, 2 of 2 and 3 of 3 loads, with that number in `DDR_STAT[23:22]`; held for good
+with the guard off, it did not start (`LOCKS` 0x303). The first version of the guard failed this test: the lock is not
+there right after the request bits are cleared, so good recalibrations counted as failed. It now waits for `LOOK` cycles
+of steady lock. The F2SDRAM port worked after every recalibration.
+
 UNMEASURED: that the recalibration brings a `pll_ddr` that failed by itself; that the port of a never-calibrated IOPLL
-answers; that the F2SDRAM port works when its clock is recalibrated after the firmware's handshake. SIM only. Also
+answers. Also
 open: `pll_audio` and a core's PLLs on `PLL_REFCLK` start on the same reference and have no such recovery. `DDR_STAT`
 bit 25 shows `pll_audio`'s lock.
 
