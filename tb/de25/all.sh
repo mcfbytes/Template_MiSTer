@@ -7,7 +7,7 @@
 #   quick  tb/de25/top.sh (its default top_tb runs, hdmi, same16754, lint, legacy), top.sh S SF, disk.sh, run.sh,
 #          save_dirty.sh, lp4b.sh S L D G,
 #          ddr_ll.sh, pll_guard.sh T F, rates.sh T N O V W D E F, pclk.sh's
-#          shorter benches (pll_seq, pclk_A, pclk_TOGGLE, pclk_ABSENT, pclk_OFF, pclk_HOLD), si5332.sh, hdmi.sh,
+#          shorter benches (pll_seq, pclk_A, pclk_TOGGLE, pclk_ABSENT, pclk_OFF, pclk_HOLD), si5332.sh, sdram2.sh, hdmi.sh,
 #          same16754.sh, f2h_ocram.sh, adc.sh, manifest.sh, powerup.sh, de10_same.sh, de10_same_faults.sh, parity.sh, static.sh
 #   full   quick, then run_ddr.sh, pclk.sh vadj vadj_SLOW (about 45 minutes each), ascal_ddr.sh (GHDL), and the
 #          fault-injection arms: top.sh F, run.sh F, lp4b.sh F, ddr_ll.sh F, f2h_ocram.sh F, adc.sh F
@@ -56,6 +56,7 @@ one pll_guard tb/de25/pll_guard.sh T F
 one rates tb/de25/rates.sh T N O V W D E F
 one pclk tb/de25/pclk.sh pll_seq pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF pclk_HOLD
 one si5332 tb/de25/si5332.sh
+one sdram2 tb/de25/sdram2.sh
 one hdmi tb/de25/hdmi.sh
 one same16754 tb/de25/same16754.sh
 one f2h_ocram tb/de25/f2h_ocram.sh

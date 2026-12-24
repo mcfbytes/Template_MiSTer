@@ -116,6 +116,17 @@ module de25_top
 	output wire         SDRAM_nCS2,
 	output wire         SDRAM_CLK,
 	output wire         SDRAM_CKE,
+`ifdef MISTER_DUAL_SDRAM
+	// MiSTer's 3.3 V SDRAM module on the GPIO 1 header (JP2; de25/de25_sdram2_pins.tcl): the core's SDRAM2_* ports
+	output wire  [12:0] SDRAM2_A,
+	inout  wire  [15:0] SDRAM2_DQ,
+	output wire   [1:0] SDRAM2_BA,
+	output wire         SDRAM2_nWE,
+	output wire         SDRAM2_nCAS,
+	output wire         SDRAM2_nRAS,
+	output wire         SDRAM2_nCS,
+	output wire         SDRAM2_CLK,
+`endif
 
 	// the ADV7513 (manual table 3-14), 3.3 V: sys_top_de25 drives them with the video macro, else they idle
 	output wire         HDMI_TX_CLK,
@@ -1006,6 +1017,16 @@ sys_top_de25 #(.INIT_HOLD(INIT_HOLD)) sys_top
 	.SDRAM_nCS2(SDRAM_nCS2),
 	.SDRAM_CLK(SDRAM_CLK),
 	.SDRAM_CKE(SDRAM_CKE),
+`ifdef MISTER_DUAL_SDRAM
+	.SDRAM2_A(SDRAM2_A),
+	.SDRAM2_DQ(SDRAM2_DQ),
+	.SDRAM2_BA(SDRAM2_BA),
+	.SDRAM2_nWE(SDRAM2_nWE),
+	.SDRAM2_nCAS(SDRAM2_nCAS),
+	.SDRAM2_nRAS(SDRAM2_nRAS),
+	.SDRAM2_nCS(SDRAM2_nCS),
+	.SDRAM2_CLK(SDRAM2_CLK),
+`endif
 
 	.HDMI_TX_CLK(HDMI_TX_CLK),
 	.HDMI_TX_D(HDMI_TX_D),

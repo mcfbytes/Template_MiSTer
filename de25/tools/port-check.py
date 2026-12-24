@@ -4,8 +4,8 @@
 # copied instead of included, (c) a PLL location assignment whose instance path names nothing or whose site is in bank
 # 3A, or a placed PLL of ours without one; and after the fit (d) a PLL output that is not the frequency or phase asked
 # for, (e) an SDRAM pin without its registers in the I/O cell, (f) a DDRAM_CLK or DDRAM2_CLK above what the port's
-# clock crossings are bounded for.
-# Run from de25/tools/build.sh.
+# clock crossings are bounded for. Before the compile also (g): a second SDRAM bus (MISTER_DUAL_SDRAM) whose core never
+# reads SDRAM2_EN. Run from de25/tools/build.sh.
 # usage: python3 -I de25/tools/port-check.py --pre REV | --post REV FIT_RPT STA_RPT [SYN_RPT]
 #   --pre   before the compile: (a), (b), and (c) against the sources (each path segment an instance or generate label
 #           of the module above it, down to the IP_FILE's instance; below it is the IP's, checked after the fit)
@@ -460,6 +460,13 @@ def emu_ports(mods, defs):
         err('(b) no module emu in the DE25 source list (%s)' % DE25_QIP)
         return
     f, _, _, body = mods['emu']
+    if 'MISTER_DUAL_SDRAM' in defs:
+        # (g) the shell lets go of the module's clock, address and command pins; SDRAM2_DQ only the core can release
+        if not re.search(r'\bSDRAM2_EN\b', re.sub(r'\b(?:input|output|inout)\b[^;]*;', ' ', body[body.find(';'):])):
+            err('(g) %s: MISTER_DUAL_SDRAM, and emu never reads SDRAM2_EN: with no module declared (SW[3] down) nothing '
+                'stops the core driving SDRAM2_DQ into JP2' % f)
+        else:
+            print('port-check: info (g) emu (%s) reads SDRAM2_EN' % f)
     i = re.match(r'\s*(#\s*\()?', body)
     j = close(body, i.end() - 1, '(', ')') if i.group(1) else 0
     k = body.find('(', j)

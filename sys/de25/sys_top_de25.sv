@@ -245,6 +245,19 @@ module sys_top_de25
 	output wire         SDRAM_CLK,
 	output wire         SDRAM_CKE,
 
+`ifdef MISTER_DUAL_SDRAM
+	// MiSTer's 3.3 V SDRAM module on the GPIO 1 header (JP2; banks 6A and 6B): the core's SDRAM2_* ports. The module makes its
+	// second select itself (~nCS); its DQM are A[12:11] and its CKE is tied high. Every pin is Z while SDRAM2_EN is 0
+	output wire  [12:0] SDRAM2_A,
+	inout  wire  [15:0] SDRAM2_DQ,
+	output wire   [1:0] SDRAM2_BA,
+	output wire         SDRAM2_nWE,
+	output wire         SDRAM2_nCAS,
+	output wire         SDRAM2_nRAS,
+	output wire         SDRAM2_nCS,
+	output wire         SDRAM2_CLK,
+`endif
+
 	// the ADV7513 (manual table 3-14; 3.3 V pins): driven with the video macro, else idle (low, the I2C released)
 	output wire         HDMI_TX_CLK,
 	output wire  [23:0] HDMI_TX_D,
@@ -314,9 +327,6 @@ de25_needs_MISTER_LW de25_lw_guard();
 `ifndef MISTER_DE25_VIDEO
 de25_OCRAM_needs_MISTER_DE25_VIDEO de25_ocram_guard();
 `endif
-`endif
-`ifdef MISTER_DUAL_SDRAM
-de25_has_no_dual_sdram de25_dual_guard();
 `endif
 
 // The link front's local macros, as sys_top.v derives them; undefined at the end of this file.
@@ -631,10 +641,37 @@ wire led_d =  led_disk[1]  ? ~led_disk[0]  : ~(led_disk[0] | gp_out[29]);
 wire led_u = ~led_user;
 
 // DE10's board LED map; the DE25 LEDs' polarity is unmeasured.
+`ifndef MISTER_DUAL_SDRAM
 assign LED = (led_overtake & led_state) | (~led_overtake & {1'b0,led_locked,1'b0, ~led_p, 1'b0, ~led_d, 1'b0, ~led_u});
+
+`else
+wire      sdr2_blink;                // LED[7] blinks while this build's second SDRAM bus is off
+assign LED = (led_overtake & led_state) | (~led_overtake & {sdr2_blink,led_locked,1'b0, ~led_p, 1'b0, ~led_d, 1'b0, ~led_u});
+`endif
 
 // No I/O board on this board: the digital-I/O flag is SW[3], as on a DE10 without one.
 wire io_dig = SW[3];
+
+`ifdef MISTER_DUAL_SDRAM
+// SDRAM2_EN: SW[3], as sys_top.v's io_dig. No pin tells that a module is fitted, so the owner says so with the switch.
+// Taken as it stands when the fabric is released; later a rise waits for 21 ms of it, a fall does not.
+reg  [2:0] sdr2_sw  `DE25_I(3'd0);
+reg  [2:0] sdr2_por `DE25_I(3'd0);
+reg [24:0] sdr2_cnt `DE25_I(25'd0);
+reg [19:0] sdr2_deb `DE25_I(20'd0);
+reg        sdr2_en  `DE25_I(1'b0);
+always @(posedge clk50) begin
+	sdr2_sw  <= {sdr2_sw[1:0], io_dig};
+	sdr2_cnt <= sdr2_cnt + 25'd1;
+	if (~&sdr2_por) sdr2_por <= sdr2_por + 3'd1;
+	sdr2_deb <= sdr2_sw[2] ? sdr2_deb + {19'd0, ~&sdr2_deb} : 20'd0;
+	sdr2_en  <= sdr2_sw[2] & (sdr2_en | sdr2_por == 3'd5 | &sdr2_deb);
+	if (rst_50) begin
+		sdr2_sw <= 3'd0; sdr2_por <= 3'd0; sdr2_deb <= 20'd0; sdr2_en <= 1'b0; sdr2_cnt <= 25'd0;
+	end
+end
+assign sdr2_blink = ~sdr2_en & sdr2_cnt[24];
+`endif
 
 // The keys, debounced as sys_top.v does it (a sample every 100,001 clk50 cycles, eight equal samples). The board
 // debounces them too (manual §3.7.1).
@@ -3565,6 +3602,20 @@ wire  [6:0] user_out;
 // the on-board SDRAM: the core's ports are the pins; chip 1's select is the complement of chip 0's
 assign SDRAM_nCS2 = ~SDRAM_nCS;
 
+`ifdef MISTER_DUAL_SDRAM
+// the module's bus: what the core drives, or nothing. The data bus is the core's own to release (sys/emu_ports.vh)
+wire [12:0] s2_a;
+wire  [1:0] s2_ba;
+wire        s2_ncs, s2_nwe, s2_nras, s2_ncas, s2_clk;
+assign SDRAM2_A    = sdr2_en ? s2_a    : 13'bZ;
+assign SDRAM2_BA   = sdr2_en ? s2_ba   : 2'bZ;
+assign SDRAM2_nCS  = sdr2_en ? s2_ncs  : 1'bZ;
+assign SDRAM2_nWE  = sdr2_en ? s2_nwe  : 1'bZ;
+assign SDRAM2_nRAS = sdr2_en ? s2_nras : 1'bZ;
+assign SDRAM2_nCAS = sdr2_en ? s2_ncas : 1'bZ;
+assign SDRAM2_CLK  = sdr2_en ? s2_clk  : 1'bZ;
+`endif
+
 emu emu
 (
 	.CLK_50M(clk50),
@@ -3699,6 +3750,18 @@ emu emu
 	.SDRAM_nCAS(SDRAM_nCAS),
 	.SDRAM_CLK(SDRAM_CLK),
 	.SDRAM_CKE(SDRAM_CKE),
+
+`ifdef MISTER_DUAL_SDRAM
+	.SDRAM2_EN(sdr2_en),
+	.SDRAM2_DQ(SDRAM2_DQ),
+	.SDRAM2_A(s2_a),
+	.SDRAM2_BA(s2_ba),
+	.SDRAM2_nCS(s2_ncs),
+	.SDRAM2_nWE(s2_nwe),
+	.SDRAM2_nRAS(s2_nras),
+	.SDRAM2_nCAS(s2_ncas),
+	.SDRAM2_CLK(s2_clk),
+`endif
 
 	.BUTTONS(btn),
 	.OSD_STATUS(osd_status),
