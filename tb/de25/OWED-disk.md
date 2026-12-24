@@ -3,17 +3,17 @@
 
 What it is: [docs/DE25-DISK.md](../../docs/DE25-DISK.md).
 
-**No simulator, lint, elaboration, docker, Quartus or board run has been made.** The RTL and the bench were only read and
-traced by hand; neither has ever been compiled. Expect the first compile to find mistakes, in the bench too.
+The bench `tb/de25/disk.sh` passes in every arm and every planted fault turns its arm red (2026-12-24, Icarus 12). Lint
+(Verilator `-Wall`, VDNUM 1, 2 and 10, WIDE 0 and 1) and elaboration pass, alone and in `de25_top` with the template core, also
+beside the download, UIO and events tiers. **No Quartus build and no board run has been made.**
 
-Run on the host (text checks only), 2026-12-24:
+`de10_same.sh`, `de10_same_faults.sh`, `tb/offstate.sh`, `tb/static.sh`, `tb/de25/static.sh` and `parity.sh` pass, without and with
+the patch. With the macro off the four patched or changed Verilog files are 152b982's token for token, for 1,356 macro sets.
+`disk.sh run` takes 25 to 40 minutes of one CPU and `disk.sh F` 15 to 25: name arms or faults to split them over machines.
 
-| check | result |
-|---|---|
-| `tb/de25/disk.sh ports`: the patch applies, each fault changes its files | passes |
-| `tb/de25/static.sh`, `de25/tools/lint-a5.sh --allow-missing`, without and with the patch | pass. Neither builds with this macro |
-| `sys/hps_io.sv` with the macro off, against 152b982, token by token, for 377 sets of its other macros | equal |
-| the patched files, the same way, before the review | equal; the patch's text for them is unchanged but for one line less in `de25.qip` |
+The bench gives `hps_io`'s `b_wr` its power-up 0: upstream's text has no initial value there, so a simulator starts it at X
+(152b982 does the same; an FPGA does not). With one slot it adds a spare, undriven array element, since Icarus 12 refuses an array
+port of one element.
 
 ## 1. The patch, to apply first
 
@@ -240,7 +240,7 @@ index 616d434..bed7772 100644
  // The host-to-core rings' consumer (hps_ocram_rx.sv): ROW records into the HDMI osd's osd_buffer (the one osd on
  // this board), and with the SECTOR tier the FRAME records into one hps_io slot through the window's xsec nets.
 diff --git a/sys/hps_ocram_master.sv b/sys/hps_ocram_master.sv
-index 2aa215f..85ffcb4 100644
+index 2aa215f..b47a57e 100644
 --- a/sys/hps_ocram_master.sv
 +++ b/sys/hps_ocram_master.sv
 @@ -191,6 +191,28 @@ module hps_ocram_master #(
@@ -328,16 +328,25 @@ index 2aa215f..85ffcb4 100644
  `else
  /* verilator lint_off UNUSEDSIGNAL */   // port 1 is built with DIAG
  wire a_c1done = a_cdone[1];
-@@ -875,6 +915,27 @@ assign rq_start = w_start[S_DISC];
+@@ -849,6 +889,12 @@ wire [NS-1:0]   w_start, w_wtake, w_pub;
+ reg  [31:0] rec_lba_q = 32'd0;
+ /* verilator lint_on UNUSEDSIGNAL */
+ 
++`ifdef MISTER_OCRAM_DISK
++reg         dk_bst_q = 1'b0;           // C_BIND bit 3 as last stored
++always @(posedge clk)
++	if (phase != P_SESSION) dk_bst_q <= 1'b0;
++	else if (t_job == J_BIND) dk_bst_q <= dk_bound;
++`endif
+ `ifdef MISTER_OCRAM_SECTOR_SLOT
+ // The SECTOR tier's sources. BIND {0x27, C_BIND[7:0], 0}, owed after each C_BIND store (behind a room check of 1
+ // word); the disc slot's REQUEST {0x21, 0, 1} then the LBA (2); a mount slot's REQUEST {0x21, {blk_cnt, k}, 1} then
+@@ -875,6 +921,23 @@ assign rq_start = w_start[S_DISC];
  assign m_start  = w_start[S_MNT];
  assign m_wtake  = w_wtake[S_MNT] && rec_mw_q && !w_first;
  assign m_pub    = w_pub[S_MNT] && rec_mw_q;
 +`elsif MISTER_OCRAM_DISK
 +// The disk lane's records take the mount slots' place. None starts unless C_BIND bit 3 is stored 1.
-+reg         dk_bst_q = 1'b0;           // C_BIND bit 3 as last stored
-+always @(posedge clk)
-+	if (phase != P_SESSION) dk_bst_q <= 1'b0;
-+	else if (t_job == J_BIND) dk_bst_q <= dk_bound;
 +wire        brec_owed = 1'b0;
 +wire        b_post = 1'b0, d_post = 1'b0;
 +wire [31:0] b_hdr = 32'd0, d_hdr = 32'd0, d_wd = 32'd0;
@@ -356,7 +365,7 @@ index 2aa215f..85ffcb4 100644
  `else
  /* verilator lint_off UNUSEDSIGNAL */   // the REPLY's and the events tier's
  wire        brec_owed = 1'b0;
-@@ -1020,7 +1081,13 @@ ocram_evt_wr #(.N(NS)) evt_wr
+@@ -1020,7 +1083,13 @@ ocram_evt_wr #(.N(NS)) evt_wr
  	.req(w_req), .off(w_off), .wdata(w_wdata), .counted(w_counted), .grant(gnt[6]), .done(t_done), .ok(t_ok)
  );
  
@@ -370,7 +379,7 @@ index 2aa215f..85ffcb4 100644
  wire [31:0] bind_word = {20'd0, c0_open, 2'd0, evt_bind_q, 5'd0, c0_sbind};
  `else
  wire [31:0] bind_word = {20'd0, c0_open, 8'd0, c0_sbind};
-@@ -1095,6 +1162,9 @@ always @(posedge clk) begin
+@@ -1095,6 +1164,9 @@ always @(posedge clk) begin
  `ifdef MISTER_OCRAM_EVT
  	if (phase == P_SESSION && evt_bind_q != evt_bound_q) bind_pend <= 1'b1;
  `endif
@@ -448,18 +457,12 @@ index dc118aa..9db0cee 100644
 
 ## 2. Runs owed, in this order
 
-1. Lint and elaboration with the macro on (Verilator with `-Wall`, slang, then Quartus analysis), with VDNUM 1, 2 and 10, WIDE 0 and 1.
-   Look first at: the macro `LW_SD` in `hps_io.sv`, arrays through ports, HPS_BUS bits with two drivers.
-2. `tb/de25/disk.sh run`, all arms. Judge the bench first: it has never run either. New since the review: case 2 has a host that keeps
-   a write's tails (the write must stand at 15 segments, then end once the tail is stored); case 7 has a new host after a cut read
-   and a cut write (no bind over a cut transfer, the link shows it, one acknowledge).
-3. `tb/de25/disk.sh F`: 16 faults. Not planted: the settle time, which only saves records.
-4. `de10_same.sh`, `de10_same_faults.sh`, `parity.sh`, `tb/static.sh`, `tb/offstate.sh`, `tb/run.sh`, `tb/de25/all.sh`, with the patch
-   applied and the macro off. `tb/static.sh` needs a configuration with this macro (its check of the lwx names and of the addresses).
-5. A Quartus build of one core, with and without the macro: ALMs, and timing of the three crossings.
+1. `tb/run.sh` and `tb/de25/all.sh` once with the patch applied and the macro off, as after any merge.
+   `tb/static.sh` needs a configuration with this macro (its check of the lwx names and of the addresses).
+2. A Quartus build of one core, with and without the macro: ALMs, and timing of the three crossings.
    Then a core whose `.sdc` names `hps_io|` registers (Jaguar or CoCo3): the same collections, none empty, in both builds.
    `de25_lw.sdc` finds the crossing cells by name patterns that these cells follow; check in the report that no crossing path is untimed or missed.
-6. The board, before Main's code is written:
+3. The board, before Main's code is written:
 
 | | measure | what it decides |
 |---|---|---|
@@ -468,12 +471,12 @@ index dc118aa..9db0cee 100644
 | M3 | one acknowledged link word | below 0.6 us, only cores with a deadline need the lane |
 | M4 | the longest gap between two passes of Main's loop, menu open and closed | Main may need a thread |
 
-7. PET2001 as the pilot, with Main's side for the common service. C16 or VIC20 only after Main's GCR handler is ported; there also a write
+4. PET2001 as the pilot, with Main's side for the common service. C16 or VIC20 only after Main's GCR handler is ported; there also a write
    of 8,192 bytes and a G64 track of odd length. Then: kill Main in a read and in a write, change images during a transfer, leave a drive empty,
    change the core's clock (PAL and NTSC), a cold start.
 
 What the bench does not cover: downloads and the OSD at the same time as a disk transfer, `clk_sys` changing its rate in a
-transfer, a real core's buffer, and the EVT ring full from other sources.
+transfer, a real core's buffer, the EVT ring full from other sources, and the 64-clock settle time (no fault is planted there).
 
 ## 3. Risks
 

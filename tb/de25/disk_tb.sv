@@ -31,6 +31,8 @@ parameter integer HPS   = 15625;     // clk_sys's half period, ps
 parameter integer DLY   = 2;         // the buffer's read delay in clocks, WGAP - 2 at most
 parameter integer LAT   = 9;         // the RAM's answer in clk cycles; a random 0-3 is added
 parameter integer SEED  = 1;
+parameter integer PART  = 0;         // a share of a long arm. 1: cases 1-5; 2: 1, 7 and 6's first half; 3: 1 and 6's second
+parameter integer STOP  = 0;         // 1: end at the first failure (disk.sh F)
 
 `ifdef MISTER_OCRAM_DISK_GAP
 localparam integer GAP = `MISTER_OCRAM_DISK_GAP;
@@ -48,13 +50,14 @@ localparam integer DWN  = WIDE ? 16 : 8;
 localparam integer CX   = (BLKSZ > 5) ? 1 : 3;    // a block count within 16 KB
 
 integer checks = 0, fails = 0, seed = SEED;
-task fail(input string what); begin fails = fails + 1; $display("FAIL %s (t=%0t)", what, $time); end endtask
+task fail(input string what); begin fails = fails + 1; $display("FAIL %s (t=%0t)", what, $time); if (STOP) $finish; end endtask
 task check(input string what, input [31:0] got, input [31:0] exp);
 	begin
 		checks = checks + 1;
 		if (got !== exp) begin
 			fails = fails + 1;
 			$display("FAIL %s: got %08h exp %08h (t=%0t)", what, got, exp, $time);
+			if (STOP) $finish;
 		end
 	end
 endtask
@@ -149,6 +152,8 @@ hps_io #(.CONF_STR("DSK;;"), .WIDE(WIDE), .VDNUM(VD), .BLKSZ(BLKSZ)) dut_io
 	.sd_lba(lba), .sd_blk_cnt(cnt), .sd_rd(rd), .sd_wr(wr), .sd_ack(ack),
 	.sd_buff_addr(ba), .sd_buff_dout(bd), .sd_buff_din(din), .sd_buff_wr(bw)
 );
+
+initial dut_io.uio_block.b_wr = 3'd0;  // as the FPGA powers up; upstream's text gives it no initial value
 
 wire        s_live, s_tick, evt_stop, dk_rest, dk_fault, dk_mid, dk_bound, dk_req, dk_we, dk_grant, dk_done, c_ok;
 wire [15:0] dk_off, dk_etail, dk_ehead;
@@ -455,6 +460,7 @@ initial begin
 	check("the link shows the read", op, 1);
 	trace("a read over the link", VD - 1, 32'h0001_0203, 1 << (BLKSZ + 5));
 
+	if (PART < 2) begin
 	$display("-- 2: reads and writes of every size, early and late drops");
 	dobind(1); host_on = 1;
 	sdstat; check("bound: the link shows none", l_st[1:0], 0);
@@ -509,16 +515,20 @@ initial begin
 	end
 
 	$display("-- 4: an LBA that moves after the request, and requests withdrawn");
-	for (j = 0; j < 90; j = j + ((SEED & 1) ? 7 : 11)) for (k = 0; k < 2; k = k + 1) begin
-		h_wait = 20 * j; tr_n = 0; w0 = n_wdone; h4s = h4;
+	i = 0;
+	for (j = 0; j < 126; j = j + ((SEED & 1) ? 7 : 11)) for (k = 0; k < 2; k = k + 1) begin
+		repeat (140) @(negedge clk_sys);               // past the slot's hold: a request is then posted at about clock 70
+		h_wait = 20 * j; tr_n = 0; w0 = n_wdone; h4s = h4; n0 = n_dreq;
 		ask(0, k, 32'h400, 0); repeat (j) @(negedge clk_sys);
 		if (h4 === h4s) begin                          // the host has not answered yet
 			lba_r[0] = 32'h500 + j; until_up(0, ok); unask(0); until_dn(0, ok);
 			if (k) begin check("a moved write", n_wdone - w0, 1); check("its LBA", d_lba, 32'h500 + j); end
 			else trace("a moved read", 0, 32'h500 + j, 1 << (BLKSZ + 5));
+			if (n_dreq - n0 == 2) i = i + 1;
 		end
 		else begin until_up(0, ok); unask(0); until_dn(0, ok); end
 	end
+	check("some requests moved after their DREQ was out", i > 1, 1);
 	h_wait = 0;
 	// answers to 20 withdrawn requests lie in the ring before the one that counts is answered
 	host_on = 0; tr_n = 0;
@@ -558,9 +568,12 @@ initial begin
 		dobind(1);
 	end
 	h_wait = 0;
+	end
 
+	if (PART != 1) begin
+	if (PART != 0) begin dobind(1); host_on = 1; auto = 1; end
 	$display("-- 6: the session dies in a transfer; the link finishes it");
-	for (j = 0; j < 40; j = j + 1) begin
+	for (j = (PART == 3) ? 20 : 0; j < ((PART == 2) ? 20 : 40); j = j + 1) begin
 		tr_n = 0; a0 = ack_up; i = ack_dn; w0 = n_wdone;
 		h_seg = 32 + rnd(100);
 		ask(0, j & 1, 32'h800 + j, 1);
@@ -576,6 +589,12 @@ initial begin
 				4: begin if (!(j & 1)) begin host_on = 0; h_stop = 1; end mem[M_HIDX4] = h4 + 16'h4000; end   // ring 4's
 			endcase
 			#((j % 5) < 2 ? 1000 : 200000);
+			// the lane reads ring 4's bad head once it has played what the ring holds, which may be the whole answer
+			if ((j % 5) == 4 && !(j & 1)) begin
+				for (tmo = 0; tmo < 400000 && ack[0] && !mem[M_CSTATE][12]; tmo = tmo + 1) #10;
+				check("ring 4's bad head is seen, or the read ended first", tmo < 400000, 1);
+				#2000;
+			end
 			if (ack[0] && !((j % 5) == 4 && (j & 1))) begin
 				host_on = 0;
 				check("the acknowledge has not fallen", ack_dn - i, 0);
@@ -591,14 +610,29 @@ initial begin
 		hello(16'h100 + j); dobind(1); host_on = 1;
 	end
 	h_seg = 512;
+	end
 
+	if (PART == 0 || PART == 2) begin
 	$display("-- 7: a mount ends a cut transfer; clk_sys stopped; bus errors");
 	ask(0, 1, 32'h900, CX); until_up(0, ok); unask(0); #3000 gpo[28] = 0; #5000;
 	check("cut", ack[0], 1);
 	ltx(1); word(16'h001C, l_r); word(16'h0001, l_r); ltx(0);
 	check("the mount ends it", ack[0], 0);
 	sdstat; check("and nothing is shown", l_st[1:0], 0);
-	hello(16'h200); dobind(1); host_on = 1;
+	hello(16'h200); dobind(1);
+	// ring 4's fault with half of an answer in it: the read is cut, whatever the lane's speed
+	tr_n = 0; a0 = ack_up; i = ack_dn;
+	ask(0, 0, 32'h908, CX);
+	for (tmo = 0; tmo < 200000 && mem[M_CIDX3][15:0] === et; tmo = tmo + 1) #10;
+	seg(0, mem['h1000 + (et & 2047)][19:16], 0, 32'h908, 0, (CX + 1) << (BLKSZ + 4));
+	until_up(0, ok); check("ring 4's fault: the answer has begun", ok, 1); unask(0);
+	mem[M_HIDX4] = h4 + 16'h4000;                      // only now: the lane has read the good head
+	for (tmo = 0; tmo < 400000 && !mem[M_CSTATE][12]; tmo = tmo + 1) #10;
+	#2000 check("ring 4's fault cuts the read under its acknowledge", {ack[0] === 1'b1, ack_dn === i}, 2'b11);
+	lserve(op); check("the link shows the read", {l_lba, op[1:0]}, {32'h908, 2'd1});
+	until_dn(0, ok); trace("a read cut by ring 4's fault", 0, 32'h908, (CX + 1) << (BLKSZ + 5));
+	check("one acknowledge for the read", ack_up - a0, 1);
+	hello(16'h202); dobind(1); host_on = 1;
 	// a new host after one that died in a transfer (docs, state N): the link's round first, then the mount, then the bind
 	for (j = 0; j < 2; j = j + 1) begin
 		tr_n = 0; a0 = ack_up; i = ack_dn;
@@ -645,6 +679,7 @@ initial begin
 	host_on = 0; err_at = M_HIDX4; err_n = 100; #400000 err_n = 0; err_at = -1;
 	check("C_STATE bit 12 after eight", mem[M_CSTATE][12], 1);
 	check("and the slots go back to the link", mem[M_CBIND][3], 0);
+	end
 
 	$display("%s: %0d checks, %0d failures", fails ? "FAILED" : "PASSED", checks, fails);
 	$finish;

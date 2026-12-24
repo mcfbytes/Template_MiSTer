@@ -270,10 +270,10 @@ reg  [15:0] io_dout;
 // The disk lane (docs/DE25-DISK.md). sd_*_l: the block signals on the link's side of it. HPS_BUS[131:95] and
 // [218:132], the LW and OCRAM block slots' bits, carry it to and from de25_disk in sys_top_de25.
 wire [VD:0] sd_rd_l, sd_wr_l;
-reg  [VD:0] sd_ack_l;
+reg  [VD:0] sd_ack_l = 0;
 reg  [AW:0] sd_buff_addr_l;
 reg  [DW:0] sd_buff_dout_l;
-reg         sd_buff_wr_l;
+reg         sd_buff_wr_l = 0;
 wire        disk_reply_v;              // GET_SDSTAT's answer while a cut transfer waits
 wire [15:0] disk_reply;
 `ifdef MISTER_OCRAM_DISK_GAP

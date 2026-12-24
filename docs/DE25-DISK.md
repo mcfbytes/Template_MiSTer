@@ -5,9 +5,9 @@
 the mailbox of [OCRAM_MAILBOX.md](OCRAM_MAILBOX.md) instead of the serial link. The core's text does not change, and
 the link stays as the fallback. Without the macro nothing is built.
 
-Status: **written and read through by hand. No simulation, no lint, no elaboration, no Quartus build and no board run
-has been made.** Main has no support for it. What is owed, and the patch that connects it, is in
-[tb/de25/OWED-disk.md](../tb/de25/OWED-disk.md). Times here are computed, areas estimated.
+Status: **simulated, not built and not run on a board.** The bench `tb/de25/disk.sh` passes (2026-12-24, Icarus 12), and
+the RTL passes lint and elaboration. No Quartus build has been made, and Main has no support for the lane. What is owed, and
+the patch that connects it, is in [tb/de25/OWED-disk.md](../tb/de25/OWED-disk.md). Times here are computed, areas estimated.
 
 Why: a link word must be acknowledged on the DE25. If two stores and two reads cost what they cost on the other
 HPS bridge, that is about 2.8 us a word, so 8 KB on an 8-bit core takes about 23 ms (4.3 ms measured on the DE10).
@@ -99,6 +99,8 @@ measured on this board; above the first figure (500 ns at 32 MHz, 8-bit) it sets
 | the same | 28 MHz | 1.17 ms | 23 ms |
 | 16 KB read, 8-bit, GAP 3 | 14.3 MHz | 3.4 ms | 46 ms |
 | 8 KB write, 8-bit, WGAP 8 | 32 MHz | 2.05 ms and Main's drains | 23 ms |
+
+In simulation, with an on-chip RAM that answers in about 100 ns and a host that answers at once: 1.04 ms and 2.09 ms for 8 KB at 32 MHz, 8-bit.
 
 Main's time comes on top. The fabric reads H_IDX[3] at the poll period (41 us), so each wait for Main's tail adds up to that.
 

@@ -1,18 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # tb/de25/disk.sh F: name|arm|files in sys/de25|sed script. Each must turn its arm red.
 tag_not_checked|A|de25_disk_sys.sv de25_disk_ring.sv|s@w_d\[19:16\] == tag;@1'b1;@;s@nx\[19:16\] == rec\[47:44\]@1'b1@
-strobe_repeated_after_a_cut|A|de25_disk_sys.sv|s@l_addr == adr && !dn@l_addr == adr@
-acknowledge_lost_in_a_cut|A|de25_disk_sys.sv|s@if (!en && !wr_q) st <= S_CUT;@if (!en \&\& !wr_q) begin st <= S_CUT; ack_v <= {VDNUM{1'b0}}; end@
+strobe_repeated_after_a_cut|K|de25_disk_sys.sv|s@l_addr == adr && !dn@l_addr == adr@
+acknowledge_lost_in_a_cut|K|de25_disk_sys.sv|s@if (!en && !wr_q) st <= S_CUT;@if (!en \&\& !wr_q) begin st <= S_CUT; ack_v <= {VDNUM{1'b0}}; end@
 last_flag_ignored|A|de25_disk_ring.sv|s@? C_LAST : C_DATA@? C_DATA : C_DATA@
 moved_request_kept|A|de25_disk_sys.sv|s@tmr <= SETTLE; st <= S_SET; end@tmr <= SETTLE; end@;s@go && same && tagm@go \&\& tagm@
 write_ends_before_the_drain|A|de25_disk_ring.sv|s@!we && !drain\[15\]@!we@
-mount_ignored_in_a_cut|A|de25_disk_sys.sv|s@l_mounted\[slot\] || @@
+mount_ignored_in_a_cut|K|de25_disk_sys.sv|s@l_mounted\[slot\] || @@
 empty_slot_asked_at_once|A|de25_disk_sys.sv|s@skip\[slot\] <= 1'b1;@skip[slot] <= 1'b0;@
 gap_one_short|A|de25_disk_sys.sv|s@GAP\[7:0\] - 8'd2@GAP[7:0] - 8'd3@
-cut_not_shown_on_the_link|A|de25_disk_sys.sv|s@rep_v <= cut &&@rep_v <= 1'b0 \&\&@
-last_head_store_lost|A|de25_disk_ring.sv|s@nop <= lseg && !c_ok;@nop <= 1'b0;@
-request_head_store_lost|A|de25_disk_ring.sv|s@dq <= !c_ok;@dq <= 1'b0;@
-ring_fault_cuts_a_write|A|de25_disk_ring.sv|s@!(stop && est == E_IDLE && !wgo)@!stop@
-run_not_watched_on_clk_sys|A|de25_disk.sv|s@ && !rn_s && !idv_s@@;s@ & ~rn_s & ~idv_s@@
+cut_not_shown_on_the_link|K|de25_disk_sys.sv|s@rep_v <= cut &&@rep_v <= 1'b0 \&\&@
+last_head_store_lost|K|de25_disk_ring.sv|s@nop <= lseg && !c_ok;@nop <= 1'b0;@
+request_head_store_lost|K|de25_disk_ring.sv|s@dq <= !c_ok;@dq <= 1'b0;@
+ring_fault_cuts_a_write|K|de25_disk_ring.sv|s@!(stop && est == E_IDLE && !wgo)@!stop@
+ring_fault_leaves_a_read_waiting|K|de25_disk_ring.sv|s@ses && !(stop && est == E_IDLE && !wgo)@ses@
+run_not_watched_on_clk_sys|K|de25_disk.sv|s@ && !rn_s && !idv_s@@;s@ & ~rn_s & ~idv_s@@
 write_sampled_early|E|de25_disk_sys.sv|s@WGAP\[7:0\] - 8'd1@WGAP[7:0] - 8'd2@
 served_slot_seen_again|A|de25_disk_sys.sv|s@HOLD   = 8'd128;@HOLD   = 8'd0;@
