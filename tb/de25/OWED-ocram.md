@@ -1,43 +1,41 @@
 # Owed: the mailbox, LW SECTOR and lw_gp fixes
 
-Nothing here has been simulated, synthesised or run on a board. The fixes and benches were traced by hand; only
-host-side checks ran (`tb/de25/static.sh`, `tb/de25/manifest.sh`, `tb/de25/powerup.sh`,
-`tb/de25/ocram_faults.sh --list-only`, `tb/golden/freeze.sh`). Delete a line when its run has passed.
+The first simulation run is done; what has passed is no longer listed. Nothing here has been synthesised or run on a
+board. Delete a line when its run has passed.
 
 Set `LW_TB_IMAGE` and `DE25_TB_IMAGE` to the bench image if the host has no Icarus Verilog 12. Run from the
 repository root.
 
-## 1. The fixes' own runs, in this order
+## 1. Runs that ended early
 
-| Command | Expected |
-|---|---|
-| `LW_TB_ARMS="C" sh tb/run.sh` | `arm C: PASSED`. New: the reset at every phase of a word and of the last word, at GAP 2 and 5, wide and byte; every entry answered once; twin mismatches 0 |
-| `LW_TB_ARMS="O" sh tb/run.sh` | `arm O: PASSED`. New: S18, S19 (sec, mnt shapes), M8, M9, M10 (mnt shapes). M9 must reach a WRITE accepted with another LBA in the record, S19 a frame refused and asked for again |
-| `LW_TB_OCRAM_DEFS=-DMISTER_DE25 LW_TB_ARMS="O" sh tb/run.sh` | `arm O: PASSED`. New: case 33 (lock loss). GPO now falls to 0 with each HPS reset in this build |
-| `LW_TB_ARMS="J" sh tb/run.sh` | `arm J: PASSED`, `0 mismatches` in every shape: with held requests the pair is unchanged cycle for cycle. S18, S19, M8, M9 and M10 do not run here |
-| `LW_TB_ARMS="0 1 G L" sh tb/run.sh` | each `PASSED`. New: "the primary's reset at every phase of ..." |
-| `sh tb/de25/ocram_faults.sh` | `PASS ocram_faults: 21 mutants, each caught` |
-| `sh tb/de25/run.sh V C Q P` | each arm `PASSED`. New: P2d in arm C; in arm Q RUN in the words, a store in the cycle after rst, `lw_hrst` at a full queue |
-| `sh tb/de25/run.sh F` | `arm F: PASSED (49 mutants, each caught ...)` |
+Arms O, J, A, I and R12 need more than 50 minutes in one piece. Seed 1 has passed: O, J, A and I without the
+crossing models, R12, and O's sec33 with them under seed 2. `LW_TB_SHAPES` and `LW_TB_XING` select a part; `LW_TB_OUT`
+gives each part its own directory. The seeds run side by side: allow three cores. Expected: `PASSED` and 0 failures,
+and for arm J also `0 mismatches` in every shape. The minutes are for one seed on a busy PC, the `cdc` ones estimated.
 
-If S18 fails only at a phase late in the word, look first at the bench's wait for `u_osd.s_v`: phase 0 is meant to be
-the cycle the feeder pops the word. If M9 or S19 fails only its last check (the sweep did not reach the case), widen
-the phase range before suspecting the RTL. If arm O ends in `FAILED: timeout`, raise the bench's limit (300 ms in the
-mount shapes): M9 and M10 add an estimated 5 to 10 ms.
+| Arm | `LW_TB_XING` | `LW_TB_SHAPES` | Minutes |
+|---|---|---|---|
+| O | plain, then cdc | `diag osd33 osd20 sec33 sec20 fio33 fio20` | 17, 24 |
+| O | plain, then cdc | `mnt33 mnt20 mntlw33` | 22, 31 |
+| O, `LW_TB_OCRAM_DEFS=-DMISTER_DE25` | the same four parts | | the same |
+| A | plain, then cdc | `lane33 lane20 lanens33` | 30, 39 |
+| I | plain, then cdc | `evt33 evt20 evtns33` | 26, 37 |
+| J | (not used) | `diag osd33 osd20 sec33 sec20 fio33 fio20 uio33 uio20 uion33 yosd` | 26 |
+| J | (not used) | `mnt33 mnt20 ymnt` | 22 |
+| J | (not used) | `lean33` | 22 |
+| J | (not used) | `lane33 lane20` | 28 |
+| J | (not used) | `evt33 evt20 yevt` | 38 |
+| R12 | (not used) | (not used; one seed at a time, `LW_TB_SEEDS=1`, then 2, 3) | 40 |
 
-## 2. Regressions
+Example: `LW_TB_OUT=tb/out/O1 LW_TB_XING=plain LW_TB_SHAPES="mnt33 mnt20 mntlw33" LW_TB_ARMS=O sh tb/run.sh`
 
-| Command | Expected |
-|---|---|
-| `LW_TB_ARMS="N E V I A LE U Y D WD W R12 R33 R100 R150" sh tb/run.sh` | each `PASSED`; arm V also lints the new registers |
-| `sh tb/offstate.sh` | passes: the stock DE10 text is unchanged |
-| `sh tb/de25/parity.sh`, `sh tb/de25/top.sh` | pass |
-| `sh tb/de25/de10_same.sh` | fails until section 4 is decided, on `sys/hps_ocram_rx.sv` and `sys/ocram_blk_req.sv` alone |
+`sh tb/de25/de10_same.sh` fails until section 4 is decided, on `sys/hps_ocram_rx.sv` and `sys/ocram_blk_req.sv` alone.
 
 ## 3. Synthesis and board
 
 - **lw_gp's queue:** synthesise the DE25 Template before and after "the GPO queue in an MLAB". Expected: `mem` in the
-  RAM summary as MLAB, 16 x 32, no "uninferred RAM" message, and about 150 ALMs less (ESTIMATE, never measured).
+  RAM summary as MLAB, 16 x 32, no "uninferred RAM" message, no message that its initial 0 is ignored, and about
+  150 ALMs less (ESTIMATE, never measured).
 - **ocram_blk_req:** the records it keeps cost an estimated 25-35 ALMs for each built block slot. Measure it on both
   boards, with the 49 bits `ocram_ring_rd` keeps for a mount WRITE (mount builds only); check the `clk_sys` slack of `moved` (a 39-bit compare).
 - **Board, lock loss:** end the DDR clock's lock with a session up, if the build has a way to. C_HELLO must read
@@ -52,11 +50,11 @@ Not added to the file. The first two are what `de10_same.sh` needs; the other th
 theirs are for the record. Each is the same text on both boards.
 
 ```
-sys/hps_ocram_rx.sv|MISTER_OCRAM|C12|7691d53|NEEDS THE OWNER'S SIGN-OFF|a word popped in the cycle its frame turns to a fill is answered, and a reset in the cycle the frame's last word ends starts no fill; normal path unchanged, both need a consumer reset or a cut in that cycle; bench: ocram_tb S18, sfeed_tb's reset sweeps, written, not yet run
-sys/ocram_blk_req.sv|MISTER_OCRAM|C15|e04730c, 869d1f7|NEEDS THE OWNER'S SIGN-OFF|a held request whose LBA, block count or direction has differed from the record last launched is sent again, also if it came back; normal path unchanged, a request that does not move crosses once, in the same cycle; bench: ocram_tb S19, M8 and M10, written, not yet run
-sys/ocram_ring_rd.sv|MISTER_OCRAM|C15|e04730c, 7c319cf|NEEDS THE OWNER'S SIGN-OFF|a mount record that lands while its WRITE's head crosses counts as landing at the refusal, and a WRITE is published with the LBA and block count its head was launched with; normal path unchanged, the same record in the same cycle; bench: ocram_tb M8 and M9, written, not yet run
-sys/hps_ocram_master.sv|MISTER_OCRAM|C15|e04730c|NEEDS THE OWNER'S SIGN-OFF|the disc REQUEST's LBA is taken at the record's start, not at its payload store; normal path unchanged, the same word unless a new record lands between the two; bench: ocram_tb S19, written, not yet run
-sys/lw_sector.sv|MISTER_LW_SECTOR_SLOT|C30|a16dcfc|NEEDS THE OWNER'S SIGN-OFF|a reset in the cycle the frame's last word ends starts no fill, and a BEGIN or WACK popped as a fill begins is rejected; normal path unchanged, both need a consumer reset or a cut in that cycle; bench: lw_tb sec_end_cases, sfeed_tb's last-word sweep, written, not yet run
+sys/hps_ocram_rx.sv|MISTER_OCRAM|C12|7691d53|NEEDS THE OWNER'S SIGN-OFF|a word popped in the cycle its frame turns to a fill is answered, and a reset in the cycle the frame's last word ends starts no fill; normal path unchanged, both need a consumer reset or a cut in that cycle; bench: ocram_tb S18, sfeed_tb's reset sweeps
+sys/ocram_blk_req.sv|MISTER_OCRAM|C15|e04730c, 869d1f7|NEEDS THE OWNER'S SIGN-OFF|a held request whose LBA, block count or direction has differed from the record last launched is sent again, also if it came back; normal path unchanged, a request that does not move crosses once, in the same cycle; bench: ocram_tb S19, M8 and M10
+sys/ocram_ring_rd.sv|MISTER_OCRAM|C15|e04730c, 7c319cf|NEEDS THE OWNER'S SIGN-OFF|a mount record that lands while its WRITE's head crosses counts as landing at the refusal, and a WRITE is published with the LBA and block count its head was launched with; normal path unchanged, the same record in the same cycle; bench: ocram_tb M8 and M9
+sys/hps_ocram_master.sv|MISTER_OCRAM|C15|e04730c|NEEDS THE OWNER'S SIGN-OFF|the disc REQUEST's LBA is taken at the record's start, not at its payload store; normal path unchanged, the same word unless a new record lands between the two; bench: ocram_tb S19
+sys/lw_sector.sv|MISTER_LW_SECTOR_SLOT|C30|a16dcfc|NEEDS THE OWNER'S SIGN-OFF|a reset in the cycle the frame's last word ends starts no fill, and a BEGIN or WACK popped as a fill begins is rejected; normal path unchanged, both need a consumer reset or a cut in that cycle; bench: lw_tb sec_end_cases, sfeed_tb's last-word sweep
 ```
 
 The commit names are this branch's; correct them after a rebase or merge.
