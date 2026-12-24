@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ddr_ll alone (JOIN 0) or beside ddr_axi4 behind de25_axi_join (JOIN 1), against a slave that reorders as AXI allows.
 // Arms D traffic, R run drops, Q reset requests, X a reset in mid-write, O one-sided resets (docs/DE25-DDR-LATENCY.md).
+// B a client that takes read words only while BUSY is low: 1 to 255 words from every lane and page offset.
 `timescale 1ns/1ps
 `default_nettype none
 module ddr_ll_tb;
@@ -191,7 +192,10 @@ end
 
 // ---- the client: commands on cclk, a queue of expected words
 reg [63:0] eq [0:4095]; reg eqx [0:4095]; reg [28:0] eqa [0:4095]; integer eq_w = 0, eq_r = 0; reg loose = 0; integer nrd = 0, zeros = 0;
+reg strict = 0; integer nblk = 0;      // arm B: no command is up while words are owed, so BUSY may not hide one
 always @(posedge cclk) if (c_dv) begin
+	if (strict && dut.rblk) nblk = nblk + 1;
+	if (strict && c_wait) `ERR("a read word came while BUSY")
 	if (eq_r == eq_w) `ERR("a word nobody asked for")
 	else begin
 		if (c_q !== eq[eq_r % 4096] && !(eqx[eq_r % 4096] && c_q === 64'd0)) begin
@@ -253,6 +257,20 @@ task ops(input integer cnt);
 		if (cr(3) == 0) repeat (cr(20)) cyc;
 		if (cr(300) == 0) repeat (200) cyc;
 	end end
+endtask
+// arm B: nw one-word writes inside the read's words, then the read, then nothing until its last word
+task strict_rd(input [31:0] ba, input integer len, input integer nw);
+	begin
+		a = ba;
+		for (rr = 0; rr < nw; rr = rr + 1) begin
+			x = cr(len); c_a = ba[31:3] + x; c_bc = 1; c_wd = {$random(cs), $random(cs)}; c_be = (cr(3) == 0) ? $random(cs) : 8'hFF;
+			put(0); model_wr; cyc; c_wr = 0;
+		end
+		n = len; c_a = ba[31:3]; c_bc = len;
+		expect_rd(0); put(1); cyc; c_rd = 0;
+		z = 0; while (eq_r != eq_w && z < 20000) begin cyc; z = z + 1; end
+		if (eq_r != eq_w) begin `ERR("words owed") eq_r = eq_w; end
+	end
 endtask
 task settle;     // every word back, every line out
 	begin z = 0; while (eq_r != eq_w && z < 100000) begin cyc; z = z + 1; end if (eq_r != eq_w) `ERR("words owed") repeat (600) cyc; end
@@ -350,6 +368,14 @@ initial begin
 			#0.2 rst = 1; eq_r = eq_w; repeat (12) @(posedge clk); #0.2 rst = 0; cyc; crst = 0;
 			for (x = 0; x < 131072; x = x + 1) refm[x] = mem[x];     // the cut writes may or may not have landed
 			run = 1; repeat (80) cyc; v_on = JOIN;
+		end
+		"B": begin
+			// 255 lengths by 4 lanes; for each lane the line walks all 128 of a 4 KiB page (steps of 37 + 4, odd)
+			cyc; strict = 1;
+			for (t = 0; t < 1020; t = t + 1)
+				strict_rd(pbase(cr(4)) + cr(2) * 4096 + ((t / 4 * 37 + t) % 128) * 32 + (t % 4) * 8, 1 + t / 4, cr(4));
+			strict = 0;
+			if (nblk == 0) `ERR("arm B: no word came with a read part still to be issued")
 		end
 		default: ops(nops);
 	endcase

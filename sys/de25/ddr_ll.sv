@@ -96,7 +96,9 @@ reg         term;                      // completing it with empty beats after a
 
 wire        in_b   = wb_left != 8'd0;
 wire        rd_try = c_read & ~c_write;
-assign      c_waitrequest = c_rst | ~c_open | wblk | (in_b ? rd_try : rblk);
+// BUSY only answers a command: the cores' clients take read words only while it is low, so it may not rise for a read
+// part still to be issued. An open port with no RD and no WE reads not busy.
+assign      c_waitrequest = c_rst | ~c_open | ((c_read | c_write) & (wblk | (in_b ? rd_try : rblk)));
 wire  [7:0] bc     = (c_burstcount == 8'd0) ? 8'd1 : c_burstcount;
 wire        a_beat = c_write & ~c_waitrequest;
 wire        tq     = term | c_req;

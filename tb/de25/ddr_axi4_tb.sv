@@ -41,6 +41,8 @@
 //      a 64-bit and the 128-bit port a burst just below, across, at, and just past each end of the window
 //   W  warm reboot: the reset rises inside a W burst and inside an R burst; VALIDs low a cycle after its edge,
 //      none in reset, the clients held by waitrequest, then served exactly again
+//   B  a client that takes read words only while waitrequest is low: a write, then a read of 1 to 255 words from every
+//      lane, on each port in turn; the write inside the read's words, or apart from them and slow to leave
 //   T  throughput against a fixed-latency slave (prints figures)
 // On every arm: `drained` implies idle and, in the cycle it was taken from, every port's queues empty (no segment,
 // claim or reservation; while the port reads open, no command, split or read word left).
@@ -1239,6 +1241,33 @@ task hshape(input integer c, input integer op, input integer sh);
 	end
 endtask
 
+// arm B: with no command up, waitrequest may not hide a word from a client that looks at both
+reg     strict = 1'b0;
+integer n_strict = 0;
+always @(posedge c1)  if (strict && rv1 && !rd1 && !wr1) begin n_strict = n_strict + 1; if (wq1) `ERR("B: ram1: a read word came while waitrequest was high") end
+always @(posedge c2)  if (strict && rv2 && !rd2 && !wr2) begin n_strict = n_strict + 1; if (wq2) `ERR("B: ram2: a read word came while waitrequest was high") end
+always @(posedge clk) if (strict && rv3 && !rd3 && !wr3) begin n_strict = n_strict + 1; if (wq3) `ERR("B: vbuf: a read word came while waitrequest was high") end
+task strict_all;
+	integer i, c, b, rn, off;
+	reg [31:0] ba;
+	begin
+		knobs_on = 1'b0;
+		strict = 1'b1;
+		for (i = 0; i < 1020; i = i + 1) begin           // the port and the lane walk apart: 3 and 4
+			c = i % 3; b = (c == 2) ? 16 : 8; rn = 1 + i / 4;
+			knobs;
+			if (i & 16) begin p_w = 5; p_aw = 100; p_ar = 100; p_r = 100; p_b = 100; lat_r = 2; end
+			ba = part_base(c, srnd(3)) + (1 + srnd(8)) * 4096 + srnd(128) * 32 + (i % 4) * 8 / b * b;
+			off = srnd(rn) * b;
+			if (i & 16) hpair(c, 1, ba + 8192, 1 + srnd(255), ba, rn, 0);
+			else hpair(c, 1, ba + off, 1 + srnd(40), ba, rn, 0);
+			wait_clients_idle;
+		end
+		strict = 1'b0;
+		knobs_on = 1'b1;
+	end
+endtask
+
 // arm T, contended: vbuf in the scaler's pattern (one 16-word read outstanding, a 16-word write between reads);
 // with ram1 1, single-word reads each waiting for its word (a core's ddram pattern)
 task tput_c(input integer lat, input integer vm, input integer with1);
@@ -1572,6 +1601,15 @@ initial begin : main
 		final_compare("final");
 		check_idle_falls;
 		$display("H: %0d directed pairs over 5 slave profiles (RAW at, across and next to the write's ends, WAR), then reuse 70%%", n_pair);
+	end
+	else if (arm == "B") begin
+		@(posedge clk) run <= 1'b1;
+		strict_all;
+		wait_quiet(300);
+		final_compare("final");
+		check_idle_falls;
+		$display("B: %0d read words to a client that looks at waitrequest", n_strict);
+		if (n_strict < 100000) `ERR("B: too few words")
 	end
 	else if (arm == "O") begin
 		@(posedge clk) run <= 1'b1;

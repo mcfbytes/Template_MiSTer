@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ddr_ll and de25_axi_join (docs/DE25-DDR-LATENCY.md), one ok/FAIL line a run. From the repository root.
-#   tb/de25/ddr_ll.sh [T] [F]     T traffic (tb/de25/ddr_ll_tb.sv, its arms D R Q O X at five clock pairs, alone and
+#   tb/de25/ddr_ll.sh [T] [F]     T traffic (tb/de25/ddr_ll_tb.sv, its arms D R Q O X B at five clock pairs, alone and
 #                                 joined); F each mutant below must not stay green      (default: T)
 # env: DDR_LL_SEEDS (default 1 2 3), DDR_LL_N commands a run (6000), DE25_TB_JOBS (16), DE25_TB_OUT (tb/out/de25),
 #      DE25_TB_IMAGE, an image with Icarus Verilog >= 12 when the host has none (r513-vl:local)
@@ -26,38 +26,39 @@ T)
 	# the N64's 125 MHz and the PSX's 67.7 on 200, then joined on 100 MHz; last a client faster than clk
 	build a $L $X 0 8.0 5.0 16 && build b $L $X 0 14.77 5.0 16 && build c $L $X 1 8.0 10.0 16 && build d $L $X 1 11.1 10.0 16 &&
 	build e $L $X 0 6.25 10.0 4 || { cat "$O"/?.err; echo "FAIL compile"; exit 1; }
-	for b in a b c d e; do for r in D R Q O X; do for s in ${DDR_LL_SEEDS:-1 2 3}; do echo "$b $r $s"; done; done; done | runs
+	for b in a b c d e; do for r in D R Q O X B; do for s in ${DDR_LL_SEEDS:-1 2 3}; do echo "$b $r $s"; done; done; done | runs
 	for f in "$O"/[a-e].*.log; do
 		if grep -qx PASS "$f"; then echo "ok   $(basename "$f" .log): $(grep '^arm' "$f")"
 		else echo "FAIL $f: $(grep -m1 'ERROR\|TIMEOUT' "$f")"; bad=$((bad + 1)); fi
 	done;;
 F)
-	: > "$O/mut.lst"
-	while IFS='|' read -r name file sedscr; do
+	: > "$O/mut.lst"      # name|arms|file under sys/de25|sed script
+	while IFS='|' read -r name arms file sedscr; do
 		case $name in ''|'#'*) continue;; esac
 		sed -e "$sedscr" "sys/de25/$file" > "$O/m_$name.sv"
 		if cmp -s "sys/de25/$file" "$O/m_$name.sv"; then echo "FAIL F $name: changes nothing"; bad=$((bad + 1)); continue; fi
 		l=$L x=$X; case $file in ddr_ll.sv) l=$O/m_$name.sv;; *) x=$O/m_$name.sv;; esac
 		build "m_$name" "$l" "$x" 1 8.0 10.0 16 || { echo "FAIL F $name: does not compile"; bad=$((bad + 1)); continue; }
-		echo "$name" >> "$O/mut.lst"
+		echo "$name $arms" >> "$O/mut.lst"
 	done <<'EOF'
-no-hazard|ddr_ll.sv|s/^\t\t\trp_h <= hz;/\t\t\trp_h <= 1'b0;/
-no-table|ddr_ll.sv|s/if (t_v\[hi\] \&\&/if (1'b0 \&\&/
-no-open-line|ddr_ll.sv|s/if (acc_v \&\& (r_one/if (1'b0 \&\& (r_one/
-no-war|ddr_ll.sv|s/^wire        aw_ok = .*/wire        aw_ok = awq_v;/
-no-flush-wait|ddr_ll.sv|s/(~rp_h | (~acc_v \& ~pr_v))/1'b1/
-no-room|ddr_ll.sv|s/^\t\troom <= .*/\t\troom <= 1'b1;/
-no-4k|ddr_ll.sv|s/^wire    \[6:0\] n1   = .*/wire    [6:0] n1   = s_n;/
-early-b|ddr_ll.sv|s/ar_d  = bcnt - /ar_d  = bcnt + 5'd1 - /
-pair-any|ddr_ll.sv|s/ \& acc_l == {pr_l\[26:1\], 1'b1};/;/
-no-orphan|ddr_ll.sv|s/ (~k_open | (~wq_v \& rf_empty_k));/ (~wq_v \& (rf_empty_k | ~k_open));/
-join-w-order|de25_axi_join.sv|s/^wire       wo_s    = .*/wire       wo_s    = aw_last;/
-join-no-hold|de25_axi_join.sv|s/^wire ar_s = ar_hold ? ar_h : /wire ar_s = /
+no-hazard|D X|ddr_ll.sv|s/^\t\t\trp_h <= hz;/\t\t\trp_h <= 1'b0;/
+no-table|D X|ddr_ll.sv|s/if (t_v\[hi\] \&\&/if (1'b0 \&\&/
+no-open-line|D X|ddr_ll.sv|s/if (acc_v \&\& (r_one/if (1'b0 \&\& (r_one/
+no-war|D X|ddr_ll.sv|s/^wire        aw_ok = .*/wire        aw_ok = awq_v;/
+no-flush-wait|D X|ddr_ll.sv|s/(~rp_h | (~acc_v \& ~pr_v))/1'b1/
+no-room|D X|ddr_ll.sv|s/^\t\troom <= .*/\t\troom <= 1'b1;/
+no-4k|D X|ddr_ll.sv|s/^wire    \[6:0\] n1   = .*/wire    [6:0] n1   = s_n;/
+early-b|D X|ddr_ll.sv|s/ar_d  = bcnt - /ar_d  = bcnt + 5'd1 - /
+pair-any|D X|ddr_ll.sv|s/ \& acc_l == {pr_l\[26:1\], 1'b1};/;/
+no-orphan|D X|ddr_ll.sv|s/ (~k_open | (~wq_v \& rf_empty_k));/ (~wq_v \& (rf_empty_k | ~k_open));/
+busy-in-read|B|ddr_ll.sv|s/^assign      c_waitrequest = .*/assign      c_waitrequest = c_rst | ~c_open | wblk | (in_b ? rd_try : rblk);/
+join-w-order|D X|de25_axi_join.sv|s/^wire       wo_s    = .*/wire       wo_s    = aw_last;/
+join-no-hold|D X|de25_axi_join.sv|s/^wire ar_s = ar_hold ? ar_h : /wire ar_s = /
 EOF
-	for n in $(cat "$O/mut.lst"); do for r in D X; do for s in 1 2 3; do echo "m_$n $r $s"; done; done; done | runs
-	for n in $(cat "$O/mut.lst"); do
+	while read -r n arms; do for r in $arms; do for s in 1 2 3; do echo "m_$n $r $s"; done; done; done < "$O/mut.lst" | runs
+	for n in $(cut -d' ' -f1 "$O/mut.lst"); do
 		r=$(grep -Lx PASS "$O"/m_"$n".*.log | wc -l)
-		if [ "$r" -gt 0 ]; then echo "ok   F $n: red in $r of 6 ($(cat "$O"/m_"$n".*.log | grep -m1 'ERROR\|TIMEOUT'))"
+		if [ "$r" -gt 0 ]; then echo "ok   F $n: red in $r of $(ls "$O"/m_"$n".*.log | wc -l) ($(cat "$O"/m_"$n".*.log | grep -m1 'ERROR\|TIMEOUT'))"
 		else echo "FAIL F $n: stays green"; bad=$((bad + 1)); fi
 	done;;
 *) echo "tb/de25/ddr_ll.sh: no arm $a" >&2; exit 2;;
