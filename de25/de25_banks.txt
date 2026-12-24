@@ -104,4 +104,9 @@ AF1 6H 1.8V - SDRAM_nCS
 AE14 6G 1.8V - SDRAM_nCS2
 V6 6G 1.8V - SDRAM_nRAS
 AV6 6G 1.8V - SDRAM_nWE
+# the ADC's pins (manual table 3-17): banks and VCCIO from the NES and SNES fits' .pin, where the pins are unused
+CH6 6B 3.3V - ADC_BUS[3]
+CH19 6A 3.3V - ADC_BUS[2]
+CR8 6B 3.3V - ADC_BUS[1]
+CE19 6A 3.3V - ADC_BUS[0]
 hps-emif-banks 3A_B 3A_T HPS

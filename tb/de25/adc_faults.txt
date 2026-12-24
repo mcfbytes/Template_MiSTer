@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# tb/de25/adc.sh F: name|arm|sed script on sys/ltc2308.sv
+sclk_too_fast|B|s@(CLK_RATE + 49999999)/50000000;@1;@
+conv_too_short|A|s@CLK_RATE/1500000 + 2;@CLK_RATE/3000000 + 2;@
+no_reset_of_the_chip|A|s@24'h080101;@24'h080100;@
+no_calibration|A|s@24'h080102;@24'h080100;@
+no_calibration_tape|T|s@24'h080102;@24'h080100;@
+wait_too_short|A|s@ADC_RATE/160 + 1;@ADC_RATE/1600 + 1;@
+full_scale_4095|A|s@12'd3400;@12'd4095;@
+channel_one_late|B|s@first ? TOPCH : ch;@first ? (TOPCH - 3'd1) : ch;@
+order_set_at_power_up|D|s@first ? TOPCH : ch;@ch;@;s@if(first) pin <= TOPCH;@if(boot == 0) begin pin <= TOPCH; ch <= TOPCH; end@
+order_set_at_power_up_8|B|s@first ? TOPCH : ch;@ch;@;s@if(first) pin <= TOPCH;@if(boot == 0) begin pin <= TOPCH; ch <= TOPCH; end@
+pipeline_kept|B|s@^\t\tkeep  <= run;@\t\tkeep  <= conv;@
+reset_cuts_the_frame|A|s@^\t\tif(run) boot <= 0;@\t\tboot <= 0; bitcnt <= 0; tconv <= 0; sck <= 0; cs <= 0;@
+reset_restarts_start_up|A|s@^\t\tif(run) boot <= 0;@\t\tboot <= 0;@
+one_bit_early|C|s@if(bitcnt == 13 \&\& keep)@if(bitcnt == 14 \&\& keep)@
+tape_channel_scale|T|s@next_acc\[23:12\]@next_acc[23:12] | 12'd64@
