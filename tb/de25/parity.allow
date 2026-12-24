@@ -22,6 +22,7 @@
 # 0x40's word 2 reports the scan-out block's enable where the DE10 reports LFB_EN, as fb_crc does on each top
 0x40|2|word|{scan_en, FB_EN, FB_FMT}: the scan-out block's enable in LFB_EN's place, matching the DE25's fb_crc
 # macros one top tests and the other does not
+-|MISTER_OCRAM_DISK|macro|DE25 only: the disk lane, every sd_* slot over ring 4 and the EVT ring (docs/DE25-DISK.md)
 -|MISTER_DEBUG_NOHDMI|macro|no analog output on the DE25; leaving out MISTER_DE25_VIDEO is the nearest (not equal) shape
 -|MISTER_DISABLE_YC|macro|no YC output on the DE25 (0x41 above)
 -|MISTER_DISABLE_ALSA|macro|no ALSA path on the DE25 (docs/DE25.md), so nothing to disable

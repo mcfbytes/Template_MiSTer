@@ -192,6 +192,28 @@ module hps_ocram_master #(
 	/* verilator lint_on UNUSEDSIGNAL */
 	output wire        p_start,      // one cycle: the REPLY's header is written; the frame may play
 	output wire        p_wtake,      // one cycle: the master takes p_wd
+`ifdef MISTER_OCRAM_DISK
+	// the disk lane (sys/de25/de25_disk.sv): consumer port 1, C_BIND bit 3 and its records
+	input  wire        dk_rest,
+	input  wire        dk_fault,
+	input  wire        dk_mid,
+	input  wire        dk_bound,
+	input  wire        dk_req,
+	input  wire        dk_we,
+	input  wire [15:0] dk_off,
+	input  wire [31:0] dk_wdata,
+	output wire        dk_grant,
+	output wire        dk_done,
+	input  wire        dk_post,
+	input  wire [31:0] dk_hdr,
+	input  wire        dk_wv,
+	input  wire [31:0] dk_wd,
+	output wire        dk_start,
+	output wire        dk_wtake,
+	output wire        dk_pub,
+	output wire [15:0] dk_etail,
+	output wire [15:0] dk_ehead,
+`endif
 
 	// fpga2hps AXI3 master, 32-bit data
 	output wire  [7:0] awid,
@@ -287,6 +309,9 @@ localparam [31:0] C_RING2_OSD   = {5'd3, 5'd0, 4'd11, 4'd0, 14'h0800};    // OSD
 localparam [31:0] C_RING3_EVT   = {5'd4, 5'd4, 4'd11, 4'd0, 14'h1000};    // EVT, line 4, 2048 words, 0x4000
 /* verilator lint_off UNUSEDPARAM */   // a DIAG build's words or a SECTOR build's, never both
 localparam [31:0] C_RING4_TS    = {5'd31, 5'd0, 4'd13, 4'd0, 14'h1C00};   // DIAG, no line, 8192 words, 0x7000
+`ifdef MISTER_OCRAM_DISK
+localparam [31:0] C_RING4_DSK   = {5'd7, 5'd0, 4'd13, 4'd0, 14'h1C00};    // DISK, no line, 8192 words, 0x7000
+`endif
 localparam [31:0] C_RING4_SEC   = {5'd2, 5'd0, 4'd13, 4'd0, 14'h1C00};    // SECTOR, no line, 8192 words, 0x7000
 // LANE, line 5, 2^FIO_RING words at 0x1000 (8,192 at 0x7000); the select mask (the FIO_SELS parameter, the one
 // hps_ocram_rx plays by) and the gap.
@@ -572,7 +597,9 @@ function hj_has(input [4:0] k);
 `endif
 `ifndef MISTER_OCRAM_DIAG
 `ifndef MISTER_OCRAM_SECTOR_SLOT
+`ifndef MISTER_OCRAM_DISK
 		if (k == 5'd5 || k == 5'd9) hj_has = 1'b0;
+`endif
 `endif
 `endif
 `ifndef MISTER_OCRAM_SECTOR_SLOT
@@ -650,6 +677,8 @@ function [31:0] hello_data(input [4:0] k, input [31:0] state, input [31:0] echo,
 		5'd8: hello_data = C_RING3_EVT;
 `ifdef MISTER_OCRAM_SECTOR_SLOT
 		5'd9: hello_data = C_RING4_SEC;
+`elsif MISTER_OCRAM_DISK
+		5'd9: hello_data = C_RING4_DSK;
 `else
 		5'd9: hello_data = C_RING4_TS;
 `endif
@@ -703,6 +732,14 @@ wire [31:0] c1_rdata;
 wire [31:0] ts_records, ts_words, ts_errors, ts_first_g, ts_first_got, ts_sum;
 wire [15:0] ts_skipped, ts_deepest;
 wire c1_req_v = c1_req;
+`elsif MISTER_OCRAM_DISK
+wire        c1_we = dk_we;
+wire [15:0] c1_off = dk_off;
+wire [31:0] c1_wdata = dk_wdata;
+wire c1_req_v = dk_req;
+assign c1_rest = dk_rest;
+assign c1_fault = dk_fault;
+assign c1_mid = dk_mid;
 `else
 wire        c1_we = 1'b0;
 wire [15:0] c1_off = 16'd0;
@@ -829,6 +866,9 @@ hps_ocram_tsink tsink
 	.v_skipped (ts_skipped),
 	.v_deepest (ts_deepest)
 );
+`elsif MISTER_OCRAM_DISK
+assign dk_grant = c1_go;
+assign dk_done  = a_cdone[1];          // its ok and data are port 0's: c0_ok, c0_rdata
 `else
 /* verilator lint_off UNUSEDSIGNAL */   // port 1 is built with DIAG
 wire a_c1done = a_cdone[1];
@@ -853,6 +893,12 @@ wire [NS-1:0]   w_start, w_wtake, w_pub;
 reg  [31:0] rec_lba_q = 32'd0;
 /* verilator lint_on UNUSEDSIGNAL */
 
+`ifdef MISTER_OCRAM_DISK
+reg         dk_bst_q = 1'b0;           // C_BIND bit 3 as last stored
+always @(posedge clk)
+	if (phase != P_SESSION) dk_bst_q <= 1'b0;
+	else if (t_job == J_BIND) dk_bst_q <= dk_bound;
+`endif
 `ifdef MISTER_OCRAM_SECTOR_SLOT
 // The SECTOR tier's sources. BIND {0x27, C_BIND[7:0], 0}, owed after each C_BIND store (behind a room check of 1
 // word); the disc slot's REQUEST {0x21, 0, 1} then the LBA (2); a mount slot's REQUEST {0x21, {blk_cnt, k}, 1} then
@@ -879,6 +925,23 @@ assign rq_start = w_start[S_DISC];
 assign m_start  = w_start[S_MNT];
 assign m_wtake  = w_wtake[S_MNT] && rec_mw_q && !w_first;
 assign m_pub    = w_pub[S_MNT] && rec_mw_q;
+`elsif MISTER_OCRAM_DISK
+// The disk lane's records take the mount slots' place. None starts unless C_BIND bit 3 is stored 1.
+wire        brec_owed = 1'b0;
+wire        b_post = 1'b0, d_post = 1'b0;
+wire [31:0] b_hdr = 32'd0, d_hdr = 32'd0, d_wd = 32'd0;
+wire        n_post = dk_post && dk_bst_q && !bind_pend;
+wire [31:0] n_hdr  = dk_hdr;
+wire        n_wv   = dk_wv;
+wire [31:0] n_wd   = dk_wd;
+wire        bind_hold = 1'b0;
+assign rq_start = 1'b0;
+assign m_start = 1'b0, m_wtake = 1'b0, m_pub = 1'b0;
+assign dk_start = w_start[S_MNT];
+assign dk_wtake = w_wtake[S_MNT];
+assign dk_pub   = w_pub[S_MNT];
+assign dk_etail = w_tail;
+assign dk_ehead = w_head_nx;
 `else
 /* verilator lint_off UNUSEDSIGNAL */   // the REPLY's and the events tier's
 wire        brec_owed = 1'b0;
@@ -1024,7 +1087,13 @@ ocram_evt_wr #(.N(NS)) evt_wr
 	.req(w_req), .off(w_off), .wdata(w_wdata), .counted(w_counted), .grant(gnt[6]), .done(t_done), .ok(t_ok)
 );
 
+`ifdef MISTER_OCRAM_DISK
 `ifdef MISTER_OCRAM_EVT
+wire [31:0] bind_word = {20'd0, c0_open, 2'd0, evt_bind_q, 4'd0, dk_bound, c0_sbind};
+`else
+wire [31:0] bind_word = {20'd0, c0_open, 7'd0, dk_bound, c0_sbind};
+`endif
+`elsif MISTER_OCRAM_EVT
 wire [31:0] bind_word = {20'd0, c0_open, 2'd0, evt_bind_q, 5'd0, c0_sbind};
 `else
 wire [31:0] bind_word = {20'd0, c0_open, 8'd0, c0_sbind};
@@ -1098,6 +1167,9 @@ always @(posedge clk) begin
 	if (phase == P_SESSION && ({c0_open, c0_sbind} != bind_q)) bind_pend <= 1'b1;
 `ifdef MISTER_OCRAM_EVT
 	if (phase == P_SESSION && evt_bind_q != evt_bound_q) bind_pend <= 1'b1;
+`endif
+`ifdef MISTER_OCRAM_DISK
+	if (phase == P_SESSION && dk_bound != dk_bst_q) bind_pend <= 1'b1;
 `endif
 
 	// the hello clears the session's state when its first store is about to run (the writer its ring's)

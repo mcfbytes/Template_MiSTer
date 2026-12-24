@@ -470,6 +470,10 @@ wire [31:0] xsec_lba;
 wire  [1:0] xmnt_en, xmnt_ack, xmnt_hps_ack, xmnt_rd, xmnt_wr;
 wire [63:0] xmnt_lba;
 `endif
+`ifdef MISTER_OCRAM_DISK
+// the disk lane's lines to hps_io (HPS_BUS[131:95], through the window's xsec and xmnt inputs)
+wire [36:0] dk_lane;
+`endif
 `ifdef MISTER_OCRAM_OSD
 wire        ocram_osd_we;
 wire [12:0] ocram_osd_addr;
@@ -1598,6 +1602,9 @@ localparam        LW_OSD_EN    = 0;
 `ifdef DE25_SEC_XNETS
 localparam        LW_SEC_EXT   = 1;
 localparam  [1:0] LW_MNT_EXT   = OCRAM_MNT_EN;
+`elsif MISTER_OCRAM_DISK
+localparam        LW_SEC_EXT   = 1;
+localparam  [1:0] LW_MNT_EXT   = 2'b11;
 `else
 localparam        LW_SEC_EXT   = 0;
 localparam  [1:0] LW_MNT_EXT   = 2'd0;
@@ -1784,6 +1791,23 @@ lw_sys_window #(
 	.xmnt_rd(xmnt_rd),
 	.xmnt_wr(xmnt_wr),
 	.xmnt_lba(xmnt_lba)
+`elsif MISTER_OCRAM_DISK
+	.xsec_en(dk_lane[0]),                      // the lane's bits in HPS_BUS's order
+	.xsec_ack(dk_lane[1]),
+	.xsec_wr(dk_lane[2]),
+	.xsec_dat(dk_lane[18:3]),
+	.xsec_adr(dk_lane[32:19]),
+	.xsec_reset(),
+	.xsec_hps_ack(),
+	.xsec_req(),
+	.xsec_lba(),
+	.xsec_commit(),
+	.xmnt_en({dk_lane[35], dk_lane[33]}),
+	.xmnt_ack({dk_lane[36], dk_lane[34]}),
+	.xmnt_hps_ack(),
+	.xmnt_rd(),
+	.xmnt_wr(),
+	.xmnt_lba()
 `else
 	.xsec_en(1'b0),
 	.xsec_ack(1'b0),
@@ -1851,6 +1875,12 @@ lw_link lw_link
 // GPO reaches them as lw_gp's clk_br word, a register: the master's own lw_arst cells and hps_ocram_rx's
 // ocram_xing take its bits as they take the Cyclone V's GPO.
 `ifdef MISTER_OCRAM
+`ifdef MISTER_OCRAM_DISK
+wire        dk_rest, dk_fault, dk_mid, dk_bound, dk_req, dk_we, dk_grant, dk_done;
+wire [15:0] dk_off, dk_etail, dk_ehead;
+wire [31:0] dk_wdata, dk_hdr, dk_wd;
+wire        dk_post, dk_wv, dk_start, dk_wtake, dk_pub;
+`endif
 hps_ocram_master #(.SEC_SLOT(OCRAM_SEC_SLOT), .SEC_FRAME(OCRAM_SEC_FRAME), .SEC_GAP(OCRAM_SEC_GAP),
                    .SEC_BLKSZ(OCRAM_BLKSZ), .FIO_RING(OCRAM_FIO_RING), .FIO_GAP(OCRAM_FIO_GAP),
                    .FIO_SELS(OCRAM_FIO_SELS),
@@ -1934,6 +1964,27 @@ hps_ocram_master #(.SEC_SLOT(OCRAM_SEC_SLOT), .SEC_FRAME(OCRAM_SEC_FRAME), .SEC_
 	.p_start(),
 	.p_wtake(),
 `endif
+`ifdef MISTER_OCRAM_DISK
+	.dk_rest(dk_rest),
+	.dk_fault(dk_fault),
+	.dk_mid(dk_mid),
+	.dk_bound(dk_bound),
+	.dk_req(dk_req),
+	.dk_we(dk_we),
+	.dk_off(dk_off),
+	.dk_wdata(dk_wdata),
+	.dk_grant(dk_grant),
+	.dk_done(dk_done),
+	.dk_post(dk_post),
+	.dk_hdr(dk_hdr),
+	.dk_wv(dk_wv),
+	.dk_wd(dk_wd),
+	.dk_start(dk_start),
+	.dk_wtake(dk_wtake),
+	.dk_pub(dk_pub),
+	.dk_etail(dk_etail),
+	.dk_ehead(dk_ehead),
+`endif
 
 	.awid(ocram_awid),
 	.awaddr(ocram_awaddr),
@@ -1974,6 +2025,43 @@ hps_ocram_master #(.SEC_SLOT(OCRAM_SEC_SLOT), .SEC_FRAME(OCRAM_SEC_FRAME), .SEC_
 	.rvalid(ocram_rvalid),
 	.rready(ocram_rready)
 );
+
+`ifdef MISTER_OCRAM_DISK
+// The disk lane (docs/DE25-DISK.md): every sd_* slot of the core over ring 4 and the EVT ring.
+de25_disk disk
+(
+	.clk(clk_ddr),
+	.s_live(ocram_s_live),
+	.s_tick(ocram_s_tick),
+	.evt_stop(ocram_evt_stop),
+	.c_bound(dk_bound),
+	.c_rest(dk_rest),
+	.c_fault(dk_fault),
+	.c_mid(dk_mid),
+	.c_req(dk_req),
+	.c_we(dk_we),
+	.c_off(dk_off),
+	.c_wdata(dk_wdata),
+	.c_grant(dk_grant),
+	.c_done(dk_done),
+	.c_ok(ocram_c0_ok),
+	.c_rdata(ocram_c0_rdata),
+	.r_post(dk_post),
+	.r_hdr(dk_hdr),
+	.r_wv(dk_wv),
+	.r_wd(dk_wd),
+	.r_start(dk_start),
+	.r_wtake(dk_wtake),
+	.r_pub(dk_pub),
+	.e_tail(dk_etail),
+	.e_head_nx(dk_ehead),
+	.gp_view(gp_out[31]),
+	.gp_run(gp_out[28]),
+	.clk_sys(clk_sys),
+	.f_lane(lw_bus[218:132]),
+	.t_lane(dk_lane)
+);
+`endif
 
 `ifdef DE25_OCRAM_RX_PORTS
 // The host-to-core rings' consumer (hps_ocram_rx.sv): ROW records into the HDMI osd's osd_buffer (the one osd on

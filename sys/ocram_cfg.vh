@@ -31,6 +31,8 @@ localparam        OCRAM_OSD_EN    = 0;
 `endif
 `ifdef MISTER_OCRAM_DIAG
 localparam        OCRAM_TS_EN     = 1;
+`elsif MISTER_OCRAM_DISK
+localparam        OCRAM_TS_EN     = 1;     // consumer port 1 and ring 4 are the disk lane's (sys/de25/de25_disk.sv)
 `else
 localparam        OCRAM_TS_EN     = 0;
 `endif
@@ -126,7 +128,7 @@ localparam integer OCRAM_OSD_ROWS = 16;
 `endif
 
 // C_CAPS: bit 3 the EVT ring, always; 2 the OSD ring, 4 ring 4 (the torture sink or the SECTOR ring), 10 the BIND
-// record (SECTOR), 0 the mount ring, 1 the download ring, 11 the events tier, 12 the capture lane; the removals
+// record (SECTOR), 0 the mount ring, 1 the download ring, 11 the events tier, 12 the capture lane, 13 the disk lane; the removals
 // declared: 16 the link's block arms, 17 its OSD row writes, 18 its event replies.
 localparam [31:0] OCRAM_C_CAPS    = 32'h0000_0008
 `ifdef MISTER_OCRAM_OSD
@@ -152,6 +154,9 @@ localparam [31:0] OCRAM_C_CAPS    = 32'h0000_0008
 `endif
 `ifdef MISTER_OCRAM_LANE
                                   | 32'h0000_1000
+`endif
+`ifdef MISTER_OCRAM_DISK
+                                  | 32'h0000_2010
 `endif
 `ifdef MISTER_DISABLE_SPI_BLK
                                   | 32'h0001_0000

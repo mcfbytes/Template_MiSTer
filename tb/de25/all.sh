@@ -46,6 +46,7 @@ one() {   # label script [args]: the script's verdict line
 one top tb/de25/top.sh
 one top_S tb/de25/top.sh S
 one top_SF tb/de25/top.sh SF
+one disk tb/de25/disk.sh run
 one run tb/de25/run.sh
 one lp4b tb/de25/lp4b.sh S L D G
 one ddr_ll tb/de25/ddr_ll.sh T
@@ -64,6 +65,7 @@ one parity tb/de25/parity.sh
 one static tb/de25/static.sh
 if [ "$MODE" = full ]; then
 	one run_ddr tb/de25/run_ddr.sh
+	one disk_F tb/de25/disk.sh F
 	one pclk_vadj tb/de25/pclk.sh vadj vadj_SLOW
 	one ascal_ddr tb/de25/ascal_ddr.sh
 	one top_F tb/de25/top.sh F

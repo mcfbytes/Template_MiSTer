@@ -65,6 +65,10 @@ set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) .
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ocram_mnt_wr.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ocram_osd_wr.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/ocram_blk_req.sv ]
+# the disk lane (MISTER_OCRAM_DISK; each is empty without it)
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_disk.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_disk_ring.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../sys/de25/de25_disk_sys.sv ]
 set_global_assignment -name SOURCE_FILE        [file join $::quartus(qip_path) ../sys/ocram_cfg.vh ]
 set_global_assignment -name SOURCE_FILE        [file join $::quartus(qip_path) ../sys/emu_ports.vh ]
 set_global_assignment -name VHDL_FILE          [file join $::quartus(qip_path) ../sys/ascal.vhd ]
