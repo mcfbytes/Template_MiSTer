@@ -2,6 +2,7 @@
 // ddr_ll alone (JOIN 0) or beside ddr_axi4 behind de25_axi_join (JOIN 1), against a slave that reorders as AXI allows.
 // Arms D traffic, R run drops, Q reset requests, X a reset in mid-write, O one-sided resets (docs/DE25-DDR-LATENCY.md).
 // B a client that takes read words only while BUSY is low: 1 to 255 words from every lane and page offset.
+// W AWREADY low for 2,000 clocks while 16 to 29 reads pass a waiting write, then the written lines are read.
 `timescale 1ns/1ps
 `default_nettype none
 module ddr_ll_tb;
@@ -101,6 +102,7 @@ reg [287:0] ws_d [0:255];
 integer ws_h = 0, ws_t = 0, ws_w = 0;             // oldest unanswered, tail, the burst taking W
 reg [31:0] rs_a [0:15]; reg [7:0] rs_n [0:15]; reg rs_id [0:15], rs_v [0:15]; reg [15:0] rs_s [0:15]; reg [255:0] rs_d [0:255];
 integer rs_t = 0, rs_cur = -1, rs_b = 0;
+reg aw_dead = 0; integer nhold = 0;           // arm W: AWREADY held low; clocks ddr_ll held its reads
 integer i, j, k, q, naw = 0, nar = 0, starts = 0, stall = 0;
 reg p_awv = 0, p_arv = 0, p_wv = 0; reg [55:0] p_aw, p_ar; reg [288:0] p_w;
 initial for (i = 0; i < 16; i = i + 1) begin ws_v[i] = 0; rs_v[i] = 0; ws_l[i] = 0; ws_f[i] = 0; rs_s[i] = 0; end
@@ -183,7 +185,7 @@ always @(posedge clk) begin
 			if (rs_b == rs_n[rs_cur]) begin rs_v[rs_cur] = 0; rs_cur = -1; end else rs_b = rs_b + 1;
 		end
 	end
-	m_awr <= rnd(3) != 0 && (ws_t - ws_h) < 14; m_wr <= rnd(4) != 0; m_arr <= rnd(3) != 0 && !rs_v[rs_t % 16] && !rs_v[(rs_t + 1) % 16];
+	m_awr <= rnd(3) != 0 && (ws_t - ws_h) < 14 && !aw_dead; m_wr <= rnd(4) != 0; m_arr <= rnd(3) != 0 && !rs_v[rs_t % 16] && !rs_v[(rs_t + 1) % 16];
 	if (rst) begin
 		for (i = 0; i < 16; i = i + 1) begin if (ws_v[i] && ws_f[i] && !ws_l[i]) land(i); ws_v[i] = 0; rs_v[i] = 0; end
 		ws_h = ws_t; ws_w = ws_t; rs_cur = -1; m_bv <= 0; m_rv <= 0; m_awr <= 0; m_wr <= 0; m_arr <= 0;
@@ -312,6 +314,7 @@ always @(posedge clk) begin
 	if (l_drained && !l_idle) `ERR("drained without idle")
 end
 integer t, rr, oobn = 0;
+always @(posedge clk) if (dut.ar_hold === 1'b1) nhold = nhold + 1;
 always @(posedge clk) if (l_oob) oobn = oobn + 1;
 initial begin
 	if ($value$plusargs("seed=%d", seed)) begin end seed0 = seed; begin cs = seed * 7919 + 1; vs = seed * 104729 + 3; end
@@ -376,6 +379,30 @@ initial begin
 				strict_rd(pbase(cr(4)) + cr(2) * 4096 + ((t / 4 * 37 + t) % 128) * 32 + (t % 4) * 8, 1 + t / 4, cr(4));
 			strict = 0;
 			if (nblk == 0) `ERR("arm B: no word came with a read part still to be issued")
+		end
+		"W": begin
+			for (t = 0; t < 12; t = t + 1) begin
+				ops(nops / 40); settle;
+				@(posedge clk); #0.2 aw_dead = 1; repeat (4) @(posedge clk); cyc;
+				// two lines, two AWs: the first fills the AW register, the second waits at its FIFO's head
+				for (rr = 0; rr < 2; rr = rr + 1) begin
+					a = pbase(1) + (rr ? 32'h800 : 32'h200); x = 0; c_a = a[31:3]; c_bc = 1; c_be = 8'hFF;
+					c_wd = {$random(cs), $random(cs)}; put(0); model_wr; cyc; c_wr = 0;
+				end
+				repeat (20) cyc;
+				fork
+					begin repeat (2000) @(posedge clk); #0.2 aw_dead = 0; end
+					// one line each, never a written one's place in its page: none waits for a write
+					for (rr = 16 + cr(14); rr > 0; rr = rr - 1) begin
+						a = pbase(0) + (32 + cr(24)) * 32; n = 1 + cr(4); c_a = a[31:3]; c_bc = n; expect_rd(0); put(1); cyc; c_rd = 0;
+					end
+				join
+				for (rr = 2; rr > 0; rr = rr - 1) begin
+					a = pbase(1) + (rr == 2 ? 32'h800 : 32'h200); n = 4; c_a = a[31:3]; c_bc = n; expect_rd(0); put(1); cyc; c_rd = 0;
+				end
+				settle;
+			end
+			if (nhold == 0) `ERR("arm W: the reads were never held")
 		end
 		default: ops(nops);
 	endcase

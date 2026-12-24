@@ -21,7 +21,7 @@ now RD is 0, so BUSY is 0. In the old text the bench's arm B sees BUSY with ever
 
 | Command | Expected |
 |---|---|
-| `sh tb/de25/ddr_ll.sh T` | `ok` for 90 runs (5 builds, 6 arms, 3 seeds), then `PASS`. New: the 15 runs of arm B |
+| `sh tb/de25/ddr_ll.sh T` | `ok` for 105 runs (5 builds, 7 arms, 3 seeds), then `PASS`. New: the 15 runs of arm B (and of W, below) |
 | `sh tb/de25/ddr_ll.sh F` | `ok` for each mutant. New: `busy-in-read`, red in 3 of 3 with "a read word came while BUSY" |
 | `sh tb/de25/run_ddr.sh B` | 3 `PASS` lines, "130560 read words" in each log |
 | `sh tb/de25/ddr_faults.sh axi-busy-in-read` | `ok`, red |
@@ -30,3 +30,28 @@ now RD is 0, so BUSY is 0. In the old text the bench's arm B sees BUSY with ever
 **Check in each core that sets `_LL`:** BUSY now depends on RD and WE in every state, so RD or WE made from BUSY without a
 register is a combinational loop. And BUSY low with no command up is no promise that the next command is taken at once:
 RD or WE must stay up until a clock with BUSY low, as on the DE10.
+
+## B5 (C25): `ddr_ll` could refuse a waiting write for good after 16 later reads
+
+**Change.** No new AR leaves while the AW at its FIFO's head has let 12 reads pass (`ar_hold`, a register).
+
+**It differs from the audit's text on purpose.** The audit counts reads *answered*. That does not stop it: at 11 answered,
+8 one-line reads (16 when they cross a page) can be in flight, and the count still passes 15. So the reads *issued* are
+counted. The register lets one more go: at most 13 pass, inside the window of 16. A small count model in Python (300 runs
+for each of 6 cases) agreed: at most 13 with this rule, and a locked port in every run with the audit's.
+
+**It cannot lock.** The hold is on only when more reads were issued than the write waits for, so all of those are already
+on the bus and will be answered. The head AW then needs only AWREADY and a B, and no read takes part in either.
+
+| Command | Expected |
+|---|---|
+| `sh tb/de25/ddr_ll.sh T` | the 15 runs of arm W are `ok` (AWREADY low for 2,000 clocks, 12 times a run) |
+| `sh tb/de25/ddr_ll.sh F` | new: `no-read-hold` and `hold-on-answers`, each red with "words owed" or "TIMEOUT" |
+
+**Owed in Quartus:** `ar_ok` has one more input, and `ar_i - awq` is a new path from `f_aw`'s entries to a register. The
+SDC's data-delay bound covers it by pattern. Compile a core with `_LL` and `_FAST` and read `ddr_ll`'s worst paths at
+200 and 266.67 MHz before and after: no new path of `ar_hold` may be the worst one.
+
+**Seen on the way, not changed:** with `MAXB` 4 or less, more than 16 ARs can be out ahead of a write (8 commands of 2 and
+of 6 beats, all across a page), and the same 5-bit window would then let the write pass too early. The shell builds 16
+only, where 16 is the most. Refuse a smaller `MAXB`, or widen the counts, before anyone uses one.

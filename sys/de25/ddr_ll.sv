@@ -395,7 +395,11 @@ wire  [4:0] r_out = ar_i - rcnt;
 // what a command waits for has been answered: a window of 16 on 5-bit counts
 wire  [4:0] ar_d  = bcnt - arq[36:32];
 wire  [4:0] aw_d  = rcnt - awq[32:28];
-wire        ar_ok = arq_v & (~arq[37] | ~ar_d[4]);
+// The window holds only while fewer than 16 reads pass the head AW: at 12 no more go until it has gone. ARs issued
+// are counted, not ARs answered: up to 16 are in flight. The register lets one more through, so at most 13 pass.
+wire  [4:0] aw_e  = ar_i - awq[32:28];
+reg         ar_hold;
+wire        ar_ok = arq_v & ~ar_hold & (~arq[37] | ~ar_d[4]);
 wire        aw_ok = awq_v & ~aw_d[4];
 
 // while run is 0 a command is taken and answered here: a read with zeros, a write's lines dropped
@@ -433,13 +437,14 @@ wire        quiet   = ~run_r & ~m_awvalid & ~m_arvalid & b_out == 5'd0 & r_out =
 
 always @(posedge clk) begin
 	if (rst) begin
-		run_r <= 1'b0; idle <= 1'b0; drained <= 1'b0; rerr <= 1'b0;
+		run_r <= 1'b0; idle <= 1'b0; drained <= 1'b0; rerr <= 1'b0; ar_hold <= 1'b0;
 		m_arvalid <= 1'b0; m_araddr <= 40'd0; m_arlen <= 8'd0; m_awvalid <= 1'b0; m_awaddr <= 40'd0; m_awlen <= 8'd0;
 		aw_i <= 5'd0; ar_i <= 5'd0; rcnt <= 5'd0; bcnt <= 5'd0;
 		z_v <= 1'b0; z_n <= 5'd0; d_v <= 1'b0; d_n <= 2'd0; wl <= 16'd0; wl_r <= 5'd0; aw_x <= 5'd0; w_b <= 1'b0;
 	end
 	else begin
 		run_r <= run;
+		ar_hold <= awq_v & aw_e[4:2] == 3'b011;
 		if (ar_go) begin
 			m_arvalid <= 1'b1;
 			m_araddr  <= {8'd0, DDR_OFS + {arq[26:0], 5'd0}};
@@ -484,7 +489,7 @@ always @(posedge clk) if (k_pub) ddrf_b_lwgray <= bcnt ^ (bcnt >> 1);
 // the bench's check: no control register is X once both sides have left reset
 wire tb_x = (^{wblk, rblk, wb_left, term, acc_v, pr_v, flush, t_v, t_wp, t_rp, aw_n, aw_r, rp_v, room, resv, ar_n, oob_n,
                q_wp, q_rp, q_n, u_n, c_readdatavalid, idle, drained, rerr, oob_k, run_r, aw_i, ar_i, aw_x, rcnt, bcnt,
-               z_v, d_v, wl_r, w_b, m_awvalid, m_arvalid, c_open, k_open}) === 1'bx;
+               ar_hold, z_v, d_v, wl_r, w_b, m_awvalid, m_arvalid, c_open, k_open}) === 1'bx;
 `endif
 
 /* verilator lint_off UNUSEDSIGNAL */

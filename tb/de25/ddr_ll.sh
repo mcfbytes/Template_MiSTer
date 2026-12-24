@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ddr_ll and de25_axi_join (docs/DE25-DDR-LATENCY.md), one ok/FAIL line a run. From the repository root.
-#   tb/de25/ddr_ll.sh [T] [F]     T traffic (tb/de25/ddr_ll_tb.sv, its arms D R Q O X B at five clock pairs, alone and
+#   tb/de25/ddr_ll.sh [T] [F]     T traffic (tb/de25/ddr_ll_tb.sv, its arms D R Q O X B W at five clock pairs, alone and
 #                                 joined); F each mutant below must not stay green      (default: T)
 # env: DDR_LL_SEEDS (default 1 2 3), DDR_LL_N commands a run (6000), DE25_TB_JOBS (16), DE25_TB_OUT (tb/out/de25),
 #      DE25_TB_IMAGE, an image with Icarus Verilog >= 12 when the host has none (r513-vl:local)
@@ -26,7 +26,7 @@ T)
 	# the N64's 125 MHz and the PSX's 67.7 on 200, then joined on 100 MHz; last a client faster than clk
 	build a $L $X 0 8.0 5.0 16 && build b $L $X 0 14.77 5.0 16 && build c $L $X 1 8.0 10.0 16 && build d $L $X 1 11.1 10.0 16 &&
 	build e $L $X 0 6.25 10.0 4 || { cat "$O"/?.err; echo "FAIL compile"; exit 1; }
-	for b in a b c d e; do for r in D R Q O X B; do for s in ${DDR_LL_SEEDS:-1 2 3}; do echo "$b $r $s"; done; done; done | runs
+	for b in a b c d e; do for r in D R Q O X B W; do for s in ${DDR_LL_SEEDS:-1 2 3}; do echo "$b $r $s"; done; done; done | runs
 	for f in "$O"/[a-e].*.log; do
 		if grep -qx PASS "$f"; then echo "ok   $(basename "$f" .log): $(grep '^arm' "$f")"
 		else echo "FAIL $f: $(grep -m1 'ERROR\|TIMEOUT' "$f")"; bad=$((bad + 1)); fi
@@ -52,6 +52,8 @@ early-b|D X|ddr_ll.sv|s/ar_d  = bcnt - /ar_d  = bcnt + 5'd1 - /
 pair-any|D X|ddr_ll.sv|s/ \& acc_l == {pr_l\[26:1\], 1'b1};/;/
 no-orphan|D X|ddr_ll.sv|s/ (~k_open | (~wq_v \& rf_empty_k));/ (~wq_v \& (rf_empty_k | ~k_open));/
 busy-in-read|B|ddr_ll.sv|s/^assign      c_waitrequest = .*/assign      c_waitrequest = c_rst | ~c_open | wblk | (in_b ? rd_try : rblk);/
+no-read-hold|W|ddr_ll.sv|s/ \& ~ar_hold \& / \& /
+hold-on-answers|W|ddr_ll.sv|s/aw_e  = ar_i - /aw_e  = rcnt - /
 join-w-order|D X|de25_axi_join.sv|s/^wire       wo_s    = .*/wire       wo_s    = aw_last;/
 join-no-hold|D X|de25_axi_join.sv|s/^wire ar_s = ar_hold ? ar_h : /wire ar_s = /
 EOF
