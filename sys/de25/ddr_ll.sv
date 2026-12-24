@@ -13,7 +13,8 @@ module ddr_ll #(
 	parameter  [4:0] ID      = 5'd0,
 	parameter  [7:0] AXUSER  = 8'h00,
 	parameter        AP1     = 0,               // 1: AxUSER[0] is set on a read of one beat (auto-precharge)
-	parameter        MAXB    = 16,              // longest read burst, beats: 1, 2, 4, 8 or 16
+	parameter        MAXB    = 16,              // longest read burst, beats: 16 only. A smaller one lets more than 16
+	                                            // ARs out ahead of a write, and aw_d's window wraps
 	parameter        TO      = 6                // c_clk cycles an open line waits for its next beat, 1..15
 )
 (
@@ -71,7 +72,7 @@ module ddr_ll #(
 generate
 	if (DDR_LO[4:0] != 5'd0 || DDR_HI[4:0] != 5'd0 || DDR_LO >= DDR_HI || TO < 1 || TO > 15 ||
 	    ({1'b0, DDR_OFS} + {1'b0, DDR_HI}) > 33'h1_0000_0000 ||
-	    !(MAXB == 1 || MAXB == 2 || MAXB == 4 || MAXB == 8 || MAXB == 16))
+	    MAXB != 16)
 		begin : g_bad ddr_ll_bad_parameters param_guard(); end
 endgenerate
 

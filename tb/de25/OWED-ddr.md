@@ -41,8 +41,8 @@ now RD is 0, so BUSY is 0. In the old text the bench's arm B sees BUSY with ever
 
 | Command | Expected |
 |---|---|
-| `sh tb/de25/ddr_ll.sh T` | `ok` for 105 runs (5 builds, 7 arms, 3 seeds), then `PASS`. New: the 15 runs of arm B (and of W, below) |
-| `sh tb/de25/ddr_ll.sh F` | `ok` for each mutant. New: `busy-in-read`, red in 3 of 3 with "a read word came while BUSY" |
+| `sh tb/de25/ddr_ll.sh T` | 4 lines "MAXB N is refused", `ok` for 105 runs (5 builds, 7 arms, 3 seeds), then `PASS`. New: the 15 runs of arm B (and of W, below) |
+| `sh tb/de25/ddr_ll.sh F` | `ok` for each mutant, after 12 runs of the unmodified files (a line only if one fails). New: `busy-in-read`, red in 3 of 3 with "a read word came while BUSY" |
 | `sh tb/de25/run_ddr.sh B` | 3 `PASS` lines; each log has "130560 read words", more than 0 of them with a write in flight, and more than 60,000 words written |
 | `sh tb/de25/ddr_faults.sh axi-busy-in-read` | `ok`, red |
 | `sh tb/de25/lp4b.sh L` and `sh tb/de25/top.sh vl100` | as before: `PASS` |
@@ -72,9 +72,10 @@ on the bus and will be answered. The head AW then needs only AWREADY and a B, an
 SDC's data-delay bound covers it by pattern. Compile a core with `_LL` and `_FAST` and read `ddr_ll`'s worst paths at
 200 and 266.67 MHz before and after: no new path of `ar_hold` may be the worst one.
 
-**Seen on the way, not changed:** with `MAXB` 4 or less, more than 16 ARs can be out ahead of a write (8 commands of 2 and
-of 6 beats, all across a page), and the same 5-bit window would then let the write pass too early. The shell builds 16
-only, where 16 is the most. Refuse a smaller `MAXB`, or widen the counts, before anyone uses one.
+**`MAXB` is 16 only now.** With a smaller one more than 16 ARs can be out ahead of a write, and the 5-bit window then lets
+the write pass reads it must wait for. A Python search with `ddr_ll`'s rules (8 commands, a push only while `resv` is at
+most 32 - `MAXB`, cuts at 4 KiB) gave 32, 23, 19, 17 and 16 ARs for `MAXB` 1, 2, 4, 8 and 16: only 16 fits. The guard
+refuses the others. Every instance in the shell sets 16. The bench's build `e` had 4 and has 16 now, so its runs are new ones.
 
 ## B11 (C28): `de25_ddram_split` hid the words owed at a core reset
 
