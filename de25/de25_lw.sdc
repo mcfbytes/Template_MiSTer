@@ -189,6 +189,9 @@ if {[get_collection_size $de25_txclk] > 0 && [get_collection_size [get_ports -no
 }
 set_false_path -to   [get_ports -nowarn {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_MCLK HDMI_SCLK HDMI_LRCLK HDMI_I2S}]
 set_false_path -from [get_ports -nowarn {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_TX_INT}]
+# the ADC (sys/ltc2308.sv): SDO is taken 40 ns or more after the SCK edge that sends it, and the chip needs 16
+set_false_path -to   [get_ports -nowarn {ADC_BUS[*]}]
+set_false_path -from [get_ports -nowarn {ADC_BUS[*]}]
 # the Si5332's I2C (de25_pclk): open-drain pulls and synchronised samples; the PLLs' locked levels into its lw_syncs
 set_false_path -to   [get_ports -nowarn {CAM_I2C_SCL CAM_I2C_SDA}]
 set_false_path -from [get_ports -nowarn {CAM_I2C_SCL CAM_I2C_SDA}]

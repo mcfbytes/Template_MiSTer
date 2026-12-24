@@ -6,9 +6,9 @@
 # DID NOT RUN and fails the whole.
 #   quick  tb/de25/top.sh (its default top_tb runs, hdmi, same16754, lint, legacy), run.sh, lp4b.sh S L D G, ddr_ll.sh, pclk.sh's
 #          shorter benches (pll_seq, pclk_A, pclk_TOGGLE, pclk_ABSENT, pclk_OFF, pclk_HOLD), si5332.sh, hdmi.sh,
-#          same16754.sh, f2h_ocram.sh, manifest.sh, powerup.sh, de10_same.sh, de10_same_faults.sh, parity.sh, static.sh
+#          same16754.sh, f2h_ocram.sh, adc.sh, manifest.sh, powerup.sh, de10_same.sh, de10_same_faults.sh, parity.sh, static.sh
 #   full   quick, then run_ddr.sh, pclk.sh vadj vadj_SLOW (about 45 minutes each), ascal_ddr.sh (GHDL), and the
-#          fault-injection arms: top.sh F, run.sh F, lp4b.sh F, ddr_ll.sh F, f2h_ocram.sh F
+#          fault-injection arms: top.sh F, run.sh F, lp4b.sh F, ddr_ll.sh F, f2h_ocram.sh F, adc.sh F
 # usage: tb/de25/all.sh [quick|full]   (default quick)
 # env:   each script's own (DE25_TB_IMAGE, DE25_TB_OUT, ...); DE25_TB_OUT also names this runner's log directory
 set -u
@@ -51,6 +51,7 @@ one si5332 tb/de25/si5332.sh
 one hdmi tb/de25/hdmi.sh
 one same16754 tb/de25/same16754.sh
 one f2h_ocram tb/de25/f2h_ocram.sh
+one adc tb/de25/adc.sh run
 one manifest tb/de25/manifest.sh
 one powerup tb/de25/powerup.sh
 one de10_same tb/de25/de10_same.sh
@@ -66,6 +67,7 @@ if [ "$MODE" = full ]; then
 	one lp4b_F tb/de25/lp4b.sh F
 	one ddr_ll_F tb/de25/ddr_ll.sh F
 	one f2h_ocram_F tb/de25/f2h_ocram.sh F
+	one adc_F tb/de25/adc.sh F
 fi
 
 echo "== tb/de25/all.sh $MODE"

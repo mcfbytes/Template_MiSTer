@@ -258,7 +258,8 @@ module sys_top_de25
 	output wire         HDMI_LRCLK,
 	output wire         HDMI_I2S,
 	inout  wire         CAM_I2C_SCL,  // the Si5332's I2C (MISTER_DE25_SI5332), open drain
-	inout  wire         CAM_I2C_SDA
+	inout  wire         CAM_I2C_SDA,
+	inout  wire   [3:0] ADC_BUS       // the core's ADC_BUS: sys/ltc2308.sv speaks to the board's TLA2518
 `ifdef DE25_LP4B_PINS
 	// the fabric-side LPDDR4 (bank B, I/O bank 2A): de25_lp4b's, or the bench's de25_lp4b_probe's
 	,
@@ -3294,7 +3295,6 @@ assign f2s_awregion = '0;
 ///////////////////  User module connection ////////////////////////////
 
 wire        VGA_DISABLE;
-wire  [3:0] adc_bus;             // no ADC on this board: the core's ADC_BUS reaches no pin
 wire        SD_CS, SD_CLK, SD_MOSI;
 wire        uart_rts, uart_txd, uart_dsr;
 wire  [6:0] user_out;
@@ -3393,7 +3393,7 @@ emu emu
 	.AUDIO_S(audio_s),
 	.AUDIO_MIX(audio_mix),
 
-	.ADC_BUS(adc_bus),
+	.ADC_BUS(ADC_BUS),
 
 	.DDRAM_CLK(ram_clk),
 	.DDRAM_ADDR(ram_address),
