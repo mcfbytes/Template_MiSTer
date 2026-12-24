@@ -559,6 +559,7 @@ PROVISIONAL.
   in the ring after C_BIND bit k reads 0; the walker skips it when it gets there. **Before the host sets bit k again
   (a remount), it reads C_BIND bit k as 0, then waits until C_IDX[0] = H_IDX[0].** Otherwise the old image's block can
   answer the new image's request for the same LBA.
+  The host also accepts a second REQUEST for a slot; the last one is valid.
 - **A request** crosses from `clk_sys` as `{k, wr, blk_cnt, offered, lba}`, the two slots' records in turn; a block longer
   than `MISTER_OCRAM_MOUNT_FRAME` is never offered. The save-slot bits of `HPS_BUS` carry no `blk_cnt`, so the
   Template ties it to 0: one block a request.

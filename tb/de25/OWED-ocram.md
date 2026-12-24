@@ -61,11 +61,8 @@ The commit names are this branch's; correct them after a rebase or merge.
 
 ## 5. Requests for files of other groups
 
-- `docs/DE25-PORTING-LESSONS.md`, the porting checklist: "**Hold a block request still.** `sd_lba`, `sd_blk_cnt` and
-  the direction must not change from the rise of `sd_rd` or `sd_wr` to `sd_ack`. The mailbox asks again if they do, at
-  the cost of a refused frame; SPI may serve either value."
-- `docs/DE25.md`, the GPO queue: a dropped store with bit 28 at 0 still clears bit 28 of GPO (the mailbox's RUN).
-- `tb/de25/all.sh`: `ocram_faults.sh --list-only` in `quick`, `ocram_faults.sh` in `full`.
+The documents and `all.sh` were done in the merge of 2026-12-24. Open:
+
 - `tb/run.sh`, arm J's header: the frozen `lw_sector` has freeze.sh's ENDFIX.
 - `sys/de25/de25_map.vh`: a name for GPO bit 28, now `RUN_B` in `lw_gp.sv`.
 - Main: before it sets a mount slot's H_SECTOR bit again, wait for C_IDX[0] = H_IDX[0]; accept a second REQUEST for one

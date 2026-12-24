@@ -7,7 +7,7 @@ Every bench of the ADC has run and passes. What is left needs Quartus, a board, 
 
 ## 1. For the merge
 
-- `ADC_BUS[2]` is a pin now (audit P3). If plan item A9 has added `assign adc_bus[2] = 1'b0;`, drop that line.
+- `ADC_BUS[2]` is a pin now (audit P3). No tie of it is left in the shell.
 - `de25/de25.qip` does not list `sys/ltc2308.sv`: a core lists the optional files it uses (`docs/DE25.md`). MSX and VIC20
   already do. A second listing in `de25.qip` would give them the file twice.
 - `ADC_BUS` goes through as one `inout` vector, as `SDRAM_DQ` does. A core that does not use it releases it, so its four
@@ -68,9 +68,6 @@ Every bench of the ADC has run and passes. What is left needs Quartus, a board, 
 | the other cores of the document's table | none; keep the tape input when the port is written | add |
 
 - Each of these ports also takes the text that says the board has no ADC out of its `.qsf` and notes.
-- The shared group, `de25/de25.qip`'s header: it names `ltc2308` among the files that are not for this board. Proposed:
-  "no sysmem.sv, hps_lw_bridge.sv, pll_*, vga_out or yc_out. A core lists the optional ones it uses itself (ltc2308,
-  sd_card, arcade_video, video_mixer and so on)."
 - The base image's documents need nothing.
 
 No entry for `tb/de25/de10_same.allow` is proposed: the DE10's text does not change.

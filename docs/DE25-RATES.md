@@ -2,7 +2,7 @@
 
 For a core whose DE10 version rewrites its PLL while it runs (PAL and NTSC, 50 and 60 Hz modes, a video clock per
 screen mode). The three modules pass their bench in Icarus Verilog (`tb/de25/rates.sh`);
-**nothing here has been in a Quartus build or on a board yet, and the shell's patch is not simulated**: the list of owed runs is
+the shell's part passes `tb/de25/top.sh`'s run `r50`. **Nothing here has been in a Quartus build or on a board yet**: the list of owed runs is
 [tb/de25/OWED-rates.md](../tb/de25/OWED-rates.md). Off by default: a core that lists none of these files is unchanged.
 Marks: FIT (a fit report), BOARD (seen on a board), CALC (arithmetic), EST (an estimate), OPEN (nobody has shown it).
 

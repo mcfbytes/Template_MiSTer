@@ -95,22 +95,8 @@ reads it. The read latencies and every other line are the DE10's. It costs 2 M20
 
 ## Requests: files of other groups
 
-1. `tb/offstate.sh`: add `'sys/arcade_video.v'`, `'sys/video_cleaner.sv'` and `'sys/sd_card.sv'` to `STOCK` and to check 1's list in the
-   header. Check 4 fails without it, because it wants every other `sys/` file byte for byte upstream's.
-2. `tb/de25/all.sh`: `one shared tb/de25/shared.sh` in `quick`, `one shared_F tb/de25/shared.sh F` in `full`.
-3. `docs/DE25.md`, "The guarded shared-file sites", and the same list in `de25/CLAUDE.md`:
-   - R: `sys/arcade_video.v`. `screen_rotate`'s counters move to module scope (Warning 16754) and its nets above their
-     first use; `arcade_video` ties `video_mixer`'s `HDMI_FREEZE`, which the DE10's text leaves open.
-     `sys/video_cleaner.sv`: `s_fix`'s counters at module scope, the same reason.
-   - S: `sys/arcade_video.v`, `screen_rotate`: a queue of 512 pixels between the picture and the DDR port, which can be
-     busy for longer than a pixel on this board. The DE10's text drives each pixel for one clock and ignores BUSY.
-   - T: `sys/sd_card.sv`: the sector buffer is two one-way RAMs in place of altsyncram's two write ports on two clocks.
-   - `sys/de25/sync_fix.sv` is `sys_top.v`'s `sync_fix`, read by every core. A core with a module of that name drops its own.
-   - The sentence "Every such site of the framework's is guarded" is true again for each file a DE25 core may list.
-4. `docs/DE25-PORTING-LESSONS.md`: a core that lists `sys/arcade_video.v`, `sys/video_cleaner.sv` or `sys/sd_card.sv` takes them
-   as they are, in its `de25/files_de25.qip`.
-   A vertical core with HQ2x sets `MISTER_DE25_DDRAM_LL` (B4 above). `jtframe` has a `screen_rotate` of its own: the
-   same two faults, the same cure.
+Items 1 to 4 (`offstate.sh`, `all.sh`, the documents) were done in the merge of 2026-12-24.
+
 5. The ports with private copies drop them when they take this framework. There are two cases:
    - **A private `sync_fix` stops the build,** because `de25.qip` now lists that module for every core: AY-3-8500
      (`de25/rtl/arcade_video_a5.v`, which holds `arcade_video` too: list `sys/arcade_video.v` in its place) and jtcores

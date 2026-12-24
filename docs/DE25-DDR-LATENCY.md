@@ -49,6 +49,11 @@ writes no more than 6 client clocks apart.
 - **Writes after reads.** An AW carries the count of ARs before it and waits until they are answered.
 - **A client reset in mid-write** can leave a line with no AW in the write FIFO. Once the port has closed, `drained` does
   not wait for it.
+- **BUSY rises only for a command.** With RD and WE low it is 0, also while a long read delivers. RD or WE made from BUSY
+  without a register is a loop.
+- **A read waits when 12 reads have passed the oldest waiting write.**
+- **A client must finish the write burst it began.** One that drops it (a core reset on `status[0]`) blocks the port until the
+  shell's own reset. Finish it with byte enables 0.
 - **`de25_axi_join`** grants AR and AW in turn, holds a grant until its ready, and sends W in AW order. Both masters must
   take every B and R without waiting for each other, as `ddr_axi4` and `ddr_ll` do.
 - **`AP1`** (`MISTER_DE25_DDRAM2_AP`, off) sets AxUSER bit 0, the fabric EMIF's close-the-row flag, on one-beat reads.
@@ -84,8 +89,8 @@ is an estimate until a board run at 200 MHz.
 
 | Script | What it covers |
 |---|---|
-| `tb/de25/ddr_ll.sh T` | random traffic at five clock pairs, alone and joined; `run` drops, reset requests, one-sided resets, a reset in mid-write |
-| `tb/de25/ddr_ll.sh F` | twelve faults, each of which must be caught |
+| `tb/de25/ddr_ll.sh T` | random traffic at five clock pairs, alone and joined; `run` drops, reset requests, one-sided resets, a reset in mid-write; arm B, a client that reads only while BUSY is low; arm W, a write that waits behind many reads |
+| `tb/de25/ddr_ll.sh F` | fifteen faults, each of which must be caught |
 | `tb/de25/lp4b.sh L` | `de25_lp4b` with `ddr_ll` joined to the bridge's and the scaler's ports, through warm reboots |
 | `tb/de25/top.sh`, run `vl100` | the whole shell with `MISTER_DE25_DDRAM_LL` |
 | `tb/de25/ddr_lat.sh` | the table above; needs `DDRLAT_V`, MemTest's `rtl/ddrlat.sv` |

@@ -6,8 +6,8 @@ the mailbox of [OCRAM_MAILBOX.md](OCRAM_MAILBOX.md) instead of the serial link. 
 the link stays as the fallback. Without the macro nothing is built.
 
 Status: **simulated, not built and not run on a board.** The bench `tb/de25/disk.sh` passes (2026-12-24, Icarus 12), and
-the RTL passes lint and elaboration. No Quartus build has been made, and Main has no support for the lane. What is owed, and
-the patch that connects it, is in [tb/de25/OWED-disk.md](../tb/de25/OWED-disk.md). Times here are computed, areas estimated.
+the RTL passes lint and elaboration. No Quartus build has been made, and Main has no support for the lane. What is owed
+is in [tb/de25/OWED-disk.md](../tb/de25/OWED-disk.md). Times here are computed, areas estimated.
 
 Why: a link word must be acknowledged on the DE25. If two stores and two reads cost what they cost on the other
 HPS bridge, that is about 2.8 us a word, so 8 KB on an 8-bit core takes about 23 ms (4.3 ms measured on the DE10).

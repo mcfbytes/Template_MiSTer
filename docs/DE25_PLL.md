@@ -556,6 +556,8 @@ On route A the shell reconfigures `pll_pix` per video mode, and `vsync_adjust=2`
    the oscillator itself, or when nothing outside the core can tell (a clock that only paces logic). Take
    `core_up` when the error is hundreds of ppm on a clock that sets a frame rate, a sound pitch or a serial rate
    against the outside, and the core has no other use for the one cascade. Its costs are caveats 1 and 3 to 5.
+   Generate a selector without `ENABLE`: selectors with one did not place in Minimig's trial fits (175001, 175006, 24403,
+   23276); two and three without one fit. Four or more have not been fitted.
 5. **Handle each run-time retune.** A second rate the machine needs to run correctly (PAL) is `de25/vid_alt_mhz`
    and `de25_clkmux`, with the DE10's select signal on `clkselect`. A rate that is a convenience (fast-forward, a
    frequency sweep) is dropped, and the core's notes say so. Keep the DE10's `pll_cfg` block under
@@ -564,7 +566,7 @@ On route A the shell reconfigures `pll_pix` per video mode, and `vsync_adjust=2`
    add `permit_cal` (`PLL_UPLOCKED`) and count `por` on `CLK_50M`; a second PLL on `PLL_REFCLK` and `PLL_REFRST` with its outputs
    gated (the PSX core's `de25/rtl/pll.sv` and `pll2.sv`). Bring every `locked` somewhere readable.
 7. **Pin every site in the qsf** (section 1.1): the core `pll` at `IOPLL_X63_Y0_N91`; `pll_up` at
-   `IOPLL_X63_Y0_N0`; a second PLL at `IOPLL_X106_Y2_N346`; its alternate at `IOPLL_X121_Y31_N846`, which the
+   `IOPLL_X63_Y0_N0` with the fabric memory, at `IOPLL_X63_Y0_N84` without it (`pll_audio` holds N0 there); a second PLL at `IOPLL_X106_Y2_N346`; its alternate at `IOPLL_X121_Y31_N846`, which the
    Template's route-A layout gives to `pll_ddr` (move `pll_ddr` to `IOPLL_X1_Y3_N346` as the PSX column of section
    1.1 does). Never bank 3A, never unassigned.
 8. **Give the SDRAM clock a phase** as `@Pps`, after counting the controller's ACTIVE-to-READ clocks. Start near

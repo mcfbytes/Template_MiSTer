@@ -164,17 +164,8 @@ Then one build of NES or SNES (both `ddr_axi4` changes) and one of a core with `
 
 ## Requests to the owners of other files
 
-1. `tb/de25/all.sh`: in `full`, add `one ddr_faults tb/de25/ddr_faults.sh`, and `one ddr_hz tb/de25/ddr_hz.sh` where
-   yosys and yosys-abc are on PATH (it exits 2 without). `ddr_ll.sh T` and `lp4b.sh D` in `quick` pick up the new arms by themselves.
-2. `docs/DE25.md`, the splitter's bullet, add: "Connect `rst` to the shell's RESET, synchronised to `clk`. With 0, a
-   warm reboot that loses words blocks the other port for good. A core reset does not cancel reads: every word owed
-   still comes, so a master with no reset of its own does not hang."
-3. `docs/DE25-DDR-LATENCY.md`: under "Design notes": "BUSY rises only for a command: with RD and WE low it is 0, also
-   while a long read delivers. RD or WE made from BUSY without a register is a loop." and "A read waits when 12 reads
-   have passed the oldest waiting write." In "Checks": arms B and W, fifteen faults in place of twelve.
-4. `de25/CLAUDE.md`, the bench table: `tb/de25/ddr_faults.sh`, `tb/de25/ddr_hz.sh`, and arms B and G of `run_ddr.sh`.
-5. `docs/DE25-PORTING-LESSONS.md`: `_LL` is usable again for a core that takes data only while BUSY is low, once these
-   runs pass; until then not.
+Items 1 to 5 (`all.sh`, the documents) were done in the merge of 2026-12-24.
+
 6. The N64 and Minimig ports: both tie the split's `rst` to 0. Connect RESET, through two registers on the split's
    `clk`, when they take this framework version.
 7. A core or shell file that sets `ddr_ll`'s `MAXB`: 16 is the only value it takes now. No instance here has another.

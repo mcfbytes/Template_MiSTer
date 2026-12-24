@@ -66,7 +66,8 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `de25/tools/hps_io_hash.py` | the HPS IO hash parsed from the image's IO section, cross-checked by a search (build.sh's hash step) |
 | `de25/tools/{powerup,clock-ip,manifest,stage1}.py` | build.sh's power-up report, clock-IP list (`clock-ip.py DST FIT_REPORT QSF`; it lists the placed clock gates), manifest (schema 1; it parses the hash from the image again) and stage-1-at-10-ns line |
 | `de25/tools/qfiles.py` | the one reader of a project's file list (`_FILE` and `VERILOG_MACRO` lines, `QIP_FILE` in place), for lint-a5.sh, clock-ip.py and port-check.py; a line it cannot read is an error |
-| `de25/tools/port-check.py` | a core's port against three silent mistakes: (a) a DE10 `SDC_FILE` left out without a `de25/sdc_disposition` line, (b) an emu port list copied instead of included, (c) a PLL location assignment naming nothing, or a placed PLL without one; `--pre` before the compile, `--post` after it (also each core SDC's `get_clocks` patterns against the STA's clocks) |
+| `de25/tools/sta-verdict.sh` | build.sh's verdict on the timing report: met or not (exit 3), clocks without a constraint, constraints not applied |
+| `de25/tools/port-check.py` | a core's port against silent mistakes; (d) to (g) are below (Build): (a) a DE10 `SDC_FILE` or macro left out without a `de25/sdc_disposition` or `de25/macro_disposition` line (the DE10 project is `de25/de10_revision`'s), (b) an emu port list copied instead of included, (c) a PLL location assignment naming nothing, or a placed PLL without one; `--pre` before the compile, `--post` after it (also each core SDC's `get_clocks` patterns against the STA's clocks) |
 | `de25/tools/fwdref16788.allow` | the Warnings 16788 a build may carry (`FILE SIGNAL`, two entries); the reports step fails on any other |
 | `de25/manifest.example.json` | the manifest fixture: manifest.py's output on the baseline's own reports |
 | `tb/de25/manifest.sh` | the fixture reproduced from the baseline's outputs, the schema check and its negatives |
@@ -81,6 +82,13 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `tb/de25/sdram2.sh` | the second SDRAM bus: `sys_top_de25` with an `emu` that always drives it, planted faults, lint (G) and port-check (g) |
 | `tb/de25/pclk.sh`, `tb/de25/si5332.sh` | route A: `de25_pll_seq`, `de25_pclk`, `de25_vadj`, the Si5332 master and guard (docs/DE25-VIDEO-INTERFACE.md); both pass `-I sys/de25` |
 | `tb/de25/save_dirty.sh` | SAVE_STAT with the real `hps_io` and `lw_gp`: arms P (a core that reports), U (one that does not), M (`de25_save_wr`), E (lint), F (planted faults) |
+| `tb/de25/uart.sh`, `disk.sh`, `rates.sh` | the serial port, the disk lane and the clock rates, each with `F` (faults); docs/DE25-UART.md, DE25-DISK.md, DE25-RATES.md. In the shell: `top.sh`'s runs `u50`, `d50`, `r50` |
+| `tb/de25/shared.sh` | `arcade_video`, `screen_rotate`, `video_cleaner`, `sd_card`: arms V, R, S, E (lint), F |
+| `tb/de25/sdstat.sh` | `hps_io`'s mount command with 2 to 10 block slots, and its faults |
+| `tb/de25/adc.sh` | `sys/ltc2308.sv` against a TLA2518 model |
+| `tb/de25/tools.sh` | build.sh's and port-check.py's own rules on small made-up trees; `F` = faults |
+| `tb/de25/ddr_faults.sh`, `ddr_hz.sh` | `ddr_axi4`'s faults (arms B and G of `run_ddr.sh` with them); its read hazard proved with yosys |
+| `tb/de25/ocram_faults.sh` | the mailbox's fixes each taken out again, over `tb/run.sh`; `--list-only` checks that each still applies |
 | `tb/de25/run.sh` | `hps_lw_bridge_a5` and the shell under random AXI4 traffic (`lw_a5_tb.sv`, `axi4_m.sv`) |
 | `tb/de25/run_ddr.sh` | `ddr_axi4` alone (`ddr_axi4_tb.sv`), arms `A H1 H4 D1 ... T`, seeds `DDR_TB_SEEDS`; output in `tb/out/ddr_tb` |
 | `tb/de25/f2h_ocram.sh` | `sys/ocram_axi.sv` through `de25_f2h_ocram` onto an ACE5-Lite OCRAM model; `F` = mutants |
@@ -166,7 +174,11 @@ python3, stops the build. The compile step refuses IP whose input stamp (`de25/i
 `inputs-stamp.sh`) is missing or not the
 inputs' as they are now: run from `ipgen`. The project is the one `*_DE25.qpf` in the root; the revision argument
 defaults to it. Steps `reports`, `hash` and `manifest` are Python on the host (the image may have no python3).
-Timing not met: the build carries on and exits 3 at the end. One build at a time: about 10 minutes and 7 GB. The
+`port-check.py` also has (d) the PLL frequencies made against those asked for (`de25/pll_accept`), (e) the SDRAM pins' I/O
+registers (`de25/sdram_io.allow`), (f) the DDR ports' clocks and (g) `SDRAM2_EN` read by a dual-SDRAM core. A Warning 16754
+in the core's files needs a line in `de25/init16754.allow`, an SDC message one in `de25/sdc_messages.allow`; an SDC file not
+read to its end, a problem in `<rev>.sta.rpt` (`sta-verdict.sh`) and an image that is not this sof's stop the build.
+Timing not met: the build carries on and exits 3 at the end, from every `--from` step. One build at a time: about 10 minutes and 7 GB. The
 reports step runs only for this compile's image (the sof no older than the fit report, the fit report no older than
 the synthesis report; `stage1.txt` is removed at the compile's start), and each report's first line is its sof's
 sha256. It writes `<rev>.fwdref.txt` (Warnings 16746, 16749, 16788: use before declaration; a 16788 not in
@@ -191,7 +203,7 @@ default `de25/quartus-pro:26.3.0.114-agilex5`; the `check` step refuses another 
 (the image's name less `.rbf`, plus `.json`), `<rev>.powerup.txt` (every register whose initial or power-up value
 synthesis reports ignored, don't-care or not implemented) and `<rev>.clocks.txt` (the PLLs and clock IP the design adds:
 hash-risk items). The HPS IO hash is a measurement: it is read from the assembler report, the pfg log and `quartus_pfg
--i`, the build fails if they disagree or none prints one, and it is compared only when `DE25_EXPECT_HPS_IO_HASH` is set.
+-i`, the build fails if they disagree or none prints one, and it is compared with generation 1's; `DE25_EXPECT_HPS_IO_HASH=any` turns that off.
 `de25/tools/hps_io_hash.py` then parses the hash out of the image: the little-endian u32 at `0x408` (the first section's
 size) is where the IO section starts, its magic `0x97566593` and type `"IO"` are checked, and the hash is the 32 bytes
 at +`0x374` (the layout as de25-nano-debian, MIT, describes it in `packages/fpga-tools/de25-fpga:173-179`; compile 3's
@@ -555,6 +567,9 @@ rest of the block.
   `MISTER_OCRAM_UIO` (one osd). `tb/offstate.sh` checks the DE10 text of L, N, O (and J, K).
 - Q: `sys/emu_ports.vh` has ports more under `MISTER_DE25`: `PLL_REFCLK` and `PLL_REFRST` (Clocks and resets), and
   the `DDRAM2_*` port under `MISTER_DE25_DDRAM2` (docs/DE25.md).
+- R, S, T, U, V: `sys/arcade_video.v`, `sys/video_cleaner.sv`, `sys/sd_card.sv`, `hps_io`'s mount word above slot 6 and
+  `sys/ltc2308.sv`: docs/DE25.md, "The guarded shared-file sites". `sys/de25/sync_fix.sv` is `sys_top.v`'s `sync_fix`; a core
+  with a module of that name drops its own.
 - Not edited, listed: `rtl/lfsr.v` (the Template core's) is a free-running `lcell` ring oscillator: it runs
   from configuration, before the release, which the gates cannot stop; it is the core's text, not the shell's.
 

@@ -470,7 +470,9 @@ shared interrupt 47 + *k*, and no two entries name the same ordinal.
 | 1 | `f2h_irq[8]` | 48 | SECTOR |
 | 2 | `f2h_irq[9]` | 49 | EVT |
 | 3 | `f2h_irq[10]` | 50 | LANE |
-| 4-15 | `f2h_irq[11]`-`[22]` | 51-62 | framework kinds to come |
+| 4, 5 | `f2h_irq[11]`, `[12]` | 51, 52 | the OCRAM mailbox's EVT ring and mark line ([OCRAM_MAILBOX.md](OCRAM_MAILBOX.md)) |
+| 6-14 | `f2h_irq[13]`-`[21]` | 53-61 | framework kinds to come |
+| 15 | `f2h_irq[22]` | - (39 on the DE25) | the DE25's serial port ([DE25-UART.md](DE25-UART.md)); free on the DE10 |
 | 16-31 | `f2h_irq[23]`-`[38]` | 63-78 | a core's own kinds |
 
 A line is a register, high while the enable is set, its entry's LINE_EN bit is set and its CAUSE word is non-zero;

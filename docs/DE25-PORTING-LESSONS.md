@@ -60,8 +60,16 @@ In order. Each step names where its rule is written and what went wrong when a p
    port committed 191 generated files by accident (NES 1e995b4, removed in NES ae771a7).
 2. **Import the framework.** Copy `sys/`, `de25/`, `docs/` and `tb/` from Template `de25-framework`. Keep the
    core's own files out of every later sync: `de25/core_mhz` (or `core_up`), `de25/files_de25.qip`,
-   `de25/rtl/pll.sv` and `de25/sdc_disposition`. Run `de25/tools/fetch-baseline.sh` once per tree. The baseline is
+   `de25/rtl/pll.sv`, `de25/sdc_disposition`, `de25/macro_disposition` and `de25/de10_revision` (one line, the name of the
+   DE10 project whose SDC files and macros are compared; `port-check.py` stops without it). Run `de25/tools/fetch-baseline.sh` once per tree. The baseline is
    gitignored, so a fresh worktree needs it again.
+   - Before the import, compare the core's `sys/` with this repository's history, line ends ignored. A file that is in no
+     version here is the core's own change, and the import removes it. Carry it over under a guard. A core with an `emu`
+     port list of its own that lacks newer ports loses its DE10 build when `sys/` is replaced: include `sys/emu_ports.vh`.
+   - A core that lists `sys/arcade_video.v`, `sys/video_cleaner.sv`, `sys/sd_card.sv` or `sys/ltc2308.sv` takes them as they
+     are, in its `de25/files_de25.qip`. A vertical core with HQ2x also sets `MISTER_DE25_DDRAM_LL`. Drop private copies:
+     a private `sync_fix` stops the build, because `de25.qip` lists that module; a private copy of the others is kept
+     without a message.
 3. **Write the revision.** Copy `Template_DE25.qpf` and `.qsf` as `<core>_DE25.*`
    ([DE25.md](DE25.md#what-a-core-must-do), "The project"). Then:
    - Keep `VERILOG_INPUT_VERSION SYSTEMVERILOG_2005` (section 2.11).
@@ -127,6 +135,16 @@ In order. Each step names where its rule is written and what went wrong when a p
    - `de25_ddram_split` keeps every region the host writes or reads in `DDRAM`: savestate slots, ROM fastload, IPL.
      PSX moved its video RAM and N64 its RDRAM.
    - N64 also queues port-A writes in a 1024-entry FIFO, so a held write never holds `DDRAM2` (N64 8d112c0).
+   - Keep the two memories apart: `DDRAM` is the HPS DDR, shared with Linux and the scaler; `DDRAM2` is the fabric
+     LPDDR4, the core's own (the scaler reads it only with `MISTER_DE25_DDRAM2_FB`, the HPS only with `_CPU`).
+   - Hold a command until a clock with BUSY low, and take read data on `DOUT_READY` alone. Never drop a write burst at the
+     core's reset: finish it with byte enables 0, or the port stays blocked until the shell's own reset. Words already
+     asked for still come after a core reset.
+   - With `_LL`, BUSY depends on RD and WE. Make RD and WE from registers, never from BUSY without one.
+   - **Hold a block request still.** `sd_lba`, `sd_blk_cnt` and the direction must not change from the rise of `sd_rd` or
+     `sd_wr` to `sd_ack`. The mailbox asks again if they do, at the cost of a refused frame; SPI may serve either value.
+   - More than seven block slots: the host's mount word is 8 bits today, so slot 7 always arrives read-only and a read-only
+     slot 8 as slot 7 ([DE25.md](DE25.md#the-guarded-shared-file-sites), site U).
 10. **Edit the shared text under guards.** Move initial values out of `always` blocks (Warning 16754) and declare
     nets before their first use (section 2.5). Put the DE25 text under `` `ifdef MISTER_DE25 `` and keep the DE10
     text under `` `ifndef ``, then run the core's `de10_same` check (section 2.13).
@@ -140,9 +158,14 @@ In order. Each step names where its rule is written and what went wrong when a p
       - `<rev>.powerup.txt` lists the initial values synthesis ignored;
       - `port-check.py --post` checks the SDC patterns and placed PLLs;
       - `lint-a5.sh` checks (P) sites, (T) the `HDMI_TX_CLK` phase and (U) the video PLL inputs.
-    - The HPS IO hash is parsed from the image and must be `DF9589F2…` at `0x6A374`; any other value means a pin or
-      PLL moved.
-    - Failed timing does not stop the build: it exits 3. Read the timing summary yourself.
+    - The HPS IO hash is parsed from the image and compared with generation 1's, `DF9589F2…` at `0x6A374`; any other value
+      means a pin or PLL moved. `DE25_EXPECT_HPS_IO_HASH=any` turns that off.
+    - Failed timing gives exit code 3 from every `--from` step.
+    - `port-check.py` also checks the DE10 `.qsf`'s macros (`de25/macro_disposition`), the PLL frequencies made
+      (`de25/pll_accept`), the SDRAM pins' I/O registers (`de25/sdram_io.allow`), the DDR ports' clocks, and that a core with
+      a second SDRAM bus reads `SDRAM2_EN`.
+    - An SDC message that is not in `de25/sdc_messages.allow` stops the build, as does a Warning 16754 in the core that is
+      not in `de25/init16754.allow`.
     - Run at most two DE25 builds on one machine (`DE25_BUILD_SLOTS`, default 2). More than that once exhausted
       the build host's memory.
 12. **Read the first fit before the board.** Compare the ALM count with the estimate. SNES fit 1 used 26,263 ALMs
@@ -366,8 +389,13 @@ The board's SDRAM is two IS42VM16320G (1.8 V, 64 MB each) wired as MiSTer's 128 
 | SNES | nothing: the DE10's controller already has tRCD 2 and CL2 | 6747 ps | BOARD, SNES-controller tester clean at 180, 208 and 225 degrees, 2026-12-18 |
 | N64 | each 32-bit write is two WRITEs to one bank, the first with A10 (auto precharge), so the second lands in a precharging bank. The DE10's modules take it; this chip drops it, and every high half stayed stale | under `MISTER_DE25` no A10 on the first beat, one idle clock more after the second (N64 23a8759, `rtl/sdram.sv:297-316`) | BOARD, 2026-12-19: SM64 and MK64 play |
 
-What generalises:
+What generalises (the part's figures with their sources are in Buildroot's
+[de25-porting-lessons.md](https://github.com/mcfbytes/Buildroot_MiSTer/blob/master/docs/de25-porting-lessons.md), section 3.1):
 
+- **tRFC is 80 ns.** Count its clocks at the port's own clock.
+- **Refresh is 8192 in 64 ms.** Calculate the interval again for the port's clock.
+- **LOAD MODE goes out with bank address 0.** Any other bank address writes another register.
+- **Start-up is 200 us, PRECHARGE ALL, then 8 refreshes,** then LOAD MODE.
 - **Count the command timing before sweeping a phase.** Check ACTIVE to READ/WRITE (tRCD), and READ or WRITE to a
   bank with auto precharge pending. A lost command shows as a whole wrong word or half-word. A phase at a window
   edge corrupts bits or a byte lane.
@@ -438,7 +466,8 @@ The IOPLLs are Integer-N: 50 MHz × M ÷ (N × C), fixed at compile time
 ### 3.4 Fit and timing
 
 The device has 46,800 ALMs, 358 M20K, 188 DSP blocks and 11 IOPLLs (the DE10 has 41,910 ALMs). The shell and the
-link take about 10K ALMs; `DDRAM2` takes 1,930 more.
+link take what the fit gives outside `emu` (COMPILE): Menu 11,833 ALMs, MemTest 11,684, SNES 12,906, NES 13,151, and
+N64 14,467 with `DDRAM2`.
 
 | Core | ALMs | M20K | DSP | PLLs | Worst setup slack, core clock | `hdmi_tx_clk` setup slack |
 |---|---|---|---|---|---|---|

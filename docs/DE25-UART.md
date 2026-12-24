@@ -5,8 +5,8 @@ On this board that UART cannot reach the fabric without changing the HPS I/O has
 the shell has a UART of its own, `sys/de25/de25_uart.sv`, on the lightweight bridge. Linux drives it with its standard
 8250 driver, and the port is again `/dev/ttyS1`.
 
-**Status (2026-12-24): the module passes its bench, `tb/de25/uart.sh`. Not in the shell yet, not built, not run on a
-board.** The patch to the shell, the Linux patch and the runs owed are in `tb/de25/OWED-uart.md`. The macro is off by
+**Status (2026-12-24): in the shell; the module passes its bench, `tb/de25/uart.sh`, and `top.sh`'s run `u50`. Not built, not run
+on a board, and the kernel's part is not merged.** The Linux patch and the runs owed are in `tb/de25/OWED-uart.md`. The macro is off by
 default and costs nothing when off.
 
 ## In a core

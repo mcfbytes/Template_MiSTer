@@ -44,16 +44,11 @@ Nothing here touches text the DE10 build reads: no entry for `tb/de25/de10_same.
 
 ## Requests for other groups' files
 
-- `tb/de25/all.sh`: `one tools tb/de25/tools.sh` in the quick set, `one tools_F tb/de25/tools.sh F` in the full one.
+`all.sh` and the documents were done in the merge of 2026-12-24.
+
 - `de25/tools/lint-a5.sh`, `de25/ip/make-ip.sh`: **no patch is needed.** The bank-3A sites are refused in
   `port-check.py`, the core-file 16754 rule reads lint's `  LIST FILE:LINE: (1) ...` lines (keep their form; the A3
   cases check it on the real lint), and lint before the compile runs in a directory of links without `output_files/`.
-- `de25/README.md` 6.4 and `de25/CLAUDE.md` (Build): the texts say that the hash is compared only when
-  `DE25_EXPECT_HPS_IO_HASH` is set, and that `port-check.py` checks three things. Now: generation 1's hash is the
-  default and `any` turns it off; (a) covers macros and the DE10 qsf; (d), (e), (f) are new; the files above; exit 3
-  comes from every `--from` step; `<rev>.sta.rpt` problems, a changed image and an unlisted SDC message stop the build.
-  `de25/tools/sta-verdict.sh` needs a row in both tool tables.
-- `docs/DE25-PORTING-LESSONS.md` step 11 and 2.9: the same, with `de25/de10_revision` among the per-core files.
 
 ## Limits
 
