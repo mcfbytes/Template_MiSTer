@@ -2747,7 +2747,8 @@ task lane_cause_cases;
 		ctr = lat - eff;
 		$display("     the reply lands %0d cycles after END's response, an RPOP takes effect %0d after its issue", lat, eff);
 		hits = 0;
-		for (k = 0; k < 4 && hits < 2; k = k + 1)
+		// up to 12 sweeps, as in lane 21
+		for (k = 0; k < 12 && hits < 2; k = k + 1)
 			for (m = -8; m <= 8; m = m + 1) begin
 				ln_trial(0, (ctr + m > 0) ? ctr + m : 0, same, lat, eff);
 				hits = hits + same;
