@@ -328,6 +328,13 @@ initial begin
 	for (cut_ph = 0; cut_ph < PER * GAP + GAP; cut_ph = cut_ph + 1) frame(32'd210 + cut_ph, PER * (FR - 8), -1);
 	cut_ph = 0;
 	check("no cycle differs", cmp_bad - c0, 0);
+
+	$display("-- the consumer's reset at every phase of the frame's last word and past its end: no strobe after the frame's");
+	c0 = cmp_bad;
+	for (cut_ph = 0; cut_ph < PER * GAP + GAP + 2; cut_ph = cut_ph + 1)
+		frame(32'd240 + cut_ph, PER * (FR - 1), -1);
+	cut_ph = 0;
+	check("no cycle differs", cmp_bad - c0, 0);
 	check("no entry unanswered, none answered twice", ans_bad, 0);
 
 	$display("-- the session ends mid-frame: the enable falls with part of the frame stored; both fill alike");

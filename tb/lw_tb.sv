@@ -553,6 +553,7 @@ wire [53:0] spn;                        // spinner_0-5, {toggle, data}
 wire [15:0] ana0 = lstk[15:0], ana3 = lstk[63:48], rana0 = rstk[15:0], rana3 = rstk[63:48];
 wire  [7:0] pdl1 = pdl[15:8];
 reg         cd_reset = 0;
+reg         sv1_keep = 0;               // slot 1's core does not take cd_reset (the primary's consumer alone resets)
 reg         cd_req = 0;
 reg  [31:0] cd_lba = 32'hFFFFFFFF;
 wire        cd_ack, cd_wr;
@@ -663,7 +664,7 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(TB_WIDE), .VDNUM(TB_VD), .BLKSZ(3)) hps_io
 wire        sv1_ack, sv1_write, sv2_ack, sv2_write, pm_ack, pm_write;
 wire [13:0] sv1_addr, sv2_addr, pm_addr, cd_addr;
 wire [15:0] sv1_din, sv2_din, pm_din;
-sv_model sv1(.clk(clk_sys), .reset(cd_reset), .ack(sv1_ack), .write(sv1_write), .addr(sv1_addr), .din(sv1_din),
+sv_model sv1(.clk(clk_sys), .reset(cd_reset && !sv1_keep), .ack(sv1_ack), .write(sv1_write), .addr(sv1_addr), .din(sv1_din),
              .haddr(sd_addr14));
 sv_model sv2(.clk(clk_sys), .reset(cd_reset), .ack(sv2_ack), .write(sv2_write), .addr(sv2_addr), .din(sv2_din),
              .haddr(sd_addr14));
@@ -5416,6 +5417,61 @@ always @(posedge clk_sys) begin
 	if (win.sec.sector.rj_set[1] && win.sec.sector.lsel[1]) s9_rl = s9_rl + 1;
 end
 
+// The primary's reset at every phase of its frame's last word (m 0) or of the last word before slot 1's answer, met
+// mid-stream (m 1): slot 1's answer, queued behind that word, is served or re-opens its request, never lost.
+integer sx_low = 0;                     // strobes with every ack low
+always @(posedge clk_sys) if (win.sec.sector.o_wr && win.sec.sector.fack == 3'd0) sx_low = sx_low + 1;
+task sec_end_cases;
+	integer m, t, n, ns, a0, s0;
+	reg [31:0] l, x, v;
+	string  w;
+	begin
+		sv1.hold = 0; sv1_keep = 1;
+		for (m = 0; m < 2; m = m + 1) begin
+			$display("-- SECTOR: the primary's reset at every phase of %s, slot 1's WACK queued behind it",
+			         m ? "a word followed by that WACK mid-stream" : "its frame's last word");
+			ns = m ? 100 : TB_FRAME;
+			for (t = 0; t < (TB_WIDE ? 2 : 4) * TB_GAP + 2; t = t + 1) begin
+				w = $sformatf("%s, phase %0d", m ? "mid-stream" : "the last word", t);
+				l = 32'h00006000 + 64 * m + t; x = 32'h10 + 32 * m + t;
+				cd_request(l); sv1.go(1, x); settle; cause_drain(SEC);
+				sec_wr(S_BEGIN0, l);
+				frame_data(l, 0, ns - 4);
+				@(negedge clk_sys); sys_run = 0; repeat (20) @(negedge clk);
+				frame_data(l, ns - 4, ns);
+				sec_wr(S_WACK1, x);
+				repeat (20) @(negedge clk);
+				a0 = sv1.acks; s0 = sx_low;
+				sys_run = 1;
+				n = 0; @(negedge clk_sys);
+				while (!(win.sec.sector.em && win.sec.sector.fexp == ns - 1) && n < 5000) begin
+					@(negedge clk_sys); n = n + 1; end
+				repeat (t) @(negedge clk_sys);
+				cd_reset = 1; @(negedge clk_sys); cd_reset = 0;
+				n = 0;
+				while (!(win.sec.sector.fidle && win.sec.sector.fack == 0 && win.sec.sector.rempty &&
+				         !win.sec.sector.qv) && n < 20000) begin
+					@(negedge clk_sys); n = n + 1; end
+				check({w, ": the feeder comes to rest"}, n < 20000, 1);
+				repeat (20) @(negedge clk_sys); settle;
+				check({w, ": no strobe with the acks low"}, sx_low - s0, 0);
+				if (sv1.acks == a0) begin
+					axi_read(SEC + S_CAUSE, 0, v, dl, beats);
+					check({w, ": slot 1's answer not served: its request re-opens"}, v[1], 1);
+					cause_drain(SEC);
+					sec_wr(S_WACK1, x);
+					repeat (40) @(negedge clk_sys); settle;
+				end
+				check({w, ": slot 1's WRITE is acked once"}, sv1.acks - a0, 1);
+				cause_drain(SEC);
+			end
+		end
+		sv1_keep = 0;
+		rd("REQ idle after the sweeps", SEC + S_REQ, 32'd0);
+		check("no ring left", doorbell, 0);
+	end
+endtask
+
 task sec_rec_cases;
 	reg [31:0] l, v;
 	integer t, a0, o0, b0, r0;
@@ -7380,6 +7436,7 @@ initial begin
 	rd("REQ idle after both re-opened", SEC + S_REQ, 32'd0);
 
 	sec_rec_cases;
+	sec_end_cases;
 	sec8_cases;
 	sec10_cases;
 	if (TB_SEC) begin save_restart(1); if (TB_W1) save_restart(2); end
