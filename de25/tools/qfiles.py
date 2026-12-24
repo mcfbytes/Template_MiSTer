@@ -2,7 +2,7 @@
 # The one reader of a Quartus project's file list, for lint-a5.sh and clock-ip.py: every `set_global_assignment
 # -name KIND VALUE` line of a qsf or qip whose KIND ends in _FILE, and VERILOG_MACRO, in file order, with QIP_FILE
 # read in place (recursively). A path is one of
-#   [file join $::quartus(qip_path) X]   X relative to the qip (or qsf) that names it
+#   [file join $::quartus(qip_path) X]   X (or X Y ..., joined) relative to the qip (or qsf) that names it
 #   "X" or {X}, or a plain X              X relative to the project directory (the qsf's)
 # and the result is that path relative to the project directory (an absolute path stays absolute). The kinds the
 # DE25 tools use: SYSTEMVERILOG_FILE, VERILOG_FILE, VHDL_FILE, SOURCE_FILE, SDC_FILE, IP_FILE, QIP_FILE and
@@ -27,7 +27,7 @@ class QFileError(Exception):
 ARG = r'(?:"[^"]*"|\{[^{}]*\}|[^\s"{}\[\]]+)'
 OPT = re.compile(r'(?:^|\s)-(?:library|entity|hdl_version|section_id|tag)\s+' + ARG)
 NAME = re.compile(r'(?:^|\s)-name\s+(\w+)')
-JOIN = re.compile(r'\[\s*file\s+join\s+\$::quartus\(qip_path\)\s+(' + ARG + r')\s*\]')
+JOIN = re.compile(r'\[\s*file\s+join\s+\$::quartus\(qip_path\)\s+(' + ARG + r'(?:\s+' + ARG + r')*)\s*\]')
 PLAIN = re.compile(ARG)
 MACRO = re.compile(r'\w+(=\S*)?')
 
@@ -41,8 +41,9 @@ def macros(entries):
     return set(e.value.split('=', 1)[0] for e in entries if e.kind == 'VERILOG_MACRO')
 
 
-def parse(path, root=None, _seen=None):
-    # the entries of PATH (a qsf or qip), QIP_FILE ones followed by the entries of the qip they name
+def parse(path, root=None, _seen=None, only=None):
+    # the entries of PATH (a qsf or qip), QIP_FILE ones followed by the entries of the qip they name. ONLY, a set of
+    # kinds: PATH's own lines of those kinds alone, no qip read in place (port-check.py's DE10 reader)
     root = os.path.dirname(os.path.abspath(path)) if root is None else root
     _seen = set() if _seen is None else _seen
     ap = os.path.abspath(path if os.path.isabs(path) else os.path.join(root, path))
@@ -67,7 +68,7 @@ def parse(path, root=None, _seen=None):
                 raise QFileError('%s:%d: no -name KIND: %s' % (path, n, s))
             continue
         kind = k.group(1)
-        if not (kind.endswith('_FILE') or kind == 'VERILOG_MACRO'):
+        if not (kind.endswith('_FILE') or kind == 'VERILOG_MACRO') or (only is not None and kind not in only):
             continue
         v = rest[:k.start()] + ' ' + rest[k.end():]
         v = OPT.sub(' ', v).strip()
@@ -79,7 +80,7 @@ def parse(path, root=None, _seen=None):
             continue
         j = JOIN.fullmatch(v)
         if j:
-            p = os.path.join(here, _unquote(j.group(1)))
+            p = os.path.join(here, *[_unquote(x) for x in PLAIN.findall(j.group(1))])
         elif PLAIN.fullmatch(v):
             p = _unquote(v)
         else:
@@ -89,7 +90,7 @@ def parse(path, root=None, _seen=None):
             raise QFileError('%s:%d: a %s line with an empty path: %s' % (path, n, kind, s))
         p = os.path.normpath(p) if os.path.isabs(p) else os.path.normpath(os.path.join('.', p))
         out.append(Entry(kind, p, path, n))
-        if kind == 'QIP_FILE':
+        if kind == 'QIP_FILE' and only is None:
             if not os.path.exists(os.path.join(root, p)):
                 raise QFileError('%s:%d: QIP_FILE %s does not exist' % (path, n, p))
             out += parse(p, root, _seen)

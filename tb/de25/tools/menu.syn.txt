@@ -1,0 +1,18 @@
+Synthesis report
+
+Warning (16746): Verilog HDL warning at menu.sv(123): cfg is already implicitly declared on line 80. All attributes, including initial values will be ignored. File: /w/menu.sv Line: 123
+
+Warning (16746): Verilog HDL warning at menu.sv(233): we is already implicitly declared on line 226. All attributes, including initial values will be ignored. File: /w/menu.sv Line: 233
+    Warning (13410): Pin "SDRAM_A[0..12]" is stuck at GND File: /w/de25/de25_top.sv Line: 107
+    Warning (13410): Pin "SDRAM_BA[0..1]" is stuck at GND File: /w/de25/de25_top.sv Line: 109
+    Warning (13410): Pin "SDRAM_CKE" is stuck at GND File: /w/de25/de25_top.sv Line: 118
+    Warning (13410): Pin "SDRAM_CLK" is stuck at GND File: /w/de25/de25_top.sv Line: 117
+    Warning (13410): Pin "SDRAM_DQMH" is stuck at GND File: /w/de25/de25_top.sv Line: 111
+    Warning (13410): Pin "SDRAM_DQML" is stuck at GND File: /w/de25/de25_top.sv Line: 110
+    Warning (13410): Pin "SDRAM_nCAS" is stuck at VCC File: /w/de25/de25_top.sv Line: 113
+    Warning (13410): Pin "SDRAM_nCS" is stuck at VCC File: /w/de25/de25_top.sv Line: 115
+    Warning (13410): Pin "SDRAM_nCS2" is stuck at GND File: /w/de25/de25_top.sv Line: 116
+    Warning (13410): Pin "SDRAM_nRAS" is stuck at VCC File: /w/de25/de25_top.sv Line: 114
+    Warning (13410): Pin "SDRAM_nWE" is stuck at VCC File: /w/de25/de25_top.sv Line: 112
+
+Info: Quartus Prime Synthesis was successful. 0 errors, 39 warnings

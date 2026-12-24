@@ -1,0 +1,3 @@
+2026.12.24.04:25:15 Warning: de25_pll_pix.de25_pll_pix: Able to implement PLL - Actual phase shift 1 differs from requested setting
+2026.12.24.04:25:23 Warning: de25_pll_audio.de25_pll_audio: Able to implement PLL - Actual outclk frequency 0 differs from requested setting
+2026.12.24.04:25:30 Warning: de25_pll_core.de25_pll_core: Able to implement PLL - Actual phase shift 3 differs from requested setting

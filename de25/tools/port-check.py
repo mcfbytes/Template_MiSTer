@@ -1,12 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# A core's DE25 port (its de25/ files, de25/README.md) against the three things a port gets wrong without a word from
-# Quartus: (a) a DE10 SDC_FILE silently left out, (b) an emu port list copied instead of included, (c) a PLL location
-# assignment whose instance path names nothing or whose site is in bank 3A, or a placed PLL of ours without one. Run from de25/tools/build.sh.
-# usage: python3 -I de25/tools/port-check.py --pre REV | --post REV FIT_RPT STA_RPT
+# A core's DE25 port (its de25/ files, de25/README.md) against the things a port gets wrong without a word from Quartus:
+# (a) a DE10 SDC_FILE or VERILOG_MACRO silently left out, (b) an emu port list copied instead of included, (c) a PLL
+# location assignment whose instance path names nothing or whose site is in bank 3A, or a placed PLL of ours without
+# one; and after the fit (d) a PLL output that is not the frequency or phase asked for, (e) an SDRAM pin without its
+# registers in the I/O cell, (f) a DDRAM_CLK or DDRAM2_CLK above what the port's clock crossings are bounded for.
+# Run from de25/tools/build.sh.
+# usage: python3 -I de25/tools/port-check.py --pre REV | --post REV FIT_RPT STA_RPT [SYN_RPT]
 #   --pre   before the compile: (a), (b), and (c) against the sources (each path segment an instance or generate label
 #           of the module above it, down to the IP_FILE's instance; below it is the IP's, checked after the fit)
-#   --post  after it, also: each core SDC's get_clocks patterns against the STA report's Clocks panel, and (c) both
-#           ways against the fit report's PLL Usage Summary. That a PLL sits where the qsf puts it is lint-a5's (P) check.
+#   --post  after it, also: each core SDC's get_clocks patterns against the STA report's Clocks panel, (c) both ways
+#           against the fit report's PLL Usage Summary, and (d) to (f). SYN_RPT (default: FIT_RPT's, .syn.rpt) names
+#           the constant pins. That a PLL sits where the qsf puts it is lint-a5's (P) check.
+# The core's files it reads, beside the build's: de25/de10_revision (the DE10 project whose SDC files and macros (a)
+# compares), de25/sdc_disposition, and where they are needed de25/macro_disposition (<MACRO>|not set|<reason>, or
+# <MACRO>|other value|<reason>), de25/pll_accept (<IP>|<output>|<MHz>|<reason>), de25/sdram_io.allow (<pin>|<reason>).
 # Exit 1 on any finding, one line each, prefixed "port-check:" ("port-check: info" lines are not). The file
 # lists are de25/tools/qfiles.py's.
 import os
@@ -17,9 +24,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, 'de25', 'tools'))
 import qfiles  # noqa: E402
 
-DE10_QIP = 'files.qip'                       # the core's DE10 file list (the Template's name, every core's)
+DE10_REV = 'de25/de10_revision'              # one line: the DE10 project's revision, "NES" for NES.qsf
 DE25_QIP = 'de25/files_de25.qip'             # the core's DE25 file list
 DISPOSITION = 'de25/sdc_disposition'         # what became of each DE10 SDC the DE25 build does not list
+MACROS = 'de25/macro_disposition'            # what became of each DE10 VERILOG_MACRO the DE25 qsf does not set alike
+PLL_ACCEPT = 'de25/pll_accept'               # the PLL outputs whose nearest frequency the core accepts
+SDRAM_ALLOW = 'de25/sdram_io.allow'          # the SDRAM pins the core drives or reads without an I/O register
+SYS_QIP = 'sys/sys.qip'                      # the DE10 framework's file list: its SDC files are not the core's
 FRAMEWORK_SDC = 'de25/de25.sdc'              # with de25/de25.qip's SDC_FILEs: the framework's, not the core's
 EMU_PORTS = 'sys/emu_ports.vh'
 
@@ -163,9 +174,115 @@ def modules(files, defs):
     return mods
 
 
-# ---- (a) SDC disposition ----
+# ---- (a) what the DE10 project builds with ----
+SOURCE = re.compile(r'^\s*source\s+(?:"([^"]*)"|\{([^{}]*)\}|(\S+))\s*(?:;\s*#.*)?$')
+
+
+def rows(path, forms):
+    # the lines of a core's disposition file as cell lists: comments and blank lines out, FORMS its help text
+    out = []
+    if os.path.exists(os.path.join(ROOT, path)):
+        for n, line in enumerate(read(path).split('\n'), 1):
+            if line.strip() and not line.strip().startswith('#'):
+                f = [x.strip() for x in line.strip().split('|', forms.count('|'))]
+                if len(f) != forms.count('|') + 1 or not all(f):
+                    err('%s:%d: not "%s": %s' % (path, n, forms, line.strip()))
+                else:
+                    out.append((f, '%s:%d' % (path, n)))
+    return out
+
+
+def de10_entries():
+    # the SDC_FILE and VERILOG_MACRO entries of the DE10 revision's qsf and all it sources or lists, without sys/sys.qip
+    if not os.path.exists(os.path.join(ROOT, DE10_REV)):
+        err('(a) no %s: one line, the revision the DE10 release is built from (one of: %s)' % (DE10_REV, ', '.join(
+            sorted(f[:-4] for f in os.listdir(ROOT) if f.endswith('.qsf') and not re.search(r'_(DE25|Q13)\w*\.qsf$', f)))))
+        return None
+    lines = [x.strip() for x in read(DE10_REV).split('\n') if x.strip() and not x.strip().startswith('#')]
+    more = [x.split(None, 1)[1] for x in lines[1:] if re.match(r'source\s+\S', x)]
+    if not lines or not re.fullmatch(r'[\w.+-]+', lines[0]) or len(more) != len(lines) - 1:
+        err('(a) %s: not one revision name, then only "source <file>" lines' % DE10_REV)
+        return None
+    if not os.path.exists(os.path.join(ROOT, lines[0] + '.qsf')) or lines[0].endswith('_DE25'):
+        err('(a) %s: %s.qsf is not there, or is the DE25 project' % (DE10_REV, lines[0]))
+        return None
+    out, seen = [], set()
+
+    def visit(path, at):
+        path = os.path.normpath(path)
+        if path in seen or path == SYS_QIP:
+            return
+        seen.add(path)
+        if not os.path.isfile(os.path.join(ROOT, path)):
+            err('(a) %s: reads %s, which is not there: its SDC files and macros are not compared' % (at, path))
+            return
+        try:
+            entries = qfiles.parse(path, ROOT, only={'SDC_FILE', 'VERILOG_MACRO', 'QIP_FILE', 'SOURCE_TCL_SCRIPT_FILE'})
+        except qfiles.QFileError as e:
+            err('(a) %s' % e)
+            return
+        todo = [(e.line, e) for e in entries]
+        for n, line in enumerate(read(path).split('\n'), 1):
+            m = SOURCE.match(line)
+            if m:
+                todo.append((n, m.group(1) or m.group(2) or m.group(3)))
+            elif re.match(r'\s*source\b', line) or re.match(
+                    r'\s*[^#\s].*\bset_global_assignment\b.*\b(SDC_FILE|VERILOG_MACRO|QIP_FILE)\b', line):
+                err('(a) %s:%d: a line this cannot read: %s' % (path, n, line.strip()))
+        for n, e in sorted(todo, key=lambda x: x[0]):      # in file order: a macro's last value stands
+            where = '%s:%d' % (path, n)
+            if isinstance(e, str) and re.search(r'[$\[]', e):
+                if more:
+                    visit(more.pop(0), DE10_REV)
+                else:
+                    err('(a) %s: "source %s" names a file this cannot work out: add "source <that file>" to %s' %
+                        (where, e, DE10_REV))
+            elif isinstance(e, str):
+                visit(e, where)
+            elif e.kind in ('QIP_FILE', 'SOURCE_TCL_SCRIPT_FILE'):
+                visit(e.value, where)
+            elif e.kind == 'VERILOG_MACRO' or e.value not in [x.value for x in out if x.kind == 'SDC_FILE']:
+                out.append(e)
+    visit(lines[0] + '.qsf', DE10_REV)
+    print('port-check: info (a) the DE10 project: %s.qsf, %d files read' % (lines[0], len(seen)))
+    return out
+
+
+def macro_disposition(e10, e25):
+    def table(entries):
+        # NAME alone is NAME=1's twin here: an `ifdef cannot tell them apart
+        t = {}
+        for e in entries:
+            if e.kind == 'VERILOG_MACRO':
+                name, _, v = e.value.partition('=')
+                t[name] = (v or '1', '%s:%d' % (e.src, e.line))
+        return t
+    old, new, disp = table(e10), table(e25), {}
+    for (name, what, _), at in rows(MACROS, '<MACRO>|not set or other value|<reason>'):
+        if what not in ('not set', 'other value'):
+            err('%s: "%s" is neither "not set" nor "other value"' % (at, what))
+        elif name in disp:
+            err('%s: %s has a second line' % (at, name))
+        disp[name] = (what, at)
+    said = []
+    for name, (v, at) in sorted(old.items()):
+        now = 'not set' if name not in new else 'other value' if new[name][0] != v else None
+        want = disp.pop(name, (None, None))
+        if now == want[0]:
+            said.append('%s %s' % (name, now or 'set'))
+        elif now is None:
+            err('%s: %s is set alike in both projects (a stale line)' % (want[1], name))
+        else:
+            err('(a) %s: the DE10 build sets the macro %s=%s, the DE25 build %s: set it in the DE25 qsf, or add '
+                '"%s|%s|<reason>" to %s' % (at, name, v, 'does not' if now == 'not set' else 'sets ' + new[name][0],
+                                            name, now, MACROS))
+    for name, (_, at) in sorted(disp.items()):
+        err('%s: %s is not a macro of the DE10 project (a stale line)' % (at, name))
+    print('port-check: info (a) %d DE10 macro%s: %s' % (len(old), '' if len(old) == 1 else 's', ', '.join(said) or 'none'))
+
+
 def sdc_disposition(e10, e25, eq):
-    # E10: the DE10 files.qip's entries; E25: the qsf's (its qips read in place); EQ: de25/files_de25.qip's
+    # E10: de10_entries(); E25: the qsf's (its qips read in place); EQ: de25/files_de25.qip's
     de10 = [(x.value, '%s:%d' % (x.src, x.line)) for x in e10 if x.kind == 'SDC_FILE']
     listed = set(x.value for x in e25 + eq if x.kind == 'SDC_FILE')
     disp = {}
@@ -189,7 +306,7 @@ def sdc_disposition(e10, e25, eq):
     names = set(p for p, _ in de10)
     for path, (what, to, at) in sorted(disp.items()):
         if path not in names:
-            err('%s: %s is not an SDC_FILE of %s (a stale line)' % (at, path, DE10_QIP))
+            err('%s: %s is not an SDC_FILE of the DE10 project (a stale line)' % (at, path))
         elif what == 'dropped' and path in listed:
             err('%s: %s is marked dropped, and the DE25 build lists it' % (at, path))
         elif what == 'ported' and to not in listed:
@@ -445,24 +562,237 @@ def placed_plls(fit):
     return names
 
 
+def panel(path, title):
+    # the rows of the report's panel TITLE as cell lists, its header row first (the cells' outer blanks removed)
+    out, on = [], False
+    with open(path, errors='replace') as fh:
+        for line in fh:
+            if line.startswith(';'):
+                f = line.rstrip().strip(';').split(';')
+                if on:
+                    out.append([x.strip() for x in f])
+                elif len(f) == 1:
+                    on = f[0].strip() == title
+            elif on and not line.startswith('+'):
+                break
+    return out
+
+
+# ---- (d) each PLL output of ours against the files make-ip.sh reads ----
+REF_MHZ = 50.0                               # BF23, the one reference make-ip.sh accepts
+
+
+def numbers(path):
+    p = os.path.join(ROOT, path)
+    return read(path).split() if os.path.exists(p) and read(path).strip() else None
+
+
+def outputs(tokens, f):
+    # "X" or "X@Pps" per output: [(MHz, ps)], MHz = F(X)
+    out = []
+    for t in tokens:
+        x, _, ph = t.partition('@')
+        out.append((f(float(x)), float(ph[:-2] if ph else 0)))
+    return out
+
+
+def wanted_plls():
+    # {IP: [(MHz, ps)]} of the PLLs a core's files ask for (make-ip.sh's rules, which has checked them)
+    w = {}
+    up, casc = numbers('de25/core_up'), numbers('de25/vid_casc')
+    core = numbers('de25/core_mhz') or ['20']
+    if up:
+        um, un, uc, m, n = [float(x) for x in up[:5]]
+        ref = REF_MHZ * um / un / uc
+        w['de25_pll_up'] = [(ref, 0.0)]
+        w['de25_pll_core'] = outputs(up[5:], lambda c: ref * m / n / c)
+    else:
+        w['de25_pll_core'] = outputs(core, float)
+    if casc:
+        s, m, n = int(casc[0]), float(casc[1]), float(casc[2])
+        w['de25_pll_vid'] = outputs(casc[3:], lambda c: float(core[s]) * m / n / c)
+    for name in ('vid', 'vid_alt', 'vid_alt2'):
+        v = numbers('de25/%s_mhz' % name)
+        if v:
+            w['de25_pll_' + name] = outputs(v, float)
+    w['de25_pll_ddr'] = [(100.0, 0.0)] + outputs(numbers('de25/ddr_fast_mhz') or [], float)
+    return w
+
+
+def hz(v):
+    m = re.fullmatch(r'([\d.]+)\s*(G|M|k|)Hz', v)
+    return float(m.group(1)) * {'G': 1e9, 'M': 1e6, 'k': 1e3, '': 1.0}[m.group(2)] if m else None
+
+
+def pll_outputs(fit, ipf):
+    try:
+        want = wanted_plls()
+    except (ValueError, IndexError, ZeroDivisionError) as e:
+        err('(d) a PLL file of de25/ cannot be read (%s): make-ip.sh has the forms' % e)
+        return
+    accept = {}
+    for (ip, n, mhz, _), at in rows(PLL_ACCEPT, '<IP>|<output>|<MHz>|<reason>'):
+        if ip not in want or not n.isdigit() or int(n) >= len(want[ip]) or not re.fullmatch(r'\d+(\.\d+)?', mhz):
+            err('%s: no output %s of %s, or %s is not a frequency in MHz' % (at, n, ip, mhz))
+            continue
+        accept[ip, int(n)] = float(mhz)
+    plls, cur = [], None
+    for r in panel(fit, 'PLL Usage Summary'):
+        if r[0] and not r[0].startswith('--'):
+            m = re.search(r'\|(de25_pll_\w+)\|[^|]*$', r[0])
+            cur = {'ip': m.group(1) if m else None, 'vco': None, 'out': []}
+            plls.append(cur)
+        elif cur is not None and len(r) > 1:
+            if r[0] == '-- IOPLL VCO Frequency':
+                cur['vco'] = hz(r[1])
+            elif r[0] == '-- Output Clock Frequency':
+                cur['out'].append([hz(r[1]), None])
+            elif r[0] == '-- Phase Shift (ps)' and cur['out'] and re.fullmatch(r'\d+', r[1]):
+                cur['out'][-1][1] = float(r[1])
+    n = 0
+    for pll in plls:
+        ip, got, vco = pll['ip'], pll['out'], pll['vco']
+        if ip not in want or ip not in ipf:
+            continue                                 # the EMIFs', pll_pix's and pll_audio's: lint-a5's (T), the shell's
+        outs = want[ip]
+        if len(got) > len(outs) or not got or not vco:
+            err('(d) %s: %s has %d outputs in the fit report, de25/ asks for %d' % (fit, ip, len(got), len(outs)))
+            continue
+        k = 0
+        for g, ph in got:                            # an output nothing uses may be left out: the next that fits
+            first, ask = k, accept.get((ip, k), outs[k][0])
+            while True:
+                f, p = accept.get((ip, k), outs[k][0]) * 1e6, outs[k][1]
+                period = 1e12 / f
+                off = abs((ph or 0) - p) % period
+                good = (g is not None and ph is not None and abs(g - f) <= f * 1e-6 + 2 and
+                        min(off, period - off) <= 1e12 / vco / 16 + 1)
+                if good or len(got) == len(outs) or k + 1 >= len(outs):
+                    break
+                k += 1
+            if not good:
+                err('(d) %s: %s output %d is %s MHz at %s ps, de25/ asks for %.6f MHz at %.0f ps: a core clock at '
+                    'another speed (the nearest one is accepted with "%s|%d|<MHz>|<reason>" in %s)' %
+                    (fit, ip, first, '%.6f' % (g / 1e6) if g else '?', '%.0f' % ph if ph is not None else '?',
+                     ask, outs[first][1], ip, first, PLL_ACCEPT))
+                k = first
+            n += 1
+            k = min(k + 1, len(outs) - 1)
+    print('port-check: info (d) %d PLL outputs compared with de25/\'s files' % n)
+
+
+# ---- (e) the SDRAM pins' registers in the I/O cells ----
+def sdram_io(fit, syn):
+    # these pins have no timing constraint (de25_pins.tcl): their timing is the I/O cell register's, or unknown
+    allow = {}
+    for (pin, _), at in rows(SDRAM_ALLOW, '<pin>|<reason>'):
+        allow[pin] = at
+    if not os.path.exists(syn):
+        err('(e) %s: no synthesis report, which names the constant pins' % syn)
+        return
+    const = set()
+    with open(syn, errors='replace') as fh:
+        for line in fh:
+            m = re.match(r'\s*Warning \(13410\): Pin "(\w+)(?:\[(\d+)(?:\.\.(\d+))?\])?" is stuck at', line)
+            if m and m.group(2) is None:
+                const.add(m.group(1))
+            elif m:
+                lo, hi = sorted((int(m.group(2)), int(m.group(3) or m.group(2))))
+                const |= set('%s[%d]' % (m.group(1), i) for i in range(lo, hi + 1))
+    pins = {}
+    for title in ('Input Pins', 'Output Pins', 'Bidir Pins'):
+        t = panel(fit, title)
+        for r in t[1:]:
+            if r[0].startswith('SDRAM_') and len(r) == len(t[0]):
+                pins[r[0]] = dict(zip(t[0], r))
+    dq = sorted(p for p in pins if p.startswith('SDRAM_DQ['))
+    if len(dq) != 16 or 'SDRAM_CLK' not in pins:
+        err('(e) %s: %d SDRAM_DQ pins and %s SDRAM_CLK in its pin tables, not 16 and one' %
+            (fit, len(dq), 'one' if 'SDRAM_CLK' in pins else 'no'))
+        return
+    regs = {'Input Register': 'input', 'Output Register': 'output', 'Output Enable Register': 'output enable'}
+    unused = all(not any(pins[p].get(c) == 'yes' for c in regs) and pins[p].get('Output Enable Source', '-') == '-' and
+                 pins[p].get('Registered Fan-Out', '0') == pins[p].get('Combinational Fan-Out', '0') == '0' for p in dq)
+    if unused and 'SDRAM_CLK' in const:
+        print('port-check: info (e) this core does not use the SDRAM')
+        return
+    n, used = 0, set()
+    for p in sorted(pins):
+        if p in ('SDRAM_CLK', 'SDRAM_CKE') or p in const:
+            continue
+        need = regs if p in dq else {'Output Register': 'output'}
+        miss = [need[c] for c in need if pins[p].get(c) != 'yes']
+        n += 1
+        if miss and p in allow:
+            used.add(p)
+        elif miss:
+            err('(e) %s: %s has no %s register in its I/O cell: its delay, and the capture phase that works, change from '
+                'fit to fit (register it in the core, or "%s|<reason>" in %s)' % (fit, p, ' and no '.join(miss), p, SDRAM_ALLOW))
+    for p in sorted(set(allow) - used):
+        err('%s: %s has its registers, or is no driven SDRAM pin (a stale line)' % (allow[p], p))
+    print('port-check: info (e) %d driven SDRAM pins, %d without a register and allowed; %d constant' %
+          (n, len(used), len([p for p in pins if p in const])))
+
+
+# ---- (f) the DDR ports' client clocks ----
+# the ports' Gray pointers are bounded to 0.8 of a period of these (de25_lw.sdc): ddr_axi4 5 ns, ddr_ll 3 ns
+DDR_LIMITS = ((r'ddr_axi4\|p_ram1\|f_cmd\|', 'DDRAM_CLK', 160.0), (r'lp4b\|b_axi\|p_ram1\|f_cmd\|', 'DDRAM2_CLK', 160.0),
+              (r'ddr_ll\|f_ar\|', 'DDRAM_CLK (ddr_ll)', 266.67), (r'b_ll\|f_ar\|', 'DDRAM2_CLK (ddr_ll)', 266.67))
+
+
+def ddr_clocks(sta):
+    if not os.path.exists(sta):
+        return                                       # sdc_clocks() has said so
+    mhz = {}
+    t = panel(sta, 'Clocks')
+    for r in t[1:]:
+        f = dict(zip(t[0], r))
+        if hz(f.get('Frequency', '')):
+            mhz[f['Clock Name']] = hz(f['Frequency']) / 1e6
+    clock, built, said = {}, set(), []
+    with open(sta, errors='replace') as fh:
+        for line in fh:
+            if 'ddrf_w_lwgray' not in line or not line.startswith(';'):
+                continue
+            f = [x.strip() for x in line.strip().strip(';').split(';')]
+            for pat, name, _ in DDR_LIMITS:
+                if re.search(pat, line):
+                    # a Design Assistant CDC row: source, synchroniser, its two clocks; else an exception's own row
+                    if re.search(pat + r'(g_x\.)?ddrf_w_lwgray\S*\Z', f[0]) and len(f) > 3 and f[2] in mhz:
+                        clock.setdefault(name, set()).add(f[2])
+                    built.add(name)
+    for _, name, limit in DDR_LIMITS:
+        for c in sorted(clock.get(name, ())):
+            said.append('%s %.2f MHz' % (name, mhz[c]))
+            if mhz[c] > limit + 0.005:
+                err('(f) %s: %s is %s at %.2f MHz: above %g MHz the port\'s clock crossings are not bounded tightly enough' %
+                    (sta, name, c, mhz[c], limit))
+        if name in built and name not in clock:
+            err('(f) %s: %s\'s port is built, and no CDC row of the Design Assistant names its clock' % (sta, name))
+    print('port-check: info (f) %s' % (', '.join(said) or 'no DDR port of the core is built'))
+
+
 def main():
     a = sys.argv[1:]
-    if not ((len(a) == 2 and a[0] == '--pre') or (len(a) == 4 and a[0] == '--post')):
-        print('usage: port-check.py --pre REV | --post REV FIT_RPT STA_RPT', file=sys.stderr)
+    if not ((len(a) == 2 and a[0] == '--pre') or (len(a) in (4, 5) and a[0] == '--post')):
+        print('usage: port-check.py --pre REV | --post REV FIT_RPT STA_RPT [SYN_RPT]', file=sys.stderr)
         sys.exit(2)
     post, rev = a[0] == '--post', a[1]
     qsf = rev + '.qsf'
-    for f in (qsf, DE10_QIP, DE25_QIP):
+    for f in (qsf, DE25_QIP):
         if not os.path.exists(os.path.join(ROOT, f)):
             err('%s: not there (the per-core DE25 files: de25/README.md)' % f)
     if errors:
         finish()
-    e25, e10, eq = parse(qsf), parse(DE10_QIP), parse(DE25_QIP)
-    if e25 is None or e10 is None or eq is None:
+    e25, eq = parse(qsf), parse(DE25_QIP)
+    if e25 is None or eq is None:
         finish()
     defs = qfiles.macros(e25)
 
-    core = sdc_disposition(e10, e25, eq)
+    e10 = de10_entries()
+    core = sdc_disposition([x for x in e10 or [] if x.kind == 'SDC_FILE'], e25, eq) if e10 is not None else []
+    if e10 is not None:
+        macro_disposition(e10, e25)
     if post:
         sdc_clocks(core, a[3])
 
@@ -521,6 +851,9 @@ def main():
                 err('(c) %s: placed PLL %s has no location assignment in %s' % (fit, p, qsf))
         print('port-check: info (c) after the fit: %d placed PLLs, %d of ours (an IOPLL IP_FILE of the qsf)' %
               (len(placed), len(ours)))
+        pll_outputs(fit, ipf)
+        sdram_io(fit, a[4] if len(a) == 5 else re.sub(r'\.fit\.rpt$', '.syn.rpt', fit))
+        ddr_clocks(a[3])
     finish()
 
 

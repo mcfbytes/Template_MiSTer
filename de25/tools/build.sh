@@ -29,7 +29,8 @@
 # sources (<rev>.prelint.txt); a failure, or no python3, stops the build. In a core's file an initial value that Quartus
 # Prime Pro ignores (lint rule (1), Warning 16754) stops it too, here and after the fit, unless de25/init16754.allow
 # lists it (FILE|TEXT, as the build prints it). check: the image's Quartus build. prep: the baseline is the pinned commit (fetch-baseline.sh --check) and
-# build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ, then quartus_ipgenerate. compile: de25/ip must
+# build_id.v is written. ipgen: de25/ip/make-ip.sh DE25_REFCLK_MHZ (a PLL output
+# that cannot have its frequency is a failure, unless de25/pll_accept lists it), then quartus_ipgenerate. compile: de25/ip must
 # carry make-ip.sh's stamp of the inputs as they are now (de25/ip/inputs.sha256, de25/ip/inputs-stamp.sh), then
 # quartus_sh --flow compile (the qsf disables the assembler). asm: quartus_asm. pfg: the HPS-first core image; the file
 # quartus_pfg actually wrote (x.core.rbf, or x.core.core.rbf where the token doubles) is the one the loader is given,
@@ -186,6 +187,19 @@ pix_ip_phase() {
 		END { print r["u"] " " r["s"] }' "$1")
 	[ "$got" = "ps $want_ps.0" ] || { echo "$1: outclk1 phase '$got', make-ip.sh asks for 'ps $want_ps.0'"; return 1; }
 }
+# pll_exact LOG: no output of a PLL of the core's (or of pll_ddr) missed its frequency in ip-deploy's messages, or
+# de25/pll_accept lists it. pll_audio's always does (24.576271 MHz); a phase to the nearest VCO step is normal
+pll_exact() {
+	sed -n 's/^.*Warning: \([A-Za-z0-9_]*\)\.[^:]*: .*Actual outclk frequency \([0-9][0-9]*\) differs from requested.*/\1|\2/p' "$1" |
+		sort -u | grep -v '^de25_pll_audio|0$' | {
+		miss=0
+		while read -r o; do
+			if [ -f de25/pll_accept ] && sed 's/[[:space:]]*|[[:space:]]*/|/g' de25/pll_accept | grep -q "^$o|[0-9]"; then say "note: $o misses its frequency, accepted in de25/pll_accept"
+			else say "$o misses the frequency asked for" >&2; miss=1; fi
+		done
+		return $miss
+	}
+}
 # the reports, the hash offset and the manifest are Python, run on the host (the Quartus image may have none)
 if want reports || want hash || want manifest; then
 	command -v python3 >/dev/null || die "no python3: the reports, hash and manifest steps need it (run them on the host: --from reports)"
@@ -292,9 +306,14 @@ fi
 
 if want ipgen; then
 	step ipgen "the shell's IP variants, then quartus_ipgenerate"
-	q sh de25/ip/make-ip.sh "$DE25_REFCLK_MHZ" ${core_mhz:+"$core_mhz"}
+	mkdir -p "$out"
+	q sh de25/ip/make-ip.sh "$DE25_REFCLK_MHZ" ${core_mhz:+"$core_mhz"} > "$out/$rev.ipgen.log" 2>&1 ||
+		{ cat "$out/$rev.ipgen.log" >&2; die "de25/ip/make-ip.sh failed"; }
+	cat "$out/$rev.ipgen.log"
 	# the stamp stands only once quartus_ipgenerate has made the IP's RTL: a failed or interrupted run leaves none
 	mv de25/ip/inputs.sha256 de25/ip/inputs.sha256.pending
+	pll_exact "$out/$rev.ipgen.log" || { rm -f de25/ip/inputs.sha256.pending
+		die "a PLL cannot make the frequency asked for (above), and the IP takes the nearest one: a core clock at another speed. Correct the frequency, or accept the nearest with '<IP>|<output>|<its MHz>|<reason>' in de25/pll_accept"; }
 	q quartus_ipgenerate "$proj" -c "$rev" --synthesis=verilog --clear_ip_generation_dirs ||
 		{ rm -f de25/ip/inputs.sha256.pending; die "quartus_ipgenerate failed"; }
 	mv de25/ip/inputs.sha256.pending de25/ip/inputs.sha256
@@ -409,7 +428,7 @@ if want reports; then
 	grep '^lint-a5: (1) ' "$out/$rev.lint.txt" || true
 	sed -n '/^lint-a5: (P)/,/^lint-a5: [0-9]* files/p' "$out/$rev.lint.txt" | sed '$d'
 	# the porting checks after the fit (de25/tools/port-check.py): a failure stops the build
-	python3 -I de25/tools/port-check.py --post "$rev" "$out/$rev.fit.rpt" "$out/$rev.sta.rpt" ||
+	python3 -I de25/tools/port-check.py --post "$rev" "$fit" "$sta" "$out/$rev.syn.rpt" ||
 		die "de25/tools/port-check.py --post $rev fails (above)"
 	# stage 1 (clk_br) at 10 ns whatever the board's BF23: PASS or NOT SHOWN, never a stop; stage1.py failing to
 	# give either (no report, its own error) is one (de25/tools/stage1.py)

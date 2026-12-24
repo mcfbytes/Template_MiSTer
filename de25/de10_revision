@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The DE10 project this port is of: the revision (X of X.qsf) the DE10 release is built from. port-check.py compares
+# its SDC files and macros with the DE25 build's. A "source <file>" line below it names a Tcl file whose name the qsf computes.
+Template

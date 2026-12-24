@@ -4,6 +4,7 @@
 #   A1  build.sh's timing verdict and the image tied to its sof, through every --from step
 #   A2  an SDC constraint that was not applied, and a clock without one, stop the build
 #   A3  the expected HPS IO hash, a PLL site in bank 3A, lint before the compile, initial values in core files
+#   A4  the DE10 project's SDC files and macros, PLL frequencies, the SDRAM pins' registers, the DDR ports' clocks
 # The project is made up (scratch); Quartus is a stub that hands out tb/de25/tools/*.txt, cut from real 26.3 reports
 # by tools/cut.py. psx-casc5 is a PSX fit that missed recovery timing; minimig-g1e.log is the last timing run of a
 # Minimig build whose SDC matched nothing (only its log was kept), added to the NES's panels.
@@ -235,12 +236,128 @@ copy() {
 	cp -r "$T" "$1/de25/tools"
 }
 
-[ $# -gt 0 ] || set -- A1 A2 A3
+# post CORE [FILE=TEXT ...]: port-check.py --post on the Template's sources with CORE's PLL files and saved reports, each
+# FILE then holding TEXT; $E edits a report: "KIND:sed script" (fit, sta or syn)
+post() {
+	c=$1; shift; D=$O/post; copy "$D"; for k in fit sta syn; do cp "$FX/$c.$k.txt" "$D/r.$k.rpt"; done
+	ips=
+	case $c in
+		nes) echo "85.909091 42.954545 21.477273 85.909091@6747ps" > "$D/de25/core_mhz";;
+		snes) echo "85.909091 42.954545 21.477273 85.909091@6747ps" > "$D/de25/core_mhz";;
+		menu) echo "100 100" > "$D/de25/core_mhz";;
+		memtest) echo "249 4 110 79 1 22 22@4921ps" > "$D/de25/core_up"; echo 27 > "$D/de25/vid_mhz"; ips="up vid";;
+		n64) echo "62.500000 93.750000 125.000000 62.500000@11500ps" > "$D/de25/core_mhz"; echo "0 229 6 49" > "$D/de25/vid_casc"
+			echo 49.655172 > "$D/de25/vid_alt_mhz"; echo 48.627451 > "$D/de25/vid_alt2_mhz"
+			echo 266.666667 > "$D/de25/ddr_fast_mhz"; ips="vid vid_alt vid_alt2";;
+	esac
+	for i in $ips; do echo "set_global_assignment -name IP_FILE de25/ip/de25_pll_$i.ip" >> "$D/Template_DE25.qsf"; done
+	for x in "$@"; do printf '%b\n' "${x#*=}" > "$D/${x%%=*}"; done
+	if [ -n "${E:-}" ]; then sed "${E#*:}" "$D/r.${E%%:*}.rpt" > "$D/e"; cmp -s "$D/e" "$D/r.${E%%:*}.rpt" && echo "tools.sh: the edit $E changes nothing" && return 9; cp "$D/e" "$D/r.${E%%:*}.rpt"; fi
+	python3 -I "$D/de25/tools/port-check.py" --post Template_DE25 "$D/r.fit.rpt" "$D/r.sta.rpt"
+}
+# pre [FILE=TEXT ...]: port-check.py --pre on the Template with TEXT added to each FILE ("-FILE": removed first)
+pre() {
+	D=$O/pre; copy "$D"
+	for x in "$@"; do f=${x%%=*}; case $f in -*) f=${f#-}; rm "$D/$f";; esac
+		# Template.qsf has no newline at its end
+		case $x in *=*) printf '\n%s\n' "${x#*=}" >> "$D/$f";; esac; done
+	python3 -I "$D/de25/tools/port-check.py" --pre Template_DE25
+}
+
+a4() {
+	# (a) the DE10 project
+	Q=Template.qsf; M=de25/macro_disposition; V=de25/de10_revision; G="set_global_assignment -name"
+	want 0 'Template.qsf, 4 files read' "A4 the Template" pre
+	want 1 'no de25/de10_revision: .*\(one of: Template\)' "A4 no de10_revision" pre "-$V"
+	want 1 'not one revision name' "A4 two names in it" pre "$V=Other"
+	want 1 'Gone.qsf is not there' "A4 a revision that is not there" pre "-$V=Gone"
+	want 1 'is the DE25 project' "A4 the DE25 project named as the DE10's" pre "-$V=Template_DE25"
+	want 1 'extra.sdc \(Template.qsf:[0-9]+\): a DE10 SDC_FILE' "A4 an SDC file in the DE10 qsf (PC88's case)" pre "$Q=$G SDC_FILE extra.sdc"
+	want 0 'extra.sdc dropped' "A4 the same, with its line" pre "$Q=$G SDC_FILE extra.sdc" "de25/sdc_disposition=extra.sdc|dropped|a test"
+	want 1 'extra.sdc is not an SDC_FILE of the DE10 project' "A4 a stale SDC line" pre "de25/sdc_disposition=extra.sdc|dropped|a test"
+	want 1 'more/c.sdc \(more.qip:' "A4 an SDC file of a qip the qsf lists" pre "$Q=$G QIP_FILE more.qip" "more.qip=$G SDC_FILE [file join \$::quartus(qip_path) more c.sdc ]"
+	want 0 'Template.sdc dropped' "A4 a DE10 source file under Quartus's own directory (Jaguar's case)" pre "$Q=$G VERILOG_FILE [file join \$::quartus(quartus_rootpath) .. ip x.v]"
+	want 1 'sets the macro CHEAT=1, the DE25 build does not' "A4 a DE10 macro left out (MegaDrive's case)" pre "$Q=$G VERILOG_MACRO \"CHEAT=1\""
+	want 1 'sets the macro CHEAT=1' "A4 one in a sourced file" pre "$Q=source conf.tcl" "conf.tcl=$G VERILOG_MACRO \"CHEAT=1\""
+	want 0 'CHEAT not set' "A4 a DE10 macro with its line" pre "$Q=$G VERILOG_MACRO \"CHEAT=1\"" "$M=CHEAT|not set|a test"
+	want 0 'CHEAT set' "A4 a DE10 macro the DE25 qsf sets" pre "$Q=$G VERILOG_MACRO \"CHEAT=1\"" "Template_DE25.qsf=$G VERILOG_MACRO CHEAT"
+	want 1 'DE25 build sets 2: ' "A4 set to another value" pre "$Q=$G VERILOG_MACRO \"N=1\"" "Template_DE25.qsf=$G VERILOG_MACRO \"N=2\""
+	want 0 'N other value' "A4 another value, with its line" pre "$Q=$G VERILOG_MACRO \"N=1\"" "Template_DE25.qsf=$G VERILOG_MACRO \"N=2\"" "$M=N|other value|a test"
+	want 1 'CHEAT is not a macro of the DE10 project' "A4 a stale macro line" pre "$M=CHEAT|not set|a test"
+	want 1 'is neither "not set" nor' "A4 a macro line with another word" pre "$Q=$G VERILOG_MACRO CHEAT" "$M=CHEAT|dropped|a test"
+	want 1 'names a file this cannot work out' "A4 a source line with a variable (PCXT's case)" pre "$Q=source \$prof" "prof.tcl=$G VERILOG_MACRO \"CHEAT=1\""
+	want 1 'sets the macro CHEAT=1' "A4 the same, its file named in de10_revision" pre "$Q=source \$prof" "prof.tcl=$G VERILOG_MACRO \"CHEAT=1\"" "$V=source prof.tcl"
+	want 1 'a line this cannot read: source a.tcl b' "A4 a source line it cannot read" pre "$Q=source a.tcl b"
+	want 1 'a line this cannot read: if ' "A4 a macro inside a one-line if" pre "$Q=if {1} { $G VERILOG_MACRO \"CHEAT=1\" }"
+	want 1 'reads gone.tcl, which is not there' "A4 a sourced file that is not there" pre "$Q=source gone.tcl"
+
+	# (d) to (f) on the five saved builds, then doctored
+	E=
+	for c in "nes:5 PLL:36 driven:DDRAM_CLK 21.48" "snes:5 PLL:36 driven:DDRAM_CLK 85.91" "memtest:5 PLL:38 driven:no DDR port" \
+		"n64:9 PLL:38 driven:DDRAM2_CLK \(ddr_ll\) 125.00" "menu:3 PLL:does not use the SDRAM:DDRAM_CLK 100.00"; do
+		core=${c%%:*} l=${c#*:}; want 0 'passed, 0 findings' "A4 $core's fit" post "$core"
+		for t in "${l%%:*}" "$(echo "$l" | cut -d: -f2)" "${l##*:}"; do
+			grep -Eq -- "info \([def]\).*$t" "$O/log" || no "A4 $core: no info line with '$t'"; done
+	done
+	A=de25/pll_accept; I=de25/sdram_io.allow; C=de25/core_mhz
+	N="85.909091 42.954545 21.477273 85.909091"
+	want 1 'output 1 is 42.954545 MHz .* asks for 42.984545' "A4 a mistyped digit" post nes "$C=85.909091 42.984545 21.477273 85.909091@6747ps"
+	want 0 'passed' "A4 the nearest one accepted" post nes "$C=85.909091 42.984545 21.477273 85.909091@6747ps" "$A=de25_pll_core | 1 | 42.954545 | a test"
+	want 1 'asks for 42.900000' "A4 another one accepted than the fit has" post nes "$C=85.909091 42.984545 21.477273 85.909091@6747ps" "$A=de25_pll_core|1|42.9|a test"
+	want 1 'no output 7' "A4 an accepted output that is not there" post nes "$A=de25_pll_core|7|42.9|a test"
+	want 1 'output 3 is .* at 6746 ps, .* at 5747 ps' "A4 another phase" post nes "$C=$N@5747ps"
+	want 0 'passed' "A4 a phase one period on" post nes "$C=$N@18387ps"
+	want 1 'has 4 outputs in the fit report, de25/ asks for 3' "A4 an output too many" post nes "$C=85.909091 42.954545 21.477273"
+	want 0 'passed' "A4 an output nothing uses, left out of the fit report" post nes "$C=85.909091 60 42.954545 21.477273 85.909091@6747ps"
+	want 1 'de25_pll_core output 0 is 101.606406' "A4 a cascade with another counter" post memtest "de25/core_up=249 4 110 79 1 23 22@4921ps"
+	want 1 'de25_pll_vid output 0 is 48.681972' "A4 a video cascade with another M" post n64 "de25/vid_casc=0 230 6 49"
+
+	E='fit:/^; SDRAM_DQ\[3\] /s/ yes ; yes ; yes / no ; yes ; yes /'
+	want 1 'SDRAM_DQ\[3\] has no input register in' "A4 a DQ pin without its input register" post nes
+	want 0 '1 without a register and allowed' "A4 the same, allowed" post nes "$I=SDRAM_DQ[3]|a test"
+	E='fit:/^; SDRAM_DQ\[3\] /s/ yes ; yes ; yes / yes ; yes ; no /'
+	want 1 'SDRAM_DQ\[3\] has no output enable register' "A4 a DQ pin without its enable register" post nes
+	E='fit:/^; SDRAM_A\[10\] /s/ ; yes ; no ; / ; no ; no ; /'
+	want 1 'SDRAM_A\[10\] has no output register' "A4 an address pin without its output register" post nes
+	E='syn:/SDRAM_nCS"/d'
+	want 1 'SDRAM_nCS has no output register' "A4 a pin with no register that synthesis does not call constant" post nes
+	E='fit:/^; SDRAM_DQ\[3\] /d'
+	want 1 '15 SDRAM_DQ pins' "A4 a pin table without a DQ pin" post nes
+	E='syn:/SDRAM_CLK/d'
+	want 1 'SDRAM_DQ\[0\] has no input' "A4 a running SDRAM_CLK with 16 idle DQ pins" post menu
+	E=''
+	want 1 'a stale line' "A4 an allowed pin that has its registers" post nes "$I=SDRAM_DQ[3]|a test"
+
+	E='sta:/de25_pll_core_outclk0 ; Generated/s/ 85.91 MHz/ 171.82 MHz/'
+	want 1 'DDRAM_CLK is .*outclk0 at 171.82 MHz: above 160' "A4 a DDRAM_CLK too fast" post snes
+	E='sta:/de25_pll_core_outclk2 ; Generated/s/ 125.0 MHz/ 266.67 MHz/'
+	want 1 'above 160 MHz' "A4 266.67 MHz: too fast for ddr_axi4 ..." post n64
+	grep -q 'above 266' "$O/log" && no "A4 ... and not for ddr_ll" || ok "A4 ... and not for ddr_ll"
+	E='sta:/de25_pll_core_outclk2 ; Generated/s/ 125.0 MHz/ 300.0 MHz/'
+	want 1 'DDRAM2_CLK \(ddr_ll\) is .* at 300.00 MHz: above 266' "A4 300 MHz on ddr_ll" post n64
+	E='sta:/p_ram1|f_cmd|g_x.ddrf_w_lwgray/s/ ; sys_top|emu|pll[^ ]* ; / ; ; /'
+	want 1 'no CDC row' "A4 a port whose clock no row names" post snes
+	E=''
+
+	# the IP's own message, before the compile
+	project; cp "$FX/nes.ipgen.txt" "$P/ipgen.txt"
+	want 0 'DONE' "A4 nes's IP messages: phases, and pll_audio" build --from check --to compile
+	echo '2026.12.24.04:25:30 Warning: de25_pll_core.de25_pll_core: Able to implement PLL - Actual outclk frequency 2 differs from requested setting' >> "$P/ipgen.txt"
+	want 1 '^build.sh: de25_pll_core\|2 misses' "A4 a core frequency the PLL cannot make" build --from check --to ipgen
+	want 1 'no de25/ip/inputs.sha256' "A4 a compile after it" build --from compile
+	echo 'de25_pll_core | 1 | 42.9 | another output' > "$P/de25/pll_accept"
+	want 1 'de25_pll_core\|2 misses' "A4 with another output accepted" build --from check --to ipgen
+	echo 'de25_pll_core | 2 | 21.4 | a test' >> "$P/de25/pll_accept"
+	want 0 'de25_pll_core\|2 misses its frequency, accepted' "A4 with this one accepted" build --from check --to ipgen
+}
+
+[ $# -gt 0 ] || set -- A1 A2 A3 A4
 for arm in "$@"; do
 	case $arm in
 		A1) a1;;
 		A2) a2;;
 		A3) a3;;
+		A4) a4;;
 		*) echo "usage: tb/de25/tools.sh [A1 ...] | F [NAME ...]" >&2; exit 2;;
 	esac
 done

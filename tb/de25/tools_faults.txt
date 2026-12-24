@@ -29,3 +29,23 @@ A3_REPORT|A3|build.sh|s/^		-e 's.^  LIST .*Warning 16754 in [^']*'/		/
 A3_POST|A3|build.sh|s/^	core_init "\$out\/\$rev\.lint\.txt"$/	:/
 A3_ALLOW|A3|build.sh|s/grep -vxF -f/grep -vF -f/
 A3_BANK|A3|port-check.py|s/if site in BANK_3A:/if site == BANK_3A[0]:/
+A4_SOURCE|A4|port-check.py|s/visit(e, where)$/pass/
+A4_QIP|A4|port-check.py|s/elif e.kind in ('QIP_FILE', 'SOURCE_TCL_SCRIPT_FILE'):/elif e.kind == 'SOURCE_TCL_SCRIPT_FILE':/
+A4_UNREAD|A4|port-check.py|s/a line this cannot read: %s' % (path, n, line.strip()))/' % () if 0 else '')/;s/^                err('(a) %s:%d: ' % () if 0 else '')/                pass/
+A4_VALUE|A4|port-check.py|s/'other value' if new\[name\]\[0\] != v else None/None/
+A4_STALE|A4|port-check.py|s/^        err('%s: %s is not a macro of the DE10 project/        print('%s: %s is not a macro of the DE10 project/
+A4_FREQ|A4|port-check.py|s/abs(g - f) <= f \* 1e-6 + 2/abs(g - f) <= f * 1e-2/
+A4_PHASE|A4|port-check.py|s/min(off, period - off) <= 1e12/0 <= 1e12/
+A4_COUNT|A4|port-check.py|s/if len(got) > len(outs) or/if/
+A4_ACCEPT|A4|port-check.py|s/accept\[ip, int(n)\] = float(mhz)/accept[ip, int(n)] = want[ip][int(n)][0]/
+A4_IN|A4|port-check.py|s/regs = {'Input Register': 'input', /regs = {/
+A4_OE|A4|port-check.py|s/, 'Output Enable Register': 'output enable'}/}/
+A4_OUT|A4|port-check.py|s/if p in ('SDRAM_CLK', 'SDRAM_CKE') or p in const:/if p not in dq:/
+A4_CONST|A4|port-check.py|s/^                const.add(m.group(1))/                pass/
+A4_UNUSED|A4|port-check.py|s/if unused and 'SDRAM_CLK' in const:/if unused:/
+A4_DDR|A4|port-check.py|s/if mhz\[c\] > limit + 0.005:/if mhz[c] > 266.67 + 0.005:/
+A4_DDRLL|A4|port-check.py|s/(r'b_ll.|f_ar.|', 'DDRAM2_CLK (ddr_ll)', 266.67)/(r'b_ll.|f_ar.|', 'DDRAM2_CLK (ddr_ll)', 400.0)/
+A4_NOROW|A4|port-check.py|s/if name in built and name not in clock:/if False:/
+A4_IPGEN|A4|build.sh|s/^		return \$miss$/		return 0/
+A4_IPACC|A4|build.sh|s/grep -q "^\$o|\[0-9\]"/grep -q "[0-9]"/
+A4_STAMP|A4|build.sh|s/^	mv de25\/ip\/inputs.sha256 de25\/ip\/inputs.sha256.pending$/	cp de25\/ip\/inputs.sha256 de25\/ip\/inputs.sha256.pending/
