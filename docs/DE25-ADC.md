@@ -46,7 +46,7 @@ TLA2518 datasheet, TI SBAS980B (June 2020), in the board's resource package. Pag
 | SDO after SCLK's falling edge | 16 ns at most | p. 6 | taken a whole SCLK later, 40 ns or more |
 | SPI mode after power-up | 0: data taken on the rising edge | p. 17 | |
 | register write | 24 clocks: `08`, address, data; obeyed at CS_n's rise | p. 18 | |
-| manual mode | the power-up mode. A channel written in frame N is read in frame N+2 | p. 19, 20 | `ch` runs two ahead of `pin` |
+| manual mode | the power-up mode. A channel written in frame N is read in frame N+2 | p. 19, 20 | `sel` runs two ahead of `pin`; the first frame that fills the pipeline sets both |
 | reset (GENERAL_CFG bit 0) | 5 ms at most | p. 6, 23 | 6.25 ms |
 | offset calibration (bit 1) | must be asked for; no time is given | p. 14, 23 | 6.25 ms, see below |
 
@@ -67,23 +67,29 @@ LTC2308 (Linear 2308fc, for comparison): 4.096 V full scale, conversion 1.3 us t
 
 ## The cores
 
-Read in the clones' `de25` branches on 2026-12-24. All of them use one channel. "Works" means by reading, not on a board.
+Read in the clones' `de25` branches on 2026-12-24, some of them still being edited. All of them use one channel. Nothing
+here has run on a board.
+
+**Every core lists `sys/ltc2308.sv` in its own `de25/files_de25.qip`**, as it does the other optional files of `sys/`.
+`de25.qip` does not list it. The last column is what a core needs besides that line. Five ports hold the ADC behind a
+macro of their own that is commented out in the `.qsf`: until it is set the tape input is silently off.
 
 | core | instance | clock, rate | what it does with it | change needed |
 |---|---|---|---|---|
 | AcornAtom | `ltc2308_tape` | 50 MHz, 48 k | ADC when no tape file is loaded | none (a) |
 | AcornElectron | `ltc2308` | 50 MHz, 48 k | own comparator, +-100 mV about the mean; OSD choice | none |
-| Amstrad | `ltc2308_tape` | 50 MHz, 48 k | ADC when no tape file is loaded | none (a) |
-| Apple-II | `ltc2308_tape` | 50 MHz, 48 k | ADC while active | none |
+| Amstrad | `ltc2308_tape` | 50 MHz, 48 k | ADC when no tape file is loaded | **set `AMSTRAD_ADC`**; it also removes the `'Z` line |
+| Apple-II | `ltc2308_tape` | 50 MHz, 48 k | ADC while active | **set `A2_DE25_ADC`**; it also removes the `'Z` line |
 | Apple-IIgs | `ltc2308` | 28.6 MHz, 48 k | 8-bit sampler (register E2) | none, but (b) |
-| Atari7800 | `ltc2308_tape` | 14.3 MHz, 48 k | tape from ADC, OSD choice | its `de25` branch compiles the ADC out: remove that |
-| C128, C64 | `ltc2308_tape` | 32 MHz, 48 k | ADC while active, **in place of the tape file** | none, but (c) |
+| Atari7800 | `ltc2308_tape` | 14.3 MHz, 48 k | tape from ADC, OSD choice | **remove the `MISTER_DE25` branch** that ties the input to 0 |
+| C128 | `ltc2308_tape` | 32 MHz, 48 k | ADC while active, **in place of the tape file** | none, but (c) |
+| C64 | `ltc2308_tape` | 32 MHz, 48 k | the same | **set `C64_DE25_ADC`**, and (c) |
 | C16 | `ltc2308_tape` | 28.4 MHz, 48 k | the same | none, but (c) |
-| VIC20 | `ltc2308_tape` | 35.5 MHz, 48 k | the same | none, but (c) |
+| VIC20 | `ltc2308_tape` | 35.5 MHz, 48 k | the same | none (it lists the file), but (c) |
 | CoCo2 | `ltc2308` | 50 MHz, 48 k | own comparator, +-100 mV; OSD choice | none |
-| CreatiVision | `ltc2308_tape` | 43.0 MHz, 48 k | tape input | its `de25` branch compiles the ADC out: remove that (a) |
+| CreatiVision | `ltc2308_tape` | 43.0 MHz, 48 k | tape input | **set `CV_TAPE_ADC`**; it also removes the `'Z` line |
 | Enterprise | `ltc2308_tape` | 32 MHz, declared 50 | tape input; 30.7 k in fact, as on the DE10 | none (a) |
-| MSX | `ltc2308_tape` | 21.5 MHz, 120 k | ADC while active | none |
+| MSX | `ltc2308_tape` | 21.5 MHz, 120 k | OSD choice, ADC while active | **set `MSX_DE25_ADC`** (it lists the file): without it the OSD option is hidden and a file is always the source |
 | Oric | `ltc2308_tape` | 50 MHz, 48 k | OSD choice | none |
 | PC88 | `ltc2308_tape` | 19.0 MHz, 48 k | FSK demodulator | none |
 | SVI328 | `ltc2308_tape` | 43.0 MHz, 120 k | ADC while active | none |
@@ -95,9 +101,9 @@ Read in the clones' `de25` branches on 2026-12-24. All of them use one channel. 
   Prime Pro does not, put that line under `` `ifndef MISTER_DE25 ``.
 - (b) It calls the ADC absent when it reads 0 or FFF. Here a full-scale input reads 3399, so a clipped input counts as
   present. Its sampler also ends at 3.4 V, so the top sixth of the DE10's range is not reachable.
-- (c) Two changes of `dout` inside about two seconds make the tape input "active", and it then replaces the tape file. An
-  open input that picks up more than 64 mV would stop files from loading. Nobody has seen what this board's open input
-  reads: check that before these cores are released.
+- (c) One change of `dout` makes the tape input "active" for one to two seconds, and it then replaces the tape file. One
+  pickup above 64 mV on an open input is enough to spoil a file that is loading. Nobody has seen what this board's open
+  input reads: check that before these cores are released.
 
 ## Sources
 
