@@ -26,20 +26,10 @@ and `ocram_faults.sh`. In parts of one shape each (`LW_TB_SHAPES`, `LW_TB_XING`,
   at 0. GPO must read back with bit 28 at 0 and C_HELLO must become `0x51540000`.
 - **Board, a CD core:** 200 core resets under disc load; the disc and the OSD must still work after each.
 
-## 4. Proposed entries for tb/de25/de10_same.allow -- needs the owner's sign-off
+## 4. The five entries of tb/de25/de10_same.allow
 
-Not added to the file. The first two are what `de10_same.sh` needs; the other three files already have entries, and
-theirs are for the record. Each is the same text on both boards.
-
-```
-sys/hps_ocram_rx.sv|MISTER_OCRAM|C12|7691d53|NEEDS THE OWNER'S SIGN-OFF|a word popped in the cycle its frame turns to a fill is answered, and a reset in the cycle the frame's last word ends starts no fill; normal path unchanged, both need a consumer reset or a cut in that cycle; bench: ocram_tb S18, sfeed_tb's reset sweeps
-sys/ocram_blk_req.sv|MISTER_OCRAM|C15|e04730c, 869d1f7|NEEDS THE OWNER'S SIGN-OFF|a held request whose LBA, block count or direction has differed from the record last launched is sent again, also if it came back; normal path unchanged, a request that does not move crosses once, in the same cycle; bench: ocram_tb S19, M8 and M10
-sys/ocram_ring_rd.sv|MISTER_OCRAM|C15|e04730c, 7c319cf|NEEDS THE OWNER'S SIGN-OFF|a mount record that lands while its WRITE's head crosses counts as landing at the refusal, and a WRITE is published with the LBA and block count its head was launched with; normal path unchanged, the same record in the same cycle; bench: ocram_tb M8 and M9
-sys/hps_ocram_master.sv|MISTER_OCRAM|C15|e04730c|NEEDS THE OWNER'S SIGN-OFF|the disc REQUEST's LBA is taken at the record's start, not at its payload store; normal path unchanged, the same word unless a new record lands between the two; bench: ocram_tb S19
-sys/lw_sector.sv|MISTER_LW_SECTOR_SLOT|C30|a16dcfc|NEEDS THE OWNER'S SIGN-OFF|a reset in the cycle the frame's last word ends starts no fill, and a BEGIN or WACK popped as a fill begins is rejected; normal path unchanged, both need a consumer reset or a cut in that cycle; bench: lw_tb sec_end_cases, sfeed_tb's last-word sweep
-```
-
-The commit names are this branch's; correct them after a rebase or merge.
+Signed off by the owner on 2026-12-24 and now in the file: `hps_ocram_rx`, `ocram_blk_req`, `ocram_ring_rd`,
+`hps_ocram_master`, `lw_sector`. `de10_same.sh` passes.
 
 ## 5. Requests for files of other groups
 
