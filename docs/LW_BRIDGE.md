@@ -14,6 +14,8 @@ An optional extension of `sys/` that gives the HPS a second, memory-mapped path 
 |---|---|---|
 | `MISTER_LW` | off | the floor: the bridge, the window, its directory, the host enable and GPI bits 25, 24 and 22 |
 | `MISTER_LW_PAD` | absent | with `MISTER_LW`: the PAD block (`lw_pad.sv`) and `hps_io`'s LW write arm |
+| `MISTER_LW_SAVE_STAT` | absent | PROVISIONAL. With `MISTER_LW`: the word SAVE_STAT, "the core's save memory has changed", and `hps_io`'s input `save_idle` ("The shell page") |
+| `MISTER_WIDE_MOUNT` | absent | PROVISIONAL. With `MISTER_LW`: `hps_io` decodes the mount of block slots 7 to 9, and the shell page says so ("The shell page") |
 | `MISTER_LW_EVT` | absent | with `MISTER_LW`: the EVT block (`lw_evt.sv`): `hps_io`'s status, block-request, info and upload flags as causes, `hps_io`'s exports and its line |
 | `MISTER_LW_OSD` | absent | with `MISTER_LW`: the OSDBUF block (`lw_osd.sv`) and a write port into each `osd`'s `osd_buffer` |
 | `MISTER_LW_SECTOR_SLOT` | absent | the `hps_io` slot the SECTOR block feeds, 0-15; its presence builds the block |
@@ -75,6 +77,7 @@ Offsets are from the window start; absolute LW offset = `0x40000` + offset. An a
 
 | window offset | absolute LW | size | block |
 |---|---|---|---|
+| below it | `0x10000` | `0x1000` | the shell page (with `MISTER_LW_SAVE_STAT` or `MISTER_WIDE_MOUNT`, PROVISIONAL): not in the directory |
 | `0x00000` | `0x40000` | `0x1000` | directory: header and entries; the rest of the page reads 0 |
 | `0x01000` | `0x41000` | `0x0100` | WORDS (with `MISTER_LW_WORDS`, PROVISIONAL) |
 | `0x03000` | `0x43000` | `0x1000` | EVT (with `MISTER_LW_EVT`) |
@@ -275,6 +278,34 @@ Every other word reads 0. The `use` and `protocol` numbers are the host's: a cor
 - **The ring-1 fence** (with `MISTER_OCRAM_FIO`): the sweep's launch pulse (`words_tick`, one per role) goes to the download player (`hps_ocram_rx`'s `w_tick`, its `WORDS_N`). A frame's last answer, so its C_IDX[1] store, waits N + 1 launches after the select drops: every role is relaunched after the record's effect and the last one has landed in its mirror, so a WORDS read after PLAYED sees the record's effect. At N = 8 this is about 30 `clk_sys` cycles (1.1 µs at 28 MHz), once per record; N = 15 is about 2 µs.
 - **A table a host refuses:** a count whose table does not fit the block, an offset not 4-aligned, inside the table or outside the block, one `{use, protocol}` named twice, or a descriptor with bits 31:25 set. The block's own offsets always pass; the descriptors are the core's, so a core lists each role once. This branch carries no tb/; the benches (`tb/words_tb.sv`, arm WD) are on de25-framework-routea.
 
+### The shell page (PROVISIONAL)
+
+One page at LW `0x10000` (HPS `0xFF210000`), built with `MISTER_LW_SAVE_STAT` or `MISTER_WIDE_MOUNT`; without both the address reads `0xDEADBEEF`, as it always did. It is outside the window: no directory entry, no line, and no ENABLE is needed or looked at. A host knows the page by its magic.
+
+| offset | access | word |
+|---|---|---|
+| `0x000` | R | SHELL_MAGIC `0x43355348` ("C5SH") |
+| `0x004` | R | SHELL_GEN `0x00010002`: map generation, shell version |
+| `0x008` | R | SHELL_CAPS: bit 11 SAVE, bit 12 WIDE_MOUNT; every other bit 0 |
+| `0x00C` | R | SHELL_STAT: bit 2 (released) is 1 |
+| `0x024` | R, W | SAVE_STAT, with SAVE: `{0, KNOWN[1], CHANGED[0]}`; a full-word store with bit 0 set clears CHANGED |
+
+The other words read 0. **A host reads the page only after** `CONF_STR` field 1 has named the window and GPI bit 25 reads 1 ("Discovery and safety"), then checks SHELL_MAGIC, then the CAPS bit of the function it wants. No released Main reads the page yet; an older one never does, and the core then works as without the macros.
+
+**SAVE_STAT** saves the periodic fetch of a save that has not changed.
+
+- **Only the value 2 (KNOWN, not CHANGED) lets a host skip a fetch.** 3 means changed, 1 that the core does not report its writes; anything else means fetch.
+- **Order:** store 1, read the word back, then fetch. A write during the fetch sets CHANGED again. Clear it nowhere else, and never after a fetch. It is one bit for all the core's saves: fetch every slot.
+- **A write shows** within about 7 `clk_sys` and 5 `clk_100m` cycles. CHANGED is 1 after configuration, after an HPS reset and after a mount on any slot. A core reset changes neither bit.
+- **In the core:** connect `hps_io`'s `save_idle` to the inverse of the save memory's write strobe on `clk_sys`, with every writer in it (game, savestate load): `.save_idle(~sram_we)`, inside `` `ifdef MISTER_LW_SAVE_STAT ``. A save memory written on another clock takes `lw_save_wr` (`sys/lw_save_stat.sv`) between: a pulse of a faster clock can fall between two edges. The write must be in the memory within 10 us of its strobe. An input left open is safe: KNOWN stays 0.
+
+**WIDE_MOUNT.** The mount command `0x1C` names its slot in one bit, and bit 7 is the read-only flag, so on a core with more than seven slots upstream's `hps_io` reads it wrongly: a read-only slot 0 mounts slot 7 as well, slot 7 is always read-only, and slots 8 and 9, cut off by an 8-bit host, arrive as slot 0, where a write goes to the wrong image. With the macro, on a core with VDNUM above 7:
+
+- slots 0 to 6 are bits 0 to 6, as before; slot *k* above 6 is bit *k* + 1 of the 16-bit word; bit 7 is the read-only flag alone;
+- of the 8-bit words of an older Main, bit 7 alone mounts slot 7 (read-only, as that Main sends it), and 0, which is slot 8's bit cut off, mounts slot 8. Slot 9 looks the same as slot 8 there.
+
+A host sends the wide word only with CAPS bit 12 set. A core with VDNUM up to 7 gains nothing and is not changed.
+
 ## Hooking the SECTOR block
 
 The block replaces the HPS side of one `hps_io` slot. The core keeps its own reader. `sys/lw_blk_mux.sv` sits between `hps_io` and that reader:
@@ -337,7 +368,7 @@ The bridge side runs on `clk_100m` (`h2f_user0_clk`). Every crossing to the core
 | `[377]`, `[378]`, `[379]` | from core | presence, constant 1: the primary's mux; save slot 0's; save slot 1's |
 | `[380]`, `[381]` | from core | SECTOR's commit mark (`hps_io`, with `MISTER_LW_SECTOR_SLOT` or `MISTER_OCRAM_SECTOR_SLOT`); presence, constant 1: the mark |
 | `[382]` | to core | the OCRAM events tier's take (`sys_top` drives it, `hps_io` reads it, with `MISTER_OCRAM_EVT`); nothing else drives it |
-| `[383]` | - | reserved: nothing drives it; every reader ignores it |
+| `[383]` | from core | 1 in a cycle without a write to the core's save memory (`hps_io`'s `save_idle`, with `MISTER_LW_SAVE_STAT`); without the macro nothing drives it and every reader ignores it |
 
 ## What a host must not assume
 

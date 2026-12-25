@@ -53,6 +53,8 @@ MISTER_LW_EVT            | LW EVT block (status, block-request, info, upload fla
 MISTER_LW_OSD            | LW OSDBUF block, a write port into each osd's osd_buffer; needs MISTER_LW
 MISTER_LW_LANE           | LW frame lane with reply capture; needs MISTER_LW
 MISTER_LW_WORDS          | LW WORDS block with this many core roles, 1-15 (PROVISIONAL); needs MISTER_LW
+MISTER_LW_SAVE_STAT      | The word "save memory has changed" and hps_io's save_idle input (PROVISIONAL); needs MISTER_LW
+MISTER_WIDE_MOUNT        | Mounts of block slots 7 to 9 (PROVISIONAL); needs MISTER_LW
 MISTER_LW_SECTOR_SLOT    | LW SECTOR block on this hps_io slot; with _FRAME, _GAP, MISTER_LW_BLKSZ (= hps_io's BLKSZ)
 MISTER_LW_SAVE0_SLOT     | LW save slot 0 (likewise SAVE1); needs _WSRC, _EXTENT, the SECTOR slot
 MISTER_DISABLE_SPI_PAD   | Removes the SPI link's pad commands; pads only over the LW PAD block (area-critical builds only, see below)
@@ -66,7 +68,9 @@ MISTER_OCRAM_UIO         | OCRAM link frames on the UIO and OSD selects; needs M
 MISTER_OCRAM_FIO_SELS    | OCRAM download tier's select mask (C_K[9]), a core's own; needs MISTER_OCRAM_UIO
 MISTER_OCRAM_EVT         | OCRAM events tier (drives HPS_BUS[382]); needs MISTER_OCRAM and MISTER_LW, not MISTER_LW_EVT
 MISTER_OCRAM_LANE        | OCRAM capture lane; needs MISTER_OCRAM_FIO
+MISTER_OCRAM_DISK        | OCRAM disk lane: every block slot, both ways (PROVISIONAL, not for use yet: docs/OCRAM_DISK.md); needs MISTER_OCRAM and MISTER_LW
 MISTER_OCRAM_POLL        | OCRAM idle poll period, a power of two of clk_100m cycles (default 12)
+MISTER_ROTATE_QUEUE      | arcade_video's screen_rotate keeps the pixels that meet a busy DDR port in a queue (3 M10K)
 MISTER_DISABLE_SPI_OSD   | Removes osd.v's SPI row writes; needs MISTER_OCRAM_OSD or MISTER_LW_OSD
 MISTER_DISABLE_SPI_BLK   | Removes hps_io's SPI block arms (_UNUSED = slot mask); needs a block tier per other slot
 MISTER_DISABLE_SPI_EVT   | Removes hps_io's SPI event replies; needs MISTER_OCRAM_EVT
@@ -74,6 +78,17 @@ MISTER_DISABLE_SPI_EVT   | Removes hps_io's SPI event replies; needs MISTER_OCRA
 An LW or OCRAM tier macro without its floor stops the build, naming a guard module (`ocram_tier_needs_MISTER_OCRAM`,
 `lw_blksz_differs_from_hps_io`, ...). Geometry, defaults and every guard: the macro tables in docs/LW_BRIDGE.md and
 docs/OCRAM_MAILBOX.md.
+
+#### Options that wait for Main
+All are off by default.
+
+Feature | Macro | What the host needs
+--------|-------|--------------------
+The core says whether its save memory has changed | MISTER_LW_SAVE_STAT, and `save_idle` connected in the core | a Main that reads SAVE_STAT
+Images on block slots 7 to 9 | MISTER_WIDE_MOUNT | a Main that sends the wide mount word
+Every block slot over the OCRAM mailbox | MISTER_OCRAM_DISK | a Main that binds the disk lane. **Do not set it yet:** simulated only, and it misses timing (docs/OCRAM_DISK.md)
+
+No released Main has them; with any other Main the core works as without the macro. MISTER_ROTATE_QUEUE needs nothing of Main.
 
 #### Optional link features
 **MISTER_DISABLE_SPI_PAD** compiles out `hps_io`'s link arms for the pad commands (0x02, 0x03, 0x10-0x13, 0x1A, 0x3D), so pads reach the core only through the LW PAD block, which then reports it (PAD K9 bit 0). It saves about 85 ALMs (estimated). **Area-critical builds only, never a default: a stock HPS binary has no pad input.** It needs MISTER_LW_PAD, or the build stops naming `spi_pad_off_needs_MISTER_LW_PAD`.

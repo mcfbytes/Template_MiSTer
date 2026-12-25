@@ -77,6 +77,9 @@ set_global_assignment -name SEED 1
 # Disable ALSA audio output to save some resources
 #set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ALSA=1"
 
+# arcade_video's screen_rotate: keep the pixels that meet a busy DDR port in a queue (3 M10K)
+#set_global_assignment -name VERILOG_MACRO "MISTER_ROTATE_QUEUE=1"
+
 # LW bridge framework (docs/LW_BRIDGE.md): the HPS lightweight-bridge window beside hps_io, in tiers, each one
 # opt-in. Off by default: sys/ then compiles exactly as without this branch. Every tier needs MISTER_LW; a tier
 # macro without it stops the build. The floor (the window, its directory and the host enable), then pads (L1)
@@ -109,6 +112,11 @@ set_global_assignment -name SEED 1
 # LW OSD image stores, written through each osd's own osd_buffer port (docs/LW_BRIDGE.md, "OSDBUF block")
 #set_global_assignment -name VERILOG_MACRO "MISTER_LW_OSD=1"
 
+# PROVISIONAL (docs/LW_BRIDGE.md, "The shell page"): the word "save memory has changed", for a core that connects
+# hps_io's save_idle; and the mount of block slots 7 to 9. Both need MISTER_LW.
+#set_global_assignment -name VERILOG_MACRO "MISTER_LW_SAVE_STAT=1"
+#set_global_assignment -name VERILOG_MACRO "MISTER_WIDE_MOUNT=1"
+
 # OCRAM mailbox floor (docs/OCRAM_MAILBOX.md): the HPS on-chip-RAM AXI master, its hello, its EVT ring and line.
 # Off by default, and it needs no other macro.
 #set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM=1"
@@ -131,6 +139,9 @@ set_global_assignment -name SEED 1
 # OCRAM events tier (needs MISTER_OCRAM and MISTER_LW, not MISTER_LW_EVT) and capture lane (needs MISTER_OCRAM_FIO).
 #set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_EVT=1"
 #set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_LANE=1"
+# OCRAM disk lane (docs/OCRAM_DISK.md): every hps_io block slot both ways (needs MISTER_OCRAM and MISTER_LW; no other
+# tier on a block slot). Do not set it yet: simulated only, and it misses timing.
+#set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_DISK=1"
 # Idle poll period as a power of two clk_100m cycles (default 12: 41 us).
 #set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_POLL=12"
 

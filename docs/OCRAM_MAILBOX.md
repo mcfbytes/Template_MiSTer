@@ -12,6 +12,7 @@ Every path is its own macro, off by default; a path that is not defined builds n
 |---|---|---|---|
 | `MISTER_OCRAM` | the floor: the bridge master, its arbiter and poller, the hello, the core-to-host ring's writer and its interrupt line, one GPI bit | - | 180-260 ALMs, no block memory |
 | `MISTER_OCRAM_OSD` | OSD rows from the OSD ring into each `osd`'s `osd_buffer`, through the LW OSDBUF writer's port | the floor (`ocram_tier_needs_MISTER_OCRAM`) | 60-80 ALMs |
+| `MISTER_OCRAM_DISK` (PROVISIONAL), `MISTER_OCRAM_DISK_GAP` (3-15, default 4), `MISTER_OCRAM_DISK_WGAP` (3-31, default 8) | the disk lane: every `sd_*` slot of `hps_io`, up to 16 KB a request, both ways ([OCRAM_DISK.md](OCRAM_DISK.md)) | the floor and `MISTER_LW`; not the SECTOR or mount slots, `MISTER_LW_SECTOR_SLOT`, a download ring of 2^13 or `MISTER_DISABLE_SPI_BLK` | 700 ALMs, no block memory |
 | `MISTER_OCRAM_PAD` | pad stores from a ring | the floor | 40-60 ALMs |
 | `MISTER_OCRAM_CONFSTR` | the configuration string as one record after the hello | `MISTER_OCRAM_EVT` | 30-50 ALMs |
 | `MISTER_OCRAM_BELL` | an LW register whose store starts a poll at once (only if the poll proves too slow) | both floors | 10-20 ALMs |
