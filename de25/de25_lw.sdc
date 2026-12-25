@@ -115,7 +115,12 @@ foreach {de25_n de25_i} {ddr_axi4 *sys_top|ddr_axi4 lp4b|b_axi *sys_top|lp4b|b_a
 		if {$de25_asrc != $de25_nsrc || $de25_adst != $de25_ndst} {
 			post_message -type critical_warning "de25_lw.sdc: $de25_n holds $de25_asrc Gray/handshake sources and $de25_adst first stages, the bus patterns cover $de25_nsrc and $de25_ndst (a renamed cell, or a crossing this file does not know)"
 		}
-		if {[llength $de25_bound] == 0} {
+		# a port the core leaves idle keeps first stages that nothing drives: no crossing, so nothing to bound
+		set de25_fed 0
+		foreach_in_collection r $de25_ddr_s0 {
+			incr de25_fed [get_collection_size [get_fanins -synch -no_logic $r]]
+		}
+		if {[llength $de25_bound] == 0 && $de25_fed > 0} {
 			post_message -type critical_warning "de25_lw.sdc: no $de25_n Gray bus bound although its first stages are built"
 		}
 		post_message -type info "de25_lw.sdc: $de25_n Gray buses bound (5 ns skew): [expr {[llength $de25_bound] ? [join $de25_bound {, }] : {none}}]"
