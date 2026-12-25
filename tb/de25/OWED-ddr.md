@@ -145,11 +145,8 @@ still. A burst always ends with a push, so the next one starts on a clean entry;
 **A Python model** of the old and the new packing agreed on every entry of 30,000 random bursts, cut ones included, for
 2 and 4 lanes, and told each of the three faults below apart.
 
-| Command | Expected |
-|---|---|
-| `PATH=$PATH:<oss-cad-suite>/bin sh tb/de25/ascal_ddr.sh fbd-2048 fb-poly-2048 poly3-2048 nn1-256 fb-s8192-2048 fb640-s4096-2048 full-poly3-2048 hd-poly3-2048 hd-nn1-256 hd-poly3-256` | the same table with 152b982's `sys/` |
-
-`fb-2048`, `fb-256`, `nn1-2048`, `poly3-256`, `fbj-2048`, `fb640-2048` and `hd-nn1-2048` have run and gave 152b982's table.
+Every arm of `ascal_ddr.sh` has run on the merged branch (2026-12-24): the same table, row for row, as with 152b982's `sys/`.
+The script judges only the run itself: `UNDERRUN` and `WRONG PIXELS` in its table are findings to compare, not failures.
 **The script ends with exit code 1 when `fb-256` is among its arms, in 152b982 too:** at a latency of 64 `ascal` falls
 behind and reads past the framebuffer, and the script counts any such read as a failure. So `all.sh full` cannot be
 green as it is. The limit is a known one (`docs/DE25.md`: at most 16 clocks for a 1080p framebuffer in 256-byte bursts).

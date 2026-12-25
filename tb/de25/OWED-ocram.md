@@ -8,26 +8,8 @@ repository root.
 
 ## 1. Runs that ended early
 
-Arms O, J, A, I and R12 need more than 50 minutes in one piece. Seed 1 has passed: O, J, A and I without the
-crossing models, R12, and O's sec33 with them under seed 2. `LW_TB_SHAPES` and `LW_TB_XING` select a part; `LW_TB_OUT`
-gives each part its own directory. The seeds run side by side: allow three cores. Expected: `PASSED` and 0 failures,
-and for arm J also `0 mismatches` in every shape. The minutes are for one seed on a busy PC, the `cdc` ones estimated.
-
-| Arm | `LW_TB_XING` | `LW_TB_SHAPES` | Minutes |
-|---|---|---|---|
-| O | plain, then cdc | `diag osd33 osd20 sec33 sec20 fio33 fio20` | 17, 24 |
-| O | plain, then cdc | `mnt33 mnt20 mntlw33` | 22, 31 |
-| O, `LW_TB_OCRAM_DEFS=-DMISTER_DE25` | the same four parts | | the same |
-| A | plain, then cdc | `lane33 lane20 lanens33` | 30, 39 |
-| I | plain, then cdc | `evt33 evt20 evtns33` | 26, 37 |
-| J | (not used) | `diag osd33 osd20 sec33 sec20 fio33 fio20 uio33 uio20 uion33 yosd` | 26 |
-| J | (not used) | `mnt33 mnt20 ymnt` | 22 |
-| J | (not used) | `lean33` | 22 |
-| J | (not used) | `lane33 lane20` | 28 |
-| J | (not used) | `evt33 evt20 yevt` | 38 |
-| R12 | (not used) | (not used; one seed at a time, `LW_TB_SEEDS=1`, then 2, 3) | 40 |
-
-Example: `LW_TB_OUT=tb/out/O1 LW_TB_XING=plain LW_TB_SHAPES="mnt33 mnt20 mntlw33" LW_TB_ARMS=O sh tb/run.sh`
+Done on the merged branch (2026-12-24): arms O (both forms, with and without the crossing models), A, I, J and R12, seeds 1 to 3,
+and `ocram_faults.sh`. In parts of one shape each (`LW_TB_SHAPES`, `LW_TB_XING`, `LW_TB_SEEDS`) none takes over an hour.
 
 `sh tb/de25/de10_same.sh` fails until section 4 is decided, on `sys/hps_ocram_rx.sv` and `sys/ocram_blk_req.sv` alone.
 

@@ -1,28 +1,7 @@
 # Owed: the optional shared files (A5, B4, B8)
 
-Nothing here has run: no simulator, no Verilator, no Quartus, no board. The code and the benches were traced by hand.
-What did run, on the host with python3 only: `lint-a5.sh`'s source rules over a file list that names every optional
-`sys/` file, the DE10 token stream of the edited files against 152b982 (equal, by `offstate.sh`'s tokenizer), the
-bench script's own text generator, `sh -n` and `shellcheck`.
-
-`IMG` is an image with Icarus Verilog 12 or later, Verilator and python3. Run each through the machine's slot script.
-
-## Run first
-
-| Command | Expected |
-|---|---|
-| `DE25_TB_IMAGE=$IMG tb/de25/shared.sh V` | 8 `ok   V` lines (video_cleaner and arcade_video, four polarities), then `PASS` |
-| `DE25_TB_IMAGE=$IMG tb/de25/shared.sh R` | every `ok   R` line, then `PASS` |
-| `DE25_TB_IMAGE=$IMG tb/de25/shared.sh S` | 8 `ok   S` lines (four clock pairs, `WIDE` 0 and 1), each 0 errors, then `PASS` |
-| `DE25_TB_IMAGE=$IMG tb/de25/shared.sh E` | 12 `arcade_video` lines, `screen_rotate`, `video_cleaner`, 3 `sd_card`, the control naming `sync_fix`, then `PASS` |
-| `DE25_TB_IMAGE=$IMG tb/de25/shared.sh F` | 13 `ok   F ...: red` lines, one a fault, then `PASS` |
-| `DE25_TB_IMAGE=$IMG tb/de25/de10_same.sh` | `PASSED`, no new allowlisted delta |
-| `tb/offstate.sh` (after request 1) | `PASSED` |
-| `DE25_TB_IMAGE=$IMG tb/de25/all.sh quick` | as before this branch |
-
-Arm E is the least certain: no script had put `video_mixer` through Verilator before. If it stops on an error in
-`video_mixer.sv`, `scandoubler.v` or `hq2x.sv`, that is the tool and those files, not this change; the finished ports
-built them with Quartus.
+Every arm of `shared.sh` (V R S E, and F's 13 faults), `offstate.sh` and `tb/static.sh` pass (2026-12-24, on the merged branch).
+**No Quartus build and no board run has been made.**
 
 ## A5: `arcade_video`, `screen_rotate`, `video_cleaner`
 

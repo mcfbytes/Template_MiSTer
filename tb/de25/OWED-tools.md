@@ -1,6 +1,6 @@
 # Owed: the build and porting checks (A1 to A4)
 
-Run so far, on the host only: `tb/de25/tools.sh` (169 cases) and `tb/de25/tools.sh F` (65 planted faults, each
+Run so far, on the host only: `tb/de25/tools.sh` (186 cases) and `tb/de25/tools.sh F` (81 planted faults, each
 caught), with Quartus stubbed and reports cut from saved 26.3 builds; `build.sh --from reports` with all its real tools
 on the saved menu, MemTest, NES, SNES and N64 builds (before the review's fixes) and on the saved Template build (after
 them: exit 0), and `port-check.py --post` on the saved Minimig build in its own tree. **No Quartus, no container and no board has run any of it.**
@@ -11,7 +11,6 @@ Nothing here touches text the DE10 build reads: no entry for `tb/de25/de10_same.
 
 | | Command | Expected |
 |---|---|---|
-| 1 | `tb/de25/tools.sh; tb/de25/tools.sh F` (host, about 6 minutes) | `PASS ... 169 cases`, `PASS ... 65 faults, each caught` |
 | 2 | `de25/tools/quartus-run.sh sh -c 'command -v awk find sed sort sha256sum'` | five paths. The container steps now use them all; one missing fails the compile step's timing verdict |
 | 3 | `de25/tools/build.sh` (the Template, about 10 minutes) | `lint-a5: PASS ... on the sources` before the compile, `timing met`, `(e) this core does not use the SDRAM`, `HPS IO hash: the expected one`, `DONE (check..manifest)`, exit 0; `output_files/Template_DE25.{ipgen.log,prelint.txt,image,verdict}` |
 | 4 | after 3: `de25/tools/build.sh --from compile --to asm`, then `de25/tools/build.sh --from reports` | the second one: `FATAL: no ....image, so nothing ties an image to ...`, exit 1. Then `--from pfg`: exit 0 |

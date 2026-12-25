@@ -13,13 +13,13 @@ Merged on 2026-12-24 on `de25_pll_guard`. The numbers are settled: LW page `0x1_
 ## 2. Checked before the first simulation
 
 - `tb/de25/rates.sh T`: the three tables are what `pll-rates.py` gives; twelve wrong files are refused, each for its own reason.
-- Patch A applied to a copy of that tree, with the new files: `static.sh` passes; `lint-a5.sh --allow-missing` passes as is and
-  with the Template's qsf set for this feature, and refuses a `rate_rows` without its IP lines and macro. Patch B: a stale table is refused.
+- The shell's part: `static.sh` passes; `lint-a5.sh --allow-missing` passes as is and
+  with the Template's qsf set for this feature, and refuses a `rate_rows` without its IP lines and macro. A stale table is refused.
 - `make-ip.sh` against a stand-in for `ip-deploy`: the parameters of both IP, one row and four, no timed row, the file removed again.
 - `de25_rates.sdc` in a Tcl interpreter with stand-ins for Quartus's commands: exclusive sets with `home core`; with a parking clock the
   spare PLL's outputs asynchronous to every other clock.
-- The patch was applied to a copy of that tree and changed there: the core's claim has its own register, without a reset, and its own
-  synchroniser to the guard. `static.sh` and `lint-a5.sh` have not been run again on it.
+- The core's claim has its own register, without a reset, and its own synchroniser to the guard; `top.sh`'s run `r50` holds it over a
+  warm reboot.
 
 What the first simulation found, all of it mended: with `LOCK_DROP` 1 a detour that ended at home (a failed row) raised `locked` while the
 memories already ran (case 20; fault `detour_bare`). The rest was the bench: case 8 changed the counter word before the model took its clocks
