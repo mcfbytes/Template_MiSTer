@@ -46,6 +46,7 @@ one top_S tb/de25/top.sh S
 one top_SF tb/de25/top.sh SF
 one run tb/de25/run.sh
 one save_dirty tb/de25/save_dirty.sh
+one osd_status tb/de25/osd_status.sh
 one uart tb/de25/uart.sh T
 one disk tb/de25/disk.sh run
 one rates tb/de25/rates.sh T N O V W D E F

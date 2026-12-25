@@ -15,7 +15,7 @@ fail=0
 sim() {   # NAME TOPFILE
 	iverilog -g2012 -DMISTER_DE25=1 -DMISTER_LW=1 -DMISTER_LW_PAD=1 -DMISTER_DUAL_SDRAM=1 -I. -Isys/de25 -Isys -s sdram2_tb \
 		-o "$O/$1.vvp" "$2" tb/de25/sdram2_tb.sv tb/de25/de25_stubs.sv sys/de25/de25_rst_sync.sv sys/de25/de25_fb_regs.sv \
-		sys/de25/hps_lw_bridge_a5.sv sys/de25/axi4_answer_all.sv sys/de25/lw_gp.sv sys/de25/de25_save_dirty.sv sys/lw_cdc.sv sys/lw_sys_window.sv \
+		sys/de25/hps_lw_bridge_a5.sv sys/de25/axi4_answer_all.sv sys/de25/lw_gp.sv sys/de25/de25_save_dirty.sv sys/de25/de25_osd_status.sv sys/lw_cdc.sv sys/lw_sys_window.sv \
 		sys/lw_pad.sv > "$O/$1.err" 2>&1 || { grep -v sorry "$O/$1.err" | head -20; echo "FAIL $1 does not compile"; return 1; }
 	vvp -n "$O/$1.vvp" > "$O/$1.log" 2>&1 || :
 }

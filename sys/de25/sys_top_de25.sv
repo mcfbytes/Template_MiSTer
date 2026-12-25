@@ -756,6 +756,16 @@ always @(posedge clk_sys) begin
 end
 `endif
 
+// the core's "a menu is open": the analog osd's bit, as on the DE10 (that osd itself is not on this board)
+de25_osd_status osd_state
+(
+	.clk_sys(clk_sys),
+	.io_osd(io_osd_vga),
+	.io_strobe(io_strobe),
+	.io_din(io_din),
+	.osd_status(osd_status)
+);
+
 assign gp_in    = {1'b0, btn_user | btn[1], btn_osd | btn[0], io_dig, 2'b00, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, ~hdmi_tx_int_n, io_ver, io_ack, io_wide, io_dout | io_dout_sys};
 `ifdef MISTER_OCRAM
 assign gp_in_lw = {5'd0, ocram_present, lw_present, lw_idle_w, 1'b0, lw_held, 22'd0};
@@ -2990,7 +3000,7 @@ osd hdmi_osd
 	.hs_out(hdmi_hs_osd),
 	.vs_out(hdmi_vs_osd),
 	.de_out(hdmi_de_osd),
-	.osd_status(osd_status)
+	.osd_status()                            // emu's comes from the analog select: osd_state
 `ifdef DE25_OSD_WPORTS
 	,
 	.lw_we(osd_we),
@@ -3480,7 +3490,6 @@ ddr_axi4 #(.DDR_LO(ASCAL_RAMBASE), .DDR_HI(DDR_WIN_HI), .DDR_OFS(DDR_WIN_OFS), .
 `else
 
 // Without the video macro: no osd, no scaler, no PLL of ours; the HDMI pins idle.
-assign osd_status   = 1'b0;
 assign HDMI_TX_CLK  = 1'b0;
 assign HDMI_TX_D    = 24'd0;
 assign HDMI_TX_DE   = 1'b0;

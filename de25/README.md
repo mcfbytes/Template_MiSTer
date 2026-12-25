@@ -308,7 +308,7 @@ shell path and the `DDRAM`/`DDRAM2` splitter), `pll_guard.sh` and `top.sh S` (a 
 EMIF does not start; the first alone, then seen by a host), `pclk.sh` and `si5332.sh` (route A's pixel clock and the Si5332),
 `parity.sh` (the two tops' command decode against `parity.allow`), `static.sh` (pins, connections, mutants; no
 simulator), `manifest.sh` and `powerup.sh`. `de10_same.sh` (Rule B) and `tb/offstate.sh` (Rule A) check the DE10
-text. `shared.sh`, `sdstat.sh`, `adc.sh`, `uart.sh`, `disk.sh`, `rates.sh`, `save_dirty.sh`, `sdram2.sh` and `tools.sh` cover the
+text. `shared.sh`, `sdstat.sh`, `adc.sh`, `uart.sh`, `disk.sh`, `rates.sh`, `save_dirty.sh`, `osd_status.sh`, `sdram2.sh` and `tools.sh` cover the
 optional files, the lanes and the build's own checks. The benches need Icarus Verilog 12; a newer development build refuses
 some of the text. `all.sh`, `tb/static.sh` and `de10_same.sh` need this repository's sources or history, and cannot pass in a
 core's tree.
