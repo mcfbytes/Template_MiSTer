@@ -148,6 +148,15 @@ localparam [20:0] WRD_OFF   = 21'h01000;
 localparam [20:0] WRD_SIZE  = 21'h00100;
 `endif
 
+`ifdef MISTER_LW_SAVE_STAT
+`define LW_SHELL_PAGE
+`elsif MISTER_WIDE_MOUNT
+`define LW_SHELL_PAGE
+`endif
+`ifdef LW_SHELL_PAGE
+// The shell page (lw_shell.sv), below the window: no directory entry, no ENABLE.
+localparam [20:0] SHL_A  = 21'h10000;
+`endif
 localparam [20:0] DIR_A  = WIN_OFF + DIR_OFF;      // absolute block starts, for the selects
 localparam [20:0] SEC_A  = WIN_OFF + SEC_OFF;
 localparam [20:0] EVT_A  = WIN_OFF + EVT_OFF;
@@ -302,6 +311,18 @@ wire        r_none = ~(r_dir | r_sec | r_evt | r_osd | r_lane | r_pad | r_wrd);
 `else
 wire        r_none = ~(r_dir | r_sec | r_evt | r_osd | r_lane | r_pad);
 `endif
+`ifdef LW_SHELL_PAGE
+wire        r_shl  = lw_raddr[20:12] == SHL_A[20:12];
+wire        w_shl  = lw_waddr[20:12] == SHL_A[20:12];
+wire [31:0] shl_rdata;
+lw_shell shell
+(
+	.clk(clk), .rst(lw_hrst),
+	.raddr(lw_raddr[11:0]), .rdata(shl_rdata),
+	.waddr(lw_waddr[11:0]), .write(lw_write & w_shl), .wdata(lw_wdata), .be(lw_be),   // not gated by ENABLE
+	.clk_sys(clk_sys), .quiet(hps_lw[383])
+);
+`endif
 
 wire        w_dir  = lw_waddr[20:12] == DIR_A[20:12];
 wire        w_sec  = has_sec && lw_waddr[20:15] == SEC_A[20:15];
@@ -378,7 +399,12 @@ always @(posedge clk) begin
 		lburst <= 0;
 	end
 	else begin
-		if (lw_write && !w_ena_a && (!en_q || (w_sec && !sec_open) || (w_osd && !osd_open) || (w_lane && !lane_open)))
+`ifdef LW_SHELL_PAGE
+		if (lw_write && !w_ena_a && !w_shl && (!en_q ||
+`else
+		if (lw_write && !w_ena_a && (!en_q ||
+`endif
+		    (w_sec && !sec_open) || (w_osd && !osd_open) || (w_lane && !lane_open)))
 			stale <= 1;
 		if (lw_wburst) lburst <= 1;
 	end
@@ -519,7 +545,10 @@ end
 assign lw_rdata = ({32{r_dir}}  & dir_rdata)  | ({32{r_sec}} & sec_rdata) | ({32{r_evt}} & evt_rdata) |
                   ({32{r_osd}}  & osd_rdata)  | ({32{r_lane}} & lane_rdata) | ({32{r_pad}} & pad_rdata) |
 `ifdef MISTER_LW_WORDS
-                  ({32{r_wrd}}  & wrd_rdata)  | ({32{r_none}} & 32'hDEADBEEF);
+                  ({32{r_wrd}}  & wrd_rdata)  |
+`endif
+`ifdef LW_SHELL_PAGE
+                  ({32{r_shl}}  & shl_rdata)  | ({32{r_none & ~r_shl}} & 32'hDEADBEEF);
 `else
                   ({32{r_none}} & 32'hDEADBEEF);
 `endif
@@ -759,5 +788,8 @@ endgenerate
 
 endmodule
 
+`ifdef LW_SHELL_PAGE
+`undef LW_SHELL_PAGE
+`endif
 `default_nettype wire
 `endif

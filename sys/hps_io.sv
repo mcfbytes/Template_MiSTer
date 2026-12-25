@@ -225,6 +225,12 @@ module hps_io #(parameter CONF_STR, CONF_STR_BRAM=0, PS2DIV=0, WIDE=0, VDNUM=1, 
 	output reg [31:0] ioctl_file_ext,
 	input             ioctl_wait,
 
+`ifdef MISTER_LW_SAVE_STAT
+	// 1: no write to the core's save memory (SAVE_STAT, docs/LW_BRIDGE.md) in this clk_sys cycle. Left open it reads
+	// 0, a write in every cycle, and the host is told that nothing is known.
+	input             save_idle,
+`endif
+
 	// [15]: 0 - unset, 1 - set. [1:0]: 0 - none, 1 - 32MB, 2 - 64MB, 3 - 128MB
 	// [14]: debug mode: [8]: 1 - phase up, 0 - phase down. [7:0]: amount of shift.
 	output reg [15:0] sdram_sz,
@@ -305,6 +311,10 @@ wire        lw_pressed  = (lw_dat[15:8] != 8'hf0);
 wire        lw_extended = (~lw_pressed ? (lw_dat[23:16] == 8'he0) : (lw_dat[15:8] == 8'he0));
 `endif
 `endif
+`ifdef MISTER_LW_SAVE_STAT
+// to lw_save_stat: a mount counts as a write, since the core loads the new image's save after it
+assign HPS_BUS[383] = save_idle & ~|img_mounted;
+`endif
 `ifdef LW_UIO_FLAGS_X
 // uio_block's own registers, declared here so the exports can read them:
 reg   [3:0] stflg = 0;
@@ -375,6 +385,12 @@ lw_tier_needs_MISTER_LW lane_guard();
 `endif
 `ifdef MISTER_LW_OSD
 lw_tier_needs_MISTER_LW osd_guard();
+`endif
+`ifdef MISTER_LW_SAVE_STAT
+lw_tier_needs_MISTER_LW save_stat_guard();
+`endif
+`ifdef MISTER_WIDE_MOUNT
+lw_tier_needs_MISTER_LW wide_mount_guard();
 `endif
 // The OCRAM SECTOR tier drives the LW sector bits of HPS_BUS, which only MISTER_LW builds.
 `ifdef MISTER_OCRAM_SECTOR_SLOT
@@ -1036,6 +1052,16 @@ always@(posedge clk_sys) begin : uio_block
 
 				// notify image selection
 				'h1c: begin
+`ifdef MISTER_WIDE_MOUNT
+							// bit 7 is the read-only flag: slot k above 6 comes as bit k+1, or cut to 8 bits by the host (docs/LW_BRIDGE.md)
+							if (VD >= 7) begin
+								if (io_din[15:8] != 8'd0) img_mounted <= {io_din[15:8], 7'd0};
+								else if (io_din[6:0] != 7'd0) img_mounted <= io_din[6:0];
+								else if (io_din[7]) img_mounted <= 8'h80;
+								else img_mounted <= (VD >= 8) ? 9'h100 : 1'b1;
+							end
+							else
+`endif
 							img_mounted  <= io_din[VD:0] ? io_din[VD:0] : 1'b1;
 							img_readonly <= io_din[7];
 						end
