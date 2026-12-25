@@ -25,7 +25,11 @@ localparam        OCRAM_OSD_EN    = 1;
 `else
 localparam        OCRAM_OSD_EN    = 0;
 `endif
+`ifdef MISTER_OCRAM_DISK
+localparam        OCRAM_TS_EN     = 1;     // consumer port 1 and ring 4 are the disk lane's (ocram_disk.sv)
+`else
 localparam        OCRAM_TS_EN     = 0;
+`endif
 `ifdef MISTER_OCRAM_FIO
 localparam        OCRAM_FIO_EN    = 1;
 `else
@@ -136,6 +140,9 @@ localparam [31:0] OCRAM_C_CAPS    = 32'h0000_0008
 `endif
 `ifdef MISTER_OCRAM_LANE
                                   | 32'h0000_1000
+`endif
+`ifdef MISTER_OCRAM_DISK
+                                  | 32'h0000_2010
 `endif
 `ifdef MISTER_DISABLE_SPI_BLK
                                   | 32'h0001_0000
