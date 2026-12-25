@@ -812,7 +812,13 @@ reg  [2:0] scaler_flt `DE25_I(3'd0);
 
 reg [11:0] vs_line `DE25_I(12'd0);
 
-reg        scaler_out `DE25_I(1'b0);
+// The menu's scaler drives HDMI from reset, before any host: U-Boot shows its picture through it.
+`ifdef MENU_CORE
+localparam SCALER_RST = 1'b1;
+`else
+localparam SCALER_RST = 1'b0;
+`endif
+reg        scaler_out `DE25_I(SCALER_RST);
 reg        vrr_mode   `DE25_I(1'b0);
 
 reg [31:0] aflt_rate `DE25_I(32'd7056000);
@@ -901,7 +907,7 @@ always@(posedge clk_sys) begin
 		vs_d2 <= 0;
 		cfg <= 0;
 		cfg_set <= 0;
-		scaler_out <= 0;
+		scaler_out <= SCALER_RST;
 		{HDMI_PR,vrr_mode} <= 0;
 		WIDTH <= 1920; HFP <= 88; HS <= 48; HBP <= 148;
 		HEIGHT <= 1080; VFP <= 4; VS <= 5; VBP <= 36;
