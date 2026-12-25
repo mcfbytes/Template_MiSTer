@@ -31,7 +31,11 @@
 // The block slots' request records, on clk_sys, by slot index k (0 the disc slot, 1 and 2 the mount slots), one
 // rule for each: offered = the slot's mux here, its request raised, its ack low and two cycles past its fall (a
 // mount slot's also a block of at most MFRAME words); each change of offered marks the slot's record to send, and a
-// change in a launch cycle stays marked for the next.
+// change in a launch cycle stays marked for the next. A core must hold LBA, block count and direction from request
+// to ack (docs/OCRAM_MAILBOX.md); once a held request has differed from the record last launched, its record is sent
+// again, also if it came back: its frame may have been refused then. The disc slot's record {offered, lba} has its
+// own channel; the mount slots' records {k, wr, blk_cnt, offered, lba} share one, in turn when both are marked, and
+// none launches while a mount slot's ack is up.
 
 module ocram_blk_req #(parameter SEC_EN = 0, parameter [1:0] MNT_EN = 2'd0, parameter [31:0] MFRAME = 32'd128,
                        parameter [2:0] BLKSZ = 3'd2)
@@ -74,20 +78,30 @@ reg   [2:0] offd  = 3'd0;              // offered, registered
 reg   [2:0] dirty = 3'd0;              // the record is to send
 reg   [5:0] rearm = 6'd0;              // the ack, one and two cycles back
 reg         mlast = 1'b0;              // the mount slot launched last: 0 is k = 1, 1 is k = 2
+reg  [31:0] sent0 = 32'd0;             // the disc slot's LBA as last launched
+reg  [38:0] sent1 = 39'd0, sent2 = 39'd0;   // the mount slots' {wr, blk_cnt, lba} as last launched
+reg   [2:0] moved = 3'd0;              // a held request has moved since its record was last launched
+wire  [2:0] want  = dirty | moved;     // a record to launch
 wire  [2:0] calm = {rearm[5:4] == 2'd0, rearm[3:2] == 2'd0, rearm[1:0] == 2'd0};
 wire  [2:0] off  = has & en & up & ~ack & calm & fit;
-wire        mrs  = (dirty[2:1] == 2'b11) ? ~mlast : dirty[2];   // the mount slot to launch
-assign rc_go  = dirty[0] && !rc_busy;
+wire        mrs  = (want[2:1] == 2'b11) ? ~mlast : want[2];   // the mount slot to launch
+assign rc_go  = want[0] && !rc_busy;
 assign rc_d   = {offd[0], x_lba};
-assign mrc_go = dirty[2:1] != 2'd0 && !mrc_busy && xm_ack == 2'd0;
+assign mrc_go = want[2:1] != 2'd0 && !mrc_busy && xm_ack == 2'd0;
 assign mrc_d  = mrs ? {2'd2, xm_wr[1], xm_cnt[11:6], offd[2], xm_lba[63:32]} :
                       {2'd1, xm_wr[0], xm_cnt[5:0], offd[1], xm_lba[31:0]};
 wire  [2:0] sent = {mrc_go & mrs, mrc_go & ~mrs, rc_go};
 assign rest   = offd == 3'd0 && dirty == 3'd0;
+wire [38:0] now1 = {xm_wr[0], xm_cnt[5:0], xm_lba[31:0]}, now2 = {xm_wr[1], xm_cnt[11:6], xm_lba[63:32]};
+wire  [2:0] diff = {now2 != sent2, now1 != sent1, x_lba != sent0};
 
 always @(posedge clk_sys) begin
 	offd  <= off;
+	moved <= off & offd & (diff | moved) & ~sent;
 	dirty <= (off ^ offd) | (dirty & ~sent);
+	if (sent[0]) sent0 <= x_lba;
+	if (sent[1]) sent1 <= now1;
+	if (sent[2]) sent2 <= now2;
 	rearm <= {rearm[4], ack[2] | hack[2], rearm[2], ack[1] | hack[1], rearm[0], ack[0] | hack[0]};
 	if (mrc_go) mlast <= mrs;
 end

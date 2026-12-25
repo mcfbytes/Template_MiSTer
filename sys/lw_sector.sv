@@ -340,6 +340,7 @@ wire [31:0] xl0 = x_lba[31:0] & XM0, xl1 = x_lba[63:32] & XM1;   // the save slo
 reg  [1:0] fsel  = 0;               // the slot the open frame serves: 0 primary, 1 X0, 2 X1
 reg        fwack = 0;               // the open frame is a WACK: ack only, no strobes
 wire [12:0] flen = (fsel == 2'd0) ? FRAME : (fsel == 2'd1) ? XFRAME0 : XFRAME1;
+wire       fend  = wend && fexp >= flen - 1'd1;   // the frame's last word ends in this cycle
 wire [1:0] bs    = qi[1:0];
 wire       bwk   = qi[2];
 wire [2:0] btg   = qi[5:3];
@@ -362,9 +363,10 @@ wire       cut  = fs == F_STREAM && rempty && !qv && !em &&
                   ((fsel == 2'd0 && !en_s && mt == 2'd2) || (!hen_s && ml == 2'd2));
 
 // An answer taken with the enable and not served: in idle, one whose slot, direction or LBA is not the live
-// request's (outside TEST); while a frame streams, any BEGIN (the frame is zero-filled). Its slot's record says so.
+// request's (outside TEST); while a frame streams, or popped in the cycle its fill began, any BEGIN (the frame is
+// zero-filled). Its slot's record says so.
 wire       q_beg  = qv && hgo_s && qt == T_BEGIN;
-wire       rj     = q_beg && ((fidle && !(test_s && !bwk) && !bmatch) || fs == F_STREAM);
+wire       rj     = q_beg && ((fidle && !(test_s && !bwk) && !bmatch) || fs == F_STREAM || fs == F_FILL);
 wire [2:0] rj_set = {3{rj}} & onehot(bs);
 
 // The request records. offered: the slot's mux on this block, the core's request raised, the slot's ack low and
@@ -522,8 +524,9 @@ always @(posedge clk_sys) begin
 
 	if (cut) fs <= F_FILL;
 
-	// the primary consumer's reset zero-fills the primary's frame; a save slot's frame plays out whole
-	if (c_reset && fs == F_STREAM && fsel == 2'd0) begin
+	// the primary consumer's reset zero-fills the primary's frame, but not one that ends in this cycle (the entry
+	// popped with it is the next answer); a save slot's frame plays out whole
+	if (c_reset && fs == F_STREAM && fsel == 2'd0 && !fend) begin
 		fs     <= F_FILL;
 	end
 end

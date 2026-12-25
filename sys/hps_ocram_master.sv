@@ -674,8 +674,8 @@ localparam [2:0] S_BIND = 3'd0, S_DISC = 3'd1, S_MNT = 3'd2, S_REP = 3'd3, S_EV 
 /* verilator lint_off UNUSEDSIGNAL */   // each build reads its own sources'
 wire [NS-1:0]   w_start, w_wtake, w_pub;
 /* verilator lint_on UNUSEDSIGNAL */
-// the first payload word of a mount slot's record (its LBA) or the events tier's, as it was at the record's start
-/* verilator lint_off UNUSEDSIGNAL */   // a mount build's, an events build's
+// the first payload word of a block slot's record (its LBA) or the events tier's, as it was at the record's start
+/* verilator lint_off UNUSEDSIGNAL */   // a SECTOR build's, an events build's
 reg  [31:0] rec_lba_q = 32'd0;
 /* verilator lint_on UNUSEDSIGNAL */
 
@@ -690,7 +690,7 @@ wire        b_post = brec_pend;
 wire [31:0] b_hdr  = {8'h27, 5'd0, bind_q[2:0], 16'd0};
 wire        d_post = rq_post && c0_sbind[0] && bind_q[0] && !bind_pend && !brec_pend;
 wire [31:0] d_hdr  = REQ_HEADER;
-wire [31:0] d_wd   = rq_lba;           // the disc REQUEST's LBA is hps_ocram_rx's request register
+wire [31:0] d_wd   = rec_lba_q;        // the disc REQUEST's LBA: a record that lands later posts its own
 wire        m_bound = (m_arg[1:0] == 2'd2) ? (c0_sbind[2] && bind_q[2]) : (c0_sbind[1] && bind_q[1]);
 wire        n_post = MNT_EN && m_post && m_bound && !bind_pend && !brec_pend;
 wire [31:0] n_hdr  = {m_write ? 8'h26 : 8'h21, m_arg, 5'd0, m_len};
@@ -1001,6 +1001,7 @@ always @(posedge clk) begin
 		// a record's start: its source takes what the record keeps
 `ifdef MISTER_OCRAM_SECTOR_SLOT
 		if (w_start[S_BIND]) brec_pend <= 1'b0;
+		if (w_start[S_DISC]) rec_lba_q <= rq_lba;
 		if (w_start[S_MNT]) begin rec_lba_q <= m_lba; rec_mw_q <= m_write; end
 `endif
 `ifdef MISTER_OCRAM_EVT
