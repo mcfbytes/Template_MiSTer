@@ -2541,6 +2541,10 @@ lw_xfer #(.W(55)) pf_xfer(.s_clk(clk_sys), .s_go(pf_go), .s_d({pf_adj, pf_c, pf_
 wire [15:0] lltune;
 wire        lowlat_lw;
 wire        cam_scl_oe, cam_sda_oe;
+`ifdef MISTER_DE25_GENLOCK
+wire [11:0] gen_htotal, gen_hsstart, gen_hsend;   // the mode's own unless Genlock runs (docs/DE25-GENLOCK.md)
+wire        hdmi_vs, hdmi_hs, hdmi_de, hdmi_vbl, hdmi_brd;
+`endif
 `ifdef MISTER_DE25_SI5332
 localparam integer PCLK_SI = 1;
 `else
@@ -2578,6 +2582,10 @@ de25_pclk #(.SI(PCLK_SI), .TX_PS(`DE25_PIX_TX_PS)) pclk
 	.pll_hold(pix_hold), .pll_own(pix_own),
 	.clk_pix(clk_hdmi), .locks({ddr_locked, aud_locked, pix_locked}), .i_clk(clk_ihdmi), .lltune(lltune),
 	.scl_pin(CAM_I2C_SCL), .sda_pin(CAM_I2C_SDA), .scl_oe(cam_scl_oe), .sda_oe(cam_sda_oe),
+`ifdef MISTER_DE25_GENLOCK
+	.g_rst(rst_hdmi), .g_vs(hdmi_vs), .g_de(hdmi_de), .g_htotal(gen_htotal), .g_hsstart(gen_hsstart), .g_hsend(gen_hsend),
+	.g_vrr(vrr_mode), .g_mode({VBP, VS[11:0], VFP, HEIGHT, HBP, HS[11:0], HFP, WIDTH}),
+`endif
 	.lowlat(lowlat_lw), .rewalk(pclk_rewalk), .led_locked(pclk_led)
 );
 assign CAM_I2C_SCL = cam_scl_oe ? 1'b0 : 1'bz;
@@ -2665,7 +2673,9 @@ ddr_svc ddr_svc
 );
 
 wire [23:0] hdmi_data;
+`ifndef MISTER_DE25_GENLOCK
 wire        hdmi_vs, hdmi_hs, hdmi_de, hdmi_vbl, hdmi_brd;
+`endif
 `ifdef MISTER_FB
 assign hdmi_vbl_v = hdmi_vbl;
 `endif
@@ -2876,9 +2886,15 @@ ascal
 	.o_vbl    (hdmi_vbl),
 	.o_brd    (hdmi_brd),
 	.o_lltune (lltune),
+`ifdef MISTER_DE25_GENLOCK
+	.htotal   (gen_htotal),
+	.hsstart  (gen_hsstart),
+	.hsend    (gen_hsend),
+`else
 	.htotal   (WIDTH + HFP + HBP + HS[11:0]),
 	.hsstart  (WIDTH + HFP),
 	.hsend    (WIDTH + HFP + HS[11:0]),
+`endif
 	.hdisp    (WIDTH),
 	.hmin     (hmin),
 	.hmax     (hmax),

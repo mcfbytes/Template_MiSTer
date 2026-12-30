@@ -67,6 +67,17 @@ module de25_pclk #(
 	output wire        scl_oe,
 	output wire        sda_oe,
 
+`ifdef MISTER_DE25_GENLOCK
+	input  wire        g_rst,        // on clk_pix, as the four below (docs/DE25-GENLOCK.md)
+	input  wire        g_vs,         // ascal's o_vs and o_de
+	input  wire        g_de,
+	output wire [11:0] g_htotal,     // ascal's three
+	output wire [11:0] g_hsstart,
+	output wire [11:0] g_hsend,
+	input  wire        g_vrr,        // clk_sys, quasi-static, as the timing words
+	input  wire [95:0] g_mode,       // {VBP, VS, VFP, HEIGHT, HBP, HS, HFP, WIDTH}
+`endif
+
 	output reg         lowlat = 1'b0,   // vsync_adjust=2 in effect (ascal's low-lag mode, FB_LL)
 	output reg         rewalk = 1'b0,   // one cycle: pll_pix took a new setting
 	output wire        led_locked
@@ -93,16 +104,57 @@ wire        si_present, si_usable, si_at, si_off;
 wire [14:0] g_i, g_r;
 wire        v_locked;
 wire [31:0] v_stat, v_osize, v_udiff, v_offset, v_x, h_rdata;
+`ifdef MISTER_DE25_GENLOCK
+// GEN_CTL's way: 0 auto (the Si5332 if usable, else Genlock), 1 the Si5332 alone, 2 Genlock alone
+reg   [1:0] g_way = 2'd0;
+reg   [6:0] g_step_lwx = 7'd0;
+(* preserve *) reg g_en_lwx = 1'b0;
+reg   [7:0] g_off = 8'd0;            // g_en low for 256 cycles at least: clk_pix sees every stop
+wire        w_clk = g_way != 2'd2 && si_usable && SI != 0;
+wire        w_gen = g_way != 2'd1 && !w_clk;
+wire        g_lk, g_lk_s;
+wire [118:0] g_stat;
+wire  [2:0] g_st  = g_stat[2:0];
+wire  [3:0] g_why = g_en_lwx ? g_stat[6:3] : 4'd0;
+wire        g_lkd = g_en_lwx && g_lk_s;
+wire        g_can = adj_req && w_gen && g_why == 4'd0;
+always @(posedge clk) begin
+	if (wr && wword == 10'd17) begin
+		if (be[0]) g_way <= wdata[1:0];
+		if (be[1]) g_step_lwx <= wdata[14:8];
+	end
+	if (!(adj_req && w_gen && !seq_busy && !f_v && pix_s)) begin g_off <= 8'd0; g_en_lwx <= 1'b0; end
+	else if (!(&g_off)) g_off <= g_off + 1'd1;
+	else g_en_lwx <= 1'b1;
+	if (rst) begin g_way <= 2'd0; g_step_lwx <= 7'd0; g_off <= 8'd0; g_en_lwx <= 1'b0; end
+end
+de25_genlock genlock
+(
+	.clk(clk_pix), .rst(g_rst), .en(g_en_lwx), .step(g_step_lwx), .vrr(g_vrr), .mode(g_mode), .i_clk(i_clk),
+	.lltune(lltune), .o_vs(g_vs), .o_de(g_de), .htotal(g_htotal), .hsstart(g_hsstart), .hsend(g_hsend),
+	.lock_lwx(g_lk), .lclk(clk), .stat(g_stat)
+);
+lw_sync g_lk_sync(.clk(clk), .d(g_lk), .q(g_lk_s));
+`endif
 always @(posedge clk) begin
 	rewalk <= seq_done;
 	if (rst) begin adj_req <= 1'b0; run <= 1'b0; lowlat <= 1'b0; n_frm <= 8'd0; end
 	else begin
 		if (f_v) begin adj_req <= f_adj; n_frm <= n_frm + 1'd1; end
+`ifdef MISTER_DE25_GENLOCK
+		run    <= w_clk && adj_req && !seq_busy && !f_v && pix_s;
+		lowlat <= (f_v ? f_adj : adj_req) && (w_clk || (w_gen && !f_v && !seq_busy && pix_s && g_lkd));
+`else
 		run    <= SI != 0 && adj_req && si_usable && !seq_busy && !f_v && pix_s;
 		lowlat <= SI != 0 && (f_v ? f_adj : adj_req) && si_usable;
+`endif
 	end
 end
+`ifdef MISTER_DE25_GENLOCK
+assign led_locked = run ? v_locked : g_can ? g_lkd : pix_s;
+`else
 assign led_locked = run ? v_locked : pix_s;
+`endif
 
 generate if (SI != 0) begin : g_si
 	de25_vadj vadj
@@ -123,15 +175,31 @@ end else begin : g_nosi
 end endgenerate
 
 wire [2:0] s_res = s_stat[31:29];
+`ifdef MISTER_DE25_GENLOCK
+wire  [1:0] way = !adj_req ? 2'd0 : w_clk ? 2'd1 : g_can ? 2'd2 : 2'd0;
+wire [31:0] status = {n_frm, 1'b0, g_why, s_res, 2'd0, g_lkd, way, si_off, si_at, v_locked, si_usable, si_present,
+                      adj_req & !lowlat & !g_can, adj_req, lowlat, s_res == 3'd2, seq_busy, pix_s};
+`else
 wire [31:0] status = {n_frm, 5'd0, s_res, 5'd0, si_off, si_at, v_locked, si_usable, si_present, adj_req & !lowlat,
                       adj_req, lowlat, s_res == 3'd2, seq_busy, pix_s};
+`endif
 always @(*) begin
 	rdata = 32'd0;
 	if (rword[9:6] == 4'd1) rdata = h_rdata;
 	else if (rword[9:5] == 5'd0)
 		case (rword[4:0])
 			5'd0:  rdata = 32'h50434C4B;   // "PCLK"
+`ifdef MISTER_DE25_GENLOCK
+			5'd1:  rdata = {8'h01, 6'd0, 1'b1, SI != 0, TX_PS[15:0]};
+			5'd17: rdata = {17'd0, g_step_lwx, 6'd0, g_way};
+			5'd25: rdata = {g_st, g_stat[7], g_stat[8], 1'b0, g_stat[18:9], 4'd0, g_stat[30:19]};
+			5'd26: rdata = {4'd0, g_stat[54:43], 4'd0, g_stat[42:31]};
+			5'd27: rdata = {8'd0, g_stat[78:55]};
+			5'd28: rdata = {{8{g_stat[102]}}, g_stat[102:79]};
+			5'd29: rdata = {16'd0, g_stat[118:103]};
+`else
 			5'd1:  rdata = {8'h01, 7'd0, SI != 0, TX_PS[15:0]};
+`endif
 			5'd2:  rdata = FMAX_KHZ;
 			5'd3:  rdata = REF_KHZ;
 			5'd4:  rdata = status;
