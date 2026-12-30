@@ -8,7 +8,7 @@
 #   F  planted faults, each of which must turn its run red
 # usage: tb/de25/genlock.sh [T|A|P|N|F ...]   (default all)   T alone may be followed by scenarios: T vga p480,+ph=450
 # env:   DE25_VL_IMAGE (default genlock-vl:local) an image with verilator >= 5, a C++ compiler, iverilog >= 12 and python3;
-#        DE25_TB_JOBS (4); BASE (ce70f9a). A needs ghdl on the host, or tb/out/genlock/ascal_nl.v from an earlier run
+#        DE25_TB_JOBS (4); DE25_TB_MUT, the faults of F by name (an extended regular expression); BASE (ce70f9a). A needs ghdl on the host, or tb/out/genlock/ascal_nl.v from an earlier run
 set -eu
 cd "$(dirname "$0")/../.."
 O=tb/out/genlock
@@ -20,7 +20,7 @@ if [ -z "${DE25_TB_INNER:-}" ]; then
 			-gPALETTE2=false sys/ascal.vhd -e ascal > "$O/nl.tmp" 2> "$O/ghdl.log" && mv "$O/nl.tmp" "$O/ascal_nl.v"
 	fi
 	for f in de25_pclk sys_top_de25; do git show "${BASE:-ce70f9a}:sys/de25/$f.sv" > "$O/base_$f.sv"; done
-	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_JOBS="${DE25_TB_JOBS:-4}" -v "$PWD:/w" -w /w \
+	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_JOBS="${DE25_TB_JOBS:-4}" -e DE25_TB_MUT="${DE25_TB_MUT:-}" -v "$PWD:/w" -w /w \
 		"${DE25_VL_IMAGE:-genlock-vl:local}" sh tb/de25/genlock.sh "$@"
 fi
 J=${DE25_TB_JOBS:-4}
@@ -55,15 +55,15 @@ extraline|vga|tb/de25/genlock/genlock_tb.sv|s/\.vtotal(vt0)/.vtotal(vt0 + 12'(lo
 sign|vga|sys/de25/de25_genlock.sv|s/co <= e >>> 2;/co <= -(e >>> 2);/
 nophase|vga|sys/de25/de25_genlock.sv|s/f_near <= .*/f_near <= 1'b1; f_big <= 1'b0;/
 hsync|vga|sys/de25/de25_genlock.sv|s/ln : cur_h) - hb;/cur_h : cur_h) - hb;/
-porch|vga|sys/de25/de25_genlock.sv|s/^wire        nclamp = .*/wire nclamp = 1'b0;/
+porch|p60hi,+ph=850|sys/de25/de25_genlock.sv|s/^wire        nclamp = .*/wire nclamp = 1'b0;/
 remainder|vga|sys/de25/de25_genlock.sv|s/22'(r2 >>> 1) + 22'(co)/22'(co)/
 nostop|stop|sys/de25/de25_genlock.sv|s/if ((i_lost || !ofr_ok)/if ((1'b0)/
 norate|rate|sys/de25/de25_genlock.sv|s/if (f_jump || f_out)/if (1'b0)/
 nomode|mode|sys/de25/de25_genlock.sv|s/raw_q != raw_s/1'b0/
 nostep|step|sys/de25/de25_genlock.sv|s/m_step == 7'd0 ? STEP_DEF : m_step; end/STEP_DEF; end/
 novrr|rf_vrr|sys/de25/de25_genlock.sv|s/m_vrr ? W_VRR/1'b0 ? W_VRR/
-nolimit|rf_fast|sys/de25/de25_genlock.sv|s/|| fp < \$signed({2'b00, FP_MIN})/|| 1'b0/
-torn|A|sys/de25/de25_genlock.sv|s/e_a <= \$signed({1'b0, cap}) -/e_a <= 24'sd60000 + $signed({1'b0, cap}) -/;s/e <= e_wrap ? e_a : \$signed({1'b0, cap});/e <= e_wrap ? e_a : 24'sd60000 + $signed({1'b0, cap});/
+nolimit|rf_fast|sys/de25/de25_genlock.sv|s/|| fp < \$signed({2'b00, FP_MIN})/|| 1'b0/;s/if (sel \&\& nclamp)/if (1'b0)/
+torn|A|sys/de25/de25_genlock.sv|s/e_a <= \$signed({1'b0, cap}) -/e_a <= -24'sd16000 + $signed({1'b0, cap}) -/;s/e <= e_wrap ? e_a : \$signed({1'b0, cap});/e <= e_wrap ? e_a : $signed({1'b0, cap}) - 24'sd16000;/
 notgated|GEN_ABSENT|sys/de25/de25_pclk.sv|s/pix_s && g_lkd));/pix_s));/
 wayreset|GEN_ABSENT|sys/de25/de25_pclk.sv|s/if (rst) begin g_way <= 2'd0;/if (rst) begin g_way <= g_way;/
 nowhy|GEN_ABSENT|sys/de25/de25_pclk.sv|s/n_frm, 1'b0, g_why,/n_frm, 1'b0, 4'd0,/
@@ -101,7 +101,7 @@ while [ $# -gt 0 ]; do
 			done
 		done;;
 	F)
-		faults > "$O/faults.txt"; : > "$O/faults.res"
+		faults | grep -E "^(${DE25_TB_MUT:-.*})\|" > "$O/faults.txt"; : > "$O/faults.res"
 		one() {   # one line of the list
 			n=$(echo "$1" | cut -d'|' -f1); run=$(echo "$1" | cut -d'|' -f2); f=$(echo "$1" | cut -d'|' -f3); scr=$(echo "$1" | cut -d'|' -f4-)
 			m=$O/F_$n.sv; sed -e "$scr" "$f" > "$m"
@@ -111,7 +111,7 @@ while [ $# -gt 0 ]; do
 			case $run in
 				GEN_*) pg "$run" "F_$n" "$g" "$p" || true;;
 				A) J=1; vl ascal_gl_tb "F_$n" "$g" $G/ascal_gl_tb.sv "$O/ascal_nl.v" && "$O/F_$n/vsim" > "$O/F_$n.log" 2>&1 || true;;
-				*) J=1; vl genlock_tb "F_$n" "$g" "$t" && timeout 900 "$O/F_$n/vsim" +sc="$run" > "$O/F_$n.log" 2>&1 || true;;
+				*) J=1; vl genlock_tb "F_$n" "$g" "$t" && timeout 900 "$O/F_$n/vsim" +sc="${run%%,*}" "${run#*,}" > "$O/F_$n.log" 2>&1 || true;;
 			esac
 			if [ ! -s "$O/F_$n.log" ] || grep -q 'rror' "$O/F_$n.log"; then echo "FAIL F $n: did not build or run"
 			elif grep -q '^  FAIL' "$O/F_$n.log"; then echo "ok   F $n: red in $run: $(grep -m1 '^  FAIL' "$O/F_$n.log" | cut -c8-150)"

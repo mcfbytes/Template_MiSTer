@@ -29,6 +29,7 @@
 -|MISTER_SMALL_VBUF|macro|the DE25's ascal buffer is fixed at 8 MiB (ASCAL_RAMSIZE, the DE10's default)
 -|MISTER_DE25_VIDEO|macro|DE25 only: video, audio and DDR
 -|MISTER_DE25_SI5332|macro|DE25 only: the Si5332 V16 trim
+-|MISTER_DE25_GENLOCK|macro|DE25 only: vsync_adjust=2 at a fixed pixel clock (docs/DE25-GENLOCK.md)
 -|MISTER_DE25_FULL_HRES|macro|DE25 only: ascal's OHRES 2304
 -|MISTER_DE25_CASC|macro|DE25 only: a core pll cascaded from pll_pix
 -|MISTER_DE25_UP|macro|DE25 only: a core pll cascaded from pll_up

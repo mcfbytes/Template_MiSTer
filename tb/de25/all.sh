@@ -56,6 +56,7 @@ one sdstat tb/de25/sdstat.sh
 one lp4b tb/de25/lp4b.sh S L D G
 one ddr_ll tb/de25/ddr_ll.sh T
 one pll_guard tb/de25/pll_guard.sh T F
+one genlock tb/de25/genlock.sh N P
 one pclk tb/de25/pclk.sh pll_seq pclk_A pclk_TOGGLE pclk_ABSENT pclk_OFF pclk_HOLD
 one si5332 tb/de25/si5332.sh
 one hdmi tb/de25/hdmi.sh
@@ -72,6 +73,7 @@ one parity tb/de25/parity.sh
 one static tb/de25/static.sh
 if [ "$MODE" = full ]; then
 	one run_ddr tb/de25/run_ddr.sh
+	one genlock_full tb/de25/genlock.sh A T F
 	one pclk_vadj tb/de25/pclk.sh vadj vadj_SLOW
 	one ascal_ddr tb/de25/ascal_ddr.sh
 	one ddr_hz tb/de25/ddr_hz.sh

@@ -178,6 +178,7 @@ def pins(path):
 BASE = {'MISTER_DE25', 'MISTER_LW', 'MISTER_LW_PAD', 'MISTER_LW_EVT'}
 VIDEO = BASE | {'MISTER_DE25_VIDEO', 'MISTER_DE25_SI5332'}
 CFGS = [('plain', BASE), ('video', VIDEO),
+        ('genlock', VIDEO | {'MISTER_DE25_GENLOCK'}),
         ('ocram', VIDEO | {'MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_POLL', 'MISTER_OCRAM_SECTOR_SLOT',
                            'MISTER_OCRAM_FIO', 'MISTER_OCRAM_UIO'}),
         ('ddram2', VIDEO | {'MISTER_DE25_DDRAM2'}),

@@ -38,6 +38,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `sys/de25/de25_map.vh` | the LW map: shell page `0x1_0000`, pair `0x1_0100`, window `0x4_0000` + `0x8_0000`, magic, caps bits, map generation 1, shell version 2 |
 | `sys/de25/de25_si5332.vh` | the Si5332 trim window's constants (`DE25_SI_INOM` 6400, `_IMIN` 6387, `_IMAX` 6412, `_DEN` 32767: +2035.4 / −2027.1 ppm), shared by `de25_vadj`, `de25_i2c_tguard` and `de25_i2c_host` |
 | `sys/de25/de25_pclk.sv`, `de25_pll_seq.sv`, `de25_vadj.sv`, `de25_i2c_host.sv`, `de25_fcount.sv` | route A's pixel clock: `pll_pix` per `0x20` frame, `vsync_adjust=2` through the Si5332, the PCLK page at `0x1_3000` (docs/DE25-VIDEO-INTERFACE.md) |
+| `sys/de25/de25_genlock.sv` | with `MISTER_DE25_GENLOCK` (off by default): `vsync_adjust=2` at a fixed pixel clock, by the blanking lines' front porch (docs/DE25-GENLOCK.md; bench `tb/de25/genlock.sh`) |
 | `sys/de25/de25_rst_sync.sv` | the one reset cell (`de25rs_q`): asynchronous assert, release on the third clock edge |
 | `sys/de25/de25_fb_regs.sv` | the scan-out block's register file (LW `0x1_2000`, 16 words, `HDMI_CTL`/`HDMI_ST`) |
 | `sys/de25/de25_f2h_ocram.sv` | the OCRAM mailbox's AXI3 master onto the fpga2hps port (ACE5-Lite), `MISTER_OCRAM` only (docs/DE25.md) |

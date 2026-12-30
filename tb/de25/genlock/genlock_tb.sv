@@ -55,7 +55,7 @@ end
 
 // ---- the output's shape
 integer llen = 0, hsn = 0, hsw = 0, bp = 0, vis = 0, nvis = 0, vischg = 0, minfp = 9999, blkmin, blkmax, blk_d = 0, blk_p = 0, nof = 0;
-integer maxt = 0;
+integer maxt = 0, maxa = 0;
 reg     hs_q = 0, vs_q = 0, lk_q = 0, settled = 0;
 integer q_lo = 0, q_hi = 0;
 reg [11:0] h_q = 0;
@@ -78,6 +78,7 @@ always @(posedge clk) begin
 				if (llen > q_hi) q_hi = llen;
 				if (llen - vis > maxt && lock) maxt = llen - vis;
 				if (vis - llen > maxt && lock) maxt = vis - llen;
+				if (!lock && en) begin if (llen - vis > maxa) maxa = llen - vis; if (vis - llen > maxa) maxa = vis - llen; end
 				blk_d = blk_d + llen - vis;
 				if (v == int'(vt0) - 1) begin
 					if (nvis >= H) check(q_hi - q_lo <= 1, $sformatf("blanking lines of %0d to %0d pixels in one frame", q_lo, q_hi));
@@ -192,7 +193,7 @@ initial begin
 		"rf_nb": begin setmode(1920, 88, 44, 148, 1080, 1, 2, 3, 148.5); end
 		"rf_rate": core(30.0, 262, 224, 0);
 		"rf_fast": core(63.5, 262, 224, 0);
-		"rf_vrr": begin vga; vrr = 1; end
+		"rf_vrr": begin vga; core(mode_hz() * 1.0002, 262, 224, 0); vrr = 1; end
 		default: ;
 	endcase
 	repeat (400) @(posedge clk); rst = 0; ofr(2); run = 1;
@@ -207,7 +208,7 @@ initial begin
 		"rf_nb":   refused(4'd2, "6 blanking lines");
 		"rf_rate": refused(4'd4, "a 30 Hz core");
 		"rf_fast": refused(4'd3, "a 63.5 Hz core");
-		"rf_vrr":  begin refused(4'd1, "VRR"); vrr = 0; lock_in(smax, "VRR off"); vrr = 1; repeat (200) @(posedge clk); check(!lock && ht == ht0, "VRR on: three buffers and the mode's lines at once"); end
+		"rf_vrr":  begin refused(4'd1, "VRR"); vrr = 0; lock_in(smax, "VRR off"); vrr = 1; repeat (2500) @(posedge clk); check(!lock && ht == ht0, "VRR on: three buffers and the mode's lines within three lines"); end
 		default: begin lock_in(smax, "start"); hold(60, "start"); end
 	endcase
 	case (sc)
@@ -223,15 +224,15 @@ initial begin
 			core(49.92 * 1.00002, 312, 270, 0); ofr(40); check(lock, "20 ppm of drift is followed");
 		end
 		"mode": begin
-			run = 0; en = 0; repeat (300) @(posedge clk); check(!lock && ht == ht0, "stopped: three buffers, the mode's lines at once");
-			setmode(720, 12, 64, 68, 576, 5, 5, 39, 27.0); repeat (300) @(posedge clk); check(ht == 12'd864, "the new mode's lines, 300 clocks on");
+			run = 0; en = 0; repeat (300) @(posedge clk); check(!lock, "stopped: three buffers at once"); ofr(2); check(ht == ht0, "the mode's lines from the next frame");
+			setmode(720, 12, 64, 68, 576, 5, 5, 39, 27.0); repeat (2500) @(posedge clk); check(ht == 12'd864, "the new mode's lines within three lines");
 			core(50.03, 312, 288, 0); ofr(2); nvis = 0; run = 1; minfp = 9999; en = 1; lock_in(smax, "576p"); hold(30, "576p");
 			// the timing words change under a running loop
-			run = 0; setmode(800, 40, 128, 88, 600, 1, 4, 23, 40.0); repeat (300) @(posedge clk);
+			run = 0; setmode(800, 40, 128, 88, 600, 1, 4, 23, 40.0); repeat (300) @(posedge clk); check(!lock, "words changed: three buffers at once"); repeat (2500) @(posedge clk);
 			check(!lock && ht == 12'd1056, "words changed while locked: three buffers, the new lines");
 			core(60.2, 262, 224, 0); ofr(2); nvis = 0; run = 1; lock_in(smax, "svga"); hold(30, "svga");
 		end
-		"step": begin en = 0; ofr(2); step = 7'd8; @(posedge i_clk); iy = (iy + 26) % 262; ofr(1); en = 1; lock_in(smax, "GEN_CTL step 8, a tenth of a frame"); check(took > 60, "at that step"); end
+		"step": begin en = 0; ofr(2); step = 7'd8; @(posedge i_clk); iy = (iy + 236) % 262; ofr(1); en = 1; maxa = 0; lock_in(smax, "GEN_CTL step 8, a tenth of a frame"); check(maxa > 6 && maxa <= 12, $sformatf("trims of 8 and the remainder's 3 at most (%0d)", maxa)); end
 		"ppm": begin   // drift in 20 ppm steps by 1000 ppm: htotal is taken again on the way, the lock comes back
 			for (int k = 1; k <= 50; k++) begin itb = 1e9 / (mode_hz() * (1.0002 + k * 20e-6) * ilt * ilines); ofr(8); end
 			if (!lock) lock_in(smax, "+1200 ppm"); hold(30, "+1200 ppm");

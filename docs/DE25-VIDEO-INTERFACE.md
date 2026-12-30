@@ -15,6 +15,10 @@ master, `HOST = 0`), `sys/de25/de25_si5332.vh` (the trim window's constants), `s
 clock's counter), `sys/de25/sys_top_de25.sv` (the `0x20` decode), `de25/ip/make-ip.sh` (`de25_pll_pix`), `de25/de25.sdc`.
 Benches: `tb/de25/pclk.sh`, `tb/de25/si5332.sh`.
 
+A build with `MISTER_DE25_GENLOCK` (a trial, off by default) has a second way to do `vsync_adjust=2`, which leaves the
+pixel clock alone. It uses bits and words that this document lists as 0 or unlisted:
+[DE25-GENLOCK.md](DE25-GENLOCK.md) has them.
+
 ## Contents
 
 1. [The clocks on route A](#1-the-clocks-on-route-a)

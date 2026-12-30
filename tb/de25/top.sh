@@ -18,6 +18,7 @@
 #         ADV7513 on the I2C pins that ACKs and records the table
 #   v100  v50 at 100 MHz, and DDRAM_CLK running (clk_sys; DE25_TB_RAMCLK) so DDR_STAT shows ram1's port open and
 #         an out-of-window DDRAM read moves oob; no ADV7513 (the walk NACKs)
+#   vg50  v50 with MISTER_DE25_GENLOCK (docs/DE25-GENLOCK.md), the way at its reset value; by name only
 #   vl100 v100 with MISTER_DE25_DDRAM_LL (ddr_ll and de25_axi_join on the F2SDRAM port); by name only
 #   o50   v50 with the OCRAM floor and OSD tier (MISTER_OCRAM, MISTER_OCRAM_OSD): GPI[26], f2h_irq[12:11], and a
 #         mailbox hello through de25_f2h_ocram to the bench's OCRAM model, then RUN dropped and the stop proof (top_tb 12)
@@ -223,7 +224,7 @@ OSRC="sys/de25/de25_f2h_ocram.sv sys/hps_ocram_master.sv sys/ocram_axi.sv sys/oc
 DISK="-DMISTER_OCRAM_DISK=1 -DMISTER_OCRAM_FIO=1 -DMISTER_OCRAM_UIO=1"
 DSRC="sys/de25/de25_disk.sv sys/de25/de25_disk_ring.sv sys/de25/de25_disk_sys.sv"
 VSRC="sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/de25/ddr_ll.sv sys/de25/de25_axi_join.sv sys/scanlines.v sys/shadowmask.sv
- sys/de25/de25_pclk.sv sys/de25/de25_pll_seq.sv sys/de25/de25_pll_guard.sv sys/de25/de25_vadj.sv sys/de25/de25_i2c_host.sv
+ sys/de25/de25_pclk.sv sys/de25/de25_pll_seq.sv sys/de25/de25_pll_guard.sv sys/de25/de25_vadj.sv sys/de25/de25_genlock.sv sys/de25/de25_i2c_host.sv
  sys/de25/de25_i2c_guard.sv sys/de25/de25_i2c_tguard.sv sys/de25/de25_fcount.sv
  $O/osd_tb.v sys/math.sv $O/ddr_svc_tb.sv tb/de25/audio_out_stub.sv
  $O/ascal_wrap.sv $O/ascal_nl.v"
@@ -327,6 +328,7 @@ arg() {   # the run of a name: half_ps defines
 		z50) echo "10000 -DDE25_TB_XSTART -DDE25_TB_RS0";;
 		i50) echo "10000";;
 		v50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO";;
+		vg50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO -DMISTER_DE25_GENLOCK=1";;
 		v100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO";;
 		r50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO -DMISTER_DE25_RATES=1 -DMISTER_DE25_RATES_BENCH=1";;
 		d50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO $OCRAM $DISK";;
@@ -476,11 +478,12 @@ DE25_TB_INNER=1 sh tb/de25/same16754.sh || fail=1
 
 if command -v verilator >/dev/null; then
 	vsl=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|")
-	for v in plain uart video rates ocram disk lanes up dual ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fullhres; do
+	for v in plain uart video genlock rates ocram disk lanes up dual ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fullhres; do
 		case $v in
 			plain) vd=; vs=;;
 			uart) vd=-DMISTER_DE25_UART=1; vs=sys/de25/de25_uart.sv;;
 			video) vd=$VIDEO; vs=$vsl;;
+			genlock) vd="$VIDEO -DMISTER_DE25_GENLOCK=1"; vs=$vsl;;
 			up) vd="$VIDEO -DMISTER_DE25_UP=1"; vs=$vsl;;
 			dual) vd="$VIDEO -DMISTER_DUAL_SDRAM=1"; vs=$vsl;;
 			rates) vd="$VIDEO -DMISTER_DE25_RATES=1"; vs="$vsl sys/de25/de25_rate_shell.sv";;

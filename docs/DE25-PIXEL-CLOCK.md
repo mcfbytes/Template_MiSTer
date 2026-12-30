@@ -896,7 +896,9 @@ at 1080p: 16.0 ms against 14.3 ms) a read that starts behind the write stays beh
    0.135 lines a second, so one line of correction every 7.4 s, or a pixel or two per frame, keeps the read a few
    lines behind (COMPUTED). Steps of whole lines are simpler (the porch is already variable in the scaler); steps of
    pixels need a per-frame Htotal but are 2200 times smaller. Which screens and capture devices accept either is not
-   known; strict ones may lose sync for a moment. **Status: PLANNED, an idea only; no screen tested.**
+   known; strict ones may lose sync for a moment. **Status: PLANNED, an idea only; no screen tested.** (2026-12-29:
+   a trial of the pixel form is built, off by default, after Ruben Aparicio's Genlock in BigMig-DE25Nano, which
+   changes the vertical-blank lines only: [DE25-GENLOCK.md](DE25-GENLOCK.md).)
 2. **Steer the board's clock chip** (updated 2026-12-09). No board modification is needed: the FPGA reaches the
    Si5332 on `CAM_I2C` (3.4). Its MultiSynth bank switch, which the manual calls glitchless, trimmed V16 live in
    0.0048 ppm steps (COMPUTED) to ±1000 ppm, and the PLLs on V16 followed steps of up to 150 ppm without losing lock
