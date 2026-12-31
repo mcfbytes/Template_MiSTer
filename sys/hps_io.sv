@@ -654,6 +654,7 @@ end
 /////////////////////////////////////////////////////////
 
 wire [15:0] vc_dout;
+reg         vc_hold_lwx = 0;   // command 0x23 is on: its words from clk_100 stand still while the host reads them
 video_calc video_calc
 (
 	.clk_100(HPS_BUS[43]),
@@ -668,6 +669,7 @@ video_calc video_calc
 	.new_vmode(new_vmode),
 	.video_rotated(video_rotated),
 
+	.rd_hold(vc_hold_lwx),
 	.par_num(byte_cnt[4:0]),
 	.dout(vc_dout)
 );
@@ -701,6 +703,10 @@ wire       extended = (~pressed ? (ps2_key_raw[23:16] == 8'he0) : (ps2_key_raw[1
 reg [MAX_W:0] byte_cnt;
 reg   [3:0] sdn_ack;
 wire [15:0] disk = 16'd1 << io_din[11:8];
+always @(posedge clk_sys) begin
+	if(~io_enable) vc_hold_lwx <= 0;
+	else if(io_strobe & ~|byte_cnt) vc_hold_lwx <= io_din == 16'h0023;
+end
 
 `ifdef MISTER_LW
 `ifdef MISTER_LW_SECTOR_SLOT
@@ -1555,6 +1561,7 @@ module video_calc
 	input new_vmode,
 	input video_rotated,
 
+	input             rd_hold,
 	input       [4:0] par_num,
 	output reg [15:0] dout
 );
@@ -1666,6 +1673,14 @@ reg [31:0] vid_htime = 0;
 reg [31:0] vid_vtime = 0;
 reg [31:0] vid_pix = 0;
 
+// clk_100's results are read on clk_sys, two words each: no new result while the host reads
+// (names as lw_bridge.sdc has them; lw_cdc.sv's lw_sync is not there without MISTER_LW)
+(* altera_attribute = {"-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS"} *) reg lws0_hold = 0, vid_hold = 0;
+always @(posedge clk_100) begin
+	lws0_hold <= rd_hold;
+	vid_hold  <= lws0_hold;
+end
+
 always @(posedge clk_100) begin
 	integer vtime, htime, hcnt;
 	reg old_vs, old_hs, old_vs2, old_hs2, old_de, old_de2;
@@ -1681,8 +1696,10 @@ always @(posedge clk_100) begin
 	htime <= htime + 1'd1;
 
 	if(~old_vs2 & old_vs) begin
-		vid_pix <= hcnt;
-		vid_vtime <= vtime;
+		if(!vid_hold) begin
+			vid_pix <= hcnt;
+			vid_vtime <= vtime;
+		end
 		vtime <= 0;
 		hcnt <= 0;
 	end
@@ -1690,7 +1707,7 @@ always @(posedge clk_100) begin
 	if(old_vs2 & ~old_vs) calch <= 1;
 
 	if(~old_hs2 & old_hs) begin
-		vid_htime <= htime;
+		if(!vid_hold) vid_htime <= htime;
 		htime <= 0;
 	end
 
@@ -1712,7 +1729,7 @@ always @(posedge clk_100) begin
 	vtime <= vtime + 1'd1;
 
 	if(~old_vs2 & old_vs) begin
-		vid_vtime_hdmi <= vtime;
+		if(!vid_hold) vid_vtime_hdmi <= vtime;
 		vtime <= 0;
 	end
 end
