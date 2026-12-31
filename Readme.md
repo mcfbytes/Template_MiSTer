@@ -87,6 +87,7 @@ These are fixes, always on, and need no macro and nothing of Main. They were sim
 * `sys/arcade_video.v`, `screen_rotate`: up to 512 pixels wait in a queue while the DDR port is busy. Upstream's text does not look at `DDRAM_BUSY`, so such a pixel is lost and leaves a wrong dot. It costs 3 M10K and about 20 registers in a core that builds `screen_rotate`, nothing in any other. The macro MISTER_ROTATE_QUEUE is gone; a core that still sets it builds the same.
 * `sys/sd_card.sv`: a new command waits until the host's answer to an ended read is over. The card asks one sector ahead; with a host slower than the guest, as with an image on a network share, that late answer counted as the new command's first sector, and the guest read old or mixed data. It costs about 60 registers and 45 ALMs (estimated) in a core that builds `sd_card`, nothing in any other. The macro MISTER_SD_WAIT is gone; a core that still sets it builds the same.
 * `sys/hps_io.sv`, the video measurements (command 0x23): words 6 to 13 are halves of 32-bit results made on the 100 MHz clock and read on `clk_sys`. No new result is stored while the host reads, so it no longer gets two halves of different ones. It costs 3 registers in every core.
+* `sys/sys_top.v`, `audio_out`'s reset: it comes from two other clocks and is now released on `clk_audio`, so the audio path's registers all leave reset on the same clock. It costs 3 registers in every core.
 
 #### Options that wait for Main
 All are off by default.

@@ -2035,10 +2035,18 @@ pll_audio pll_audio
 	.outclk_0(clk_audio)
 );
 
+// audio_out's reset, asserted at once and released on its own clock
+wire      aud_rst_src = reset | areset;
+reg [2:0] aud_rst = 3'b111;
+always @(posedge clk_audio or posedge aud_rst_src) begin
+	if(aud_rst_src) aud_rst <= 3'b111;
+	else            aud_rst <= {aud_rst[1:0], 1'b0};
+end
+
 wire spdif;
 audio_out audio_out
 (
-	.reset(reset | areset),
+	.reset(aud_rst[2]),
 	.clk(clk_audio),
 
 	.att(vol_att),
