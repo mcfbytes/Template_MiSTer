@@ -174,7 +174,6 @@ reg  [2:0] bit_cnt;
 wire       last_bit = &bit_cnt || OCTAL;
 wire [7:0] ibuf = OCTAL ? mosi : {sbuf,mosi[0]};
 
-`ifdef MISTER_SD_WAIT
 // A command can come while the host still answers the request of a read that CMD12 or a reset has ended.
 // It waits in lba_new until busy falls. quiet: 2^20 clocks for an answer the host may still give after a reset.
 reg  [2:0] ack      = 0;
@@ -184,7 +183,6 @@ reg  [1:0] buf_new  = 0;
 reg [31:0] lba_new  = 0;
 reg [20:0] quiet    = 0;
 wire       busy     = sd_rd | sd_wr | ack[2] | ack[1] | quiet[20];
-`endif
 
 always @(posedge clk_spi) begin
 	reg  [2:0] read_state;
@@ -195,9 +193,6 @@ always @(posedge clk_spi) begin
 	reg [39:0] reply;
 	reg  [3:0] byte_cnt;
 	reg        old_sck;
-`ifndef MISTER_SD_WAIT
-	reg  [2:0] ack;
-`endif
 	reg  [2:0] wait_m_cnt;
 	reg [31:0] arg;
 
@@ -212,7 +207,6 @@ always @(posedge clk_spi) begin
 
 	buffer_wr <= 0;
 
-`ifdef MISTER_SD_WAIT
 	if(reset & (sd_rd | sd_wr))  quiet <= 21'h100000;
 	else if(ack[2] & ~ack[1])    quiet <= 0;
 	else if(quiet[20])           quiet <= quiet + 1'd1;
@@ -228,13 +222,10 @@ always @(posedge clk_spi) begin
 			sd_wr   <= 1;
 		end
 	end
-`endif
 
 	if(reset) begin
-`ifdef MISTER_SD_WAIT
 		restart     <= 0;
 		wr_wait     <= 0;
-`endif
 		bit_cnt     <= 0;
 		byte_cnt    <= '1;
 		miso        <= '1;
@@ -251,19 +242,15 @@ always @(posedge clk_spi) begin
 			if(~&buffer_ptr) buffer_ptr <= buffer_ptr + 1'd1;
 			else begin
 				spi_buf <= spi_buf + 1'd1;
-`ifdef MISTER_SD_WAIT
 				if(restart | busy) wr_wait <= 1;
 				else
-`endif
 				sd_wr <= 1;
 			end
 		end
 
 		case(pref_state)
 			PREF_STATE_IDLE:
-`ifdef MISTER_SD_WAIT
 				if(~restart)
-`endif
 				if(((sd_buf - spi_buf) <= 1) && (read_state != RD_STATE_IDLE) && (cmd == 17 || cmd == 18)) begin
 					sd_rd <= 1;
 					pref_state <= PREF_STATE_RD;
@@ -303,9 +290,7 @@ always @(posedge clk_spi) begin
 
 				// waiting for io controller to return data
 				RD_STATE_WAIT_IO: begin
-`ifdef MISTER_SD_WAIT
 					if(~restart)
-`endif
 					if(sd_buf != spi_buf && last_bit) read_state <= RD_STATE_SEND_TOKEN;
 				end
 
@@ -426,7 +411,6 @@ always @(posedge clk_spi) begin
 								reply[39:32] <= 0;
 								read_state <= RD_STATE_START;
 								spi_buf <= 0;
-`ifdef MISTER_SD_WAIT
 								if(busy) begin
 									restart <= 1;
 									buf_new <= 0;
@@ -436,10 +420,6 @@ always @(posedge clk_spi) begin
 									sd_buf <= 0;
 									sd_lba <= csd_sdhc ? arg : {9'd0, arg[31:9]};
 								end
-`else
-								sd_buf <= 0;
-								sd_lba <= csd_sdhc ? arg : {9'd0, arg[31:9]};
-`endif
 							end
 
 						// ACMD23:  SET_WR_BLK_ERASE_COUNT
@@ -452,7 +432,6 @@ always @(posedge clk_spi) begin
 								reply[39:32] <= 0;
 								write_state <= WR_STATE_EXP_DTOKEN;  // expect data token
 								spi_buf <= 0;
-`ifdef MISTER_SD_WAIT
 								if(busy) begin
 									restart <= 1;
 									spi_buf <= sd_buf + 2'd2;	// not the buffer the host may still read
@@ -463,10 +442,6 @@ always @(posedge clk_spi) begin
 									sd_buf <= 0;
 									sd_lba <= csd_sdhc ? arg : {9'd0, arg[31:9]};
 								end
-`else
-								sd_buf <= 0;
-								sd_lba <= csd_sdhc ? arg : {9'd0, arg[31:9]};
-`endif
 							end
 
 						// ACMD41: APP_SEND_OP_COND

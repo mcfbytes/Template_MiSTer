@@ -72,7 +72,6 @@ MISTER_OCRAM_EVT         | OCRAM events tier (drives HPS_BUS[382]); needs MISTER
 MISTER_OCRAM_LANE        | OCRAM capture lane; needs MISTER_OCRAM_FIO
 MISTER_OCRAM_DISK        | OCRAM disk lane: every block slot, both ways (PROVISIONAL, not for use yet: docs/OCRAM_DISK.md); needs MISTER_OCRAM and MISTER_LW
 MISTER_OCRAM_POLL        | OCRAM idle poll period, a power of two of clk_100m cycles (default 12)
-MISTER_SD_WAIT           | sys/sd_card.sv: a new command waits until the host's answer to an ended read is over (slow images)
 MISTER_DISABLE_SPI_OSD   | Removes osd.v's SPI row writes; needs MISTER_OCRAM_OSD or MISTER_LW_OSD
 MISTER_DISABLE_SPI_BLK   | Removes hps_io's SPI block arms (_UNUSED = slot mask); needs a block tier per other slot
 MISTER_DISABLE_SPI_EVT   | Removes hps_io's SPI event replies; needs MISTER_OCRAM_EVT
@@ -86,6 +85,7 @@ These are fixes, always on, and need no macro and nothing of Main. They were sim
 
 * `sys/ascal.vhd`: the scaler's change from one line to the next. The last pixels of a line could go wrong when the memory was slow, on every line of a narrow framebuffer. What changed, why and what was simulated: docs/ASCAL_LINE_CHANGE.md.
 * `sys/arcade_video.v`, `screen_rotate`: up to 512 pixels wait in a queue while the DDR port is busy. Upstream's text does not look at `DDRAM_BUSY`, so such a pixel is lost and leaves a wrong dot. It costs 3 M10K and about 20 registers in a core that builds `screen_rotate`, nothing in any other. The macro MISTER_ROTATE_QUEUE is gone; a core that still sets it builds the same.
+* `sys/sd_card.sv`: a new command waits until the host's answer to an ended read is over. The card asks one sector ahead; with a host slower than the guest, as with an image on a network share, that late answer counted as the new command's first sector, and the guest read old or mixed data. It costs about 60 registers and 45 ALMs (estimated) in a core that builds `sd_card`, nothing in any other. The macro MISTER_SD_WAIT is gone; a core that still sets it builds the same.
 
 #### Options that wait for Main
 All are off by default.
