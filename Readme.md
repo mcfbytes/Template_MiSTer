@@ -6,7 +6,7 @@ This core contains the latest version of framework and will be updated when fram
 It's highly recommended to follow the notes to keep it standardized for easier maintenance and collaboration with other developers.
 
 ## LW bridge framework
-This branch adds an optional second path between the HPS and the core: a memory-mapped window on the HPS lightweight bridge, beside the SPI link that `hps_io` decodes. Pads, an OSD shadow, the status back-channel and (optionally) disk blocks travel as plain 32-bit stores and register reads, with two interrupt lines. `hps_io` keeps every SPI decode, so a host that ignores the window drives the core as before. It is opt-in: with none of `MISTER_LW`, `MISTER_OCRAM` and `MISTER_DISABLE_SPI_*` defined, `sys/` builds as upstream, but for a fix in `sys/ascal.vhd` (docs/ASCAL_LINE_CHANGE.md). Adoption, register map and contracts: [docs/LW_BRIDGE.md](docs/LW_BRIDGE.md).
+This branch adds an optional second path between the HPS and the core: a memory-mapped window on the HPS lightweight bridge, beside the SPI link that `hps_io` decodes. Pads, an OSD shadow, the status back-channel and (optionally) disk blocks travel as plain 32-bit stores and register reads, with two interrupt lines. `hps_io` keeps every SPI decode, so a host that ignores the window drives the core as before. It is opt-in: with none of `MISTER_LW`, `MISTER_OCRAM` and `MISTER_DISABLE_SPI_*` defined, `sys/` builds as upstream, but for the fixes under "Where sys/ differs from upstream". Adoption, register map and contracts: [docs/LW_BRIDGE.md](docs/LW_BRIDGE.md).
 
 How a core and Main choose between the SPI link, the LW bridge and OCRAM, in plain words: [docs/CORE-MAIN-PATHS.md](docs/CORE-MAIN-PATHS.md).
 
@@ -72,7 +72,6 @@ MISTER_OCRAM_EVT         | OCRAM events tier (drives HPS_BUS[382]); needs MISTER
 MISTER_OCRAM_LANE        | OCRAM capture lane; needs MISTER_OCRAM_FIO
 MISTER_OCRAM_DISK        | OCRAM disk lane: every block slot, both ways (PROVISIONAL, not for use yet: docs/OCRAM_DISK.md); needs MISTER_OCRAM and MISTER_LW
 MISTER_OCRAM_POLL        | OCRAM idle poll period, a power of two of clk_100m cycles (default 12)
-MISTER_ROTATE_QUEUE      | arcade_video's screen_rotate keeps the pixels that meet a busy DDR port in a queue (3 M10K)
 MISTER_SD_WAIT           | sys/sd_card.sv: a new command waits until the host's answer to an ended read is over (slow images)
 MISTER_DISABLE_SPI_OSD   | Removes osd.v's SPI row writes; needs MISTER_OCRAM_OSD or MISTER_LW_OSD
 MISTER_DISABLE_SPI_BLK   | Removes hps_io's SPI block arms (_UNUSED = slot mask); needs a block tier per other slot
@@ -82,8 +81,11 @@ An LW or OCRAM tier macro without its floor stops the build, naming a guard modu
 `lw_blksz_differs_from_hps_io`, ...). Geometry, defaults and every guard: the macro tables in docs/LW_BRIDGE.md and
 docs/OCRAM_MAILBOX.md.
 
-#### Where sys/ascal.vhd differs from upstream
-The scaler's change from one line to the next is corrected: the last pixels of a line could go wrong when the memory was slow, on every line of a narrow framebuffer. It is always on. What changed, why and what was simulated: docs/ASCAL_LINE_CHANGE.md.
+#### Where sys/ differs from upstream
+These are fixes, always on, and need no macro and nothing of Main. They were simulated, not yet built with Quartus 17 or run on a board.
+
+* `sys/ascal.vhd`: the scaler's change from one line to the next. The last pixels of a line could go wrong when the memory was slow, on every line of a narrow framebuffer. What changed, why and what was simulated: docs/ASCAL_LINE_CHANGE.md.
+* `sys/arcade_video.v`, `screen_rotate`: up to 512 pixels wait in a queue while the DDR port is busy. Upstream's text does not look at `DDRAM_BUSY`, so such a pixel is lost and leaves a wrong dot. It costs 3 M10K and about 20 registers in a core that builds `screen_rotate`, nothing in any other. The macro MISTER_ROTATE_QUEUE is gone; a core that still sets it builds the same.
 
 #### Options that wait for Main
 All are off by default.
@@ -94,7 +96,7 @@ The core says whether its save memory has changed | MISTER_LW_SAVE_STAT, and `sa
 Images on block slots 7 to 9 | MISTER_WIDE_MOUNT | a Main that sends the wide mount word
 Every block slot over the OCRAM mailbox | MISTER_OCRAM_DISK | a Main that binds the disk lane. **Do not set it yet:** never run on a board (docs/OCRAM_DISK.md)
 
-No released Main has them; with any other Main the core works as without the macro. MISTER_ROTATE_QUEUE needs nothing of Main.
+No released Main has them; with any other Main the core works as without the macro.
 
 #### Optional link features
 **MISTER_DISABLE_SPI_PAD** compiles out `hps_io`'s link arms for the pad commands (0x02, 0x03, 0x10-0x13, 0x1A, 0x3D), so pads reach the core only through the LW PAD block, which then reports it (PAD K9 bit 0). It saves about 85 ALMs (estimated). **Area-critical builds only, never a default: a stock HPS binary has no pad input.** It needs MISTER_LW_PAD, or the build stops naming `spi_pad_off_needs_MISTER_LW_PAD`.
