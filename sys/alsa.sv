@@ -56,8 +56,14 @@ end
 
 assign spi_miso = spi_out[{spicnt[4:3],~spicnt[2:0]}];
 
+// The word is loaded behind spi_ss's two registers, so its falling edge cannot tear it. It stands long before the first
+// bit that counts: the byte sent first is always 0.
 reg [31:0] spi_out = 0;
-always @(posedge clk) if(spi_ss) spi_out <= {buf_rptr, hurryup, 8'h00};
+reg  [1:0] ss_sync = 2'b11;
+always @(posedge clk) begin
+	ss_sync <= {ss_sync[0], spi_ss};
+	if(ss_sync[1]) spi_out <= {buf_rptr, hurryup, 8'h00};
+end
 
 
 reg [31:3] buf_addr;
