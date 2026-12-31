@@ -558,15 +558,20 @@ ARCHITECTURE rtl OF ascal IS
 	SIGNAL o_dshi : natural RANGE 0 TO 3;
 	SIGNAL o_first,o_last,o_last1,o_last2 : std_logic;
 	SIGNAL o_lastt1,o_lastt2,o_lastt3,o_lastt4,o_lastt5,o_lastt6 : std_logic;
-	SIGNAL o_altx1,o_altx2 : unsigned(3 DOWNTO 0);
 	SIGNAL o_firsts,o_firsts1 : std_logic;
+	SIGNAL o_firsts_v : std_logic_vector(2 TO 5);
 	SIGNAL o_hpixr : type_pix;
 	SIGNAL o_acp0,o_acp5,o_acp10 : boolean;
 	SIGNAL o_alt,o_altx : unsigned(3 DOWNTO 0);
 	SIGNAL o_hdown,o_vdown : std_logic;
 	SIGNAL o_primv,o_lastv,o_bibv : unsigned(0 TO 2);
 	TYPE arr_uint4 IS ARRAY (natural RANGE <>) OF natural RANGE 0 TO 15;
+	TYPE arr_uv4 IS ARRAY (natural RANGE <>) OF unsigned(3 DOWNTO 0);
 	SIGNAL o_off : arr_uint4(0 TO 2);
+	SIGNAL o_altv : arr_uv4(0 TO 2); -- Line buffer of each block read
+	SIGNAL o_altxv : arr_uv4(1 TO 16); -- Line buffer of each pixel, beside o_copyv
+	ATTRIBUTE altera_attribute : string;
+	ATTRIBUTE altera_attribute OF o_altxv : SIGNAL IS "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF";
 	SIGNAL o_bibu : std_logic :='0';
 	SIGNAL o_dcptv : arr_uint12(15 TO 16);
 	SIGNAL o_dcpt_clr, o_dcpt_inc : std_logic;
@@ -2258,7 +2263,7 @@ BEGIN
 						IF o_off(0)>0 AND o_primv(0)='1' THEN
 							o_copy<=sSHIFT;
 						END IF;
-						o_altx<=o_alt;
+						o_altx<=o_altv(0);
 					END IF;
 					o_adturn<='0';
 					o_pshift<=o_off(0) -1;
@@ -2363,7 +2368,9 @@ BEGIN
 				o_shift<=shift_opack(o_acp0,o_acp5,o_acp10,o_shift,o_dr,o_format);
 			END IF;
 
-			IF o_firsts1='1' THEN
+			-- With the pixels' own delay, or the mark meets the last pixels of the line before
+			o_firsts_v<=o_firsts_v(3 TO 5) & o_firsts1;
+			IF o_firsts_v(2)='1' THEN
 				o_first<='1';
 			END IF;
 
@@ -2427,6 +2434,7 @@ BEGIN
 				o_primv(0 TO 1)<=o_primv(1 TO 2); -- First buffer of line
 				o_lastv(0 TO 1)<=o_lastv(1 TO 2); -- Last buffer of line
 				o_bibv (0 TO 1)<=o_bibv (1 TO 2); -- Double buffer select
+				o_altv (0 TO 1)<=o_altv (1 TO 2); -- Line buffer select
 				o_off  (0 TO 1)<=o_off  (1 TO 2); -- Start offset
 			END IF;
 
@@ -2435,15 +2443,18 @@ BEGIN
 					o_primv(0)<=o_hbfirst;
 					o_lastv(0)<=o_hblast;
 					o_bibv (0)<=o_bibu;
+					o_altv (0)<=o_alt;
 				ELSIF (o_readlev=1 AND lev_dec_v='0') OR
 							(o_readlev=2 AND lev_dec_v='1') THEN
 					o_primv(1)<=o_hbfirst;
 					o_lastv(1)<=o_hblast;
 					o_bibv (1)<=o_bibu;
+					o_altv (1)<=o_alt;
 				END IF;
 				o_primv(2)<=o_hbfirst;
 				o_lastv(2)<=o_hblast;
 				o_bibv (2)<=o_bibu;
+				o_altv (2)<=o_alt;
 			END IF;
 
 			IF o_incq='1' THEN
@@ -2760,8 +2771,8 @@ BEGIN
 
 			-- C11 : Select interpoler ----------------------------
 			o_wadl<=o_dcptv(16);
-			o_altx1<=o_altx; o_altx2<=o_altx1;
-			o_wr<=o_altx2 AND (o_copyv(16) & o_copyv(16) & o_copyv(16) & o_copyv(16));
+			o_altxv<=o_altx & o_altxv(1 TO 15);
+			o_wr<=o_altxv(16) AND (o_copyv(16) & o_copyv(16) & o_copyv(16) & o_copyv(16));
 			o_ldw<=(x"00",x"00",x"00");
 
 			CASE o_hmode(2 DOWNTO 0) IS
