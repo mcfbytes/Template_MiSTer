@@ -8,7 +8,7 @@ changes.
 
 It is built with the macro `MISTER_DE25_GENLOCK` (with `MISTER_DE25_VIDEO`; `Template_DE25.qsf` has the line,
 commented out). Without the macro the framework's text is the same, token for token, as before (`tb/de25/genlock.sh
-N`). **State: simulated only, never on a board or a screen.**
+N`). **State: simulated, and locked once on one board (below); not tried with a game core.**
 
 ## Where it comes from
 
@@ -128,6 +128,20 @@ examples):
 With the real scaler (640 × 480 from a 224-line core) a line is shown 5 to 21 core lines after it came in, 12.8 on
 average, about 0.8 ms.
 
+## On the board
+
+BOARD, 2026-12-30, one DE25-Nano: the Template core (its own test picture, not a game), 1080p60, `vsync_adjust=2`, a
+test build of Main v0.9.0 with the method set in `MiSTer.ini`, a fresh boot for each method. The state was read on
+Main's page Status > Video output, in single pictures from an HDMI capture device.
+
+| method | result |
+|---|---|
+| `genlock` | locked in the first picture, about 25 s after the core load (it may have locked sooner), and in every later one |
+| `clock` | the clock chip: still locking at about 25 s, locked from about 35 s on |
+| `auto` | took the clock chip, which this board has; not watched up to the lock |
+
+The picture was there in every shot. Single pictures cannot rule out short dropouts.
+
 ## Known limits
 
 - No standard covers lines of different length. A screen, a capture device or an HDMI switch may refuse the picture;
@@ -138,4 +152,5 @@ average, about 0.8 ms.
   allow more.
 - When Genlock stops, the lines return to the mode's own at the middle of the next picture. After a change of the
   timing words the new `htotal` is in force one or two lines after the other words.
-- Whether the ADV7513 and real screens accept it, and the lock on real cores, are UNMEASURED.
+- The ADV7513 and one capture device accepted it at 1080p60. Other screens, other modes, the lock on real cores and the
+  time to lock on a board are UNMEASURED.
