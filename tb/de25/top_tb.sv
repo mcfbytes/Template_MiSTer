@@ -495,12 +495,48 @@ task automatic ram1_read_outside;
 endtask
 `endif
 
+// de25_stream through the shell (docs/DE25-STREAM.md): the capability bit, the header, the newest records with the
+// core's sample in them, and a WIDX that moves
+task automatic stream_path(input [31:0] fb_base, input [11:0] fb_w, input [11:0] fb_h, input [13:0] fb_st);
+	reg [255:0] h, l;
+	reg  [31:0] w0;
+	integer     t, k;
+	begin
+		rd(CAPS, d);
+`ifdef MISTER_DE25_STREAM
+		expect1("SHELL_CAPS bit 12 (the audio ring)", d[12], 1'b1);
+		force dut.sys_top.audio_l = 16'h1234; force dut.sys_top.audio_r = 16'hFEDC;
+		k = dut.hps.n_str_hdr; t = 0;
+		while (dut.hps.n_str_hdr < k + 3 && t < 400) begin #1000; t = t + 1; end
+		h = dut.hps.str_hdr; w0 = h[95:64]; l = dut.hps.str_ring[w0[13:2] - 12'd1];
+		if (t >= 400) begin $display("FAIL the stream's header is not rewritten"); fails = fails + 1; end
+		expect32("the stream's header: magic", h[31:0], 32'h5335_3244);
+		expect32("the stream's header: version 1, 2^14 records of 2^3 bytes", h[63:32], 32'h0003_0E01);
+		expect32("the stream's header: 48000 Hz", h[127:96], 32'd48000);
+		expect32("the stream's header: the framebuffer's address, fb_on", h[159:128] & ~32'd2, {fb_base[31:8], 8'h01});
+		expect32("the stream's header: its height and width", h[191:160], {4'd0, fb_h, 4'd0, fb_w});
+		expect32("the stream's header: its stride", h[223:192], {18'd0, fb_st});
+		for (k = 0; k < 4; k = k + 1) begin
+			expect32("a newest record's number", l[k*64 + 32 +: 32], w0 - 32'd4 + k);
+			expect32("a newest record's sample", l[k*64 +: 32], 32'hFEDC_1234);
+		end
+		release dut.sys_top.audio_l; release dut.sys_top.audio_r;
+		t = 0;
+		while (dut.hps.str_hdr[95:64] == w0 && t < 200) begin #1000; t = t + 1; end
+		expect32("WIDX moves on by one batch", dut.hps.str_hdr[95:64], w0 + 32'd4);
+		expect32("every write of the stream one whole line in its place", dut.hps.n_str_bad, 32'd0);
+`else
+		expect1("SHELL_CAPS bit 12 (no audio ring)", d[12], 1'b0);
+`endif
+	end
+endtask
+
 task automatic video_path;
 	integer a0, f0, w, v0, o0;
 	begin
 		$display("top_tb: the video path");
 		rd(CAPS, d);         expect32("SHELL_CAPS with the video macro (pair, DDR, HDMI, audio, HDMI_CTL, PCLK, SI5332, SAVE)",
-		                                       d & ~32'h0000_0600, 32'h99F);   // 9 and 10: rate_page, uart_page
+		                                       d & ~32'h0000_1600, 32'h99F);   // 9, 10 and 12: rate_page, uart_page, stream_path
 		expect1("rst_f2s released after the release", dut.rst_f2s, 1'b0);
 		// a small mode on pll_pix's clock (0x20, words 0-7): 64x32 active in 88x40, 23.7 us a frame
 		cmd(16'h0020, 8, {32'd0, 16'd64, 16'd8, 16'd8, 16'd8, 16'd32, 16'd2, 16'd2, 16'd4});
@@ -657,6 +693,7 @@ task automatic video_path;
 			fails = fails + 1;
 		end
 		wr(FB + 'h0C, 32'hA000_1000); frames(3); dut.hps.fb_alt = 40'd0;
+		stream_path(32'hA000_1000, 12'd16, 12'd8, 14'd256);
 		// RUN 0 with the stream on: SHELL_STAT.ddr_idle, then nothing reaches F2SDRAM
 		a0 = dut.hps.n_ar_fb; frames(2);
 		if (dut.hps.n_ar_fb > a0) $display("  ok the stream is back (%0d reads)", dut.hps.n_ar_fb - a0);

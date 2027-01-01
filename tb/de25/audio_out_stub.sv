@@ -32,6 +32,12 @@ module audio_out #(parameter CLK_RATE = 24576000)
 	output wire        spdif,
 	output wire        dac_l,
 	output wire        dac_r
+`ifdef MISTER_DE25_STREAM
+	,
+	output wire        pcm_ce,
+	output wire [15:0] pcm_l,
+	output wire [15:0] pcm_r
+`endif
 );
 reg [8:0] div = 9'd0;
 always @(posedge clk) div <= reset ? 9'd0 : div + 9'd1;
@@ -41,5 +47,10 @@ assign i2s_data  = 1'b0;
 assign spdif = 1'b0;
 assign dac_l = 1'b0;
 assign dac_r = 1'b0;
+`ifdef MISTER_DE25_STREAM
+assign pcm_ce = div == 9'd0;
+assign pcm_l  = core_l;
+assign pcm_r  = core_r;
+`endif
 endmodule
 `default_nettype wire

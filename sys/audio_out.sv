@@ -61,6 +61,15 @@ module audio_out
 	// Sigma-Delta DAC
 	output       dac_l,
 	output       dac_r
+`ifdef MISTER_DE25
+`ifdef MISTER_DE25_STREAM
+	,
+	// the final mix, as the I2S takes it: new in the cycle after pcm_ce
+	output        pcm_ce,
+	output [15:0] pcm_l,
+	output [15:0] pcm_r
+`endif
+`endif
 );
 
 localparam AUDIO_RATE = 48000;
@@ -232,6 +241,14 @@ always @(posedge clk, posedge reset) begin
 end
 `ifdef MISTER_DE25
 end
+`endif
+
+`ifdef MISTER_DE25
+`ifdef MISTER_DE25_STREAM
+assign pcm_ce = sample_ce;
+assign pcm_l  = al;
+assign pcm_r  = ar;
+`endif
 `endif
 
 wire [15:0] acl, acr;

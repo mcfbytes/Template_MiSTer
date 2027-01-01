@@ -328,6 +328,13 @@ reg        r_e = 1'b0;
 integer    n_slverr = 0;
 integer    fb_stride = 256, fb_h = 8;
 integer    n_ar = 0, n_aw = 0, n_ar_fb = 0, n_ar_scr = 0, n_ar_bad = 0, n_aw_scr = 0, n_aw_bad = 0;
+`ifdef MISTER_DE25_STREAM
+// the stream block's region, CPU [0x9F80_0000, 0x9F84_0000): its header line and its ring of 4096 lines, as memory.
+// n_str_bad: a write there that is neither, or not one whole line
+reg [255:0] str_hdr = '0;
+reg [255:0] str_ring [0:4095];
+integer     n_str = 0, n_str_hdr = 0, n_str_bad = 0;
+`endif
 reg [39:0] ar_fb_min = {40{1'b1}};
 realtime   t_ar_fb = 0;
 longint unsigned f2s_now = 0;
@@ -408,6 +415,12 @@ always @(posedge f2sdram_clk_clk) begin
 		if (f2sdram_awvalid) begin
 			n_aw = n_aw + 1;
 			if (f2s_class(f2sdram_awaddr) == 0) n_aw_scr = n_aw_scr + 1;
+`ifdef MISTER_DE25_STREAM
+			else if (f2sdram_awaddr >= 40'h00_9F80_0000 && f2sdram_awaddr < 40'h00_9F84_0000) begin
+				n_str = n_str + 1;
+				if (f2sdram_awlen != 0) n_str_bad = n_str_bad + 1;
+			end
+`endif
 			else begin
 				n_aw_bad = n_aw_bad + 1;
 				if (n_aw_bad <= 4) $display("  -- f2s: AW outside the scratch region: 0x%010h", f2sdram_awaddr);
@@ -426,6 +439,14 @@ always @(posedge f2sdram_clk_clk) begin
 				for (b = 0; b < 32; b = b + 1) if (ws[b]) old[b*8 +: 8] = wd[b*8 +: 8];
 				scr_mem[ix] = old;
 			end
+`ifdef MISTER_DE25_STREAM
+			else if (wa >= 40'h00_9F80_0000 && wa < 40'h00_9F84_0000) begin
+				if (wq_s[0] != 32'hFFFF_FFFF) n_str_bad = n_str_bad + 1;
+				if (wa == 40'h00_9F80_0000) begin str_hdr = wq_d[0]; n_str_hdr = n_str_hdr + 1; end
+				else if (wa >= 40'h00_9F82_0000 && wa[4:0] == 0) str_ring[wa[16:5]] = wq_d[0];
+				else n_str_bad = n_str_bad + 1;
+			end
+`endif
 			void'(wq_d.pop_front()); void'(wq_s.pop_front());
 			wbeat = wbeat + 1;
 			if (wbeat == awq_n[0]) begin wbeat = 0; void'(awq_a.pop_front()); void'(awq_n.pop_front()); end

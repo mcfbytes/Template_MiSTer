@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# tb/de25/stream.sh arm F: name|sed script on sys/de25/de25_stream.sv. Each must turn the bench red.
+# Not listed: m_read without '& ~busy' (ddr_axi4 takes a read beside a write as the write; the mask is Avalon's rule).
+svc-wait-always|s/s_waitrequest = s_read & (busy/s_waitrequest = (busy/
+read-not-held|s/= s_read & (busy | m_waitrequest)/= s_read \& m_waitrequest/
+takes-port-on-read|s/pend \&\& !busy \&\& !s_read/pend \&\& !busy/
+batch-with-a-hole|s/!pend && !bad/!pend/
+store-while-pending|s/if (!pend) begin/if (1'b1) begin/
+line-not-held|s/if (cnt\[1:0\] == 2'd3 && !pend && !bad) begin/if (cnt[1:0] == 2'd3) line <= cnt[31:2]; if (cnt[1:0] == 2'd3 \&\& !pend \&\& !bad) begin/
+sample-early|s/if (ce_q) begin/if (pcm_ce) begin/
+left-right-swapped|s/2'd1: b1 <= {pcm_r, pcm_l}/2'd1: b1 <= {pcm_l, pcm_r}/
+widx-short|s/nxt  = line + 30'd1/nxt  = line/
+widx-ahead|s/nxt  = line + 30'd1/nxt  = line + 30'd2/
+base-without-bit-31|s/{1'b1, scan\[56:34\], 8'd0}/{1'b0, scan[56:34], 8'd0}/
+base-with-fb-off|s/= scan\[57\] ? \(.*\) : 32'd0;/= \1;/
+ring-wrong-size|s/{RING\[31:LOG2+3\], line\[LOG2-3:0\], 2'b00}/{RING[31:LOG2+2], line[LOG2-4:0], 2'b00}/
+ignores-wait|s/acc   = busy & ~m_waitrequest/acc   = busy/
+count-survives-reset|s/^\t\tcnt  <= 32'd0;//

@@ -1392,9 +1392,15 @@ localparam [31:0] DE25_CAP_RT = 32'd0;
 wire        rate_wsel = 1'b0;
 wire [31:0] sysr_rdata = sysw_rdata;
 `endif
+`ifdef MISTER_DE25_STREAM
+localparam [31:0] DE25_CAP_ST = 32'd1 << `DE25_CAP_STREAM;
+`else
+localparam [31:0] DE25_CAP_ST = 32'd0;
+`endif
 localparam [31:0] DE25_CAPS = (32'd1 << `DE25_CAP_PAIR) | (32'd1 << `DE25_CAP_DDR) | (32'd1 << `DE25_CAP_HDMI) |
                               (32'd1 << `DE25_CAP_AUDIO) | (32'd1 << `DE25_CAP_HDMI_CTL) | DE25_CAP_CRAM |
-                              (32'd1 << `DE25_CAP_PCLK) | DE25_CAP_SI | DE25_CAP_RT | (32'd1 << `DE25_CAP_SAVE);
+                              (32'd1 << `DE25_CAP_PCLK) | DE25_CAP_SI | DE25_CAP_RT | DE25_CAP_ST |
+                              (32'd1 << `DE25_CAP_SAVE);
 // page 0x1_3000 (DE25_PCLK_PAGE): de25_pclk's, read in place of the scan-out block's page
 wire        pclk_rsel = (lw_raddr[20:12] == `DE25_PCLK_PAGE);
 wire        pclk_wsel = (lw_waddr[20:12] == `DE25_PCLK_PAGE);
@@ -2640,6 +2646,17 @@ wire        ram2_readdatavalid;
 wire        ram2_read;
 wire        ram2_write;
 wire  [7:0] ram2_bcnt;
+// ddr_svc's side of ram2: the port itself, or through de25_stream's mux (MISTER_DE25_STREAM)
+wire [28:0] svc_address;
+wire  [7:0] svc_burstcount;
+wire        svc_waitrequest;
+wire        svc_read;
+`ifndef MISTER_DE25_STREAM
+assign ram2_address    = svc_address;
+assign ram2_burstcount = svc_burstcount;
+assign ram2_read       = svc_read;
+assign svc_waitrequest = ram2_waitrequest;
+`endif
 wire [63:0] pal_data;
 wire [47:0] pal_d = {pal_data[55:32], pal_data[23:0]};
 wire  [6:0] pal_a = ram2_bcnt[6:0];
@@ -2652,15 +2669,21 @@ reg         pal_vs2   `DE25_I(1'b0);
 ddr_svc ddr_svc
 (
 	.clk(clk_audio),
-	.ram_waitrequest(ram2_waitrequest),
-	.ram_burstcnt(ram2_burstcount),
-	.ram_addr(ram2_address),
+	.ram_waitrequest(svc_waitrequest),
+	.ram_burstcnt(svc_burstcount),
+	.ram_addr(svc_address),
 	.ram_readdata(ram2_readdata),
 	.ram_read_ready(ram2_readdatavalid),
-	.ram_read(ram2_read),
+	.ram_read(svc_read),
+`ifdef MISTER_DE25_STREAM
+	.ram_writedata(),
+	.ram_byteenable(),
+	.ram_write(),                            // never: both channels only read
+`else
 	.ram_writedata(ram2_writedata),
 	.ram_byteenable(ram2_byteenable),
 	.ram_write(ram2_write),
+`endif
 	.ram_bcnt(ram2_bcnt),
 	.ch0_addr(29'd0),
 	.ch0_burst(8'd1),
@@ -2996,6 +3019,7 @@ shadowmask HDMI_shadowmask
 
 wire [23:0] hdmi_data_osd;
 wire        hdmi_de_osd, hdmi_vs_osd, hdmi_hs_osd;
+wire        hdmi_osd_on;                     // clk_sys: read by de25_stream alone
 osd hdmi_osd
 (
 	.clk_sys(clk_sys),
@@ -3011,7 +3035,7 @@ osd hdmi_osd
 	.hs_out(hdmi_hs_osd),
 	.vs_out(hdmi_vs_osd),
 	.de_out(hdmi_de_osd),
-	.osd_status()                            // emu's comes from the analog select: osd_state
+	.osd_status(hdmi_osd_on)                 // emu's comes from the analog select: osd_state
 `ifdef DE25_OSD_WPORTS
 	,
 	.lw_we(osd_we),
@@ -3060,6 +3084,10 @@ assign hdmi_tx_vs = HDMI_TX_VS;
 assign HDMI_MCLK = clk_audio;
 wire rst_aout;   // the core's reset and 0x39's, released on audio_out's own clock
 de25_rst_sync rstaout_sync(.clk(clk_audio), .src(reset | areset), .q(rst_aout));
+`ifdef MISTER_DE25_STREAM
+wire        pcm_ce;
+wire [15:0] pcm_l, pcm_r;
+`endif
 audio_out audio_out
 (
 	.reset(rst_aout),
@@ -3087,7 +3115,44 @@ audio_out audio_out
 	.dac_l(),
 	.dac_r(),
 	.spdif()
+`ifdef MISTER_DE25_STREAM
+	,
+	.pcm_ce(pcm_ce),
+	.pcm_l(pcm_l),
+	.pcm_r(pcm_r)
+`endif
 );
+
+`ifdef MISTER_DE25_STREAM
+// The final mix and the scan-out state to HPS DDR for a Linux reader, beside ddr_svc on ram2 (sys/de25/de25_stream.sv)
+localparam [31:0] STREAM_BASE = ASCAL_RAMBASE + 32'd3 * ASCAL_RAMSIZE;   // the first byte past ascal's scratch
+de25_stream #(.HDR(STREAM_BASE), .RING(STREAM_BASE + 32'h0002_0000)) stream
+(
+	.clk(clk_audio),
+	.rst(rst_aud),
+	.pcm_ce(pcm_ce),
+	.pcm_l(pcm_l),
+	.pcm_r(pcm_r),
+	.clk_sys(clk_sys),
+	.scan_en(scan_en),
+	.scan_base(scan_base),
+	.scan_width(scan_width),
+	.scan_height(scan_height),
+	.scan_stride(scan_stride),
+	.osd_on(hdmi_osd_on),
+	.s_address(svc_address),
+	.s_burstcount(svc_burstcount),
+	.s_read(svc_read),
+	.s_waitrequest(svc_waitrequest),
+	.m_address(ram2_address),
+	.m_burstcount(ram2_burstcount),
+	.m_waitrequest(ram2_waitrequest),
+	.m_read(ram2_read),
+	.m_writedata(ram2_writedata),
+	.m_byteenable(ram2_byteenable),
+	.m_write(ram2_write)
+);
+`endif
 
 ///////////////////////////  DDR  ///////////////////////////
 // ddr_axi4 onto F2SDRAM on clk_ddr_f: ram1 the core's DDRAM (on its DDRAM_CLK), ram2 ddr_svc (clk_audio), vbuf

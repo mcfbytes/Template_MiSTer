@@ -52,6 +52,8 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DE25_SI5332=1"
 # The disk lane (docs/DE25-DISK.md, no released Main serves it): uncomment the pair. The Template then copies slot 0 to slot 1.
 #set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM=1"
 #set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_DISK=1"
+# the final audio mix and the scan-out state to HPS DDR, for a Linux reader (docs/DE25-STREAM.md)
+#set_global_assignment -name VERILOG_MACRO "MISTER_DE25_STREAM=1"
 # The framework's other LW macros (Template.qsf) apply as they do there.
 
 # The shell's clocks first, before any IP's SDC: each IOPLL's SDC derives its clocks from a clock already on its

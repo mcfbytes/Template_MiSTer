@@ -92,6 +92,7 @@ too (the directory then reads `0xDEADBEEF` and a store is answered and dropped);
 | `tb/de25/save_dirty.sh` | SAVE_STAT with the real `hps_io` and `lw_gp`: arms P (a core that reports), U (one that does not), M (`de25_save_wr`), E (lint), F (planted faults) |
 | `tb/de25/osd_status.sh` | `OSD_STATUS` against `sys/osd.v`'s own on every clock, the HD menu's case, the wiring in `sys_top_de25.sv`, planted faults |
 | `tb/de25/uart.sh`, `disk.sh`, `rates.sh` | the serial port, the disk lane and the clock rates, each with `F` (faults); docs/DE25-UART.md, DE25-DISK.md, DE25-RATES.md. In the shell: `top.sh`'s runs `u50`, `d50`, `r50` |
+| `tb/de25/stream.sh` | the audio ring in HPS DDR (`MISTER_DE25_STREAM`, docs/DE25-STREAM.md): arms T and F (faults). In the shell: `top.sh`'s run `s50` |
 | `tb/de25/shared.sh` | `arcade_video`, `screen_rotate`, `video_cleaner`, `sd_card`: arms V, R, S, O, E (lint), F |
 | `tb/de25/sdstat.sh` | `hps_io`'s mount command with 2 to 10 block slots, and its faults |
 | `tb/de25/adc.sh` | `sys/ltc2308.sv` against a TLA2518 model |

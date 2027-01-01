@@ -116,6 +116,8 @@
 `define DE25_CAP_RATES          9
 // SAVE: the shell page's SAVE_STAT
 `define DE25_CAP_SAVE           11
+// STREAM: the audio ring and its header in HPS DDR at CPU 0x9F80_0000 (MISTER_DE25_STREAM, sys/de25/de25_stream.sv)
+`define DE25_CAP_STREAM         12
 
 // SHELL_STAT bits: {27'd0, cram_fail, cram_ready, released, ddr_idle, 1'b0}; released is RELEASE once
 // stage 2's reset and the core's start-up hold have ended. CRAM_READY: the fabric-side memory serves (calibrated,

@@ -51,6 +51,7 @@ one osd_status tb/de25/osd_status.sh
 one uart tb/de25/uart.sh T
 one disk tb/de25/disk.sh run
 one rates tb/de25/rates.sh T N O V W D E F
+one stream tb/de25/stream.sh T F
 one sdram2 tb/de25/sdram2.sh
 one shared tb/de25/shared.sh
 one sdstat tb/de25/sdstat.sh

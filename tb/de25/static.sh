@@ -187,6 +187,7 @@ CFGS = [('plain', BASE), ('video', VIDEO),
         ('lp4bprobe', VIDEO | {'MISTER_DE25_LP4B_PROBE'}),
         ('dual', VIDEO | {'MISTER_DUAL_SDRAM'}),
         ('uart', VIDEO | {'MISTER_DE25_UART'}),
+        ('stream', VIDEO | {'MISTER_DE25_STREAM'}),
         ('lanes', VIDEO | {'MISTER_DE25_UART', 'MISTER_DE25_RATES', 'MISTER_DUAL_SDRAM', 'MISTER_DE25_DDRAM2',
                            'MISTER_OCRAM', 'MISTER_OCRAM_OSD', 'MISTER_OCRAM_FIO', 'MISTER_OCRAM_UIO', 'MISTER_OCRAM_DISK'}),
         ('up', VIDEO | {'MISTER_DE25_UP'})]

@@ -5,6 +5,7 @@
 #   x100  the same at 100 MHz (the clocks are 50 MHz by the board manual; Altera's baseline says 100)
 #   u50   x50 with MISTER_DE25_UART: the page, CAPS bit 10, f2h_irq[22] and a byte in loopback (docs/DE25-UART.md)
 #   r50   v50 with MISTER_DE25_RATES and its bench word: the page, CAPS bit 9, the grant (docs/DE25-RATES.md)
+#   s50   v50 with MISTER_DE25_STREAM: CAPS bit 12, the header and the ring in the F2SDRAM model (docs/DE25-STREAM.md)
 #   d50   o50 with MISTER_OCRAM_DISK: the mailbox's session with the disk lane built and no disk (docs/DE25-DISK.md)
 #   z50   50 MHz with the reset cells and the stage-2 gate's enable starting at 0 (DE25_TB_RS0), the rest at X:
 #         with x50, no reset rests on a flop's power-up value while its clock is stopped
@@ -34,7 +35,7 @@
 #         tiers, with MISTER_DE25_UP (pll_up and emu's two ports), with MISTER_DUAL_SDRAM, with the clock-rate block, with the disk
 #         lane, with every lane at once (lanes), and lint only (no top_tb run has them), each on
 #         the video macro: MISTER_DE25_DDRAM2 alone, with _CPU, with _FB (de25_lp4b and its parts on
-#         tb/de25/lp4b_emif_stub.sv), MISTER_DE25_LP4B_PROBE, MISTER_FB, MISTER_DE25_FB_LONG_BURST, MISTER_DE25_PCLK_DIAG, MISTER_DE25_FULL_HRES: any %Error, and any
+#         tb/de25/lp4b_emif_stub.sv), MISTER_DE25_LP4B_PROBE, MISTER_FB, MISTER_DE25_FB_LONG_BURST, MISTER_DE25_PCLK_DIAG, MISTER_DE25_FULL_HRES, MISTER_DE25_STREAM: any %Error, and any
 #         implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus implicit-net warning
 #   legacy  compile only: Icarus elaborates video_mixer (GAMMA and HALF_DEPTH 0 and 1: gamma_corr, scandoubler,
 #         Hq2x), video_freak and video_freezer with MISTER_DE25, the DE25 branches no Quartus build has elaborated;
@@ -52,7 +53,7 @@
 # usage: tb/de25/top.sh [F|S|SF]
 # env:   DE25_TB_OUT    logs and build products (default tb/out/de25), relative to the repository or absolute; a
 #                       directory outside the repository is mounted into the container as itself
-#        DE25_TB_RUNS   which top_tb runs (default: x50 x100 z50 i50 u50 v50 l50 r50 v100 o50 d50 o100). It selects top_tb runs
+#        DE25_TB_RUNS   which top_tb runs (default: x50 x100 z50 i50 u50 v50 l50 r50 s50 v100 o50 d50 o100). It selects top_tb runs
 #                       only: the hdmi, same16754, lint and legacy steps still run, and need iverilog and verilator
 #        DE25_TB_MUT    arm F: only the mutants whose name matches this extended regular expression
 #        DE25_TB_SEED   the seed of the bench HPS's random waits (+bfm_seed, default 1)
@@ -331,6 +332,7 @@ arg() {   # the run of a name: half_ps defines
 		l50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO -DMISTER_DE25_FB_LONG_BURST=1 -DDE25_TB_BURST=2048";;
 		v100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO";;
 		r50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO -DMISTER_DE25_RATES=1 -DMISTER_DE25_RATES_BENCH=1";;
+		s50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO -DMISTER_DE25_STREAM=1";;
 		d50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO $OCRAM $DISK";;
 		vl100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO -DMISTER_DE25_DDRAM_LL=1";;
 		o50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO $OCRAM";;
@@ -398,7 +400,7 @@ if [ "$ARM" = F ]; then
 		set -- "$1" "$2" "${3:-}" $(arg "$2")
 		[ $# -ge 4 ] || { echo "FAIL F: no run $2" >&2; return 3; }
 		r=$1 rn=$2 qt=$3 hp=$4; shift 4
-		XSRC=; case $rn in v*) XSRC=$VSRC;; l*) XSRC=$L50SRC;; r*) XSRC="$VSRC sys/de25/de25_rate_shell.sv";; o*) XSRC="$VSRC $OSRC";; d*) XSRC="$VSRC $OSRC $DSRC";; esac
+		XSRC=; case $rn in v*) XSRC=$VSRC;; l*) XSRC=$L50SRC;; r*) XSRC="$VSRC sys/de25/de25_rate_shell.sv";; s*) XSRC="$VSRC sys/de25/de25_stream.sv";; o*) XSRC="$VSRC $OSRC";; d*) XSRC="$VSRC $OSRC $DSRC";; esac
 		rc=0; run "$r" "$rn" "$hp" "$*" "$qt" || rc=$?
 		return $rc
 	}
@@ -467,10 +469,10 @@ if [ "$ARM" = F ]; then
 	exit 0
 fi
 
-for rn in ${DE25_TB_RUNS:-x50 x100 z50 i50 u50 v50 l50 r50 v100 o50 d50 o100}; do
+for rn in ${DE25_TB_RUNS:-x50 x100 z50 i50 u50 v50 l50 r50 s50 v100 o50 d50 o100}; do
 	set -- $(arg "$rn")
 	hp=$1; shift
-	XSRC=; case $rn in v*) XSRC=$VSRC;; l*) XSRC=$L50SRC;; r*) XSRC="$VSRC sys/de25/de25_rate_shell.sv";; o*) XSRC="$VSRC $OSRC";; d*) XSRC="$VSRC $OSRC $DSRC";; esac
+	XSRC=; case $rn in v*) XSRC=$VSRC;; l*) XSRC=$L50SRC;; r*) XSRC="$VSRC sys/de25/de25_rate_shell.sv";; s*) XSRC="$VSRC sys/de25/de25_stream.sv";; o*) XSRC="$VSRC $OSRC";; d*) XSRC="$VSRC $OSRC $DSRC";; esac
 	run . "$rn" "$hp" "$*" || fail=1
 done
 DE25_TB_INNER=1 sh tb/de25/hdmi.sh || fail=1
@@ -478,7 +480,7 @@ DE25_TB_INNER=1 sh tb/de25/same16754.sh || fail=1
 
 if command -v verilator >/dev/null; then
 	vsl=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|")
-	for v in plain uart video rates ocram disk diskonly lanes up dual ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fblong diag fullhres; do
+	for v in plain uart video rates ocram disk diskonly lanes up dual ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fblong diag fullhres stream; do
 		case $v in
 			plain) vd=; vs=;;
 			uart) vd=-DMISTER_DE25_UART=1; vs=sys/de25/de25_uart.sv;;
@@ -504,6 +506,7 @@ if command -v verilator >/dev/null; then
 			fblong) vd="$VIDEO -DMISTER_DE25_FB_LONG_BURST=1"; vs=$vsl;;
 			diag) vd="$VIDEO -DMISTER_DE25_PCLK_DIAG=1"; vs=$vsl;;
 			fullhres) vd="$VIDEO -DMISTER_DE25_FULL_HRES=1"; vs=$vsl;;
+			stream) vd="$VIDEO -DMISTER_DE25_STREAM=1"; vs="$vsl sys/de25/de25_stream.sv";;
 		esac
 		# shellcheck disable=SC2086
 		verilator --lint-only --no-timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
@@ -514,7 +517,7 @@ if command -v verilator >/dev/null; then
 			sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv Template.sv rtl/lfsr.v rtl/mycore.v \
 			de25/rtl/pll.sv $vs > "$O/lint_$v.log" 2>&1 || true
 		errs=$(grep -E '^%Error|^%Warning-IMPLICIT' "$O/lint_$v.log" || true)
-		ours=$(grep -E '^%Warning' "$O/lint_$v.log" | grep -E 'de25/de25_top.sv|sys/de25/(sys_top_de25|de25_rst_sync|de25_fb_regs|de25_fb_scan|de25_hdmi_out|de25_f2h_ocram|de25_lp4b|de25_lp4b_probe|de25_vbuf_route|de25_h2f_ram|de25_ddram_split|de25_pll_guard|de25_uart|de25_disk|de25_disk_ring|de25_disk_sys|de25_rate_shell|de25_save_dirty).sv|de25/rtl/pll.sv' || true)
+		ours=$(grep -E '^%Warning' "$O/lint_$v.log" | grep -E 'de25/de25_top.sv|sys/de25/(sys_top_de25|de25_rst_sync|de25_fb_regs|de25_fb_scan|de25_hdmi_out|de25_f2h_ocram|de25_lp4b|de25_lp4b_probe|de25_vbuf_route|de25_h2f_ram|de25_ddram_split|de25_pll_guard|de25_uart|de25_disk|de25_disk_ring|de25_disk_sys|de25_rate_shell|de25_save_dirty|de25_stream).sv|de25/rtl/pll.sv' || true)
 		echo "lint $v: verilator -Wall: $(grep -c '^%Warning' "$O/lint_$v.log" || true) warnings, $(grep -c '^%Error' "$O/lint_$v.log" || true) errors"
 		if [ -n "$errs" ]; then echo "FAIL lint $v: errors or implicit nets:"; echo "$errs" | sed 's/^/  /'; fail=1; fi
 		if [ -n "$ours" ]; then echo "  warnings in the shell's files (listed):"; echo "$ours" | sed 's/^/    /'; fi
